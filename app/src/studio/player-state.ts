@@ -12,8 +12,8 @@ import { mediaUrl } from "../engine";
 import { film, onSeek, sceneAt, seek, setFilm } from "../state/film";
 
 export interface Source {
-  /** The finished film (with sound), or one scene's render (picture only). */
-  kind: "film" | "scene";
+  /** The finished film (with sound), one scene's render (picture only), or a video a film session made (0.5). */
+  kind: "film" | "scene" | "session";
   url: string;
   /** Film time at the source's 0. */
   offset: number;
@@ -21,6 +21,8 @@ export interface Source {
 }
 
 export const [source, setSource] = createSignal<Source | null>(null);
+/** A film session's video in the player (0.5): what the chat made, played like the film itself. */
+export const [sessionClip, setSessionClip] = createSignal<{ film: string; path: string; title: string; url: string } | null>(null);
 export const [playing, setPlaying] = createSignal(false);
 /** 1 for normal play, 2 or 4 after L pressed again, negative while J rewinds. */
 export const [speed, setSpeed] = createSignal(1);
@@ -34,6 +36,8 @@ const clamp = (t: number) => Math.max(0, Math.min(film.total, t));
 
 /** The best source for time t: the film when it is made, else the scene's render. */
 function sourceAt(t: number): Source | null {
+  const c = sessionClip();
+  if (c && c.film === film.path && !film.scenes.length) return { kind: "session", url: c.url, offset: 0 };
   const m = film.media;
   if (!m) return null;
   if (m.film) return { kind: "film", url: mediaUrl(m.film), offset: 0 };
@@ -55,6 +59,8 @@ export function attachVideo(el: HTMLVideoElement | null) {
   if (el) {
     el.addEventListener("loadedmetadata", () => {
       const s = source();
+      // A session video sets the film's length, so the time strip and the transport work on it.
+      if (s?.kind === "session" && Number.isFinite(el.duration)) setFilm("total", el.duration);
       if (s) el.currentTime = Math.max(0, film.playhead - s.offset);
       if (playing() && speed() > 0) void el.play().catch(() => setPlaying(false));
     });

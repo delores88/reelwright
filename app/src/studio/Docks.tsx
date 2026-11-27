@@ -2,9 +2,10 @@
 // Export, Jobs, Recorder, Accounts), the Notes and Issues panels, and the
 // frame every dock shares: a header that closes, collapses (double-click or
 // the arrow) and drags to rearrange the row, unless docks are locked.
+import { clips, SessionClips, SessionNote } from "./SessionClips";
 import { createEffect, createSignal, For, type JSX, on, Show } from "solid-js";
 import { createStore } from "solid-js/store";
-import { chat } from "../state/chat";
+import { chat, isHarness } from "../state/chat";
 import { film, mmss, sceneAt, seek, selected, setSelected } from "../state/film";
 import { release, setByHand, settings } from "../state/settings";
 import { captionStatus, formatByName, lookNote } from "../state/film02";
@@ -134,7 +135,21 @@ function sceneState(i: number): "ok" | "run" | "wait" | "none" {
   return film.media?.scenes.find((s) => s.id === id)?.video ? "ok" : "none";
 }
 
+/** A film made by its chats (a film session with no Reelwright script). */
+const sessionFilm = () => !!film.path && !film.scenes.length && isHarness(film.path);
+
+/** Scenes: a session film's clips (0.5), else the script's scenes. */
 export function ScenesDock(props: { width: number }) {
+  return (
+    <Show when={sessionFilm()} fallback={<ClassicScenesDock width={props.width} />}>
+      <DockFrame id="scenes" sub={`Made in this film · ${clips().length}`} width={props.width}>
+        <SessionClips />
+      </DockFrame>
+    </Show>
+  );
+}
+
+function ClassicScenesDock(props: { width: number }) {
   let anchor = 0;
   const click = (e: MouseEvent, i: number) => {
     const id = film.scenes[i].id;
@@ -259,8 +274,10 @@ export function ContentsDock(props: { width: number }) {
 // music track with its level and credit (studio/Sound.tsx).
 export function MixerDock(props: { width: number }) {
   return (
-    <DockFrame id="mixer" sub={mixerSub()} width={props.width} row>
-      <MixerBody />
+    <DockFrame id="mixer" sub={sessionFilm() ? "Set by the chat" : mixerSub()} width={props.width} row>
+      <Show when={!sessionFilm()} fallback={<SessionNote what="mix" />}>
+        <MixerBody />
+      </Show>
     </DockFrame>
   );
 }
@@ -270,6 +287,7 @@ export function MixerDock(props: { width: number }) {
 export function LookDock(props: { width: number }) {
   return (
     <DockFrame id="look" width={props.width} row>
+      <Show when={!sessionFilm()} fallback={<SessionNote what="look" />}>
       <div class="form">
         <Field id="look" swatch="#0a1330" />
         <Field id="cuts" />
@@ -291,6 +309,7 @@ export function LookDock(props: { width: number }) {
           <AM />
         </div>
       </div>
+      </Show>
     </DockFrame>
   );
 }

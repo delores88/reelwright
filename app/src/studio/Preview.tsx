@@ -38,6 +38,12 @@ export async function previewFile(path: string, title?: string, kind?: string) {
     return;
   }
   const k = kind ?? kindOfFile(rel);
+  // Videos play in the main player (0.5), like a clip in an editor; pictures, sound and text open here.
+  if (k === "video") {
+    const m = await import("./SessionClips");
+    await m.playClip({ path: rel, title: name, kind: "video", bytes: 0, modified_ms: 0, pinned: false, final_artifact: false, changed: false, order: null }, true);
+    return;
+  }
   try {
     if (k === "video" || k === "image" || k === "audio") setShown({ title: name, kind: k, url: mediaUrl(await studio.harnessMedia(film.path, rel)) });
     else setShown({ title: name, kind: "text", text: (await studio.harnessText(film.path, rel)).text });

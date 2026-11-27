@@ -672,9 +672,19 @@ const NEWS = {
   "0.4.9": [
     "The chat tabs show at the top of the Director even when the Notes and Issues tabs are open beside it.",
   ],
+  "0.5.0": [
+    "A film made by its chats now plays in the main player: Reelwright shows the newest video the chat made, and the time strip and transport work on it.",
+    "The Scenes dock lists what the chat made, newest first (videos, pictures, sound). Click a video to play it in the player; video file names in a reply play there too.",
+    "For films made by their chats, the Mixer and Look docks say that the chat sets the mix and the look, and how to ask for a change, in place of empty controls.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
+  "0.5.0": [
+    "Steps show while a message runs and stay folded under it until Reelwright closes; reopening a film shows each message's reply, not its steps.",
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+    "Clips play one at a time in the player; arranging several on a timeline comes next.",
+  ],
   "0.4.9": [
     "Steps show while a message runs and stay folded under it until Reelwright closes; reopening a film shows each message's reply, not its steps.",
     "One message runs at a time: a message in another chat waits until the running one finishes.",
