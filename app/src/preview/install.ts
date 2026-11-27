@@ -829,6 +829,15 @@ export function installPreview() {
           (w.__reportActs ??= []).push(cmd);
           return null;
         }
+        // Preview only (?phone=1): the third sample chat is on the phone.
+        case "harness_phone_list":
+          return q.get("phone") === "1" ? [{ chat: "c3", since_ms: Date.now() - 600000 }] : [];
+        case "harness_phone_start":
+          return "https://claude.ai/code/session_preview";
+        case "harness_phone_stop":
+          return 2;
+        case "harness_phone_trust":
+          return null;
         case "harness_state": {
           // Preview only (?chats=1): each sample film has a few chats, so the chat pages have something to show.
           if (q.get("chats") !== "1") throw { title: "No film session in the preview" };

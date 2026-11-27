@@ -2,6 +2,7 @@
 // and the sidebars in Claude and Codex. Projects hold films, films hold chats; the film and chat on
 // screen are always the ones highlighted here. Collapsed, it is a thin rail with one button.
 // "Manage chats…" (File menu) opens the full page: every film's chats, to open, rename or archive.
+import { onPhone, phoneItems } from "./Phone";
 import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { studio, type FilmChat, type LibFilm } from "../engine";
@@ -111,6 +112,8 @@ function chatMenu(f: LibFilm, c: FilmChat) {
     },
     { label: "Archive", detail: "Hidden here and in the tabs; kept with the film", icon: "folder", run: () => void archiveChat(f.path, c.id, true).then(() => tell("Archived. File > Manage chats brings it back.")) },
     { sep: true },
+    ...phoneItems(f.path, c),
+    { sep: true },
     { label: `Open the film ${f.name}`, icon: "studio", run: () => void openFilmChat(f) },
   ];
 }
@@ -163,6 +166,11 @@ function ProjectNode(props: { id: string | null; name: string; color: string | n
                 <span class="nvt">
                   <span class="ell">{r.c.title || "Chat"}</span>
                   <span class="nvs ell">
+                    <Show when={onPhone(r.f.path, r.c.id)}>
+                      <span class="phl" title="On your phone now. Its menu takes it back.">
+                        <I n="phone" s="xs" /> On your phone ·{" "}
+                      </span>
+                    </Show>
                     {r.f.name} · {agoText(r.c.last_ms)}
                   </span>
                 </span>

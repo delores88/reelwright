@@ -86,6 +86,7 @@ export const COMMANDS: Record<string, Command> = {
   "view.navigator": { label: "Projects and chats panel", accel: "Ctrl+B", icon: "list", run: toggleNav, checked: () => navOpen() },
   "film.projects": { label: "Manage projects and films…", icon: "library", run: () => show("library") },
   "film.chats": { label: "Manage chats…", icon: "newchat", run: () => void openChatsManager() },
+  "film.phone": { label: "Use chats on your phone…", icon: "phone", run: () => void import("../studio/Phone").then((m) => m.phoneHelp()) },
   "film.open": { label: "Open the selected film", accel: "Ctrl+O", icon: "studio", run: () => void openFromLibrary(), enabled: () => ui.view === "library" },
   "film.reveal": { label: "Show in Explorer", accel: "Ctrl+Shift+E", icon: "folder", run: () => void revealFilm() },
   "library.add": { label: "Add existing folder...", icon: "folder", run: () => void addExistingFolder() },
@@ -213,7 +214,7 @@ for (const d of Object.keys(DOCK_NAMES) as DockId[]) {
 COMMANDS["dock.recorder"].accel = undefined;
 
 export const MENUS: { name: string; items: string[] }[] = [
-  { name: "File", items: ["film.new", "view.library", "film.open", "-", "film.projects", "film.chats", "-", "film.reveal", "library.add", "library.location", "-", "film.export", "-", "film.close", "app.exit"] },
+  { name: "File", items: ["film.new", "view.library", "film.open", "-", "film.projects", "film.chats", "film.phone", "-", "film.reveal", "library.add", "library.location", "-", "film.export", "-", "film.close", "app.exit"] },
   { name: "Edit", items: ["edit.undo", "edit.redo", "-", "edit.cut", "edit.copy", "edit.paste", "edit.all", "-", "edit.note", "edit.ask", "edit.palette"] },
   { name: "View", items: ["view.studio", "view.library2", "view.machines", "view.navigator", "-", "view.script", "view.board", "view.audio", "view.music", "view.cut", "-", "view.light", "view.dark", "view.theme"] },
   {

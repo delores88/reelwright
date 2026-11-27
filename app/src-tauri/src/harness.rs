@@ -87,8 +87,40 @@ pub async fn harness_send(
 
 #[tauri::command]
 pub async fn harness_state(app: tauri::AppHandle, path: String) -> Result<State, StudioError> {
+    let (film, dir) = paths(&app, &path)?;
+    blocking(move || {
+        // Messages the film's chats had on the phone join them first (cheap when nothing changed).
+        rw_studio::phone::sync(&dir, &film);
+        harness::state(&dir).map_err(card)
+    })
+    .await
+}
+#[tauri::command]
+pub async fn harness_phone_start(app: tauri::AppHandle, path: String, chat: String, title: String) -> Result<Option<String>, StudioError> {
+    let (film, dir) = paths(&app, &path)?;
+    let places = places(&app);
+    blocking(move || {
+        let kit = finishing::toolkit(&places, &film);
+        rw_studio::phone::start(&dir, &film, &chat, &title, &kit.env).map_err(card)?;
+        Ok(rw_studio::phone::link(&dir))
+    })
+    .await
+}
+#[tauri::command]
+pub async fn harness_phone_stop(app: tauri::AppHandle, path: String, chat: String) -> Result<usize, StudioError> {
+    let (film, dir) = paths(&app, &path)?;
+    blocking(move || rw_studio::phone::stop(&dir, &film, &chat).map_err(card)).await
+}
+#[tauri::command]
+pub async fn harness_phone_list(app: tauri::AppHandle, path: String) -> Result<Vec<rw_studio::phone::PhoneChat>, StudioError> {
     let (_, dir) = paths(&app, &path)?;
-    blocking(move || harness::state(&dir).map_err(card)).await
+    blocking(move || Ok(rw_studio::phone::list(&dir))).await
+}
+#[tauri::command]
+pub async fn harness_phone_trust(app: tauri::AppHandle, path: String) -> Result<(), StudioError> {
+    let (film, _) = paths(&app, &path)?;
+    let root = library_root(&app)?;
+    blocking(move || rw_studio::phone::open_trust(&film, &root).map_err(card)).await
 }
 #[tauri::command]
 pub async fn harness_rename(

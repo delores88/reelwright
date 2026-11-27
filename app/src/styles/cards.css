@@ -93,3 +93,15 @@
 .sc-empty, .snote { padding: var(--sp-3); color: var(--muted); font-size: var(--fs-caption); line-height: 1.5; }
 .snote { display: flex; gap: 8px; align-items: flex-start; }
 .snote > .i { color: var(--accent); flex: none; margin-top: 2px; }
+
+/* Phone access (0.5.1): the badge on a chat that's on the phone, and the phone dialog. */
+.phb { display: inline-grid; place-items: center; margin-left: 4px; color: var(--accent); flex: none; vertical-align: -2px; }
+.phone { display: flex; gap: 14px; align-items: flex-start; line-height: 1.5; }
+.phone > .i { color: var(--accent); flex: none; margin-top: 2px; }
+.phone p { margin: 0 0 8px; }
+.psteps { margin: 4px 0 10px; padding-left: 20px; }
+.psteps li { margin: 3px 0; }
+.pmuted { color: var(--muted); font-size: var(--fs-caption); }
+.pmuted a { color: var(--accent); word-break: break-all; }
+.phl { color: var(--accent); }
+.phl > .i { vertical-align: -2px; }

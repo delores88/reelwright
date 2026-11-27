@@ -776,6 +776,12 @@ export const studio = {
     call<HarnessTurn>("harness_send", { path, requestId, chat, provider, text, mode, model, effort, behavior, attachments }),
   harnessState: (path: string) => call<HarnessState>("harness_state", { path }),
   harnessRename: (path: string, chat: string, name: string) => call<unknown>("harness_rename", { path, chat, name }),
+  // Phone access (0.5.1): a Claude chat continues in the Claude app through Claude Code's Remote Control.
+  /** Returns Remote Control's link to the session when it printed one. */
+  phoneStart: (path: string, chat: string, title: string) => call<string | null>("harness_phone_start", { path, chat, title }),
+  phoneStop: (path: string, chat: string) => call<number>("harness_phone_stop", { path, chat }),
+  phoneList: (path: string) => call<{ chat: string; since_ms: number }[]>("harness_phone_list", { path }),
+  phoneTrust: (path: string) => call<unknown>("harness_phone_trust", { path }),
   harnessStop: (path: string, requestId: string) => call<unknown>("harness_stop", { path, requestId }),
   harnessAnswer: (path: string, requestId: string, approvalId: string, allow: boolean) => call<unknown>("harness_answer", { path, requestId, approvalId, allow }),
   /** Everything the session has made in the film's folder, newest first. */

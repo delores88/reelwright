@@ -112,6 +112,10 @@ pub(super) fn run(ui: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
     // Bypass (the user's choice): full access and no approval requests, as Codex itself allows.
     let policy = if ui.bypass { Some(json!({"type":"dangerFullAccess"})) } else { sandbox(&start)? };
     ui.started(&thread)?;
+    // Name the thread after the Reelwright chat: Codex's own apps (the phone included) list it so.
+    if let Some(title) = &ui.title {
+        let _ = s.rpc_checked(5, "thread/name/set", json!({"threadId": thread, "name": format!("Reelwright · {title}")}), &mut || ui.check());
+    }
     let mut params =
         json!({"threadId":thread,"input":[{"type":"text","text":format!("{GUIDE}\n\n{prompt}")}]});
     if let Some(policy) = policy {

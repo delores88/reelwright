@@ -141,6 +141,8 @@ struct Turn {
     resume: Option<String>,
     model: Option<String>,
     effort: Option<String>,
+    /// The chat's name in Reelwright, so the conversation is easy to find in the AI's own apps.
+    title: Option<String>,
     manual: bool,
     /// Bypass all permissions (the user chose it): no approval prompts, the provider's own full-access mode.
     bypass: bool,
@@ -239,7 +241,7 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         ensure!(
             matches!(
                 name,
-                "--provider" | "--film" | "--mode" | "--resume" | "--model" | "--effort"
+                "--provider" | "--film" | "--mode" | "--resume" | "--model" | "--effort" | "--title"
             ) && flags.insert(name, &pair[1]).is_none(),
             "Unknown or repeated film session option."
         );
@@ -282,6 +284,7 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         resume: arg("--resume").map(str::to_owned),
         model: arg("--model").map(str::to_owned),
         effort: arg("--effort").map(str::to_owned),
+        title: arg("--title").map(|t| t.chars().filter(|c| !c.is_control()).take(80).collect::<String>()).filter(|t| !t.trim().is_empty()),
         host: input(),
         sequence: 0,
     };

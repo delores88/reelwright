@@ -22,6 +22,7 @@ import { addDropped } from "../state/assets";
 import { ClipCard } from "./Recorder";
 import { recorder, routeClip } from "./recorder-state";
 import { NotesPanel, IssuesPanel } from "./Docks";
+import { onPhone, phoneItems, PhoneWatch } from "./Phone";
 
 /** What to do about a sign-in, per provider and reason (rw-agents NeedsSignIn). */
 const SIGN_IN: Record<string, Record<string, [string, string]>> = {
@@ -862,6 +863,8 @@ function tabMenu(key: string, c: { id: string; title: string; provider: string; 
   return [
     { label: "Rename", icon: "edit", disabled: !c.turns, run: () => renameChat(key, c) },
     { label: "Archive", detail: "Hidden from the tabs and kept with the film; Unarchive from the chat list", icon: "folder", run: () => void archiveChat(key, c.id, true) },
+    { sep: true },
+    ...phoneItems(key, c),
   ];
 }
 
@@ -936,6 +939,7 @@ export default function DirectorDock(props: { width: number }) {
         />
         <IB n="x" title="Close the Director (Ctrl+Alt+D)" onClick={() => setDock("director", false)} disabled={ui.locked} />
       </div>
+      <PhoneWatch film={thread} />
       <Show when={sessions() && (!tabbed() || ui.directorTab === "director")}>
         <div class="chtabs">
           <div class="chscroll" role="tablist" aria-label="This film's chats">
@@ -956,6 +960,11 @@ export default function DirectorDock(props: { width: number }) {
               >
                 <span class="ai" data-ai={c.provider}>{aiName(c.provider)}</span>
                 <span class="ell">{c.title || "Chat"}</span>
+                <Show when={onPhone(thread(), c.id)}>
+                  <span class="phb" title="On your phone now. Right-click to take it back.">
+                    <I n="phone" s="xs" />
+                  </span>
+                </Show>
               </button>
             )}
           </For>

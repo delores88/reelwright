@@ -219,6 +219,82 @@ pub fn baseline(dir: &Path, film: &Path) -> Result<Inventory> {
     }
 }
 
+/// A message is running in this film now.
+pub fn is_running(dir: &Path) -> bool {
+    running(dir).is_some()
+}
+
+/// The provider and session of a chat's latest turn (phone access continues that session).
+pub fn session_of(dir: &Path, chat: &str) -> Option<(String, String)> {
+    history(dir).ok()?.into_iter().rev().find(|r| r.turn.chat == chat && r.session.is_some()).map(|r| (r.turn.provider, r.session.unwrap()))
+}
+
+/// Each chat's AI and its latest session, for reading what the chat did outside Reelwright.
+pub fn chat_sessions(dir: &Path) -> Vec<(String, String, String)> {
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    for r in history(dir).unwrap_or_default().into_iter().rev() {
+        if let Some(session) = r.session
+            && !out.iter().any(|(c, _, _)| *c == r.turn.chat)
+        {
+            out.push((r.turn.chat, r.turn.provider, session));
+        }
+    }
+    out
+}
+
+/// A message a chat had outside Reelwright (on the phone), read from the AI's own transcript.
+pub struct Outside {
+    /// Stable for the message (the transcript's own ID or position), so it joins the chat once.
+    pub key: String,
+    pub text: String,
+    pub reply: String,
+    pub at_ms: u64,
+}
+
+/// Keep a chat's outside messages as its own turns, in time order; a reply that grew since is updated.
+/// Returns how many are new. Skipped (Ok(0)) while a message runs in this film.
+pub fn import_outside(dir: &Path, chat: &str, session: &str, items: Vec<Outside>) -> Result<usize> {
+    if items.is_empty() {
+        return Ok(0);
+    }
+    let Ok(_lock) = lock(dir) else { return Ok(0) };
+    let mut records = history(dir)?;
+    let Some(provider) = records.iter().rev().find(|r| r.turn.chat == chat).map(|r| r.turn.provider.clone()) else { return Ok(0) };
+    let (mut added, mut changed) = (0, false);
+    for it in items {
+        let id = format!("phone-{}", it.key);
+        if let Some(r) = records.iter_mut().find(|r| r.turn.request_id == id) {
+            if r.turn.reply != it.reply {
+                r.turn.reply = it.reply;
+                changed = true;
+            }
+            continue;
+        }
+        let at = records.iter().position(|r| r.turn.started_ms > it.at_ms).unwrap_or(records.len());
+        records.insert(at, Record {
+            turn: Turn {
+                request_id: id,
+                chat: chat.to_owned(),
+                provider: provider.clone(),
+                text: it.text,
+                reply: it.reply,
+                status: "done".into(),
+                detail: "On your phone".into(),
+                started_ms: it.at_ms,
+                version: None,
+                artifacts: Vec::new(),
+            },
+            signature: String::new(),
+            session: Some(session.to_owned()),
+        });
+        added += 1;
+    }
+    if added > 0 || changed {
+        save(dir, &records)?;
+    }
+    Ok(added)
+}
+
 fn running(dir: &Path) -> Option<Live> {
     RUNNING.lock().unwrap().get(dir).cloned()
 }
@@ -575,6 +651,13 @@ pub fn send(
             args.extend([flag.into(), v.into()]);
         }
     }
+    let title = {
+        let turns: Vec<Turn> = records.iter().map(|r| r.turn.clone()).chain(std::iter::once(turn.clone())).collect();
+        chats(dir, &turns).into_iter().find(|c| c.id == req.chat).map(|c| c.title).filter(|t| !t.trim().is_empty())
+    };
+    if let Some(title) = title {
+        args.extend(["--title".into(), title.into()]);
+    }
     let mut env = rw_agents::harness::environment();
     env.extend(kit.env.iter().map(|(k, v)| (k.into(), v.into())));
     records.push(Record {
@@ -693,5 +776,23 @@ mod tests {
         rename(dir.path(), "", " ").unwrap();
         assert_eq!(chats(dir.path(), &turns)[1].title, "Make the launch ad");
         assert!(rename(dir.path(), "../x", "No").is_err());
+    }
+
+    #[test]
+    fn phone_messages_join_their_chat_once_in_time_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = |t: Turn| Record { turn: t, signature: String::new(), session: Some("s1".into()) };
+        save(dir.path(), &[rec(turn("c1", "claude", "Make the ad", 100)), rec(turn("c1", "claude", "Shorter", 300))]).unwrap();
+        assert_eq!(chat_sessions(dir.path()), vec![("c1".to_owned(), "claude".to_owned(), "s1".to_owned())]);
+        let out = |reply: &str| vec![Outside { key: "claude-u1".into(), text: "Is it done?".into(), reply: reply.into(), at_ms: 200 }];
+        assert_eq!(import_outside(dir.path(), "c1", "s1", out("Rendering")).unwrap(), 1);
+        // Read again: nothing new, and the answer that grew is kept.
+        assert_eq!(import_outside(dir.path(), "c1", "s1", out("Yes: out/ad.mp4")).unwrap(), 0);
+        let h = history(dir.path()).unwrap();
+        let texts: Vec<_> = h.iter().map(|r| r.turn.text.as_str()).collect();
+        assert_eq!(texts, ["Make the ad", "Is it done?", "Shorter"]);
+        assert_eq!((h[1].turn.reply.as_str(), h[1].turn.provider.as_str(), h[1].turn.chat.as_str()), ("Yes: out/ad.mp4", "claude", "c1"));
+        // A chat with no turns of its own takes none.
+        assert_eq!(import_outside(dir.path(), "c9", "s9", out("x")).unwrap(), 0);
     }
 }

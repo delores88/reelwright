@@ -71,6 +71,8 @@ interface ChatState {
   current: Record<string, string>;
   /** Chats archived in each film: hidden from the tabs, kept with the film, back with Unarchive. */
   archived: Record<string, string[]>;
+  /** Chats on the user's phone now (Claude's Remote Control), by film. */
+  phone: Record<string, string[]>;
 }
 /** The first draft an Ask for changes request is about: its film and the revision shown. */
 export interface DraftTarget {
@@ -84,7 +86,7 @@ export interface DraftTarget {
   review?: boolean;
 }
 
-export const [chat, setChat] = createStore<ChatState>({ threads: {}, draft: "", files: [], working: false, request: null, model: "auto", effort: "high", behavior: "ask", writeMinutes: 15, ask: null, chats: {}, current: {}, archived: {} });
+export const [chat, setChat] = createStore<ChatState>({ threads: {}, draft: "", files: [], working: false, request: null, model: "auto", effort: "high", behavior: "ask", writeMinutes: 15, ask: null, chats: {}, current: {}, archived: {}, phone: {} });
 /** The composer's Writing time limit choices, in minutes (the default is 15). */
 export const WRITE_MINUTES = [5, 15, 30, 60] as const;
 export const [providers, setProviders] = createSignal<Provider[]>([]);
@@ -249,12 +251,40 @@ export function pickChat(key: string, id: string) {
     // not kept this time
   }
 }
+/** Which of the film's chats are on the phone now. */
+export async function loadPhone(key: string) {
+  if ((!inTauri() && !isPreview()) || key === "library" || key === "none") return;
+  try {
+    setChat("phone", key, (await studio.phoneList(key)).map((p) => p.chat));
+  } catch {
+    // none
+  }
+}
+/** Continue a Claude chat on the phone: its Remote Control link, or why it could not ("trust: ..." when Claude must trust the folder first). */
+export async function toPhone(key: string, id: string, title: string): Promise<{ ok: true; link: string | null } | { ok: false; why: string }> {
+  try {
+    const link = await studio.phoneStart(key, id, title);
+    await loadPhone(key);
+    return { ok: true, link };
+  } catch (e) {
+    return { ok: false, why: (e as { detail?: string; title?: string }).detail ?? (e as { title?: string }).title ?? "It could not go to the phone." };
+  }
+}
+/** Take a chat back from the phone: its phone messages join the chat. */
+export async function fromPhone(key: string, id: string): Promise<number> {
+  const n = await studio.phoneStop(key, id);
+  await loadPhone(key);
+  if (currentChat(key) === id) await loadThread(key, true);
+  else await refreshChats(key);
+  return n;
+}
 /** Read a film's chats again (after a message, or a rename). */
 export async function refreshChats(key: string): Promise<HarnessState | null> {
   if (!inTauri() || key === "library" || key === "none") return null;
   try {
     const st = await studio.harnessState(key);
     if (!chat.archived[key]) loadArchived(key);
+    void loadPhone(key);
     setChat("chats", key, withFresh(key, st.chats));
     return st;
   } catch {
@@ -545,6 +575,7 @@ export async function loadThread(key: string, force = false) {
         { id: "c3", provider: "claude", title: "Music edit on the beat", turns: 2, last_ms: now - 26 * 3600000 },
       ]);
       setChat("current", key, "");
+      void loadPhone(key);
     }
     void loadUsage(key);
   } catch {
@@ -915,6 +946,7 @@ async function runTurn(key: string, m: SentMessage, via: "claude" | "codex", lab
       // Every film chat bypasses permissions (Ben, 0.4.3: "All chats should be set to bypass permissions"),
       // as Claude Code and Codex allow: the session never stops to ask before a command.
       const cid = currentChat(key);
+      if ((chat.phone[key] ?? []).includes(cid)) await fromPhone(key, cid);
       const h = await studio.harnessSend(key, rid, cid, via, m.text, m.model, m.model ? m.effort : null, m.behavior, m.attach, "bypass");
       try {
         localStorage.setItem(`rw.harness.${key}`, "1");

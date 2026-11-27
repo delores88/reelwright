@@ -7,6 +7,7 @@ import { COMMANDS, runShortcut } from "./shell/commands";
 import { openOverlay } from "./shell/overlay";
 import { OverlayHost } from "./shell/overlay";
 import { PreviewHost } from "./studio/Preview";
+import { PhoneHost } from "./studio/Phone";
 import Navigator, { ChatsManager } from "./studio/Navigator";
 import { refreshJobs } from "./shell/actions";
 import StatusBar from "./shell/StatusBar";
@@ -169,6 +170,7 @@ export default function App() {
       <StatusBar />
       <OverlayHost />
       <PreviewHost />
+      <PhoneHost />
       <ChatsManager />
       <Dialogs />
       <AccountsHost />

@@ -36,6 +36,7 @@ pub mod engine_setup;
 pub mod finishing;
 pub mod hardware;
 pub mod harness;
+pub mod phone;
 pub mod publish;
 pub mod recorder;
 pub mod film;
