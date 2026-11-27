@@ -14,6 +14,7 @@ import { setOnboardingOpen } from "../state/onboarding";
 import { menuAt, rich, type MenuItem } from "../shell/overlay";
 import { I, IB } from "../ui/icons";
 import Markdown from "../ui/Markdown";
+import "../styles/cards.css";
 import { templateName, thumb } from "../ui/art";
 import Composer from "./Composer";
 import Tray from "./Tray";
@@ -280,13 +281,15 @@ function QuestionCard(props: { p: ChatPart; thread: string }) {
   return (
     <div class="qcard" classList={{ answered: done() }} data-origin={props.p.origin ?? "writer"}>
       <div class="qh">
-        <I n={props.p.who === "Reelwright asks" ? "shield" : "quest"} s="s" />
+        <span class="qi">
+          <I n={props.p.who === "Reelwright asks" ? "shield" : "quest"} s="xs" />
+        </span>
         {props.p.who}
         <Show when={props.p.where}>
           <span>{props.p.where}</span>
         </Show>
       </div>
-      {rich(props.p.text ?? "")}
+      <div class="qtext">{rich(props.p.text ?? "")}</div>
       <Show when={props.p.meta}>
         <br />
         <span class="muted">{props.p.meta}</span>
@@ -304,11 +307,13 @@ function QuestionCard(props: { p: ChatPart; thread: string }) {
         }
       >
         <Show when={props.p.options?.length}>
-          <div class="arow p qopts">
+          <div class="qlist">
             <For each={props.p.options}>
-              {(o) => (
-                <button type="button" class="opt" onClick={() => go(o)}>
-                  {o}
+              {(o, i) => (
+                <button type="button" class="qrow" onClick={() => go(o)}>
+                  <span class="qn">{i() + 1}</span>
+                  <span class="ql">{o}</span>
+                  <I n="cr" s="xs" />
                 </button>
               )}
             </For>
@@ -328,8 +333,8 @@ function QuestionCard(props: { p: ChatPart; thread: string }) {
                 }
               }}
             />
-            <button type="button" class="tbn" disabled={!typed().trim()} onClick={() => go(typed())}>
-              Answer
+            <button type="button" class="qsend" aria-label="Answer" title="Answer (Enter)" disabled={!typed().trim()} onClick={() => go(typed())}>
+              <I n="up" s="xs" />
             </button>
           </div>
         </Show>

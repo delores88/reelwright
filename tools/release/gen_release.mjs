@@ -650,9 +650,22 @@ const NEWS = {
     "Each film's chats are tabs across the top of the Director, each marked Claude or Codex. Click to switch, + for a new chat, right-click to rename or archive.",
     "The Library's Details panel lists the selected film's chats; double-click one to open the film straight into that chat.",
   ],
+  "0.4.5": [
+    "A Projects panel on the left, like the panels in Photoshop and Premiere and the sidebars in Claude and Codex: projects, their films and each film's chats, with the film and chat on screen highlighted. Click a chat to open it; fold the panel away with Ctrl+B.",
+    "File > Manage chats lists every chat in every film, to open, rename or archive; File > Manage projects and films opens the Library.",
+    "Code in a reply looks like VS Code: a dark editor block with the language, syntax colors and Copy. Commands wrap, and long ones fold to a few lines with Show all. JSON is formatted.",
+    "Tables are framed and easier to read, with Copy (they paste into a spreadsheet). Every reply has a Copy button under it.",
+    "Questions and decisions are blue cards with an icon, and their choices are clean numbered rows.",
+    "Long words, paths and commands wrap in the chat instead of running off the edge.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
+  "0.4.5": [
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+    "Links in a reply copy their address when clicked; paste it into your browser.",
+    "A session can't yet tell when a long render it started in the background has failed; check the render's own log if a step seems to wait too long.",
+  ],
   "0.4.4": [
     "One message runs at a time: a message in another chat waits until the running one finishes.",
     "Links in a reply copy their address when clicked; paste it into your browser.",

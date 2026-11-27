@@ -53,7 +53,10 @@ export function show(view: View) {
 export async function openFromLibrary() {
   const sel = selectedFilms();
   if (!sel.length) return;
-  const f = sel[0];
+  await openLibFilm(sel[0]);
+}
+/** Open a Library film in the Studio (the navigator, the chats page, the Library). */
+export async function openLibFilm(f: LibFilm) {
   try {
     closeReview();
     forgetGates();

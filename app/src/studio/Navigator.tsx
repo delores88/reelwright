@@ -1,0 +1,308 @@
+// The navigator (0.4.5): a collapsible drawer on the left, like the panels in Photoshop and Premiere
+// and the sidebars in Claude and Codex. Projects hold films, films hold chats; the film and chat on
+// screen are always the ones highlighted here. Collapsed, it is a thin rail with one button.
+// "Manage chats…" (File menu) opens the full page: every film's chats, to open, rename or archive.
+import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
+import { createStore } from "solid-js/store";
+import { studio, type FilmChat, type LibFilm } from "../engine";
+import { lib, scan } from "../state/library";
+import { film } from "../state/film";
+import { aiName, archiveChat, chat, currentChat, newChat, openChat, pickChat, refreshChats } from "../state/chat";
+import { openLibFilm, setPrompt, tell } from "../shell/actions";
+import { menuAt } from "../shell/overlay";
+import { Modal } from "../shell/dialogs";
+import { setUi } from "../state/ui";
+import { I, IB } from "../ui/icons";
+
+const KEY = "rw.nav.open";
+function loadOpen(): boolean {
+  try {
+    return localStorage.getItem(KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+export const [navOpen, setNavOpenSignal] = createSignal(loadOpen());
+export function toggleNav() {
+  const next = !navOpen();
+  setNavOpenSignal(next);
+  try {
+    localStorage.setItem(KEY, next ? "1" : "0");
+  } catch {
+    // not kept this time
+  }
+}
+
+/** Chats of films that are not open, read when their row is expanded. */
+const [other, setOther] = createStore<Record<string, FilmChat[]>>({});
+async function loadChats(path: string) {
+  if (film.path === path) return void refreshChats(path);
+  try {
+    setOther(path, (await studio.harnessState(path)).chats);
+  } catch {
+    setOther(path, []);
+  }
+}
+const chatsOf = (path: string): FilmChat[] => {
+  const hidden = chat.archived[path] ?? [];
+  return (film.path === path ? (chat.chats[path] ?? []) : (other[path] ?? [])).filter((c) => !hidden.includes(c.id));
+};
+
+/** Open a film (and, given one, a chat of it). */
+async function openFilmChat(f: LibFilm, id?: string) {
+  if (film.path === f.path) {
+    setUi("view", "studio");
+    if (id !== undefined) await openChat(f.path, id);
+    return;
+  }
+  if (id !== undefined) pickChat(f.path, id);
+  await openLibFilm(f);
+}
+
+const [open, setOpen] = createSignal<Set<string>>(new Set());
+const isOpenNode = (k: string) => open().has(k);
+function toggle(k: string, on?: boolean) {
+  const s = new Set(open());
+  if (on ?? !s.has(k)) s.add(k);
+  else s.delete(k);
+  setOpen(s);
+}
+
+function FilmNode(props: { f: LibFilm }) {
+  const here = () => film.path === props.f.path;
+  const expanded = () => isOpenNode(props.f.path);
+  return (
+    <>
+      <div class="nvrow film" classList={{ on: here() && !chatsOf(props.f.path).length }} title={props.f.path}>
+        <button
+          type="button"
+          class="nvtw"
+          aria-label={expanded() ? "Hide chats" : "Show chats"}
+          onClick={() => {
+            toggle(props.f.path);
+            if (expanded()) void loadChats(props.f.path);
+          }}
+        >
+          <I n={expanded() ? "cd" : "cr"} s="xs" />
+        </button>
+        <button
+          type="button"
+          class="nvlab"
+          classList={{ cur: here() }}
+          onClick={() => {
+            toggle(props.f.path, true);
+            void loadChats(props.f.path);
+            void openFilmChat(props.f);
+          }}
+        >
+          <I n="studio" s="xs" />
+          <span class="ell">{props.f.name}</span>
+        </button>
+      </div>
+      <Show when={expanded()}>
+        <For each={chatsOf(props.f.path)} fallback={<div class="nvrow nchat none">No chats yet</div>}>
+          {(c) => (
+            <button
+              type="button"
+              class="nvrow nchat"
+              classList={{ on: here() && currentChat(props.f.path) === c.id }}
+              title={`${c.title || "Chat"} · ${aiName(c.provider)}`}
+              onClick={() => void openFilmChat(props.f, c.id)}
+            >
+              <span class="ai" data-ai={c.provider}>{aiName(c.provider)}</span>
+              <span class="ell">{c.title || "Chat"}</span>
+            </button>
+          )}
+        </For>
+        <button
+          type="button"
+          class="nvrow nchat add"
+          onClick={(e) =>
+            menuAt(e.currentTarget as Element, () =>
+              (["claude", "codex"] as const).map((p) => ({
+                label: `New ${aiName(p)} chat`,
+                icon: "newchat",
+                run: async () => {
+                  if (film.path !== props.f.path) await openLibFilm(props.f);
+                  newChat(props.f.path, p);
+                },
+              })),
+            )
+          }
+        >
+          <I n="plus" s="xs" /> New chat
+        </button>
+      </Show>
+    </>
+  );
+}
+
+export default function Navigator() {
+  onMount(() => {
+    if (!lib.data) void scan();
+  });
+  // The film on screen: its project and its chats are unfolded.
+  createEffect(
+    on(
+      () => film.path,
+      (p) => {
+        if (!p) return;
+        const f = lib.data?.films.find((x) => x.path === p);
+        toggle(p, true);
+        toggle(`p:${f?.project ?? ""}`, true);
+      },
+    ),
+  );
+  const projects = () => (lib.data?.projects ?? []).filter((p) => !p.archived);
+  const filmsIn = (id: string | null) =>
+    (lib.data?.films ?? []).filter((f) => (f.project ?? null) === id && !f.archived).sort((a, b) => (b.edited_ms ?? 0) - (a.edited_ms ?? 0));
+  return (
+    <Show
+      when={navOpen()}
+      fallback={
+        <div class="nvrail">
+          <IB n="list" title="Show projects and chats (Ctrl+B)" onClick={toggleNav} />
+        </div>
+      }
+    >
+      <div class="surf nav">
+        <div class="dh">
+          <span>Projects</span>
+          <span class="grow" />
+          <IB n="collapse" title="Hide projects and chats (Ctrl+B)" onClick={toggleNav} />
+        </div>
+        <div class="nvtree">
+          <For each={[...projects().map((p) => ({ id: p.id as string | null, name: p.name, color: p.color })), { id: null, name: "Not in a project", color: null }]}>
+            {(p) => (
+              <Show when={filmsIn(p.id).length}>
+                <button type="button" class="nvrow proj" onClick={() => toggle(`p:${p.id ?? ""}`)}>
+                  <I n={isOpenNode(`p:${p.id ?? ""}`) ? "cd" : "cr"} s="xs" />
+                  <i class="sw" style={{ background: p.color ? `var(--${p.color})` : "var(--faint)" }} />
+                  <span class="ell">{p.name}</span>
+                  <span class="n">{filmsIn(p.id).length}</span>
+                </button>
+                <Show when={isOpenNode(`p:${p.id ?? ""}`)}>
+                  <For each={filmsIn(p.id)}>{(f) => <FilmNode f={f} />}</For>
+                </Show>
+              </Show>
+            )}
+          </For>
+          <Show when={!lib.data}>
+            <div class="nvrow none">Reading the Library…</div>
+          </Show>
+        </div>
+      </div>
+    </Show>
+  );
+}
+
+// ---- Manage chats: the full page ----
+const [managing, setManaging] = createSignal(false);
+const [rows, setRows] = createStore<{ f: LibFilm; c: FilmChat; archived: boolean }[]>([]);
+export async function openChatsManager() {
+  setManaging(true);
+  if (!lib.data) await scan();
+  const out: { f: LibFilm; c: FilmChat; archived: boolean }[] = [];
+  for (const f of lib.data?.films ?? []) {
+    try {
+      const st = await studio.harnessState(f.path);
+      let hidden: string[] = chat.archived[f.path] ?? [];
+      try {
+        hidden = chat.archived[f.path] ?? JSON.parse(localStorage.getItem(`rw.chats.archived.${f.path}`) ?? "[]");
+      } catch {
+        // none archived
+      }
+      for (const c of st.chats) out.push({ f, c, archived: hidden.includes(c.id) });
+    } catch {
+      // a film without a session
+    }
+  }
+  out.sort((a, b) => b.c.last_ms - a.c.last_ms);
+  setRows(out);
+}
+const when = (ms: number) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+export function ChatsManager() {
+  return (
+    <Show when={managing()}>
+      <Modal title="Chats" width={900} onClose={() => setManaging(false)} foot={<span class="faint">One AI per chat. Archived chats stay with their film.</span>}>
+        <div class="cmgr">
+          <table>
+            <thead>
+              <tr>
+                <th>Chat</th>
+                <th>AI</th>
+                <th>Film</th>
+                <th>Messages</th>
+                <th>Last used</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              <For each={rows} fallback={<tr><td colSpan={6} class="faint">No chats yet. A film's first message starts one.</td></tr>}>
+                {(r, i) => (
+                  <tr classList={{ off: r.archived }}>
+                    <td class="ell">{r.c.title || "Chat"}</td>
+                    <td>
+                      <span class="aib" data-ai={r.c.provider}>{aiName(r.c.provider)}</span>
+                    </td>
+                    <td class="ell">{r.f.name}</td>
+                    <td>{r.c.turns}</td>
+                    <td>{when(r.c.last_ms)}</td>
+                    <td class="acts">
+                      <button
+                        type="button"
+                        class="tbn"
+                        onClick={async () => {
+                          setManaging(false);
+                          await openFilmChat(r.f, r.c.id);
+                        }}
+                      >
+                        Open
+                      </button>
+                      <button
+                        type="button"
+                        class="tbn"
+                        onClick={() =>
+                          setPrompt({
+                            title: "Rename chat",
+                            label: `This chat uses ${aiName(r.c.provider)}`,
+                            value: r.c.title,
+                            ok: "Rename",
+                            run: async (name) => {
+                              try {
+                                await studio.harnessRename(r.f.path, r.c.id, name);
+                                setRows(i(), "c", "title", name.trim() || r.c.title);
+                                if (film.path === r.f.path) await refreshChats(r.f.path);
+                                return null;
+                              } catch (e) {
+                                return (e as { title?: string }).title ?? "The chat could not be renamed.";
+                              }
+                            },
+                          })
+                        }
+                      >
+                        Rename
+                      </button>
+                      <button
+                        type="button"
+                        class="tbn"
+                        onClick={async () => {
+                          await archiveChat(r.f.path, r.c.id, !r.archived);
+                          setRows(i(), "archived", !r.archived);
+                          tell(r.archived ? "Archived. It stays with the film." : "Back in the film's tabs.");
+                        }}
+                      >
+                        {r.archived ? "Unarchive" : "Archive"}
+                      </button>
+                    </td>
+                  </tr>
+                )}
+              </For>
+            </tbody>
+          </table>
+        </div>
+      </Modal>
+    </Show>
+  );
+}

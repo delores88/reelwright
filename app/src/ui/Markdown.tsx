@@ -24,6 +24,7 @@ import "../styles/markdown.css";
 import { createMemo } from "solid-js";
 import { previewFile } from "../studio/Preview";
 import { tell } from "../shell/actions";
+import { I } from "./icons";
 
 for (const [name, lang] of Object.entries({ bash, powershell, json, javascript, typescript, python, rust, yaml, css, xml, markdown, diff })) hljs.registerLanguage(name, lang);
 hljs.registerAliases(["sh", "shell", "console"], { languageName: "bash" });
@@ -113,11 +114,20 @@ const md = new MarkdownIt({
   breaks: true,
   highlight: (code: string, lang: string) => {
     const l = (lang || "").trim().toLowerCase();
+    let src = code;
+    if (l === "json") {
+      try {
+        src = `${JSON.stringify(JSON.parse(code), null, 2)}\n`;
+      } catch {
+        // not valid JSON: shown as written
+      }
+    }
+    const label = esc(l || "text");
     try {
-      const out = l && hljs.getLanguage(l) ? hljs.highlight(code, { language: l, ignoreIllegals: true }).value : esc(code);
-      return `<pre class="hljs"><code>${out}</code></pre>`;
+      const out = l && hljs.getLanguage(l) ? hljs.highlight(src, { language: l, ignoreIllegals: true }).value : esc(src);
+      return `<pre class="hljs" data-lang="${label}"><code>${out}</code></pre>`;
     } catch {
-      return `<pre class="hljs"><code>${esc(code)}</code></pre>`;
+      return `<pre class="hljs" data-lang="${label}"><code>${esc(src)}</code></pre>`;
     }
   },
 })
@@ -145,23 +155,32 @@ export function renderMarkdown(text: string): string {
     chip.textContent = t.trim().split(/[\\/]/).pop() ?? t;
     code.replaceWith(chip);
   }
-  // Code blocks get a Copy button.
+  // Code blocks: an editor block with the language, Copy, and (past 12 lines) Show all / Show less.
   for (const pre of Array.from(tpl.content.querySelectorAll("pre"))) {
+    const lines = (pre.textContent ?? "").replace(/\n$/, "").split("\n").length;
+    const lang = pre.getAttribute("data-lang") || "text";
+    const shell = /^(bash|sh|shell|console|powershell|ps1|pwsh|cmd|bat)$/.test(lang);
     const wrap = document.createElement("div");
-    wrap.className = "cb";
-    const copy = document.createElement("button");
-    copy.type = "button";
-    copy.className = "copy";
-    copy.textContent = "Copy";
+    wrap.className = `cb${lines > 12 ? " fold" : ""}`;
+    wrap.innerHTML = `<div class="cbh"><span class="lang">${shell ? "Command" : esc(lang)}</span><span class="grow"></span><button type="button" class="copy" data-copy="code">Copy</button></div>`;
     pre.replaceWith(wrap);
-    wrap.append(copy, pre);
+    wrap.append(pre);
+    if (lines > 12) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "more";
+      more.dataset.lines = String(lines);
+      more.textContent = `Show all ${lines} lines`;
+      wrap.append(more);
+    }
   }
-  // Tables scroll sideways in a narrow chat.
+  // Tables: a framed table with Copy (as tab-separated rows, so it pastes into a spreadsheet).
   for (const table of Array.from(tpl.content.querySelectorAll("table"))) {
     const wrap = document.createElement("div");
     wrap.className = "tw";
+    wrap.innerHTML = `<div class="twh"><span class="lang">Table</span><span class="grow"></span><button type="button" class="copy" data-copy="table">Copy</button></div><div class="tws"></div>`;
     table.replaceWith(wrap);
-    wrap.append(table);
+    wrap.querySelector(".tws")!.append(table);
   }
   return tpl.innerHTML;
 }
@@ -175,11 +194,24 @@ function onClick(e: MouseEvent) {
     void previewFile(chip.dataset.file);
     return;
   }
-  const copy = el.closest<HTMLElement>(".cb .copy");
+  const more = el.closest<HTMLElement>(".cb .more");
+  if (more) {
+    e.preventDefault();
+    const cb = more.parentElement!;
+    const folded = cb.classList.toggle("fold");
+    more.textContent = folded ? `Show all ${more.dataset.lines} lines` : "Show less";
+    return;
+  }
+  const copy = el.closest<HTMLElement>("[data-copy]");
   if (copy) {
     e.preventDefault();
-    const code = copy.parentElement?.querySelector("pre")?.textContent ?? "";
-    void navigator.clipboard.writeText(code).then(() => {
+    let text = "";
+    if (copy.dataset.copy === "code") text = copy.closest(".cb")?.querySelector("pre")?.textContent ?? "";
+    else if (copy.dataset.copy === "table")
+      text = Array.from(copy.closest(".tw")?.querySelectorAll("tr") ?? [])
+        .map((tr) => Array.from(tr.children).map((td) => (td.textContent ?? "").trim()).join("\t"))
+        .join("\n");
+    void navigator.clipboard.writeText(text).then(() => {
       copy.textContent = "Copied";
       setTimeout(() => (copy.textContent = "Copy"), 1500);
     });
@@ -194,5 +226,25 @@ function onClick(e: MouseEvent) {
 
 export default function Markdown(props: { text: string }) {
   const html = createMemo(() => renderMarkdown(props.text));
-  return <div class="md" innerHTML={html()} onClick={onClick} />;
+  const copyAll = (e: MouseEvent) => {
+    const b = e.currentTarget as HTMLButtonElement;
+    void navigator.clipboard.writeText(props.text).then(() => {
+      b.classList.add("done");
+      b.title = "Copied";
+      setTimeout(() => {
+        b.classList.remove("done");
+        b.title = "Copy reply";
+      }, 1500);
+    });
+  };
+  return (
+    <div class="mdw">
+      <div class="md" innerHTML={html()} onClick={onClick} />
+      <div class="mdt">
+        <button type="button" class="rcopy" title="Copy reply" aria-label="Copy reply" onClick={copyAll}>
+          <I n="copy" s="xs" />
+        </button>
+      </div>
+    </div>
+  );
 }

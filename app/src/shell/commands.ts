@@ -2,6 +2,7 @@
 // from them (File, Edit, View, Docks, Film, Machines, Tools, Help). A
 // shortcut works whether or not its menu is open, and every menu row shows
 // its shortcut (BRIEF: "keyboard accelerators on everything, shown in the menus").
+import { navOpen, openChatsManager, toggleNav } from "../studio/Navigator";
 import { film } from "../state/film";
 import { DOCK_NAMES, isOpen, resetDocks, setUi, toggleDock, ui, type DockId } from "../state/ui";
 import { pending } from "../engine";
@@ -82,6 +83,9 @@ export const COMMANDS: Record<string, Command> = {
   // File
   "film.new": { label: "New film", accel: "Ctrl+N", icon: "plus", run: () => void newFilm() },
   "view.library": { label: "Library", accel: "Ctrl+L", icon: "library", run: () => show("library") },
+  "view.navigator": { label: "Projects and chats panel", accel: "Ctrl+B", icon: "list", run: toggleNav, checked: () => navOpen() },
+  "film.projects": { label: "Manage projects and films…", icon: "library", run: () => show("library") },
+  "film.chats": { label: "Manage chats…", icon: "newchat", run: () => void openChatsManager() },
   "film.open": { label: "Open the selected film", accel: "Ctrl+O", icon: "studio", run: () => void openFromLibrary(), enabled: () => ui.view === "library" },
   "film.reveal": { label: "Show in Explorer", accel: "Ctrl+Shift+E", icon: "folder", run: () => void revealFilm() },
   "library.add": { label: "Add existing folder...", icon: "folder", run: () => void addExistingFolder() },
@@ -197,7 +201,7 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "help.report": { label: "Send a report...", icon: "brief", run: () => setReportOpen(true) },
-  "help.about": { label: "About Reelwright", icon: "help", run: () => tell("Reelwright 0.4.4 · DeloresAI · early access") },
+  "help.about": { label: "About Reelwright", icon: "help", run: () => tell("Reelwright 0.4.5 · DeloresAI · early access") },
   // Docks
   "docks.lock": { label: "Lock docks", run: () => setUi("locked", (l) => !l), checked: () => ui.locked },
   "docks.reset": { label: "Reset docks", run: resetDocks },
@@ -209,9 +213,9 @@ for (const d of Object.keys(DOCK_NAMES) as DockId[]) {
 COMMANDS["dock.recorder"].accel = undefined;
 
 export const MENUS: { name: string; items: string[] }[] = [
-  { name: "File", items: ["film.new", "view.library", "film.open", "-", "film.reveal", "library.add", "library.location", "-", "film.export", "-", "film.close", "app.exit"] },
+  { name: "File", items: ["film.new", "view.library", "film.open", "-", "film.projects", "film.chats", "-", "film.reveal", "library.add", "library.location", "-", "film.export", "-", "film.close", "app.exit"] },
   { name: "Edit", items: ["edit.undo", "edit.redo", "-", "edit.cut", "edit.copy", "edit.paste", "edit.all", "-", "edit.note", "edit.ask", "edit.palette"] },
-  { name: "View", items: ["view.studio", "view.library2", "view.machines", "-", "view.script", "view.board", "view.audio", "view.music", "view.cut", "-", "view.light", "view.dark", "view.theme"] },
+  { name: "View", items: ["view.studio", "view.library2", "view.machines", "view.navigator", "-", "view.script", "view.board", "view.audio", "view.music", "view.cut", "-", "view.light", "view.dark", "view.theme"] },
   {
     name: "Docks",
     items: ["dock.director", "dock.notes", "dock.issues", "-", "dock.scenes", "dock.contents", "dock.mixer", "dock.look", "dock.export", "dock.assets", "-", "dock.jobs", "dock.recorder", "dock.accounts", "-", "dock.projects", "dock.details", "-", "docks.side", "docks.lock", "docks.reset"],

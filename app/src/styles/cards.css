@@ -1,0 +1,61 @@
+/* Question and decision cards (0.4.5): blue, an icon badge, choices as clean numbered rows like
+   Claude's and Codex's, and a round send button for a typed answer. */
+.qcard { background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); border-radius: 12px; padding: var(--sp-3) var(--sp-4) var(--sp-4); }
+.qcard .qh { color: var(--accent); gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.qcard .qh .qi { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent-fill); color: #fff; flex: none; }
+.qcard .qh span:last-child:not(.qi) { color: var(--muted); }
+.qcard .qtext { color: var(--text); font-size: var(--fs-body); line-height: var(--lh-body); overflow-wrap: anywhere; }
+.qcard .qlist { display: flex; flex-direction: column; gap: 6px; margin-top: var(--sp-3); }
+.qcard .qrow { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 8px; font: inherit; text-align: left; color: var(--text); background: var(--raise); box-shadow: inset 0 0 0 1px var(--stroke-ctl); cursor: default; transition: box-shadow var(--t-fast), background var(--t-fast); }
+.qcard .qrow:hover { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.qcard .qrow:active { background: var(--fill-press); }
+.qcard .qrow .qn { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 6px; font-size: 11px; font-weight: var(--fw-strong); background: var(--fill-ctl); color: var(--muted); }
+.qcard .qrow:hover .qn { background: var(--accent-fill); color: #fff; }
+.qcard .qrow .ql { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.qcard .qrow > .i:last-child { color: var(--faint); }
+.qcard .qtype { position: relative; margin-top: var(--sp-2); }
+.qcard .qtype input { height: 36px; border-radius: 8px; padding-right: 40px; }
+.qcard .qsend { position: absolute; right: 4px; top: 4px; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 50%; background: var(--accent-fill); color: #fff; }
+.qcard .qsend:disabled { background: var(--fill-ctl); color: var(--faint); opacity: 1; }
+.qcard .ft { color: var(--muted); }
+.qcard.answered { background: var(--step); box-shadow: inset 0 0 0 1px var(--stroke-ctl); }
+.qcard.answered .qh { color: var(--muted); }
+.qcard.answered .qh .qi { background: var(--fill-ctl); color: var(--muted); }
+
+/* Wrapping everywhere in the chat: long words, paths and commands break instead of running off. */
+.chat .um, .chat .rp, .chat .act, .chat .acts, .chat .qcard { overflow-wrap: anywhere; word-break: normal; min-width: 0; }
+
+/* The navigator (left drawer). */
+.surf.nav { display: flex; flex-direction: column; width: 236px; flex: none; min-width: 0; margin-right: var(--sp-2); }
+.surf.nav .nvtree { flex: 1; overflow: auto; padding: 2px var(--sp-1) var(--sp-2); }
+.nvrail { display: flex; flex-direction: column; align-items: center; width: 32px; flex: none; padding-top: 4px; margin-right: var(--sp-1); }
+.nvrow { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 0 6px; border: 0; border-radius: 6px; font: inherit; font-size: var(--fs-caption); color: var(--text); background: transparent; text-align: left; cursor: default; }
+.nvrow:hover { background: var(--fill-hover); }
+.nvrow.on { background: var(--accent-soft); color: var(--accent); box-shadow: inset 2px 0 0 var(--accent); }
+.nvrow .ell { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nvrow.proj { font-weight: var(--fw-strong); margin-top: 4px; }
+.nvrow.proj .sw { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.nvrow.proj .n { color: var(--faint); font-weight: 400; }
+.nvrow.film { padding-left: 10px; gap: 2px; }
+.nvrow.film .nvtw { display: grid; place-items: center; width: 18px; height: 22px; border: 0; background: none; color: var(--muted); padding: 0; flex: none; }
+.nvrow.film .nvlab { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 26px; border: 0; background: none; font: inherit; color: inherit; text-align: left; padding: 0 2px; }
+.nvrow.film .nvlab.cur { font-weight: var(--fw-strong); }
+.nvrow.nchat { padding-left: 34px; color: var(--muted); }
+.nvrow.nchat.on { color: var(--accent); }
+.nvrow.nchat .ai { flex: none; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: var(--fw-strong); line-height: 16px; background: var(--accent-soft); color: var(--accent); }
+.nvrow.nchat .ai[data-ai="codex"] { background: var(--fill-ctl); color: var(--text); box-shadow: inset 0 0 0 1px var(--stroke-ctl); }
+.nvrow.nchat.add { color: var(--faint); }
+.nvrow.none { color: var(--faint); cursor: default; }
+.nvrow.none:hover { background: none; }
+
+/* Manage chats page. */
+.cmgr { max-height: 62vh; overflow: auto; }
+.cmgr table { width: 100%; border-collapse: collapse; font-size: var(--fs-caption); table-layout: fixed; }
+.cmgr th { position: sticky; top: 0; background: var(--raise); text-align: left; font-weight: var(--fw-strong); color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--stroke-ctl); }
+.cmgr td { padding: 6px 8px; border-bottom: 1px solid var(--stroke-ctl); vertical-align: middle; }
+.cmgr th:nth-child(1) { width: 34%; } .cmgr th:nth-child(2) { width: 9%; } .cmgr th:nth-child(3) { width: 20%; } .cmgr th:nth-child(4) { width: 8%; } .cmgr th:nth-child(5) { width: 13%; }
+.cmgr td.ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmgr td.acts { display: flex; gap: 4px; justify-content: flex-end; }
+.cmgr tr.off td { color: var(--faint); }
+.qcard .qh .qi { margin-left: 0; }
+.qcard .qh > span:not(.qi):last-child { margin-left: auto; font-weight: 400; }

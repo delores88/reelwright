@@ -222,6 +222,7 @@ function loadArchived(key: string) {
 }
 /** Archive a chat (or bring it back). Archiving the open chat opens the next one. */
 export async function archiveChat(key: string, id: string, on: boolean) {
+  if (!chat.archived[key]) loadArchived(key);
   const next = on ? [...new Set([...(chat.archived[key] ?? []), id])] : (chat.archived[key] ?? []).filter((x) => x !== id);
   setChat("archived", key, next);
   try {
@@ -824,7 +825,16 @@ export function previewMarkdown(key: string) {
       "",
       "Render with:",
       "```powershell",
-      "ffmpeg -i out/draft.mp4 -c:v libx264 -crf 18 out/final.mp4  # 1080p60",
+      "ffmpeg -i out/draft.mp4 -c:v libx264 -crf 18 -preset slow -pix_fmt yuv420p -movflags +faststart out/final-1080p60-for-the-website-and-social.mp4  # 1080p60",
+      "```",
+      "",
+      "The session ran:",
+      "```bash",
+      ...Array.from({ length: 16 }, (_, i) => `blender -b 3d/scene.blend -o //frames/shot${i + 1}_#### -F PNG -s ${i * 60 + 1} -e ${i * 60 + 60} -a`),
+      "```",
+      "",
+      "```json",
+      '{"cut":"bakery","fps":60,"size":[1920,1080],"music":{"track":"music/bakery-edit.wav","lufs":-14}}',
       "```",
       "",
       "$$\\text{bitrate} = \\frac{\\text{size}}{\\text{duration}}$$",

@@ -16,30 +16,52 @@
 .md hr { border: 0; border-top: 1px solid var(--stroke-ctl); margin: var(--sp-3) 0; }
 .md a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .md code { font-family: var(--font-mono); font-size: 0.9em; padding: 1px 5px; border-radius: 4px; background: var(--fill-ctl); }
-.md .cb { position: relative; margin: 0 0 var(--sp-2); }
-.md .cb pre { margin: 0; padding: var(--sp-3); border-radius: var(--r-ctl); background: var(--raise); box-shadow: inset 0 0 0 1px var(--stroke-ctl); overflow: auto; max-height: 420px; }
-.md .cb pre code { padding: 0; background: none; font-size: var(--fs-caption); line-height: 1.5; white-space: pre; }
-.md .cb .copy { position: absolute; top: 6px; right: 6px; height: 22px; padding: 0 8px; border: 0; border-radius: 4px; font: inherit; font-size: var(--fs-caption); background: var(--fill-ctl); color: var(--muted); opacity: 0; transition: opacity var(--t-fast); }
-.md .cb:hover .copy, .md .cb .copy:focus-visible { opacity: 1; }
-.md .cb .copy:hover { background: var(--fill-hover); color: var(--text); }
-.md .tw { overflow-x: auto; margin: 0 0 var(--sp-2); }
-.md table { border-collapse: collapse; font-size: var(--fs-caption); min-width: 60%; }
-.md th, .md td { padding: 4px 10px; border: 1px solid var(--stroke-ctl); text-align: left; vertical-align: top; }
-.md th { background: var(--fill-ctl); font-weight: var(--fw-strong); }
+.md .cb { position: relative; margin: 0 0 var(--sp-2); border-radius: 8px; overflow: hidden; background: #1e1e1e; box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
+.md .cbh, .md .twh { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 6px 0 12px; font-size: 11px; }
+.md .cbh { background: #2d2d2d; color: #cccccc; }
+.md .cbh .lang, .md .twh .lang { text-transform: uppercase; letter-spacing: .04em; font-weight: var(--fw-strong); opacity: .8; }
+.md .cb pre { margin: 0; padding: 10px 14px 12px; background: none; overflow: auto; max-height: 560px; }
+.md .cb pre code { padding: 0; background: none; color: #d4d4d4; font-family: "Cascadia Code", "Cascadia Mono", Consolas, var(--font-mono); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.md .cb.fold pre { max-height: calc(12 * 1.55 * 12.5px + 22px); overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.md .cb .more { display: block; width: 100%; height: 28px; border: 0; border-top: 1px solid #333; background: #252526; color: #9cdcfe; font: inherit; font-size: 11.5px; cursor: default; }
+.md .cb .more:hover { background: #2a2d2e; }
+.md .copy { height: 22px; padding: 0 9px; border: 0; border-radius: 4px; font: inherit; font-size: 11px; cursor: default; }
+.md .cbh .copy { background: rgba(255,255,255,.08); color: #cccccc; }
+.md .cbh .copy:hover { background: rgba(255,255,255,.16); color: #fff; }
+.md .tw { margin: 0 0 var(--sp-2); border-radius: 8px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--stroke-ctl); background: var(--raise); }
+.md .twh { background: var(--fill-ctl); color: var(--muted); border-bottom: 1px solid var(--stroke-ctl); }
+.md .twh .copy { background: transparent; color: var(--muted); }
+.md .twh .copy:hover { background: var(--fill-hover); color: var(--text); }
+.md .tws { overflow-x: auto; }
+.md table { width: 100%; border-collapse: collapse; font-size: var(--fs-caption); line-height: 1.45; }
+.md th, .md td { padding: 8px 12px; border: 0; border-bottom: 1px solid var(--stroke-ctl); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.md th { font-weight: var(--fw-strong); color: var(--text); background: transparent; white-space: nowrap; }
+.md tbody tr:last-child td { border-bottom: 0; }
+.md tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--fill-ctl) 55%, transparent); }
+.md tbody tr:hover td { background: var(--fill-hover); }
+.mdw { position: relative; }
+.mdt { display: flex; gap: 2px; margin-top: 2px; height: 24px; opacity: 0; transition: opacity var(--t-fast); }
+.mdw:hover .mdt, .mdt:focus-within { opacity: 1; }
+.mdt .rcopy { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: default; }
+.mdt .rcopy:hover { background: var(--fill-hover); color: var(--text); }
+.mdt .rcopy.done { color: var(--ok); }
 .md .mathb { overflow-x: auto; margin: 0 0 var(--sp-2); }
 .md .fchip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 22px; padding: 0 8px; border: 0; border-radius: 11px; font: inherit; font-size: var(--fs-caption); background: var(--accent-soft); color: var(--accent); cursor: pointer; vertical-align: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .md .fchip::before { content: ""; width: 10px; height: 12px; flex: none; border-radius: 2px; box-shadow: inset 0 0 0 1.5px currentColor; }
 .md .fchip:hover { background: var(--fill-hover); }
-/* Code colors (highlight.js classes), quiet in both themes. */
-.md .hljs-keyword, .md .hljs-selector-tag, .md .hljs-built_in { color: #8b5cf6; }
-.md .hljs-string, .md .hljs-attr, .md .hljs-template-variable { color: #0f8a5f; }
-.md .hljs-number, .md .hljs-literal { color: #b45309; }
-.md .hljs-comment, .md .hljs-quote { color: var(--faint); font-style: italic; }
-.md .hljs-title, .md .hljs-function, .md .hljs-section { color: #2563eb; }
-.md .hljs-variable, .md .hljs-params { color: var(--text); }
-.md .hljs-meta { color: var(--muted); }
-.md .hljs-addition { color: #0f8a5f; }
-.md .hljs-deletion { color: #b45309; }
+/* Code colors: VS Code's Dark+ theme. */
+.md .hljs-keyword, .md .hljs-literal, .md .hljs-selector-tag, .md .hljs-type { color: #569cd6; }
+.md .hljs-built_in, .md .hljs-class .hljs-title, .md .hljs-title.class_ { color: #4ec9b0; }
+.md .hljs-string, .md .hljs-template-string, .md .hljs-regexp { color: #ce9178; }
+.md .hljs-number { color: #b5cea8; }
+.md .hljs-comment, .md .hljs-quote { color: #6a9955; font-style: italic; }
+.md .hljs-title, .md .hljs-title.function_, .md .hljs-function .hljs-title, .md .hljs-section { color: #dcdcaa; }
+.md .hljs-variable, .md .hljs-params, .md .hljs-attr, .md .hljs-attribute, .md .hljs-property, .md .hljs-template-variable { color: #9cdcfe; }
+.md .hljs-meta, .md .hljs-meta .hljs-keyword { color: #c586c0; }
+.md .hljs-symbol, .md .hljs-bullet, .md .hljs-link { color: #d7ba7d; }
+.md .hljs-tag, .md .hljs-name { color: #569cd6; }
+.md .hljs-addition { color: #b5cea8; background: rgba(155,185,85,.12); }
+.md .hljs-deletion { color: #ce9178; background: rgba(206,145,120,.12); }
 
 /* Chat tabs under the Director's header, and the AI badge they share with the Library (0.4.4). */
 .chtabs { display: flex; align-items: flex-end; gap: 2px; padding: 0 var(--sp-2) 0; flex: none; border-bottom: 1px solid var(--stroke-ctl); }

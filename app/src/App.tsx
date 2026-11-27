@@ -7,6 +7,7 @@ import { COMMANDS, runShortcut } from "./shell/commands";
 import { openOverlay } from "./shell/overlay";
 import { OverlayHost } from "./shell/overlay";
 import { PreviewHost } from "./studio/Preview";
+import Navigator, { ChatsManager } from "./studio/Navigator";
 import { refreshJobs } from "./shell/actions";
 import StatusBar from "./shell/StatusBar";
 import TitleBar from "./shell/TitleBar";
@@ -141,6 +142,9 @@ export default function App() {
     <div class="win">
       <TitleBar />
       <div class="body">
+        <Show when={!setup.open && ui.view !== "library"}>
+          <Navigator />
+        </Show>
         <Switch>
           <Match when={setup.open}>
             <Setup />
@@ -165,6 +169,7 @@ export default function App() {
       <StatusBar />
       <OverlayHost />
       <PreviewHost />
+      <ChatsManager />
       <Dialogs />
       <AccountsHost />
       <Show when={hardware.open}>
