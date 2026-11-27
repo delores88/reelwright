@@ -1,6 +1,6 @@
 {
-  "tag": "v0.5.0",
-  "installer": "Reelwright_0.5.0_x64-setup.exe",
+  "tag": "v0.5.1",
+  "installer": "Reelwright_0.5.1_x64-setup.exe",
   "manifest": {
     "schemaVersion": 1,
     "appId": "reelwright",
@@ -2476,7 +2476,7 @@
     {
       "purl": "file:Reelwright",
       "license": "LicenseRef-PolyForm-Shield-1.0.0",
-      "textFile": "tools/release/licenses/Reelwright@0.5.0.txt"
+      "textFile": "tools/release/licenses/Reelwright@0.5.1.txt"
     },
     {
       "purl": "file:\\expanded\\$PLUGINSDIR\\StartMenu",
@@ -2579,9 +2579,9 @@
       "textFile": "tools/release/licenses/reelwright@0.0.1.txt"
     },
     {
-      "purl": "pkg:npm/reelwright-app@0.5.0",
+      "purl": "pkg:npm/reelwright-app@0.5.1",
       "license": "LicenseRef-PolyForm-Shield-1.0.0",
-      "textFile": "tools/release/licenses/reelwright-app@0.5.0.txt"
+      "textFile": "tools/release/licenses/reelwright-app@0.5.1.txt"
     },
     {
       "purl": "pkg:cargo/rustversion@1.0.23",
