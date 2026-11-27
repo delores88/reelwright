@@ -936,7 +936,7 @@ export default function DirectorDock(props: { width: number }) {
         />
         <IB n="x" title="Close the Director (Ctrl+Alt+D)" onClick={() => setDock("director", false)} disabled={ui.locked} />
       </div>
-      <Show when={sessions() && !tabbed()}>
+      <Show when={sessions() && (!tabbed() || ui.directorTab === "director")}>
         <div class="chtabs">
           <div class="chscroll" role="tablist" aria-label="This film's chats">
           <For each={visibleChats(thread())}>

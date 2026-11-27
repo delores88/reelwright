@@ -669,9 +669,17 @@ const NEWS = {
   "0.4.8": [
     "The Projects panel lists each project's chats right under it, newest first, with the film and when it was last used. Each chat's ... menu (or right-click) opens, renames or archives it; + on a project starts a Claude or Codex chat in it. The project's films fold below its chats.",
   ],
+  "0.4.9": [
+    "The chat tabs show at the top of the Director even when the Notes and Issues tabs are open beside it.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
+  "0.4.9": [
+    "Steps show while a message runs and stay folded under it until Reelwright closes; reopening a film shows each message's reply, not its steps.",
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+    "Links in a reply copy their address when clicked; paste it into your browser.",
+  ],
   "0.4.8": [
     "Steps show while a message runs and stay folded under it until Reelwright closes; reopening a film shows each message's reply, not its steps.",
     "One message runs at a time: a message in another chat waits until the running one finishes.",

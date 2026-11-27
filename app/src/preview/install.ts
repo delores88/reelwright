@@ -284,7 +284,7 @@ function previewReport(client: ReportClient): PreparedReport {
   const signed = (id: string) => client.providers.some((p) => p.id === id && p.signed_in);
   const bundle = {
     schema: "reelwright.diagnostics.v1",
-    app: { name: "Reelwright", version: "0.4.8", build: "preview" },
+    app: { name: "Reelwright", version: "0.4.9", build: "preview" },
     created: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
     os: { family: "windows", version: "10.0.26300", arch: "x86_64" },
     ai: {

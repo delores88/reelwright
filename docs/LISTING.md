@@ -1,4 +1,4 @@
-# Reelwright: Marketplace listing text and disclosures (0.4.8, early access)
+# Reelwright: Marketplace listing text and disclosures (0.4.9, early access)
 
 **Status:** draft prepared overnight on 2026-11-25 for the lead's review, written against `main` at `ff7aab1`, and corrected the next night (interface slice 5, branch `claude/ui-slice5`) to what ships now: first launch downloads the narrator model and ffmpeg (3,118,262,289 bytes) and no Blender; microphone recording is included (the Recorder); direct posting to YouTube opens once Google approves Reelwright (its consent screen is in Testing and the desktop registration Google requires stays in the developer's private build), with guided export until then, and LinkedIn is guided export in this release; render helpers are early. Nothing here was uploaded, published or run, and the app was never launched. The manifest fields in `tools/release/manifest.template.json` and `tools/release/release-input.json` quote this file word for word. The Marketplace's own manifest schema accepted the result (section 8).
 
