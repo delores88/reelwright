@@ -7,9 +7,11 @@
 //! with the same events as the one-shot runner. The session stays open between messages, so the
 //! phone can carry on; closing Reelwright closes it (kill-on-close job).
 //!
-//! Permissions: the film chats' "bypass" choice is given as Claude Code's own pre-approved tools
-//! (`--allowedTools`) with edits accepted, which needs no confirmation screen. Claude Code's folder
-//! trust stays the user's to answer; Reelwright never answers any of Claude Code's questions.
+//! Permissions: film chats run in Claude Code's Bypass Permissions mode once the user has accepted
+//! Claude Code's own warning for it (Claude Code then keeps `skipDangerousModePermissionPrompt` in
+//! the user's settings). Until then they run with edits accepted and the app's tools pre-approved
+//! (`--allowedTools`), which needs no confirmation screen. Folder trust and that warning stay the
+//! user's to answer; Reelwright never answers any of Claude Code's questions.
 use crate::library;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use rw_agents::OwnedPty;
@@ -98,7 +100,7 @@ fn new_session_id() -> String {
 
 /// Claude Code's transcript of a session in a folder.
 pub fn transcript(folder: &Path, session: &str) -> PathBuf {
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_default();
+    let home = home();
     let encoded: String = folder.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     home.join(".claude").join("projects").join(encoded).join(format!("{session}.jsonl"))
 }
@@ -167,6 +169,55 @@ fn link_in(screen: &str) -> Option<String> {
     Some(rest[..end].to_owned())
 }
 
+fn home() -> PathBuf {
+    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_default()
+}
+
+/// The user has accepted Claude Code's Bypass Permissions warning (Claude Code remembers it).
+pub fn bypass_accepted() -> bool {
+    let read = |p: PathBuf| fs::read_to_string(p).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or_default();
+    read(home().join(".claude").join("settings.json"))["skipDangerousModePermissionPrompt"] == true
+        || read(home().join(".claude.json"))["bypassPermissionsModeAccepted"] == true
+}
+
+/// Leave Claude Code the way a person would (/exit), so its Remote Control session ends cleanly;
+/// stop it outright if it hasn't left within a few seconds.
+fn quit(c: &mut Chat) {
+    let _ = c.input.write_all(b"");
+    let _ = c.input.flush();
+    std::thread::sleep(Duration::from_millis(250));
+    let _ = c.input.write_all(b"/exit");
+    let _ = c.input.flush();
+    std::thread::sleep(Duration::from_millis(250));
+    let _ = c.input.write_all(b"\r");
+    let _ = c.input.flush();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(4) {
+        if !alive(c) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = c.pty.terminate();
+}
+
+/// Close every live chat (Reelwright is closing).
+pub fn close_all() {
+    let all: Vec<Entry> = CHATS.lock().unwrap().drain().map(|(_, e)| e).collect();
+    let handles: Vec<_> = all
+        .into_iter()
+        .map(|e| {
+            std::thread::spawn(move || match e.chat.try_lock() {
+                Ok(mut c) => quit(&mut c),
+                Err(_) => {}
+            })
+        })
+        .collect();
+    for h in handles {
+        let _ = h.join();
+    }
+}
+
 fn alive(c: &mut Chat) -> bool {
     matches!(c.pty.try_wait(), Ok(None))
 }
@@ -209,7 +260,8 @@ fn open(s: &Start) -> Result<Shared> {
     } else {
         args.extend(["--session-id".into(), session.clone().into()]);
     }
-    args.extend(["--permission-mode".into(), "acceptEdits".into(), "--allowedTools".into()]);
+    let mode = if bypass_accepted() { "bypassPermissions" } else { "acceptEdits" };
+    args.extend(["--permission-mode".into(), mode.into(), "--allowedTools".into()]);
     args.extend(TOOLS.iter().map(OsString::from));
     args.extend(
         ["--tools", &TOOLS.join(","), "--no-chrome", "--strict-mcp-config", "--mcp-config", r#"{"mcpServers":{}}"#, "--append-system-prompt", rw_agents::harness::GUIDE]
@@ -285,13 +337,11 @@ pub fn close(dir: &Path, chat: &str) -> bool {
     if let Some(e) = e {
         // A message holding the chat sees its terminal end and stops.
         match e.chat.try_lock() {
-            Ok(mut c) => {
-                let _ = c.pty.terminate();
-            }
+            Ok(mut c) => quit(&mut c),
             Err(_) => {
                 let chat = Arc::clone(&e.chat);
                 std::thread::spawn(move || {
-                    let _ = chat.lock().map(|mut c| c.pty.terminate());
+                    let _ = chat.lock().map(|mut c| quit(&mut c));
                 });
             }
         }
@@ -470,7 +520,7 @@ mod real {
             dir: dir.path(),
             film: &film,
             chat: "probe",
-            title: "Live probe",
+            title: "test, ignore",
             resume: None,
             model: Some("haiku"),
             effort: None,
@@ -496,6 +546,8 @@ mod real {
                 println!("user line starts: {:?}", v["message"]["content"].to_string().chars().take(90).collect::<String>());
             }
         }
+        let t = std::time::Instant::now();
         super::close(dir.path(), "probe");
+        println!("closed in {:?}; still listed: {}", t.elapsed(), super::list(dir.path()).len());
     }
 }

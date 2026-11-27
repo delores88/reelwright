@@ -687,6 +687,7 @@ const NEWS = {
     "Claude chats are live on your phone: from its first message, each Claude chat runs with Claude Code's Remote Control, so you can watch it work and send it messages from the Claude app (Code) while Reelwright is open on your PC. It's one chat: what you send from either place shows in both.",
     "Right-click a chat's tab for its phone link, or to take it off your phone. Continue on your phone brings an older chat live without sending anything.",
     "The phone dialog's buttons look like buttons.",
+    "Live chats run in Claude Code's Bypass Permissions mode once you've accepted Claude Code's own warning for it (until then, with Reelwright's tools pre-approved). Closing Reelwright ends them cleanly, so they don't linger on your phone.",
   ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.

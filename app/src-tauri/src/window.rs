@@ -166,6 +166,8 @@ pub fn follow(window: &tauri::Window, event: &tauri::WindowEvent) {
         return;
     }
     match event {
+        // Live Claude chats leave cleanly, so they don't linger on the phone as dead sessions.
+        WindowEvent::Destroyed => rw_studio::live::close_all(),
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
             let normal = !window.is_maximized().unwrap_or(true) && !window.is_minimized().unwrap_or(true);
             if let (true, Ok(at), Ok(size)) = (normal, window.outer_position(), window.inner_size()) {
