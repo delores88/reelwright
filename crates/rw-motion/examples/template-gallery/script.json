@@ -1,0 +1,108 @@
+{
+  "title": "Template gallery",
+  "scenes": [
+    {
+      "id": "title",
+      "template": "title",
+      "params": {
+        "eyebrow": "Inventory flow",
+        "title": "Stock follows demand",
+        "accent": "demand",
+        "subtitle": "How 200 units find the right shelves"
+      },
+      "narration": [
+        "Every store sells differently.",
+        "So stock should follow demand."
+      ]
+    },
+    {
+      "id": "statement",
+      "template": "statement",
+      "params": {
+        "text": "One sale is not a signal.",
+        "highlight": "not a signal",
+        "caption": "A single store sells this part once a year"
+      },
+      "narration": [
+        "One sale is not a signal.",
+        "A single store sells this part about once a year."
+      ]
+    },
+    {
+      "id": "units_stack",
+      "template": "units_stack",
+      "params": {
+        "eyebrow": "Inventory flow",
+        "title": "Stock follows demand",
+        "source_label": "Inbound",
+        "stacks": [
+          {
+            "label": "Store 01",
+            "count": 52
+          },
+          {
+            "label": "Store 02",
+            "count": 31
+          },
+          {
+            "label": "Store 03",
+            "count": 64
+          },
+          {
+            "label": "Store 04",
+            "count": 19
+          },
+          {
+            "label": "Store 05",
+            "count": 34
+          }
+        ],
+        "caption": "200 units land where they sell"
+      },
+      "narration": [
+        "Two hundred units arrive.",
+        "They land where they sell."
+      ]
+    },
+    {
+      "id": "bar_chart",
+      "template": "bar_chart",
+      "params": {
+        "eyebrow": "Weekly demand",
+        "title": "Where the units sell",
+        "bars": [
+          {
+            "label": "Store 01",
+            "value": 52
+          },
+          {
+            "label": "Store 02",
+            "value": 31
+          },
+          {
+            "label": "Store 03",
+            "value": 64
+          },
+          {
+            "label": "Store 04",
+            "value": 19
+          },
+          {
+            "label": "Store 05",
+            "value": 34
+          }
+        ],
+        "callout": {
+          "bar": 2,
+          "text": "Highest demand"
+        },
+        "caption": "Store 03 sells twice what Store 02 does"
+      },
+      "narration": [
+        "Here is a week of demand.",
+        "Store three sells the most.",
+        "It sells twice what store two does."
+      ]
+    }
+  ]
+}

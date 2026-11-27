@@ -1,0 +1,31 @@
+[package]
+name = "rw-agents"
+version = "0.0.1"
+edition = "2024"
+license = "LicenseRef-PolyForm-Shield-1.0.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+sha2 = "0.10"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+time = { version = "0.3", features = ["formatting", "parsing"] }
+unicode-segmentation = "1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation","Win32_Security","Win32_System_Pipes","Win32_System_Threading","Win32_System_JobObjects","Win32_Storage_FileSystem"] }
+
+
+[[test]]
+name = "acceptance"
+path = "tests/acceptance/main.rs"
+harness = false
+
+[[test]]
+name = "native_harness"
+path = "tests/native_harness.rs"
+harness = false

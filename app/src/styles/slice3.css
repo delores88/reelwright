@@ -1,0 +1,127 @@
+/* Slice 3: question and sign-in cards, the Director's reply line, attachment
+   chips that cannot be sent, the storyboard and its animatic, voice review and
+   pronunciation, the Library's dialogs and drop targets, Settings. Same
+   palette as round 2; no red anywhere (attention uses the cream highlight). */
+
+/* ---------------- chat: questions, sign-in, replies */
+.qcard .qtype { display: flex; gap: var(--sp-2); margin-top: var(--sp-2); }
+.qcard .qtype input { flex: 1; min-width: 0; height: var(--ctl-h); border: 0; outline: none; border-radius: var(--r-ctl); background: var(--raise); box-shadow: inset 0 0 0 1px var(--stroke-ctl), inset 0 -1px 0 var(--stroke-ctl-b); padding: 0 var(--sp-3); font: inherit; color: var(--text); }
+.qcard .qtype input:focus { box-shadow: inset 0 0 0 1px var(--stroke-ctl), inset 0 -2px 0 var(--accent-fill); }
+.qcard .qtype button:disabled { opacity: .5; }
+.qcard .qopts { margin-top: var(--sp-2); }
+.qcard.answered { background: var(--step); }
+.qcard.answered .qh { color: var(--muted); }
+.qcard .qdone { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); font-size: var(--fs-caption); color: var(--text); }
+.qcard .qdone .i { color: var(--ok); }
+.qcard.signin { background: var(--step); }
+.qcard.signin .qh { color: var(--text); }
+.qcard.signin .arow { margin-top: var(--sp-2); align-items: center; }
+.qcard.signin .faint { font-size: var(--fs-caption); }
+/* A plan's usage limit (0.3.1): calm, like a sign-in card; never an error colour. */
+.qcard.limit { background: var(--step); }
+.qcard.limit .qh { color: var(--text); }
+.qcard.limit .arow { margin-top: var(--sp-2); align-items: center; }
+.qcard.limit .arow .opt[data-action] { white-space: nowrap; }
+.rp .rmeta { margin-top: var(--sp-1); font-size: var(--fs-caption); color: var(--faint); }
+.fc.bad { background: var(--hl-soft); }
+.fc.bad small { color: var(--hl-text); }
+
+/* ---------------- storyboard */
+.rv.board .grid.sbg { overflow: auto; padding-bottom: var(--sp-3); grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.sbc { cursor: default; }
+.sbc:hover { background: var(--step); }
+.sbc.on:hover { background: var(--accent-soft); }
+.sbc .th .phs { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sbc .th .phs svg { width: 100%; height: 100%; display: block; }
+.sbc .sbnr { position: absolute; left: var(--sp-2); bottom: var(--sp-2); font-size: var(--fs-caption); line-height: 18px; padding: 0 var(--sp-2); border-radius: var(--r-ctl); background: rgba(5, 10, 27, .62); color: #c8cde0; }
+.sbc h4 .ell { min-width: 0; }
+.rvf .sum .ok .i { color: var(--ok); }
+.rvf .sum .ell { max-width: 260px; }
+
+/* the animatic: a dark stage inside the board, like the player */
+.anim { position: relative; flex: none; display: flex; flex-direction: column; margin: 0 var(--sp-3) var(--sp-2); border-radius: var(--r-card); background: #0b0c0f; overflow: hidden; }
+.anst { position: relative; height: min(46vh, 420px); display: flex; align-items: center; justify-content: center; }
+.anst video, .anst img.phs, .anst .phs { height: 100%; aspect-ratio: 16 / 9; max-width: 100%; object-fit: contain; display: block; }
+.anst .phs svg { width: 100%; height: 100%; }
+.ancap { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: 80%; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-ctl); background: rgba(0, 0, 0, .55); color: #e9e9e6; font-size: var(--fs-body); text-align: center; }
+.ancap .num { color: #9a9ca3; margin-right: var(--sp-2); }
+.anbar { display: flex; align-items: center; gap: var(--sp-2); height: var(--dock-head); padding: 0 var(--sp-2); background: #15161a; color: #c8cad0; font-size: var(--fs-caption); }
+.anbar .ib { color: #c8cad0; }
+.anbar .faint { color: #7c7f88; }
+.antr { flex: 1; display: flex; gap: 2px; height: 8px; min-width: 120px; }
+.ans { position: relative; height: 8px; border-radius: 3px; background: rgba(255, 255, 255, .10); overflow: hidden; padding: 0; }
+.ans i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent-fill); }
+.ans.on { background: rgba(255, 255, 255, .18); }
+
+/* ---------------- voice review */
+.rv.audio .aud { overflow: auto; }
+.alist { display: flex; flex-direction: column; }
+.ltx { min-width: 0; line-height: 1.5; }
+.ltx .wd { border-radius: 3px; cursor: default; }
+.ltx .wd:hover { background: var(--step2); }
+.ltx .wd.mkw { background: var(--hl-soft); }
+.al .hlv { color: var(--hl-text); font-weight: 600; }
+.take .pl { width: 20px; height: 20px; align-items: center; justify-content: center; border-radius: var(--r-ctl); }
+.take .pl:hover { background: var(--fill-hover); }
+.take .lnk { font-size: var(--fs-caption); color: var(--muted); }
+.fix .grow { flex: 1; }
+.fix .fixin { width: 180px; height: var(--ctl-h); background: var(--raise); }
+.fix .tbn, .fix .pbn { height: var(--ctl-h); }
+.pcard .src2 .row .tbn { height: var(--ctl-h); }
+.pcard .cands { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs-caption); }
+.pcard .cands .faint { font-size: var(--fs-caption); flex-basis: 100%; order: 2; }
+.pcard .cands .pbn { order: 1; margin-left: auto; }
+.cchip { display: inline-flex; align-items: center; gap: var(--sp-1); height: var(--ctl-h); padding: 0 var(--sp-1) 0 var(--sp-3); border-radius: var(--r-ctl); background: var(--step); font-weight: var(--fw-strong); }
+.cchip button { width: var(--ctl-h-compact); height: var(--ctl-h-compact); display: flex; align-items: center; justify-content: center; border-radius: var(--r-ctl); color: var(--faint); }
+.cchip button:hover { background: var(--fill-hover); color: var(--text); }
+.cand .mt .bar { background: var(--step2); border-radius: var(--r-ctl); overflow: hidden; position: relative; }
+.cand .mt .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent-fill); border-radius: var(--r-ctl); }
+.pcard .nferr { margin-top: 2px; }
+.pcard .ph1 .ib { margin-left: var(--sp-1); }
+
+/* ---------------- Library: drop onto a project, the folder link */
+.pj.dropon { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent-fill); }
+.pjfoot .lnk.faint { color: var(--faint); font-size: var(--fs-caption); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.pjfoot .lnk.faint:hover { color: var(--text); }
+
+/* ---------------- dialogs: confirmation, Settings */
+.cfm { display: flex; gap: var(--sp-4); align-items: flex-start; line-height: var(--lh-body); }
+.cfm p + p { margin-top: var(--sp-2); }
+.cfi { width: 40px; height: 40px; flex: none; border-radius: var(--r-card); background: var(--hl-soft); color: var(--hl-text); display: flex; align-items: center; justify-content: center; }
+.sset h4 { font-size: var(--fs-body); font-weight: var(--fw-strong); margin-bottom: var(--sp-1); }
+.sset p { line-height: var(--lh-body); }
+.locrow { display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-3) 0 var(--sp-2); padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3); border-radius: var(--r-card); background: var(--raise); box-shadow: inset 0 0 0 1px var(--hair); }
+.locrow .ell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.odn { display: flex; align-items: center; gap: var(--sp-2); color: var(--hl-text); background: var(--hl-soft); border-radius: var(--r-card); padding: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-2); }
+
+/* the composer's row never pushes the window wider: the model name gives way first */
+.comp .brow { min-width: 0; }
+.comp .brow .selb { min-width: 0; flex: none; }
+.comp .brow .selb.mdl { flex: 0 1 auto; overflow: hidden; }
+.comp .brow .selb.mdl b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.win { overflow: hidden; }
+
+/* A film back from the Recycle Bin whose old place is taken: both folders are kept (rw_studio library restore_conflicts). */
+.libconf { flex: none; display: flex; flex-direction: column; gap: var(--sp-2); padding: 0 var(--sp-4) var(--sp-3) var(--sp-4); }
+.libconf .lcf { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-card); background: var(--hl-soft); border: 1px solid var(--hl-line); line-height: var(--lh-body); }
+.libconf .lci { color: var(--hl-text); display: flex; flex: none; }
+.libconf b { display: block; font-weight: 600; color: var(--hl-text); }
+.libconf span { color: var(--text); }
+
+/* ---------------- 0.4 film session: a command to approve ("Ask before big changes") */
+.cmdcard { border-radius: var(--r-card); background: var(--raise); box-shadow: inset 0 0 0 1px var(--stroke-ctl); padding: var(--sp-3); margin: var(--sp-2) 0; }
+.cmdcard .cmdhead { display: flex; align-items: center; gap: var(--sp-3); }
+.cmdcard .cmdicon { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r-ctl); background: var(--accent-soft); color: var(--accent); flex: none; }
+.cmdcard .cmdtitle { display: flex; flex-direction: column; min-width: 0; }
+.cmdcard .cmdtitle b { font-weight: var(--fw-strong); color: var(--text); }
+.cmdcard .cmdtitle small { font-size: var(--fs-caption); color: var(--muted); }
+.cmdcard .cmdtool { margin-left: auto; font: var(--fs-caption)/1 var(--font-mono); color: var(--muted); padding: 4px 8px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--stroke-ctl); }
+.cmdcard .cmdcode { margin: var(--sp-3) 0 0; padding: var(--sp-3); border-radius: var(--r-ctl); background: var(--step); color: var(--text); font: var(--fs-caption)/1.55 var(--font-mono); white-space: pre-wrap; word-break: break-word; overflow: auto; max-height: 360px; }
+.cmdcard .cmdcode.clamp { max-height: calc(1.55em * 8 + 2 * var(--sp-3)); overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.cmdcard .cmdmore { margin-top: var(--sp-1); padding: 0; height: auto; font-size: var(--fs-caption); }
+.cmdcard .cmdacts { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-3); }
+.cmdcard.folded { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); background: transparent; box-shadow: none; font-size: var(--fs-caption); color: var(--muted); }
+.cmdcard.folded .i { color: var(--ok); flex: none; }
+.cmdcard.folded[data-cmd-answer="Deny"] .i { color: var(--muted); }
+.cmdcard.folded .cmdstate { flex: none; color: var(--text); }
+.cmdcard.folded .cmdline { font: var(--fs-caption)/1.4 var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }

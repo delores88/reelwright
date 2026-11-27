@@ -1,0 +1,145 @@
+{
+  "version": "0.157.0",
+  "archiveSha256": [
+    "52cd1ff0a95dde1194181305b28481977837657ef418e537326672b31d610f1e",
+    "8c6d208babe9377cbd36d5c502ba7524923725ae60b9c30223e70c235790eb15"
+  ],
+  "source": "https://github.com/rust-skia/skia-binaries/releases/download/0.157.0/skia-binaries-30669978c3f39a73e8a7-x86_64-pc-windows-msvc-d3d-ganesh-gl-jpegd-jpege-pdf-svg-textlayout-vulkan.tar.gz",
+  "noticeFile": "skia-native@0.157.0.txt",
+  "noticeSha256": "f183e1be22a8d499d4003cd5a1576dc2981a3dc840ef39529fd424c464214657",
+  "skiaLicenseSha256": "5f787c1dee3c56547f09ccc2906ab5f5293c4d8dd6c8654e573216c38e908dbd",
+  "components": [
+    {
+      "id": "icu",
+      "name": "ICU4C and Unicode data",
+      "revision": "2a51536dfb3b448bdf3dae70c782ea2879c90904",
+      "source": "https://chromium.googlesource.com/chromium/deps/icu/+/2a51536dfb3b448bdf3dae70c782ea2879c90904"
+    },
+    {
+      "id": "harfbuzz",
+      "name": "HarfBuzz and Microsoft Universal Shaping Engine data",
+      "revision": "12ee77ee00514c442bcd28f9aa9d56b708c37382",
+      "source": "https://chromium.googlesource.com/external/github.com/harfbuzz/harfbuzz/+/12ee77ee00514c442bcd28f9aa9d56b708c37382"
+    },
+    {
+      "id": "libjpeg-turbo",
+      "name": "libjpeg-turbo (Chromium), Independent JPEG Group and SIMD routines",
+      "revision": "640f254ad0fa03f6b1f29f89b7dd9366f2f6e533",
+      "source": "https://chromium.googlesource.com/chromium/deps/libjpeg_turbo/+/640f254ad0fa03f6b1f29f89b7dd9366f2f6e533"
+    },
+    {
+      "id": "libpng",
+      "name": "PNG reference library",
+      "revision": "3061454d980de7d53608f594194cfac722721d2a",
+      "source": "https://skia.googlesource.com/third_party/libpng/+/3061454d980de7d53608f594194cfac722721d2a"
+    },
+    {
+      "id": "expat",
+      "name": "Expat",
+      "revision": "a70841d9ffa64ddde29ab824ed6305035ebe4c47",
+      "source": "https://chromium.googlesource.com/external/github.com/libexpat/libexpat/+/a70841d9ffa64ddde29ab824ed6305035ebe4c47"
+    },
+    {
+      "id": "wuffs",
+      "name": "Wuffs",
+      "revision": "7411f488fe2e2c205c3d3b3d28638b7356522930",
+      "source": "https://skia.googlesource.com/external/github.com/google/wuffs-mirror-release-c/+/7411f488fe2e2c205c3d3b3d28638b7356522930"
+    },
+    {
+      "id": "zlib",
+      "name": "zlib with Chromium and Intel optimizations",
+      "revision": "456ae730017b9b4bd3371927abc82627fd51feef",
+      "source": "https://chromium.googlesource.com/chromium/src/third_party/zlib/+/456ae730017b9b4bd3371927abc82627fd51feef"
+    },
+    {
+      "id": "d3d12allocator",
+      "name": "D3D12 Memory Allocator",
+      "revision": "169895d529dfce00390a20e69c2f516066fe7a3b",
+      "source": "https://skia.googlesource.com/external/github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator/+/169895d529dfce00390a20e69c2f516066fe7a3b"
+    },
+    {
+      "id": "spirv-cross",
+      "name": "SPIRV-Cross and Khronos SPIR-V headers",
+      "revision": "b8fcf307f1f347089e3c46eb4451d27f32ebc8d3",
+      "source": "https://chromium.googlesource.com/external/github.com/KhronosGroup/SPIRV-Cross/+/b8fcf307f1f347089e3c46eb4451d27f32ebc8d3"
+    },
+    {
+      "id": "vulkanmemoryallocator",
+      "name": "Vulkan Memory Allocator",
+      "revision": "eb744ea7a2b17040121b4bbb4d6f9e8a77e3cae7",
+      "source": "https://chromium.googlesource.com/external/github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/+/eb744ea7a2b17040121b4bbb4d6f9e8a77e3cae7"
+    },
+    {
+      "id": "skcms",
+      "name": "Skia Color Management System (skcms)",
+      "revision": "6a8fe80eadfac737c12e64229a1b9530bc78f3d1",
+      "source": "https://github.com/rust-skia/skia/blob/6a8fe80eadfac737c12e64229a1b9530bc78f3d1/modules/skcms"
+    },
+    {
+      "id": "vulkan-headers",
+      "name": "Khronos Vulkan Headers",
+      "revision": "387259ecf4b0fe0cfac161b1d0b0a74e42796710",
+      "source": "https://github.com/KhronosGroup/Vulkan-Headers/tree/387259ecf4b0fe0cfac161b1d0b0a74e42796710"
+    },
+    {
+      "id": "skchecksum",
+      "name": "Skia checksum (adapted from wyhash)",
+      "revision": "6a8fe80eadfac737c12e64229a1b9530bc78f3d1",
+      "source": "https://github.com/rust-skia/skia/blob/6a8fe80eadfac737c12e64229a1b9530bc78f3d1/src/core/SkChecksum.cpp"
+    }
+  ],
+  "member_list": [
+    {
+      "path": "bindings.rs",
+      "sha256": "2ba8b2327ca9e1095ddc36ed14aba65792fa3ea7c636c07addb4fdba611917bd"
+    },
+    {
+      "path": "icudtl.dat",
+      "sha256": "e1ed8f674bb8449731b79cae956042da59f9ecbd37c8d3f86586a22b4836e5b2"
+    },
+    {
+      "path": "key.txt",
+      "sha256": "cde6e608916768c2eb3080ec6ab6445f02bb165d30ada0ca8c8691e7759e6b92"
+    },
+    {
+      "path": "LICENSE_SKIA",
+      "sha256": "138ca93b23032de20f9ec3838e3bec7120bbb16a791b2bf02e4ba469e0bab558"
+    },
+    {
+      "path": "skia-bindings.lib",
+      "sha256": "b5aea2cb9906fdc07079f040dcb4f5a5e006a9b9cfc90ad0225b4f46539862d3"
+    },
+    {
+      "path": "skia.lib",
+      "sha256": "728412fdb229e603c208751470c46251c43c4776dfdcb58dbc6f8fa2b17e302f"
+    },
+    {
+      "path": "skparagraph.lib",
+      "sha256": "01563e92eadfca04faf8f6079824508fa83501c44da6d04e22fbeb006d77c9ef"
+    },
+    {
+      "path": "skresources.lib",
+      "sha256": "755588253372065badb8ab97948fba64b6638155aa3c754dede244ba2f1bc682"
+    },
+    {
+      "path": "skshaper.lib",
+      "sha256": "66c8f124ee1f354ad18400439da7ae5713d095a79b5057f1fb87f97c28158ba1"
+    },
+    {
+      "path": "skunicode_core.lib",
+      "sha256": "db728dd3a829cd49ba2295eb1ea57c7b0244ced9a4d0f4f3eed41cdcbcfb6635"
+    },
+    {
+      "path": "skunicode_icu.lib",
+      "sha256": "2173ff055d2cb475605360b3f0692ce0f207cadb59c15f868814e0386f304c2e"
+    },
+    {
+      "path": "svg.lib",
+      "sha256": "ec2b1123d647d61ce4b94a1bbdad95af58455186921a06e17b960c899215382e"
+    },
+    {
+      "path": "tag.txt",
+      "sha256": "4687070f5d79fb98b21dde03ee9b4b7bbbff7972dab2a6c07203c4de80a1c7bf"
+    }
+  ]
+}

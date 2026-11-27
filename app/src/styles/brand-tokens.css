@@ -1,0 +1,41 @@
+/* A copy of brand/final/tokens.css (the approved brand, 2026-11-24). Change both together. */
+/* Reelwright interface tokens, taken from the Reel Bloom mark (brand/final/tile-1024.png).
+   Every brand value below is a colour that is in the mark. No red anywhere. */
+:root {
+  /* Background: the tile's deep navy */
+  --rw-bg: #050a1b;               /* app background: the tile's edge */
+  --rw-surface: #0a1330;          /* panels and cards */
+  --rw-surface-raised: #10214f;   /* raised panels, inputs: the reel's body */
+  --rw-stage: #12265c;            /* preview stage and hero areas: the tile's centre */
+  --rw-border: #1e3572;           /* hairlines and dividers */
+
+  /* Text */
+  --rw-text: #f3f6ff;
+  --rw-text-muted: #a3b3dc;
+  --rw-text-faint: #6f80ad;
+
+  /* Accent: the rim's cyan-blue */
+  --rw-accent: #2b8bff;           /* buttons, links, focus rings, progress */
+  --rw-accent-bright: #39ecff;    /* hover, active, glow */
+  --rw-accent-deep: #3a55ff;      /* pressed */
+  --rw-on-accent: #04102e;        /* text on an accent fill */
+  --rw-accent-gradient: linear-gradient(135deg, #39ecff 0%, #2b8bff 55%, #3a55ff 100%);
+
+  /* Highlight: the play triangle's warm cream */
+  --rw-highlight: #fff4d2;        /* the one thing to look at: play, render, the current cut */
+  --rw-highlight-strong: #ffcf5e; /* its warm edge */
+  --rw-highlight-gradient: radial-gradient(circle, #ffffff 0%, #fff4d2 62%, #ffcf5e 100%);
+
+  /* Chart palette: the six openings, in wheel order */
+  --rw-chart-1: #ffb02e;          /* amber */
+  --rw-chart-2: #3df0a2;          /* mint */
+  --rw-chart-3: #22e2ff;          /* cyan */
+  --rw-chart-4: #2a7dff;          /* blue */
+  --rw-chart-5: #7a57ff;          /* violet */
+  --rw-chart-6: #c25cff;          /* orchid */
+
+  /* Status: separate from the brand and chart colours. Error is a hot orange, never red. */
+  --rw-success: #34d17f;
+  --rw-warning: #ffd84a;
+  --rw-error: #ff7a2f;
+}

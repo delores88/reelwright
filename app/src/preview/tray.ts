@@ -1,0 +1,184 @@
+// The tool tray and the asset bin in the browser preview (development only,
+// never in the app), answered as the host and the 0.3 film engine answer them
+// (docs/CONTRACT-0.3.md, "Asset commands"; rw_studio::tray):
+// - assets_index / assets_add_staged / assets_add_pick / assets_remove: one
+//   index per film, rows in the contract's shape, sorted by film-relative path;
+// - tray_preferences: kept per Library in local storage, so a reload keeps them
+//   (?fresh=1 clears them with everything else);
+// - director_send: every text is recorded, and a guided "Ask me 2 to 4 quick
+//   questions" request asks two questions on the usual cards before it answers.
+// ?assets=none starts the sample film with no assets.
+import { emit } from "@tauri-apps/api/event";
+import type { Asset, AssetIndex, AssetKind, TrayPrefs } from "../engine/assets";
+import type { DirectorTurn } from "../engine";
+import { hex64 } from "./slice5";
+
+const indexes: Record<string, Asset[]> = {};
+/** Adds refused so far under ?assetbusy=N. */
+const busyLeft = { n: 0 };
+const sends: string[] = [];
+const calls: { cmd: string; args: Record<string, unknown> }[] = [];
+const waiting = new Map<string, (answer: string) => void>();
+const PREFS = "rw.preview.tray";
+
+const refuse = (title: string, detail: string, fix: string) => {
+  throw { kind: "assets", title, detail, fix };
+};
+
+function kindOf(file: string): AssetKind {
+  const ext = file.split(".").pop()?.toLowerCase() ?? "";
+  if (ext === "svg" || (file.startsWith("assets/logos/") && /^(png|jpe?g|webp)$/.test(ext))) return "logo";
+  if (/^(mp4|mov|mkv|webm|avi)$/.test(ext)) return "video";
+  if (/^(png|jpe?g|webp|gif|bmp|heic)$/.test(ext)) return "photo";
+  if (/^(wav|mp3|m4a|flac|ogg|aac)$/.test(ext)) return file.startsWith("assets/music/") ? "music" : "audio";
+  if (/^(ttf|otf)$/.test(ext)) return "font";
+  if (ext === "cube") return "lut";
+  if (/^(pdf|docx?|txt|md|pptx?)$/.test(ext)) return "document";
+  return "other";
+}
+
+function row(file: string, size: number, words: string[] = []): Asset {
+  const kind = kindOf(file);
+  const id = hex64(`asset|${file}|${size}`);
+  const timed = kind === "video" || kind === "audio" || kind === "music";
+  const duration_ms = timed ? 4200 + (size % 9) * 1000 : null;
+  return {
+    id, kind, file, size, duration_ms,
+    width: kind === "video" || kind === "photo" ? 1920 : null, height: kind === "video" || kind === "photo" ? 1080 : null,
+    fps: kind === "video" ? 29.97003 : null, has_audio: timed ? true : kind === "photo" ? false : null, rotation: kind === "video" || kind === "photo" ? 0 : null,
+    poster: null, poster_media: null,
+    transcript: words.length
+      ? { status: "ready", language: "en-US", words: words.map((text, i) => ({ text, start_ms: 310 + i * 300, end_ms: 590 + i * 300 })) }
+      : { status: timed ? "no_speech" : "not_applicable", language: null, words: [] },
+    warnings: [],
+  };
+}
+
+function listOf(path: string): Asset[] {
+  if (!indexes[path]) {
+    const none = new URLSearchParams(location.search).get("assets") === "none";
+    indexes[path] = none || !path.endsWith("Shelf Reset Basics")
+      ? []
+      : [row("assets/shop/arrival.mp4", 1820000, "Ready when you are the counter opens at nine".split(" ")), row("assets/shop/counter.jpg", 412000)];
+  }
+  return indexes[path];
+}
+const index = (path: string): AssetIndex => ({ version: 1, assets: structuredClone(listOf(path)).sort((a, b) => (a.file < b.file ? -1 : 1)) });
+
+function add(path: string, name: string, size: number): AssetIndex {
+  const file = `assets/${name}`;
+  const list = listOf(path);
+  const had = list.find((a) => a.file === file);
+  // An identical file is a successful retry; a different one with the name is refused, both kept.
+  if (had && had.size !== size) refuse("A different file already has that name", "The film keeps one file per name, and both are kept as they were.", "Rename your file, then add it again.");
+  if (!had) list.push(row(file, size));
+  return index(path);
+}
+
+const loadPrefs = (): Record<string, TrayPrefs> => {
+  try {
+    return JSON.parse(localStorage.getItem(PREFS) ?? "{}");
+  } catch {
+    return {};
+  }
+};
+const LIBRARY = "library";
+
+/** A guided request: two questions on the usual cards, then a reply that uses the answers. */
+const QUESTIONS: Record<string, [string, string[]][]> = {
+  brand: [["What mood should the brand have?", ["Calm and trustworthy", "Bold and energetic", "Warm and handmade"]], ["Who is it mainly for?", ["Shop owners", "Families", "Engineers"]]],
+  style: [["Which look fits best?", ["Navy stage with glowing shapes", "Warm paper", "Clean white studio"]], ["How should things move?", ["Calm and slow", "Brisk and snappy"]]],
+  animation: [["How should words arrive?", ["One word at a time", "One line at a time", "All at once"]], ["How fast?", ["Gentle", "Brisk"]]],
+  music: [["What mood should the music have?", ["Calm", "Upbeat", "Cinematic"]], ["Vocals?", ["No vocals", "Vocals are fine"]]],
+};
+function guided(args: Record<string, unknown>, topic: string): Promise<DirectorTurn> {
+  const path = String(args.path);
+  const turn: DirectorTurn = {
+    request_id: String(args.requestId), provider: String(args.provider), status: "running", started_ms: Date.now(), text: String(args.text), reply: null, attachments: [],
+    options: { model: null, effort: null, behavior: String(args.behavior) }, model: "opus", effort: "medium", tokens: null, questions: [], sign_in_reason: null, error: null,
+  };
+  const qs = QUESTIONS[topic] ?? QUESTIONS.brand;
+  return new Promise((resolve) => {
+    const ask = (i: number) => {
+      if (i >= qs.length) {
+        Object.assign(turn, { status: "done", tokens: 3800, reply: `Thanks. In the preview the Director stops here; in the app it now proposes the ${topic} from your answers: ${turn.questions.map((q) => q.answer).join(", ")}.` });
+        return resolve(turn);
+      }
+      const [question, options] = qs[i];
+      const qid = `${turn.request_id}-q${i + 1}`;
+      turn.status = "awaiting_user";
+      turn.questions.push({ id: qid, text: question, options, allow_text: true, scene_id: null, source: "ask_user", answer: null });
+      void emit("director-event", { film: path, event: { event: "NeedsAnswer", status: "awaiting_user", stage: "director", request_id: turn.request_id, question_id: qid, provider: turn.provider, question, options, allow_text: true, source: "ask_user", scene_id: null } });
+      waiting.set(qid, (answer) => {
+        turn.questions[i].answer = answer;
+        setTimeout(() => ask(i + 1), 200);
+      });
+    };
+    setTimeout(() => ask(0), 250);
+  });
+}
+
+/** The preview's answers; undefined for any other command (and for a Director message that is not guided, after recording it). */
+export function answer(cmd: string, args: Record<string, unknown>): unknown {
+  if (cmd === "director_send") {
+    const text = String(args.text ?? "");
+    sends.push(text);
+    // The whole request, so a check can see what the window sends (the host adds the Library itself).
+    calls.push({ cmd, args: structuredClone(args) });
+    if (!/Ask me 2 to 4 quick questions about/i.test(text)) return undefined;
+    const t = /brand/i.test(text) ? "brand" : /style/i.test(text) ? "style" : /move/i.test(text) ? "animation" : "music";
+    return guided(args, t);
+  }
+  if (cmd === "director_answer") {
+    const go = waiting.get(String(args.questionId));
+    if (!go) return undefined;
+    waiting.delete(String(args.questionId));
+    go(String(args.answer));
+    return null;
+  }
+  if (!["assets_index", "assets_add_staged", "assets_add_pick", "assets_remove", "tray_preferences"].includes(cmd)) return undefined;
+  calls.push({ cmd, args: structuredClone(args) });
+  const path = String(args.path ?? "");
+  switch (cmd) {
+    case "assets_index":
+      return index(path);
+    case "assets_add_pick":
+      // The Windows picker is the app's; the preview picks this file.
+      return add(path, "picked-photo.jpg", 254000);
+    case "assets_add_staged": {
+      const staged = String(args.staged ?? "");
+      if (!/\\inbox\\/.test(staged)) refuse("That is not in the Library", "Only a file dropped in this window can be added that way. Use Add to pick one.", "Pick a film from the Library and try again.");
+      // ?assetbusy=N: the film's lock is held for the next N adds (another run on the film, 0.3.2); ?assetbusy=all: always.
+      const busy = new URLSearchParams(location.search).get("assetbusy");
+      if (busy && (busy === "all" || busyLeft.n++ < Number(busy)))
+        throw { kind: "busy", title: "This film is busy", detail: "Another run is already using this film's folder.", fix: "Wait for it to finish, or stop it in the Jobs dock." };
+      return add(path, staged.split("\\").pop() ?? "file", 1000 + staged.length);
+    }
+    case "assets_remove": {
+      const list = listOf(path);
+      const a = list.find((x) => x.file === args.file);
+      if (a && a.id !== args.expectedId) refuse("The file changed on disk", "It is not the file the bin showed, so it was left alone.", "Look at the bin again, then remove it if you still want to.");
+      // A retry after removal returns the current index.
+      if (a) list.splice(list.indexOf(a), 1);
+      return index(path);
+    }
+    case "tray_preferences": {
+      const all = loadPrefs();
+      const next = args.preferences as TrayPrefs | null;
+      if (next) {
+        if (next.music && (next.music.length > 60 || /[\n\r]/.test(next.music))) throw { kind: "refused", title: "Say the music mood in a few words", detail: "", fix: "" };
+        all[LIBRARY] = next;
+        try {
+          localStorage.setItem(PREFS, JSON.stringify(all));
+        } catch {
+          // not kept this time
+        }
+      }
+      return all[LIBRARY] ?? { shape: null, captions: null, brand: null, music: null, pace: null };
+    }
+  }
+  return undefined;
+}
+
+/** For the checks: every Director text sent, and every tray and asset call. */
+export const previewTray = () => ({ sends: [...sends], calls: structuredClone(calls) });

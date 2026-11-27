@@ -1,0 +1,16 @@
+# Build output lives outside OneDrive (see .cargo/config.toml, which is local-only)
+target/
+node_modules/
+dist/
+.cargo/config.toml
+# Spike outputs that are large or generated
+spikes/**/out/
+*.safetensors
+*.wav
+*.mp4
+*.mov
+
+# Brand sting frames are regenerated from brand/final; keep only the video
+brand/final/sting/frames/
+brand/final/_work/
+dist-release/

@@ -1,0 +1,77 @@
+/* Reelwright's size tokens: one layer for type, control sizes, spacing, radii, elevation and motion,
+ * after Windows 11 (Fluent 2) so the window reads as a desktop app, not a web page. Every stylesheet
+ * sizes things with these; colours stay in brand-tokens.css (the brand) and r2.css (the light and
+ * charcoal surfaces). Change a size here, not in a component.
+ *
+ * Type ramp: Windows 11's (Segoe UI Variable). Body text is 14 px; secondary text and captions are
+ * 12 px; nothing is smaller except the badge size, kept for the numbers inside a 16 to 18 px mark.
+ * Controls: 32 px is the standard height (buttons, fields, selects, segmented controls, menu rows);
+ * 24 px is for genuinely dense surfaces only (dock header tools, the time strip, inline toggles).
+ */
+:root {
+  /* ---- type ---- */
+  --font-text: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+  --fs-badge: 11px;                          /* only numbers inside a small mark (note pins, counts) */
+  --fs-caption: 12px;   --lh-caption: 16px;  /* Caption: secondary text, labels, metadata */
+  --fs-body: 14px;      --lh-body: 20px;     /* Body and Body Strong (600) */
+  --fs-doc: 16px;       --lh-doc: 26px;      /* reading text in the script document */
+  --fs-body-lg: 18px;   --lh-body-lg: 24px;  /* Body Large */
+  --fs-subtitle: 20px;  --lh-subtitle: 28px; /* Subtitle: dialog titles, view headings */
+  --fs-title: 28px;     --lh-title: 36px;    /* Title: document titles, big readouts */
+  --fw-strong: 600;
+
+  /* ---- control sizes ---- */
+  --ctl-h: 32px;          /* standard: buttons, fields, selects, segmented controls, menu rows */
+  --ctl-h-compact: 24px;  /* dense surfaces only */
+  --ctl-min-w: 120px;     /* dialog footer buttons */
+  --row-h: 36px;          /* list rows */
+  --row-h-thumb: 44px;    /* list rows with a thumbnail */
+  --bar-title: 40px;      /* the title strip with the menu bar */
+  --bar-status: 28px;     /* the status bar */
+  --dock-head: 40px;      /* a dock's header */
+
+  /* ---- spacing: a 4 px grid ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+
+  /* ---- radii ---- */
+  --r-ctl: 4px;   /* controls: buttons, fields, chips, rows, menu items */
+  --r-card: 8px;  /* cards, docks, menus and flyouts, dialogs */
+
+  /* ---- elevation (light: navy-tinted, soft) ---- */
+  --shadow-rgb: 15, 27, 67;
+  --elev-ctl: 0 1px 2px rgba(var(--shadow-rgb), .10);                                        /* a raised thumb in a segmented control */
+  --elev-card: 0 2px 4px rgba(var(--shadow-rgb), .06), 0 0 0 1px var(--hair);                   /* a card on a surface */
+  --elev-flyout: 0 8px 16px rgba(var(--shadow-rgb), .14), 0 0 0 1px var(--hair);                /* menus, popovers, tooltips */
+  --elev-dialog: 0 32px 64px rgba(var(--shadow-rgb), .20), 0 2px 21px rgba(var(--shadow-rgb), .12), 0 0 0 1px var(--hair);
+  --smoke: rgba(var(--shadow-rgb), .18);                                                        /* the scrim behind a dialog */
+
+  /* ---- interaction fills (Fluent's subtle fills) ---- */
+  --fill-hover: rgba(15, 27, 67, .055);   /* a subtle control under the pointer */
+  --fill-press: rgba(15, 27, 67, .095);   /* ... pressed: slightly darker */
+  --fill-ctl: var(--raise);               /* a standard (secondary) button's face */
+  --stroke-ctl: rgba(15, 27, 67, .14);    /* its edge */
+  --stroke-ctl-b: rgba(15, 27, 67, .24);  /* its slightly darker bottom edge */
+  --focus-ring: var(--accent-fill);       /* keyboard focus: 2 px, just outside, in the brand accent */
+
+  /* ---- motion: hover and press are near-instant, nothing slides or fades ---- */
+  --t-fast: 83ms;
+}
+.dark {
+  --shadow-rgb: 0, 0, 0;
+  --elev-ctl: 0 0 0 1px var(--hair);
+  --elev-flyout: 0 8px 16px rgba(0, 0, 0, .40), 0 0 0 1px var(--hair);
+  --elev-dialog: 0 32px 64px rgba(0, 0, 0, .55), 0 2px 21px rgba(0, 0, 0, .40), 0 0 0 1px var(--hair);
+  --smoke: rgba(0, 0, 0, .45);
+  --fill-hover: rgba(255, 255, 255, .06);
+  --fill-press: rgba(255, 255, 255, .035);
+  --fill-ctl: #2c2e33;
+  --stroke-ctl: rgba(255, 255, 255, .08);
+  --stroke-ctl-b: rgba(255, 255, 255, .05);
+}

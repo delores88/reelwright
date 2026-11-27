@@ -1,0 +1,93 @@
+/* Slice 2: the player's interim video, job progress on the stage and the time
+   strip, the Script review area's editing, the Jobs dock, Notes, and the two
+   dialogs. Same palette and weights as round 2; no red anywhere. */
+
+/* ---------------- player (TODO(native-player): the <video> is interim) */
+.frame.vid { background: #000; }
+.frame.vid video { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: contain; background: #000; }
+.stage .ov.srcov { left: auto; right: var(--sp-4); }
+.stage .ov.srcov b { color: #e9e9e6; font-weight: 600; }
+.jchip { position: absolute; right: var(--sp-3); top: var(--sp-2); z-index: 3; display: flex; align-items: center; gap: var(--sp-2); max-width: min(60%, 520px); height: var(--ctl-h-compact); padding: 0 2px 0 var(--sp-3); border-radius: var(--r-ctl); background: rgba(255, 255, 255, .06); font-size: var(--fs-caption); color: #9a9ca3; white-space: nowrap; }
+.jchip b { color: #e9e9e6; font-weight: 600; min-width: 0; }
+.jchip .bar { width: 64px; flex: none; background: rgba(255, 255, 255, .12); }
+.jchip .bar i { background: var(--accent-fill); }
+.jstop { width: 20px; height: 20px; border-radius: var(--r-ctl); display: flex; align-items: center; justify-content: center; color: #a3b3dc; flex: none; }
+.jstop:hover { background: rgba(255, 255, 255, .1); color: #fff; }
+
+/* the time strip: the scene being worked on, and each scene's mark */
+.trk > i.work { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.chn em.wk { width: 6px; height: 6px; }
+.chn em.wk.ok { background: var(--ok); }
+.chn em.wk.run { background: var(--accent-fill); box-shadow: 0 0 0 2px var(--accent-soft); }
+.chn em.wk.kept { background: var(--faint); }
+.chn em.wk.voiced { background: var(--c4); }
+.chn em.wk.wait { background: transparent; box-shadow: inset 0 0 0 1.2px var(--faint); }
+.ctlg button:disabled { opacity: .5; }
+
+/* ---------------- script review */
+.rv .doc { overflow: auto; }
+.rv .docin { padding-bottom: 40px; }
+/* Real scripts have no chapter rows to reset the grid: pin each scene to its columns. */
+.rv .docin .gut { grid-column: 1; }
+.rv .docin .sct { grid-column: 2; }
+.docin .gut .ib.ply { width: var(--ctl-h-compact); height: var(--ctl-h-compact); margin: 2px 0 0 auto; color: var(--muted); }
+.docin .gut .ib.ply:disabled { opacity: .35; }
+.docin .sct h3 .tpl { margin-left: auto; font-weight: 400; font-size: var(--fs-caption); color: var(--faint); }
+/* A pending v2 first draft (0.3): its shape, look and brand, and each scene's layers in plain words. */
+.docin .dft { grid-column: 2; display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: calc(-1 * var(--sp-2)) 0 var(--sp-4); font-size: var(--fs-caption); color: var(--muted); }
+.docin .dft span { padding: 1px var(--sp-2); border-radius: var(--r-ctl); background: var(--step); }
+.docin .sct .lyr { margin: var(--sp-1) 0 0; padding-left: var(--sp-4); font-size: var(--fs-body); color: var(--muted); line-height: 1.5; }
+.docin .sct .ln { cursor: text; border-radius: var(--r-ctl); padding: 1px 0; user-select: text; }
+.docin .sct .ln:hover { background: var(--step); box-shadow: -3px 0 0 var(--step), 3px 0 0 var(--step); }
+.docin .lnedit { display: block; margin: 2px 0 var(--sp-2); }
+.docin .lnedit textarea { display: block; width: 100%; resize: none; overflow: hidden; border: 0; outline: none; font: inherit; font-size: var(--fs-doc); line-height: var(--lh-doc); color: var(--text); background: var(--surf); border-radius: var(--r-ctl); padding: var(--sp-1) var(--sp-2); box-shadow: inset 0 0 0 1px var(--stroke-ctl), inset 0 -2px 0 var(--accent-fill); }
+.docin .lnbar { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); font-size: var(--fs-caption); }
+.rvf .sum .wait { color: var(--hl-text); font-weight: 600; }
+.rvf button:disabled { opacity: .5; cursor: default; filter: none; }
+.qcard.ready { background: var(--step); }
+.qcard.ready .qh { color: var(--text); }
+.qcard.ready .arow { margin-top: var(--sp-2); }
+
+/* ---------------- Jobs dock and Notes */
+.jobr2 { display: grid; grid-template-columns: 10px minmax(0, 1fr) 56px auto var(--ctl-h-compact); align-items: center; gap: var(--sp-2); min-height: var(--row-h-thumb); padding: var(--sp-1) var(--sp-2); font-size: var(--fs-caption); border-radius: var(--r-ctl); }
+.jobr2 .jt { display: flex; flex-direction: column; min-width: 0; line-height: var(--lh-caption); }
+.jobr2 .jt .ell { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jobr2.fin { grid-template-columns: 10px minmax(0, 1fr) auto; }
+.jobr2:hover { background: var(--fill-hover); }
+.jobr2 .jtt { white-space: nowrap; }
+.jobr2 .ib { width: var(--ctl-h-compact); height: var(--ctl-h-compact); }
+.dot.wait { background: var(--hl-line); }
+.notesw { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
+.noteadd { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-3); flex: none; }
+.noteadd input { flex: 1; min-width: 0; height: var(--ctl-h); border: 0; outline: none; border-radius: var(--r-ctl); background: var(--fill-ctl); box-shadow: inset 0 0 0 1px var(--stroke-ctl), inset 0 -1px 0 var(--stroke-ctl-b); padding: 0 var(--sp-3); font: inherit; color: var(--text); }
+.noteadd input:focus { box-shadow: inset 0 0 0 1px var(--stroke-ctl), inset 0 -2px 0 var(--accent-fill); background: var(--raise); }
+.noteadd .t0 { color: var(--muted); font-size: var(--fs-caption); }
+.ls.notes .rw .lnk { margin-left: auto; }
+.sb .sbl { cursor: default; display: flex; align-items: center; gap: var(--sp-2); }
+
+/* ---------------- dialogs */
+.dscrim.fixed { position: fixed; inset: 0; z-index: 60; }
+.dlg.fixed { position: fixed; top: 50%; z-index: 61; max-width: calc(100vw - 2 * var(--sp-4)); max-height: calc(100vh - 2 * var(--sp-4)); }
+.nfrow { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: var(--sp-3); }
+.nfl { display: flex; flex-direction: column; gap: var(--sp-2); color: var(--text); }
+.nfi { height: var(--ctl-h); border: 0; outline: none; border-radius: var(--r-ctl); background: var(--fill-ctl); box-shadow: inset 0 0 0 1px var(--stroke-ctl), inset 0 -1px 0 var(--stroke-ctl-b); padding: 0 var(--sp-3); font: inherit; color: var(--text); }
+.nfi:focus { background: var(--raise); box-shadow: inset 0 0 0 1px var(--stroke-ctl), inset 0 -2px 0 var(--accent-fill); }
+.nfb { height: 148px; padding: var(--sp-2) var(--sp-3); resize: vertical; line-height: var(--lh-body); }
+.nfh { font-size: var(--fs-caption); line-height: var(--lh-caption); margin-top: calc(-1 * var(--sp-1)); }
+.nferr { display: flex; gap: var(--sp-2); align-items: center; color: var(--hl-text); background: var(--hl-soft); border-radius: var(--r-card); padding: var(--sp-2) var(--sp-3); }
+.nfm { display: flex; gap: var(--sp-2); align-items: center; }
+.stp.off { opacity: .55; }
+.seg3 span[role="radio"] { cursor: default; }
+.seg3 span.off { opacity: .5; }
+
+/* Library: real poster frames */
+img.phs.real { object-fit: cover; display: block; width: 100%; height: 100%; }
+.lr img.th.real { object-fit: cover; display: block; width: 48px; height: auto; aspect-ratio: 16 / 9; }
+
+/* the scene label never runs under the centred transport */
+.trow .snav { max-width: calc(50% - 250px); min-width: 0; overflow: hidden; }
+.trow .snav .muted { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* a drop-down field (New film's Project): Windows' ComboBox face, the system list stays */
+select.nfi { appearance: none; padding-right: var(--sp-6); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238d97b3' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9.5 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right var(--sp-3) center; background-size: 14px; }
+select.nfi:hover, .nfi:hover:not(:focus) { background-color: color-mix(in srgb, var(--fill-ctl) 96%, var(--text)); }

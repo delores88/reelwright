@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+# Product crates join here as spikes graduate. Spikes build on their own (each has its own Cargo.toml).
+members = ["crates/rw-bridge", "crates/rw-worker", "crates/rw-studio", "app/src-tauri"]
+exclude = ["spikes/*", "crates/rw-agents", "crates/rw-core", "crates/studio-library", "crates/rw-record", "crates/rw-publish", "crates/rw-hardware", "crates/rw-pronounce", "crates/rw-components"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "LicenseRef-PolyForm-Shield-1.0.0"
+authors = ["Ben Van Dorn / DeloresAI"]
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"

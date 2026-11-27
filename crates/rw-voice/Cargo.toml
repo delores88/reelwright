@@ -1,0 +1,50 @@
+[package]
+name = "rw-voice"
+version = "0.0.1"
+edition = "2024"
+license = "LicenseRef-PolyForm-Shield-1.0.0"
+description = "Reelwright's narrator: Ming-3.0-tts-0.5B on the one path the films used, in Rust on candle"
+
+# Product crates build on their own for now (see crates/rw-components).
+[workspace]
+
+[features]
+# The NVIDIA build. It needs the CUDA toolkit (nvcc) at build time and NVIDIA's runtime DLLs to
+# start, so it is a separate program:
+#   cargo build --release --features cuda --bin rw-voice-cuda
+cuda = ["candle-core/cuda", "candle-nn/cuda", "dep:rw-hardware"]
+
+[[bin]]
+name = "rw-voice"
+path = "src/bin/rw-voice.rs"
+
+[[bin]]
+name = "rw-voice-cuda"
+path = "src/bin/rw-voice-cuda.rs"
+required-features = ["cuda"]
+
+[dependencies]
+rw-hardware = { path = "../rw-hardware", optional = true }
+anyhow = "1"
+candle-core = "0.11.1"
+candle-nn = "0.11.1"
+# Lookbehind/lookahead for the sentence splitter (already in the tree through tokenizers).
+fancy-regex = "0.14"
+hound = "3.5"
+# Already in the tree through candle; used directly by the CPU fast path.
+rayon = "1"
+realfft = "3.5"
+regex = "1"
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+# fancy-regex instead of onig: no C toolchain dependency for the tokenizer.
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
+[profile.release]
+opt-level = 3
+debug = false
+codegen-units = 16

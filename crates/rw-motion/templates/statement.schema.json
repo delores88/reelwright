@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "statement",
+  "description": "One large line with one highlighted phrase, and a caption. Use it for the single idea a scene must land. Timing: the line builds with the first sentence, the phrase lights up with the second, the caption arrives with the third; with fewer sentences the later steps are spread through the last one.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "text",
+    "highlight"
+  ],
+  "properties": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 110,
+      "description": "The line, as a short sentence. About 4 to 14 words; it wraps to three lines and shrinks to fit."
+    },
+    "highlight": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 110,
+      "description": "The phrase inside the text to light up. Must match consecutive words of the text (case and punctuation are ignored)."
+    },
+    "caption": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 110,
+      "description": "A smaller line under the statement: the evidence, the source or the consequence."
+    }
+  },
+  "examples": [
+    {
+      "text": "One sale is not a signal.",
+      "highlight": "not a signal",
+      "caption": "A single store sells this part once a year"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+# Reelwright does not accept outside contributions (CONTRIBUTING.md).
+# Every pull request opened from outside is closed with a short note.
+name: Close pull requests
+on:
+  pull_request_target:
+    types: [opened, reopened]
+permissions:
+  pull-requests: write
+jobs:
+  close:
+    if: github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh pr close "$NUMBER" --repo "$REPO" --comment "Thanks for your interest. Reelwright doesn't accept outside contributions; see CONTRIBUTING.md. To report a problem or suggest something, use Help > Send a report in the app."
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}

@@ -1,0 +1,24 @@
+[package]
+name = "rw-worker"
+description = "The small program Reelwright installs on a render helper to report its GPU and run jobs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "rw-worker"
+path = "src/main.rs"
+
+[dependencies]
+rw-bridge = { path = "../rw-bridge" }
+fs2 = "=0.4.3"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.152"
+sha2 = "=0.10.9"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"

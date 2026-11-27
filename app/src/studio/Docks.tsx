@@ -1,0 +1,467 @@
+// The docks under the player (Scenes, Scene contents, Audio mixer, Look,
+// Export, Jobs, Recorder, Accounts), the Notes and Issues panels, and the
+// frame every dock shares: a header that closes, collapses (double-click or
+// the arrow) and drags to rearrange the row, unless docks are locked.
+import { createEffect, createSignal, For, type JSX, on, Show } from "solid-js";
+import { createStore } from "solid-js/store";
+import { chat } from "../state/chat";
+import { film, mmss, sceneAt, seek, selected, setSelected } from "../state/film";
+import { release, setByHand, settings } from "../state/settings";
+import { captionStatus, formatByName, lookNote } from "../state/film02";
+import { DOCK_NAMES, isCollapsed, moveRowDock, setDock, toggleCollapsed, ui, type DockId } from "../state/ui";
+import { addScene, moveScenesBy, noteFocus, noteState, removeScenes, saveNote, stopJob, tell } from "../shell/actions";
+import { finishText, jobFor, jobs, lastJobFor, took } from "../state/jobs";
+import { openFilm } from "../state/film";
+import { setUi } from "../state/ui";
+import { menuAt } from "../shell/overlay";
+import { templateName, thumb } from "../ui/art";
+import { I, IB } from "../ui/icons";
+import { RecorderPanel } from "./Recorder";
+import { PublishPanel } from "./Publish";
+import { MixerBody, mixerSub } from "./Sound";
+import { AssetsDock } from "./Assets";
+
+/* ------------------------------------------------------------ the frame */
+
+let dragging: DockId | null = null;
+
+export function DockFrame(props: { id: DockId; sub?: string; width?: number; grow?: boolean; children: JSX.Element; row?: boolean }) {
+  const [over, setOver] = createSignal(false);
+  return (
+    <Show
+      when={!isCollapsed(props.id)}
+      fallback={
+        <button type="button" class="surf dock folded" title={`${DOCK_NAMES[props.id]}: click to open`} onClick={() => toggleCollapsed(props.id)}>
+          <I n="cr" s="xs" />
+          <span>{DOCK_NAMES[props.id]}</span>
+        </button>
+      }
+    >
+      <div
+        class="surf dock"
+        classList={{ over: over() }}
+        style={{ width: props.width ? `${props.width}px` : undefined, flex: props.grow ? "1 1 0" : undefined }}
+        data-dock={props.id}
+        onDragOver={(e) => {
+          if (!props.row || !dragging || dragging === props.id) return;
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setOver(false);
+          if (dragging && props.row) moveRowDock(dragging, props.id);
+          dragging = null;
+        }}
+      >
+        <div
+          class="dh"
+          draggable={!!props.row && !ui.locked}
+          title={props.row && !ui.locked ? "Drag to move this dock; double-click to fold it" : "Double-click to fold this dock"}
+          onDragStart={(e) => {
+            dragging = props.id;
+            e.dataTransfer?.setData("text/plain", props.id);
+          }}
+          onDragEnd={() => (dragging = null)}
+          onDblClick={() => toggleCollapsed(props.id)}
+        >
+          <span>{DOCK_NAMES[props.id]}</span>
+          <Show when={props.sub}>
+            <span class="sub">{props.sub}</span>
+          </Show>
+          <span class="grow" />
+          <IB n="x" title={`Close ${DOCK_NAMES[props.id]} (Docks menu reopens it)`} onClick={() => setDock(props.id, false)} disabled={ui.locked} />
+        </div>
+        {props.children}
+      </div>
+    </Show>
+  );
+}
+
+const AM = () => (
+  <span class="am" title="Automatic: the studio chooses this">
+    A
+  </span>
+);
+function Pin(props: { id: string }) {
+  return (
+    <Show when={settings[props.id].pinned} fallback={<AM />}>
+      <button type="button" class="pn" title="Set by you. Click to let Auto choose it again." onClick={() => release(props.id)}>
+        <I n="lock" s="xs" />
+      </button>
+    </Show>
+  );
+}
+
+/** A setting's field: shows the value; a click lists the choices; choosing pins it. */
+function Field(props: { id: string; swatch?: string }) {
+  const s = () => settings[props.id];
+  return (
+    <div class="fr m">
+      <label>{s().label}</label>
+      <button
+        type="button"
+        class="fs"
+        classList={{ pinned: s().pinned }}
+        title={s().why}
+        onClick={(e) =>
+          menuAt(e.currentTarget, () => s().options.map((o) => ({ label: o, checked: o === s().value, run: () => setByHand(props.id, o) })), { width: Math.max(160, e.currentTarget.offsetWidth) })
+        }
+      >
+        <Show when={props.swatch}>
+          <span class="sw">
+            <i class="swl" style={{ background: props.swatch }} />
+          </span>
+        </Show>
+        <span class="ell">{s().value}</span>
+        <I n="cd" s="xs" />
+      </button>
+      <Pin id={props.id} />
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------ Scenes */
+
+function sceneState(i: number): "ok" | "run" | "wait" | "none" {
+  const n = String(i + 1).padStart(2, "0");
+  const id = film.scenes[i]?.id;
+  const work = (jobFor(film.path) ?? lastJobFor(film.path))?.scenes.find((s) => s.id === id);
+  if (jobFor(film.path) && work && work.render !== "rendered" && work.render !== "skipped") return "run";
+  const thread = chat.threads[film.path ?? ""] ?? [];
+  if (thread.some((p) => p.kind === "question" && p.options?.length && p.where?.startsWith(`Scene ${n}`))) return "wait";
+  return film.media?.scenes.find((s) => s.id === id)?.video ? "ok" : "none";
+}
+
+export function ScenesDock(props: { width: number }) {
+  let anchor = 0;
+  const click = (e: MouseEvent, i: number) => {
+    const id = film.scenes[i].id;
+    if (e.ctrlKey) setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+    else if (e.shiftKey) {
+      const [a, b] = [anchor, i].sort((x, y) => x - y);
+      setSelected(film.scenes.slice(a, b + 1).map((s) => s.id));
+    } else {
+      setSelected([id]);
+      anchor = i;
+    }
+  };
+  const info = () => {
+    const sel = film.scenes.filter((s) => selected().includes(s.id));
+    if (sel.length > 1) return `${sel.length} selected · ${mmss(sel.reduce((a, s) => a + s.seconds, 0))}`;
+    return `${film.scenes.length} scenes · ${mmss(film.total)}`;
+  };
+  const noteMark = (i: number) => {
+    const s = film.scenes[i];
+    return film.notes.find((n) => n.state !== "fixed" && n.t >= s.start && n.t < s.start + s.seconds)?.n;
+  };
+  return (
+    <DockFrame id="scenes" width={props.width} row>
+      <div class="ls" role="listbox" aria-multiselectable="true" aria-label="Scenes">
+        <For each={film.scenes}>
+          {(s, i) => (
+            <div
+              class="rw"
+              role="option"
+              aria-selected={selected().includes(s.id)}
+              classList={{ on: sceneAt(film.playhead) === i(), sel: selected().includes(s.id) && sceneAt(film.playhead) !== i() }}
+              onClick={(e) => click(e, i())}
+              onDblClick={() => seek(s.start)}
+            >
+              <Show when={sceneState(i()) !== "wait"} fallback={<span class="waitm"><I n="pausec" s="s" /></span>}>
+                <span class="dot" classList={{ ok: sceneState(i()) === "ok", run: sceneState(i()) === "run" }} />
+              </Show>
+              <span class="mth" innerHTML={thumb(i(), s.name, s.chapter)} />
+              <span class="ell">{s.name}</span>
+              <Show when={noteMark(i())}>
+                <span class="npm">{noteMark(i())}</span>
+              </Show>
+              <Show when={sceneState(i()) === "wait"}>
+                <span class="npm">?</span>
+              </Show>
+              <span class="t num">{mmss(s.seconds)}</span>
+            </div>
+          )}
+        </For>
+        <Show when={!film.scenes.length}>
+          <div class="dempty">No scenes yet. They appear when the script is written.</div>
+        </Show>
+      </div>
+      <div class="tb2">
+        <IB n="plus" title="Add a scene after the selection (Edit > Undo removes it)" disabled={!film.scenes.length || !!jobFor(film.path)} onClick={() => addScene()} />
+        <IB n="minus" title="Remove the selected scenes (Edit > Undo puts them back)" disabled={!selected().length || !!jobFor(film.path)} onClick={() => void removeScenes()} />
+        <IB n="up" title="Move the selected scenes up" disabled={!selected().length || !!jobFor(film.path)} onClick={() => void moveScenesBy(-1)} />
+        <IB n="down" title="Move the selected scenes down" disabled={!selected().length || !!jobFor(film.path)} onClick={() => void moveScenesBy(1)} />
+        <span class="inf">{info()}</span>
+      </div>
+    </DockFrame>
+  );
+}
+
+/* ------------------------------------------------------------ Scene contents */
+
+const [hidden, setHidden] = createStore<Record<string, boolean>>({});
+const [locked, setLocked] = createStore<Record<string, boolean>>({});
+
+export function ContentsDock(props: { width: number }) {
+  const scene = () => film.scenes[sceneAt(film.playhead)];
+  const rows = () => {
+    const s = scene();
+    if (!s) return [];
+    const out: { key: string; icon: string; kind: string; text: string }[] = [];
+    s.narration.forEach((t, i) => out.push({ key: `${s.id}.n${i}`, icon: "voice", kind: "Narration", text: t }));
+    s.onScreen.forEach((t, i) => out.push({ key: `${s.id}.o${i}`, icon: /^\d/.test(t) ? "hash" : "text", kind: /^\d/.test(t) ? "Number" : "On screen", text: t }));
+    if (s.template) out.push({ key: `${s.id}.a`, icon: "cube", kind: "Asset", text: templateName(s.template) });
+    return out;
+  };
+  const words = () => scene()?.narration.join(" ").split(/\s+/).filter(Boolean).length ?? 0;
+  return (
+    <DockFrame id="contents" sub={scene() ? `Scene ${String(sceneAt(film.playhead) + 1).padStart(2, "0")}` : ""} width={props.width} row>
+      <div class="ls">
+        <For each={rows()}>
+          {(r) => (
+            <div class="rw" classList={{ dim: hidden[r.key] }}>
+              <span class="ty">
+                <I n={r.icon} s="s" />
+              </span>
+              <span class="q">{r.kind}</span>
+              <span class="ell">{r.text}</span>
+              <span class="tg">
+                <button type="button" class="tgb" classList={{ off: hidden[r.key] }} title={hidden[r.key] ? "Show" : "Hide"} onClick={() => setHidden(r.key, (h) => !h)}>
+                  <I n={hidden[r.key] ? "eyeoff" : "eye"} s="s" />
+                </button>
+                <button type="button" class="tgb" classList={{ off: !locked[r.key] }} title={locked[r.key] ? "Locked: the studio leaves it alone" : "Lock it"} onClick={() => setLocked(r.key, (l) => !l)}>
+                  <I n={locked[r.key] ? "lock" : "unlock"} s="s" />
+                </button>
+              </span>
+            </div>
+          )}
+        </For>
+      </div>
+      <div class="tb2">
+        <IB n="plus" title="Add an element" onClick={() => tell("Not built yet: scene elements (rw-core element_add)", "stub")} />
+        <IB n="minus" title="Remove the element" onClick={() => tell("Not built yet: scene elements (rw-core element_remove)", "stub")} />
+        <IB n="gear" title="Element settings" onClick={() => tell("Not built yet: element settings", "stub")} />
+        <IB n="up" title="Move up" onClick={() => tell("Not built yet: element order (rw-core element_move)", "stub")} />
+        <IB n="down" title="Move down" onClick={() => tell("Not built yet: element order (rw-core element_move)", "stub")} />
+        <span class="inf">
+          {scene() ? mmss(scene()!.seconds) : "0:00"} · {words()} words
+        </span>
+      </div>
+    </DockFrame>
+  );
+}
+
+/* ------------------------------------------------------------ Audio mixer */
+
+// The film engine's mix (rw film mix): Auto or Manual, the narration and each
+// music track with its level and credit (studio/Sound.tsx).
+export function MixerDock(props: { width: number }) {
+  return (
+    <DockFrame id="mixer" sub={mixerSub()} width={props.width} row>
+      <MixerBody />
+    </DockFrame>
+  );
+}
+
+/* ------------------------------------------------------------ Look and Export */
+
+export function LookDock(props: { width: number }) {
+  return (
+    <DockFrame id="look" width={props.width} row>
+      <div class="form">
+        <Field id="look" swatch="#0a1330" />
+        <Field id="cuts" />
+        <Field id="captions" />
+        <div class="fnote" data-captions-status>
+          {captionStatus()}
+        </div>
+        <Show when={lookNote()?.id === "captions"}>
+          <div class="fnote" data-look-note>
+            {lookNote()!.text}
+          </div>
+        </Show>
+        <Field id="type" />
+        <div class="fr m">
+          <label>Colors</label>
+          <div class="sw">
+            <For each={[1, 2, 3, 4, 5, 6]}>{(n) => <i style={{ background: `var(--c${n})` }} />}</For>
+          </div>
+          <AM />
+        </div>
+      </div>
+    </DockFrame>
+  );
+}
+
+export function ExportDock(props: { width: number; grow?: boolean }) {
+  return (
+    <DockFrame id="export" width={props.width} grow={props.grow} row>
+      <div class="form">
+        <Field id="size" />
+        <div class="fnote" data-size-out>
+          {((f) => (f ? `${f.width}×${f.height} pixels` : ""))(formatByName(settings.size.value))}
+        </div>
+        <Show when={lookNote()?.id === "size"}>
+          <div class="fnote" data-look-note>
+            {lookNote()!.text}
+          </div>
+        </Show>
+        <Field id="frames" />
+        <Field id="format" />
+        <Field id="color" />
+        <Field id="loudness" />
+        <Field id="also" />
+      </div>
+    </DockFrame>
+  );
+}
+
+/* ------------------------------------------------------------ Jobs, Recorder, Accounts */
+
+const JOB_WORD: Record<string, string> = { done: "Made", legacy_review: "Saved draft needs its original inputs", awaiting_review: "Waiting for your review", awaiting_user: "Waiting for your answer", needs_sign_in: "Needs a sign-in", provider_limit: "Paused at the plan's usage limit", request_changed: "Not started: the request changed since it paused", failed: "Stopped with a problem", cancelled: "Stopped" };
+
+/** Every film job this session: running ones with their finish time and Stop, then the finished ones. */
+export function JobsDock(props: { width: number }) {
+  const sorted = () => [...jobs.list].sort((a, b) => Number(b.state === "running") - Number(a.state === "running") || b.started_ms - a.started_ms);
+  return (
+    <DockFrame id="jobs" sub={jobs.list.some((j) => j.state === "running") ? `${jobs.list.filter((j) => j.state === "running").length} running` : ""} width={props.width} row>
+      <div class="ls">
+        <For each={sorted()} fallback={<div class="dempty">Nothing is running. Making a film shows here with its finish time.</div>}>
+          {(j) => (
+            <div
+              class="jobr2"
+              classList={{ fin: j.state !== "running" }}
+              title={j.error ? `${j.error.title}. ${j.error.detail} ${j.error.fix}` : j.log ?? ""}
+              onDblClick={() => {
+                setUi("view", "studio");
+                if (film.path !== j.film) void openFilm(j.film, j.film_name);
+              }}
+            >
+              <span class="dot" classList={{ run: j.state === "running", ok: j.state === "done", wait: j.state.startsWith("awaiting") || j.state === "needs_sign_in" || j.state === "provider_limit" }} />
+              <span class="jt">
+                <b class="ell">{j.film_name}</b>
+                <Show when={j.caption_save_error}>{(error) => <span class="muted" title={error().detail}>Caption setting could not be saved</span>}</Show>
+                <span class="muted ell">{j.state === "running" ? j.text : `${JOB_WORD[j.state] ?? j.state}${j.state === "done" ? ` · ${j.rendered.length ? `rendered ${j.rendered.join(", ")}` : "nothing new"}` : ""}`}</span>
+              </span>
+              <Show
+                when={j.state === "running"}
+                fallback={<span class="faint jtt">{took(j.seconds)}</span>}
+              >
+                <span class="bar">
+                  <i style={{ width: `${Math.round(j.fraction * 100)}%` }} />
+                </span>
+                <span class="faint jtt">{finishText(j)}</span>
+                <IB n="stopi" title="Stop; finished scenes are kept" onClick={() => void stopJob(j.id)} />
+              </Show>
+            </div>
+          )}
+        </For>
+      </div>
+    </DockFrame>
+  );
+}
+
+export function RecorderDock(props: { width: number }) {
+  return (
+    <DockFrame id="recorder" width={props.width} row>
+      <RecorderPanel />
+    </DockFrame>
+  );
+}
+
+/** BRIEF item 8: the Publish dock (destinations, the text, review cards), over rw-publish. */
+export function AccountsDock(props: { width: number }) {
+  return (
+    <DockFrame id="accounts" sub={film.path ? film.name : ""} width={props.width} row>
+      <PublishPanel />
+    </DockFrame>
+  );
+}
+
+/* ------------------------------------------------------------ Notes and Issues */
+
+/** The film's notes (its notes.json), and a field that pins a new one at the playhead. */
+export function NotesPanel() {
+  let field: HTMLInputElement | undefined;
+  createEffect(on(noteFocus, (n) => n && queueMicrotask(() => field?.focus())));
+  return (
+    <div class="notesw">
+      <div class="noteadd">
+        <span class="t0 num">{mmss(film.playhead)}</span>
+        <input
+          ref={field}
+          placeholder={film.path ? "A note at the playhead, then Enter" : "Open a film to pin notes"}
+          disabled={!film.path}
+          aria-label="New note at the playhead"
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && e.currentTarget.value.trim()) {
+              void saveNote(e.currentTarget.value);
+              e.currentTarget.value = "";
+            }
+            if (e.key === "Escape") e.currentTarget.blur();
+          }}
+        />
+      </div>
+      <div class="ls notes">
+        <For each={film.notes} fallback={<div class="dempty">No notes. Press N at any moment, type it, and press Enter.</div>}>
+          {(n) => (
+            <div class="rw" onClick={() => seek(n.t)}>
+              <span class="npm" classList={{ done: n.state === "fixed" }}>
+                {n.n}
+              </span>
+              <span class="t0 num">{mmss(n.t)}</span>
+              <span class="ell">{n.text}</span>
+              <button
+                type="button"
+                class="t lnk"
+                title="Mark it fixed, or open again"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void noteState(n.n, n.state === "fixed" ? "open" : "fixed");
+                }}
+              >
+                {n.state === "fixed" ? "fixed" : n.state === "act" ? "being fixed" : "open"}
+              </button>
+            </div>
+          )}
+        </For>
+      </div>
+    </div>
+  );
+}
+
+export function IssuesPanel() {
+  const qs = () => (chat.threads[film.path ?? ""] ?? []).filter((p) => p.kind === "question" && p.options?.length);
+  return (
+    <div class="ls notes">
+      <For each={qs()} fallback={<div class="dempty">No issues. Checks run on every render: flicker, overlap, numbers, loudness.</div>}>
+        {(q) => (
+          <div class="rw">
+            <span class="waitm">
+              <I n="quest" s="s" />
+            </span>
+            <span class="ell">
+              <b>{q.who}</b> · {q.text}
+            </span>
+            <span class="t">{q.where}</span>
+          </div>
+        )}
+      </For>
+    </div>
+  );
+}
+
+export const ROW_PARTS: Record<string, (w: number) => JSX.Element> = {
+  scenes: (w) => <ScenesDock width={w} />,
+  contents: (w) => <ContentsDock width={w} />,
+  mixer: (w) => <MixerDock width={w} />,
+  look: (w) => <LookDock width={w} />,
+  export: (w) => <ExportDock width={w} grow />,
+  assets: (w) => <AssetsDock width={w} />,
+  jobs: (w) => <JobsDock width={w} />,
+  recorder: (w) => <RecorderDock width={w} />,
+  accounts: (w) => <AccountsDock width={w} />,
+};
+export const ROW_WIDTHS: Record<string, number> = { scenes: 222, contents: 248, mixer: 300, look: 216, export: 190, assets: 270, jobs: 380, recorder: 340, accounts: 600 };

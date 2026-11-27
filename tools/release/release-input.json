@@ -1,0 +1,2667 @@
+{
+  "tag": "v0.4.3",
+  "installer": "Reelwright_0.4.3_x64-setup.exe",
+  "manifest": {
+    "schemaVersion": 1,
+    "appId": "reelwright",
+    "name": "Reelwright",
+    "slug": "reelwright",
+    "publisherId": "idFUpIv8h0zRX8OxpjsAWgQk",
+    "summary": "Make films from a written brief and your own photos, clips, audio and logos, with Claude. Your Claude Code sign-in writes and composes it (Codex works too); everything renders on your PC. Free, early access.",
+    "description": "Reelwright is a free Windows desktop app that turns a written brief, and the photos, video clips, audio and logos you drop in, into a finished film, with Claude writing and composing it. This is early access: expect rough edges.\n\nWhat it does. You describe the film. Claude, through the Claude Code program and your own Claude subscription, writes the script and scene plan; Codex, through your ChatGPT plan, can write it instead. You read and approve the script before anything is voiced, and you choose which other steps (storyboard, voice, music, cut) stop for your review. Reelwright then narrates it with one built-in British English voice, renders 2D motion-graphics scenes and encodes a 60 fps MP4 with ffmpeg, all on your own computer, in the shape you pick: landscape 16:9 (1920x1080), vertical 9:16 for Shorts, TikTok and Reels (1080x1920), square 1:1 (1080x1080) or portrait 4:5 (1080x1350). Captions are optional: subtitle files (SRT and VTT), burned into the video, or both, timed to the narration by Windows' own English speech recognizer on your PC. Music: Claude or you can search openly licensed recordings on Wikimedia Commons through Openverse, or have your own Claude or Codex search Pixabay in a browser tab you can see and fetch the one track you pick. You can also import your own or licensed music, sound effects, ambience and Recorder clips. Each track's artist, license and page are recorded and credited in the post text. The mixer covers every sound: narration, music, effects, ambience and recordings, each with level, mute, solo and pan. Auto lowers everything under the narration and sets the loudness to -14 LUFS; Manual lets you set each track's start, trim and level changes by hand. You can listen to the mix before approving the music step, and remove tracks you no longer want. On the Publish card, Claude can draft post text for each destination you selected (title, description, hashtags, tags and chapters, each switchable, checked against that platform's length limit), which you edit before anything is posted. A Library keeps your films. If you change one line, only the affected narration and scenes are redone. A Recorder captures short microphone clips inside the app, for example how a name should sound; the microphone is on only while you record.\n\nYour own files and free composition. Drop photos, video clips, audio, music, logos and fonts into a film (or drag them onto the app). Reelwright indexes them on your PC: length, size, a preview picture and a timed transcript of any speech. Claude then plans each scene freely around them: full-frame or picture-in-picture video and photos with slow pans and zooms, split screens, titles with words animated in one at a time, charts, logos and transitions, a clip's own sound, in 16:9, 9:16, 1:1 or 4:5. Looks, animation and a whole brand (palette, type from a bundled set of open-licensed fonts or your own, a vector logo, an intro and outro) are made by asking in chat, and saved looks and brands carry across films. A tool tray beside the chat offers quick-start prompts, short guided questions and standing preferences such as always vertical; everything it does is a message you could type yourself.\n\nWhat you need. A Windows 11 PC with 8 GB of memory and about 8 GB of free disk, and the Claude Code program signed in with your Claude account (or, instead, the Codex app signed in with ChatGPT). On first start Reelwright checks that Claude Code is installed and signed in, shows its version, and links to Anthropic's install page if it is missing. Without Claude Code or Codex the script step cannot run. Getting music from Pixabay with Claude also needs Anthropic's Claude in Chrome browser extension; with Codex, its browser feature. Reelwright adds no charge, and your provider's usage limits apply. API keys are not used.\n\nSetup. The installer carries the app and its film engine. On first launch Reelwright downloads the narrator voice model and ffmpeg: 3,118,262,289 bytes (about 3.1 GB). Blender is not included. The downloads come from the hosts listed under permissions, are checked against fixed SHA-256 hashes in a catalog that ships inside the installer, and are not scanned by the Marketplace. Narration runs on the processor, about 2.7 seconds per second of speech on a 16-core laptop and slower on weaker PCs. GPU narration is not working yet.\n\nEarly features. Render helpers: you can add other Windows PCs with NVIDIA RTX cards on your network, reached over SSH, and run test renders on them. Sending a film's own scenes to a helper is not part of this release. Publishing: direct posting to YouTube opens once Google approves Reelwright. Until then, Reelwright prepares the video and text and opens YouTube's upload page, where you post it yourself. LinkedIn, TikTok, Instagram, Facebook, X and Vimeo work the same way in this release. Once direct posting opens, you sign in on Google's own page, and nothing is uploaded until you review the destination, video and text on a review card and click Publish.\n\nUpdates. Reelwright checks deloresai.com for a newer approved release when it starts and once a day; you can turn this off in Settings. The check sends no account, file or usage information. You approve each update in your browser, Reelwright verifies the download, and it installs through ordinary Windows setup when you choose Install. Your films, components, settings and accounts stay where they are.\n\nReports. Help > Send a report gathers a small diagnostics file (the app and Windows versions, whether Claude Code and Codex are found and signed in, and the state of recent film jobs) and shows you every line of it first. It never contains your films, briefs, sign-ins or account names. Reelwright does not upload it: you attach it yourself on Reelwright's private report page on deloresai.com.\n\nNot included yet: 3D scenes, screen recording, cutdowns and thumbnails and translated captions (0.3.2). Tags and subtitle files are not uploaded with a post; Reelwright tells you to add them on the platform's own page.\n\nThe Windows installer is unsigned. Windows SmartScreen may warn on first run.",
+    "category": "creative",
+    "free": {
+      "price": 0,
+      "trial": false,
+      "paidUnlocks": false,
+      "mandatoryDeveloperCredits": false
+    },
+    "intelligence": {
+      "capabilities": [
+        "Writes a film script and scene plan from a written brief with Claude, through your own Claude Code sign-in (or Codex), with your approval before anything is voiced",
+        "Narrates the approved script with one built-in British English voice (Ming-3.0-tts-0.5B) on the local processor",
+        "Renders 2D motion-graphics scenes and encodes a 1080p60 MP4 with ffmpeg on your own computer",
+        "Redoes only the narration and scenes affected when you edit a line",
+        "Optional: prepares a finished film and its text for YouTube and other sites and opens their upload pages; direct YouTube posting comes once Google approves Reelwright"
+      ],
+      "functionalTest": "Needs Claude Code signed in with a Claude account on your own subscription (Codex signed in with ChatGPT works instead). 1) Install and start Reelwright and let first-launch setup finish; the Claude Code step shows the program's version and that it is signed in. 2) In the Library choose New film and write a short brief (two or three scenes); the dialog says Script by Claude, and the composer shows Auto · Claude or a Claude model you pick. 3) Claude returns a script and may ask questions; answer them. 4) Read the script review and choose Approve script; nothing is voiced before that. 5) Wait for narration, rendering and encoding (a few minutes on a modern CPU), then play the film. 6) Edit one narration line and make again; only that line and its scene are redone. After setup, narration, rendering and encoding work with the network off; only the script step needs a connection. Without a sign-in the app shows a sign-in-needed card and sends nothing."
+    },
+    "execution": "hybrid",
+    "offline": false,
+    "integrations": [
+      {
+        "name": "Claude",
+        "required": false,
+        "purpose": "The default writer. Writes the script and scene plan through your signed-in Claude Code program. Claude account sign-in only; API keys are not used. You need Claude or Codex, not both.",
+        "costDisclosure": "Uses your own Claude subscription and its usage limits. Reelwright adds no charge and holds no credentials. One measured script stage with a question used about 13,800 tokens."
+      },
+      {
+        "name": "Codex",
+        "required": false,
+        "purpose": "The alternative to Claude. Writes the script and scene plan through your signed-in Codex app or program. ChatGPT sign-in only; API keys are not used. You need Claude or Codex, not both.",
+        "costDisclosure": "Uses your own ChatGPT plan and its Codex usage limits. Reelwright adds no charge and holds no credentials. One measured script stage with two questions used about 51,000 tokens."
+      },
+      {
+        "name": "YouTube (Google)",
+        "required": false,
+        "purpose": "Optional, once Google approves Reelwright. Publishes a finished film to your channel through the official YouTube Data API after you sign in with Google in your browser and click Publish. Until then, Reelwright prepares the video and text and opens YouTube's upload page.",
+        "costDisclosure": "No charge from Reelwright. Google's API quota and YouTube's terms apply to your account."
+      },
+      {
+        "name": "LinkedIn",
+        "required": false,
+        "purpose": "Optional. Publishes a finished film as a member post through LinkedIn's official Videos and Posts APIs after you sign in on LinkedIn's page and click Publish.",
+        "costDisclosure": "No charge from Reelwright. LinkedIn's API terms apply to your account."
+      }
+    ],
+    "privacy": {
+      "policyUrl": "https://deloresai.com/guides/reelwright-privacy/0.3.0/",
+      "dataLeavesDevice": "Script step: your brief, the script and notes, your answers to the writer's questions and any files you attach (up to 32 files, 256 MB) go to the provider you chose, Anthropic (Claude) or OpenAI (Codex), through that provider's own program and sign-in, when you start that step. Your own files: indexing, previews and speech transcripts are made on your PC; when the writer or Director works on a film, the list of its files, their transcripts and small preview pictures of your photos and videos go to the provider you chose, under your account, along with the film's look, brand and your standing preferences. Post text, when you ask for it, sends the film's title, script, chapters, music credits and chosen destinations to the same provider. Listing models sends no film content. Narration, captions timing, mixing, rendering and encoding run on your PC and send nothing. Music search, when you or the Director search, sends only the search words to Openverse (api.openverse.org); a chosen Wikimedia Commons recording is license-checked on commons.wikimedia.org and downloaded, and previews played, from upload.wikimedia.org. Imported music and sounds are copied from your PC. Getting a track from Pixabay, only when you start it and confirm: your own Claude or Codex works in a browser tab you can see on pixabay.com, and the page content and screenshots of that tab go to Anthropic or OpenAI under your account; Reelwright passes it no film content, passwords or cookies. First-launch setup downloads components from the declared hosts and sends no project data. Render helpers: if you add one, the helper program and job files go to that computer over SSH, normally on your own network. Publishing is optional: after you sign in to YouTube (Google) or LinkedIn on their own pages and click Publish on a review card, the video, title, caption and your choices go to that service through its official API. TikTok, Instagram, Facebook, X and Vimeo are export only; Reelwright sends nothing to them. Microphone clips you record stay in the film's folder unless you attach them to a message. Update check: when Reelwright starts and once a day, unless you turn it off, it asks deloresai.com whether a newer approved release exists; the request carries only Reelwright's name and version. If you approve an update in your browser, the Marketplace records that approval with your DeloresAI account, as it does for any download, and delivers the installer. No film content or usage data is sent to DeloresAI.",
+      "retention": "Projects, scripts and finished films stay in folders you choose (default Videos\\Reelwright) until you delete them; DeloresAI keeps no copy. Claude and Codex keep prompts and files under Anthropic's and OpenAI's own policies. A published video is kept by YouTube or LinkedIn under your account. Publishing keeps a local record and receipts on this PC and sign-in tokens in Windows Credential Manager until you disconnect the account; disconnecting removes them from this PC, and you revoke access at Google or LinkedIn separately. A render helper keeps the helper program and job files in Reelwright's folder on that PC until you remove them.",
+      "telemetry": "None. Reelwright sends no analytics, crash reports or usage data to DeloresAI or anyone else. Help > Send a report only saves a file you can read first; you choose whether to upload it on deloresai.com."
+    },
+    "permissions": {
+      "filesystem": [
+        "Reads and writes the project folders you choose (default Videos\\Reelwright) and the picture, audio and font files you import or attach.",
+        "Stores downloaded components, settings, helper trust files and publishing records in Reelwright's own folders under %LOCALAPPDATA%.",
+        "Writes each film's renders, narration and finished video inside that film's folder; exports publishing copies to publishing\\manual there.",
+        "Reads the SSH key file you point to for render helpers (not copied) and runs the system OpenSSH client."
+      ],
+      "credentials": [
+        "Reelwright holds no passwords or API keys. Claude and Codex keep their own sign-ins; API-key settings are ignored.",
+        "If you connect YouTube or LinkedIn, sign-in tokens are kept in Windows Credential Manager and removed when you disconnect.",
+        "Render helpers use an SSH key you point to; the key stays where it is."
+      ],
+      "domains": [
+        "deloresai.com",
+        "huggingface.co",
+        "download.blender.org",
+        "mirrors.ocf.berkeley.edu",
+        "mirror.clarkson.edu",
+        "github.com",
+        "release-assets.githubusercontent.com",
+        "api.openverse.org",
+        "commons.wikimedia.org",
+        "upload.wikimedia.org",
+        "pixabay.com",
+        "www.googleapis.com",
+        "oauth2.googleapis.com",
+        "api.linkedin.com",
+        "www.linkedin.com",
+        "api.anthropic.com",
+        "chatgpt.com",
+        "auth.openai.com",
+        "api.openai.com",
+        "us.aws.cdn.hf.co"
+      ],
+      "elevation": false,
+      "backgroundServices": false
+    },
+    "models": [
+      {
+        "name": "Ming-3.0-tts-0.5B (narrator voice, weights in safetensors)",
+        "source": "https://huggingface.co/inclusionAI/Ming-3.0-tts-0.5B/resolve/e5bd8da31ecf1b9276cdbdda821fa891068f1368/model.safetensors",
+        "license": "MIT",
+        "sha256": "45c4d78d8ad6b1d942e3da86ba035fece02de569f7b2ca7e9d121dfaf18d674c",
+        "unsafeDeserialization": false,
+        "remoteCode": false
+      }
+    ],
+    "executableDownloads": [
+      {
+        "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+        "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+        "purpose": "ffmpeg with x264 for local encoding (a separate program, never linked)"
+      }
+    ],
+    "featureNotices": [
+      {
+        "name": "Render helpers",
+        "status": "early-beta",
+        "description": "Adding other Windows PCs with NVIDIA RTX cards on your network over SSH and running test renders on them has been tested on few machines. Sending a film's own scenes to a helper is not part of this release."
+      },
+      {
+        "name": "Publishing to YouTube and LinkedIn",
+        "status": "early-beta",
+        "description": "Direct posting to YouTube opens once Google approves Reelwright; until then, and for LinkedIn in this release, the app prepares the video and text and opens the site's own upload page. Uploads have been tested against scripted test servers only; the YouTube sign-in has been completed once, on the developer's own test account. Nothing uploads before your Publish click. Other sites are export only."
+      },
+      {
+        "name": "Recorder",
+        "status": "early-beta",
+        "description": "Records short microphone clips inside the app (pronunciations, sounds you need, notes). The microphone is on only while the timer runs; clips stay in the film's folder unless you attach them to a message."
+      },
+      {
+        "name": "Your own files and free composition",
+        "status": "early-beta",
+        "description": "New in 0.3. A writer can now compose any scene from your files instead of four fixed templates. Tested with scripted writers and one live Claude-written film (a 21-second photo essay with an invented brand, in 16:9 and 9:16); the screens are new and early. Ask for changes revises a first draft before you approve it. Writing a film around several files can take several minutes and uses more of your plan than a script alone."
+      },
+      {
+        "name": "Captions and film shapes",
+        "status": "early-beta",
+        "description": "New in 0.2. Captions are optional and English only: Windows' own English speech recognizer times each word on your PC. The vertical, square and portrait shapes use the same scene templates as landscape, re-laid out for the frame."
+      },
+      {
+        "name": "Music and the mixer",
+        "status": "early-beta",
+        "description": "Music search covers openly licensed Wikimedia Commons recordings through Openverse. Getting a track from Pixabay runs your own Claude or Codex in a visible browser tab; it has been tested with scripted sessions, not yet with a live download. The mixer now covers narration, music, effects, ambience and recordings."
+      },
+      {
+        "name": "Post text for each platform",
+        "status": "early-beta",
+        "description": "New in 0.2. Drafts come from your own Claude or Codex session and are checked against each platform's length limit; you edit them before anything is posted. Tags and subtitle files are not uploaded with a post: add them on the platform's own page."
+      },
+      {
+        "name": "3D scenes (Blender)",
+        "status": "experimental",
+        "description": "Blender is not included in this release and is not downloaded; the film maker does not make 3D scenes yet."
+      }
+    ],
+    "updater": {
+      "mode": "coordinated",
+      "coordination": "Settings > Updates finds accepted stable Windows x64 releases of Reelwright on deloresai.com when the app starts, once a day (one anonymous catalog request; it can be turned off) and on request. The user approves each update in the system browser, then downloads and installs it with separate clicks. The updater checks both pinned Marketplace signatures, the exact app, publisher, repository, release asset, size and SHA-256, and checks again before setup. The proof and the one-use download capability stay in memory. There is no silent install and no direct GitHub download. Install waits until no film job, upload, recording or render-helper action is running and no other program holds Reelwright's files, then runs ordinary interactive Windows setup over the current-user installation. Setup replaces only the files it installed; films, downloaded components and settings are left in place."
+    },
+    "rollback": {
+      "dataCompatible": true,
+      "backupRequired": false,
+      "notes": "First release, so there is no earlier version to roll back to and no data to migrate: projects are plain folders (script.json, state.json, media) that the installer never touches, and uninstalling leaves them and the downloaded components in place, so no backup is required. Once a later release changes the project format, set dataCompatible and backupRequired again for that release; installing an older version over a newer one is not supported until a project-format version check exists."
+    },
+    "artwork": {
+      "iconUrl": "https://deloresai.com/media/reelwright/icon.png",
+      "thumbnailUrl": "https://deloresai.com/media/reelwright/thumbnail.png"
+    },
+    "screenshots": [
+      {
+        "url": "https://deloresai.com/media/reelwright/0-1-1/screenshot-1.png",
+        "alt": "Browser-preview sample of Reelwright's Studio: a film frame in the player, Auto with the real 1080p60 settings, and the Director chat where Claude changed a line and asks a question. Sample data, not a live run."
+      },
+      {
+        "url": "https://deloresai.com/media/reelwright/0-1-1/screenshot-2.png",
+        "alt": "Browser-preview sample of script review: Claude's script stopped before voicing, one changed line marked, scene timings, and Approve script. Sample data, not a capture of an installed app or a live AI run."
+      },
+      {
+        "url": "https://deloresai.com/media/reelwright/0-1-1/screenshot-3.png",
+        "alt": "Browser-preview sample of the Library: films as plain folders on this PC, grouped by project, with a film's cuts, exports, recordings and size on disk. Sample data, not a capture of an installed app."
+      },
+      {
+        "url": "https://deloresai.com/media/reelwright/0-1-1/screenshot-4.png",
+        "alt": "Browser-preview sample of a Director edit with Claude: a scene move made, Edit > Undo naming it, and a scene removal that asks for confirmation first. Sample data, not a live AI run."
+      },
+      {
+        "url": "https://deloresai.com/media/reelwright/0-1-1/screenshot-5.png",
+        "alt": "Browser-preview sample of the Publish dock: title and post text, YouTube's questions, and a guided-export card that opens YouTube's upload page; nothing is posted by Reelwright. Sample data."
+      }
+    ],
+    "sourceVisibility": "private",
+    "distributionAuthorization": {
+      "freeUse": true,
+      "marketplaceDistribution": true
+    },
+    "artifacts": [
+      {
+        "os": "windows",
+        "architectures": [
+          "x64"
+        ],
+        "format": "nsis",
+        "installationAdapter": "windows-nsis",
+        "preferred": true,
+        "requirements": {
+          "minimumOs": "10.0.26300",
+          "memoryGb": 8,
+          "diskMb": 8000,
+          "gpu": null,
+          "runtimes": [
+            "webview2"
+          ]
+        }
+      }
+    ]
+  },
+  "notices": [
+    {
+      "purl": "pkg:generic/inter-regular@4.001",
+      "license": "OFL-1.1",
+      "textFile": "tools/release/licenses/Inter_Regular@4.001.txt"
+    },
+    {
+      "purl": "pkg:generic/inter-semibold@4.001",
+      "license": "OFL-1.1",
+      "textFile": "tools/release/licenses/Inter_SemiBold@4.001.txt"
+    },
+    {
+      "purl": "pkg:generic/source-serif-4-regular@4.005",
+      "license": "OFL-1.1",
+      "textFile": "tools/release/licenses/Source_Serif_4_Regular@4.005.txt"
+    },
+    {
+      "purl": "pkg:cargo/adler2@2.0.1",
+      "license": "0BSD OR MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/adler2@2.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/ahash@0.8.13",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/ahash@0.8.13.txt"
+    },
+    {
+      "purl": "pkg:cargo/aho-corasick@1.1.5",
+      "license": "Unlicense OR MIT",
+      "textFile": "tools/release/licenses/aho-corasick@1.1.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/alloc-no-stdlib@3.0.0",
+      "license": "BSD-3-Clause",
+      "textFile": "tools/release/licenses/alloc-no-stdlib@3.0.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/alloc-stdlib@0.3.0",
+      "license": "BSD-3-Clause",
+      "textFile": "tools/release/licenses/alloc-stdlib@0.3.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/allocator-api2@0.2.21",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/allocator-api2@0.2.21.txt"
+    },
+    {
+      "purl": "pkg:cargo/anstream@1.0.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/anstream@1.0.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/anstyle-parse@1.0.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/anstyle-parse@1.0.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/anstyle-query@1.1.5",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/anstyle-query@1.1.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/anstyle-wincon@3.0.11",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/anstyle-wincon@3.0.11.txt"
+    },
+    {
+      "purl": "pkg:cargo/anstyle@1.0.14",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/anstyle@1.0.14.txt"
+    },
+    {
+      "purl": "pkg:cargo/anyhow@1.0.105",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/anyhow@1.0.105.txt"
+    },
+    {
+      "purl": "pkg:cargo/arrayref@0.3.9",
+      "license": "BSD-2-Clause",
+      "textFile": "tools/release/licenses/arrayref@0.3.9.txt"
+    },
+    {
+      "purl": "pkg:cargo/arrayvec@0.7.8",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/arrayvec@0.7.8.txt"
+    },
+    {
+      "purl": "pkg:cargo/ash@0.38.0%2B1.3.281",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/ash@0.38.0+1.3.281.txt"
+    },
+    {
+      "purl": "pkg:cargo/atomic-waker@1.1.2",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/atomic-waker@1.1.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/base64@0.13.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/base64@0.13.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/base64@0.22.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/base64@0.22.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/base64@0.23.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/base64@0.23.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/base64ct@1.8.3",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/base64ct@1.8.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/bit-set@0.8.0",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/bit-set@0.8.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/bit-vec@0.8.0",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/bit-vec@0.8.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/bitflags@2.13.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/bitflags@2.13.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/block-buffer@0.10.4",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/block-buffer@0.10.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/block-buffer@0.12.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/block-buffer@0.12.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/brotli-decompressor@6.4.0",
+      "license": "BSD-3-Clause OR MIT",
+      "textFile": "tools/release/licenses/brotli-decompressor@6.4.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/brotli@9.1.3",
+      "license": "BSD-3-Clause AND MIT",
+      "textFile": "tools/release/licenses/brotli@9.1.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/bs58@0.5.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/bs58@0.5.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/bytemuck@1.25.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/bytemuck@1.25.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/byteorder@1.5.0",
+      "license": "Unlicense OR MIT",
+      "textFile": "tools/release/licenses/byteorder@1.5.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/bytes@1.12.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/bytes@1.12.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/bytes@1.12.2",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/bytes@1.12.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/camino@1.2.6",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/camino@1.2.6.txt"
+    },
+    {
+      "purl": "pkg:cargo/candle-core@0.11.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/candle-core@0.11.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/candle-nn@0.11.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/candle-nn@0.11.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/cargo_metadata@0.19.2",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/cargo_metadata@0.19.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/cargo-platform@0.1.9",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/cargo-platform@0.1.9.txt"
+    },
+    {
+      "purl": "pkg:cargo/castaway@0.2.4",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/castaway@0.2.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/cfb@0.14.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/cfb@0.14.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/cfg-if@1.0.5",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/cfg-if@1.0.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/chacha20@0.10.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/chacha20@0.10.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/chrono@0.4.45",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/chrono@0.4.45.txt"
+    },
+    {
+      "purl": "pkg:cargo/clap_builder@4.6.10",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/clap_builder@4.6.10.txt"
+    },
+    {
+      "purl": "pkg:cargo/clap_builder@4.6.7",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/clap_builder@4.6.7.txt"
+    },
+    {
+      "purl": "pkg:cargo/clap_lex@1.1.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/clap_lex@1.1.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/clap_lex@1.1.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/clap_lex@1.1.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/clap@4.6.10",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/clap@4.6.10.txt"
+    },
+    {
+      "purl": "pkg:cargo/clap@4.6.7",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/clap@4.6.7.txt"
+    },
+    {
+      "purl": "pkg:cargo/colorchoice@1.0.5",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/colorchoice@1.0.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/compact_str@0.9.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/compact_str@0.9.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/const-oid@0.10.3",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/const-oid@0.10.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/const-oid@0.9.6",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/const-oid@0.9.6.txt"
+    },
+    {
+      "purl": "pkg:cargo/constant_time_eq@0.6.1",
+      "license": "CC0-1.0 OR MIT-0 OR Apache-2.0",
+      "textFile": "tools/release/licenses/constant_time_eq@0.6.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/cookie@0.18.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/cookie@0.18.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/cpal@0.18.2",
+      "license": "Apache-2.0",
+      "textFile": "tools/release/licenses/cpal@0.18.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/cpufeatures@0.2.17",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/cpufeatures@0.2.17.txt"
+    },
+    {
+      "purl": "pkg:cargo/cpufeatures@0.3.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/cpufeatures@0.3.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/crc32fast@1.5.6",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/crc32fast@1.5.6.txt"
+    },
+    {
+      "purl": "pkg:cargo/crossbeam-channel@0.5.17",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/crossbeam-channel@0.5.17.txt"
+    },
+    {
+      "purl": "pkg:cargo/crossbeam-deque@0.8.8",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/crossbeam-deque@0.8.8.txt"
+    },
+    {
+      "purl": "pkg:cargo/crossbeam-epoch@0.9.21",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/crossbeam-epoch@0.9.21.txt"
+    },
+    {
+      "purl": "pkg:cargo/crossbeam-utils@0.8.23",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/crossbeam-utils@0.8.23.txt"
+    },
+    {
+      "purl": "pkg:cargo/crypto-common@0.1.7",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/crypto-common@0.1.7.txt"
+    },
+    {
+      "purl": "pkg:cargo/crypto-common@0.2.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/crypto-common@0.2.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/cssparser@0.37.0",
+      "license": "MPL-2.0",
+      "textFile": "tools/release/licenses/cssparser@0.37.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/ctor@1.0.14",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/ctor@1.0.14.txt"
+    },
+    {
+      "purl": "pkg:cargo/curve25519-dalek@4.1.3",
+      "license": "BSD-3-Clause",
+      "textFile": "tools/release/licenses/curve25519-dalek@4.1.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/daachorse@3.0.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/daachorse@3.0.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/dary_heap@0.3.9",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/dary_heap@0.3.9.txt"
+    },
+    {
+      "purl": "pkg:cargo/dasp_sample@0.11.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/dasp_sample@0.11.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/data-url@0.3.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/data-url@0.3.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/der@0.7.10",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/der@0.7.10.txt"
+    },
+    {
+      "purl": "pkg:cargo/deranged@0.5.9",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/deranged@0.5.9.txt"
+    },
+    {
+      "purl": "pkg:cargo/derive_builder@0.20.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/derive_builder@0.20.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/derive_more@2.1.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/derive_more@2.1.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/digest@0.10.7",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/digest@0.10.7.txt"
+    },
+    {
+      "purl": "pkg:cargo/digest@0.11.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/digest@0.11.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/dirs-sys@0.5.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/dirs-sys@0.5.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/dirs@7.0.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/dirs@7.0.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/dom_query@0.28.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/dom_query@0.28.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/dpi@0.1.2",
+      "license": "Apache-2.0 AND MIT",
+      "textFile": "tools/release/licenses/dpi@0.1.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/dtoa-short@0.3.5",
+      "license": "MPL-2.0",
+      "textFile": "tools/release/licenses/dtoa-short@0.3.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/dtoa@1.0.11",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/dtoa@1.0.11.txt"
+    },
+    {
+      "purl": "pkg:cargo/dunce@1.0.5",
+      "license": "CC0-1.0 OR MIT-0 OR Apache-2.0",
+      "textFile": "tools/release/licenses/dunce@1.0.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/dyn-clone@1.0.20",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/dyn-clone@1.0.20.txt"
+    },
+    {
+      "purl": "pkg:cargo/dyn-stack@0.13.2",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/dyn-stack@0.13.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/ed25519-dalek@2.2.0",
+      "license": "BSD-3-Clause",
+      "textFile": "tools/release/licenses/ed25519-dalek@2.2.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/ed25519@2.2.3",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/ed25519@2.2.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/either@1.19.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/either@1.19.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/equivalent@1.0.3",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/equivalent@1.0.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/erased-serde@0.4.11",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/erased-serde@0.4.11.txt"
+    },
+    {
+      "purl": "pkg:cargo/esaxx-rs@0.1.10",
+      "license": "Apache-2.0",
+      "textFile": "tools/release/licenses/esaxx-rs@0.1.10.txt"
+    },
+    {
+      "purl": "pkg:cargo/euclid@0.22.14",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/euclid@0.22.14.txt"
+    },
+    {
+      "purl": "pkg:cargo/fallible-iterator@0.3.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/fallible-iterator@0.3.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/fallible-streaming-iterator@0.1.9",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/fallible-streaming-iterator@0.1.9.txt"
+    },
+    {
+      "purl": "pkg:cargo/fancy-regex@0.14.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/fancy-regex@0.14.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/fancy-regex@0.17.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/fancy-regex@0.17.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/fastrand@2.5.0",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/fastrand@2.5.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/fdeflate@0.3.7",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/fdeflate@0.3.7.txt"
+    },
+    {
+      "purl": "pkg:cargo/flate2@1.1.11",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/flate2@1.1.11.txt"
+    },
+    {
+      "purl": "pkg:cargo/float-cmp@0.9.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/float-cmp@0.9.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/float8@0.7.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/float8@0.7.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/fnv@1.0.7",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/fnv@1.0.7.txt"
+    },
+    {
+      "purl": "pkg:cargo/foldhash@0.2.0",
+      "license": "Zlib",
+      "textFile": "tools/release/licenses/foldhash@0.2.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/font-types@0.12.7",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/font-types@0.12.7.txt"
+    },
+    {
+      "purl": "pkg:cargo/fontdb@0.24.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/fontdb@0.24.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/form_urlencoded@1.2.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/form_urlencoded@1.2.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/form_urlencoded@1.2.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/form_urlencoded@1.2.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/fs2@0.4.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/fs2@0.4.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/futures-channel@0.3.34",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/futures-channel@0.3.34.txt"
+    },
+    {
+      "purl": "pkg:cargo/futures-core@0.3.34",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/futures-core@0.3.34.txt"
+    },
+    {
+      "purl": "pkg:cargo/futures-executor@0.3.34",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/futures-executor@0.3.34.txt"
+    },
+    {
+      "purl": "pkg:cargo/futures-io@0.3.34",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/futures-io@0.3.34.txt"
+    },
+    {
+      "purl": "pkg:cargo/futures-sink@0.3.34",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/futures-sink@0.3.34.txt"
+    },
+    {
+      "purl": "pkg:cargo/futures-task@0.3.34",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/futures-task@0.3.34.txt"
+    },
+    {
+      "purl": "pkg:cargo/futures-util@0.3.34",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/futures-util@0.3.34.txt"
+    },
+    {
+      "purl": "pkg:cargo/futures@0.3.34",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/futures@0.3.34.txt"
+    },
+    {
+      "purl": "pkg:cargo/gemm-c32@0.19.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/gemm-c32@0.19.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/gemm-c64@0.19.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/gemm-c64@0.19.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/gemm-common@0.19.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/gemm-common@0.19.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/gemm-f16@0.19.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/gemm-f16@0.19.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/gemm-f32@0.19.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/gemm-f32@0.19.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/gemm-f64@0.19.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/gemm-f64@0.19.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/gemm@0.19.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/gemm@0.19.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/generic-array@0.14.7",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/generic-array@0.14.7.txt"
+    },
+    {
+      "purl": "pkg:cargo/getrandom@0.2.17",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/getrandom@0.2.17.txt"
+    },
+    {
+      "purl": "pkg:cargo/getrandom@0.3.4",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/getrandom@0.3.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/getrandom@0.4.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/getrandom@0.4.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/glob@0.3.4",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/glob@0.3.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/half@2.7.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/half@2.7.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/harfrust@0.15.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/harfrust@0.15.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/hashbrown@0.12.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/hashbrown@0.12.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/hashbrown@0.16.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/hashbrown@0.16.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/hashbrown@0.17.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/hashbrown@0.17.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/hashlink@0.12.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/hashlink@0.12.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/heck@0.5.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/heck@0.5.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/hex@0.4.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/hex@0.4.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/hound@3.5.1",
+      "license": "Apache-2.0",
+      "textFile": "tools/release/licenses/hound@3.5.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/html5ever@0.39.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/html5ever@0.39.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/http-body-util@0.1.5",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/http-body-util@0.1.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/http-body@1.1.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/http-body@1.1.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/http@1.5.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/http@1.5.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/httparse@1.10.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/httparse@1.10.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/hybrid-array@0.4.15",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/hybrid-array@0.4.15.txt"
+    },
+    {
+      "purl": "pkg:cargo/hyper-rustls@0.27.10",
+      "license": "Apache-2.0 OR ISC OR MIT",
+      "textFile": "tools/release/licenses/hyper-rustls@0.27.10.txt"
+    },
+    {
+      "purl": "pkg:cargo/hyper-util@0.1.21",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/hyper-util@0.1.21.txt"
+    },
+    {
+      "purl": "pkg:cargo/hyper@1.12.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/hyper@1.12.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/hyper@1.13.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/hyper@1.13.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/icu_collections@2.3.0",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/icu_collections@2.3.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/icu_collections@2.4.0",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/icu_collections@2.4.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/icu_locale_core@2.3.0",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/icu_locale_core@2.3.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/icu_locale_core@2.4.0",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/icu_locale_core@2.4.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/icu_normalizer_data@2.3.0",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/icu_normalizer_data@2.3.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/icu_normalizer_data@2.4.0",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/icu_normalizer_data@2.4.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/icu_normalizer@2.3.0",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/icu_normalizer@2.3.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/icu_normalizer@2.4.0",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/icu_normalizer@2.4.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/icu_properties_data@2.3.0",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/icu_properties_data@2.3.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/icu_properties_data@2.4.0",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/icu_properties_data@2.4.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/icu_properties@2.3.0",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/icu_properties@2.3.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/icu_properties@2.4.0",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/icu_properties@2.4.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/icu_provider@2.3.1",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/icu_provider@2.3.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/icu_provider@2.4.0",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/icu_provider@2.4.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/idna_adapter@1.2.2",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/idna_adapter@1.2.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/idna@1.1.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/idna@1.1.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/imagesize@0.15.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/imagesize@0.15.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/indexmap@1.9.3",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/indexmap@1.9.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/indexmap@2.14.2",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/indexmap@2.14.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/infer@0.22.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/infer@0.22.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/ipnet@2.12.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/ipnet@2.12.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/is_terminal_polyfill@1.70.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/is_terminal_polyfill@1.70.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/itertools@0.14.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/itertools@0.14.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/itoa@1.0.19",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/itoa@1.0.19.txt"
+    },
+    {
+      "purl": "pkg:cargo/jiff-core@0.1.8",
+      "license": "Unlicense OR MIT",
+      "textFile": "tools/release/licenses/jiff-core@0.1.8.txt"
+    },
+    {
+      "purl": "pkg:cargo/jiff-core@1.0.2",
+      "license": "Unlicense OR MIT",
+      "textFile": "tools/release/licenses/jiff-core@1.0.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/jiff-tzdb-platform@0.1.3",
+      "license": "Unlicense OR MIT",
+      "textFile": "tools/release/licenses/jiff-tzdb-platform@0.1.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/jiff-tzdb-platform@1.0.0",
+      "license": "Unlicense OR MIT",
+      "textFile": "tools/release/licenses/jiff-tzdb-platform@1.0.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/jiff-tzdb@0.1.10",
+      "license": "Unlicense OR MIT",
+      "textFile": "tools/release/licenses/jiff-tzdb@0.1.10.txt"
+    },
+    {
+      "purl": "pkg:cargo/jiff-tzdb@1.0.0",
+      "license": "Unlicense OR MIT",
+      "textFile": "tools/release/licenses/jiff-tzdb@1.0.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/jiff@0.2.46",
+      "license": "Unlicense OR MIT",
+      "textFile": "tools/release/licenses/jiff@0.2.46.txt"
+    },
+    {
+      "purl": "pkg:cargo/jiff@1.0.3",
+      "license": "Unlicense OR MIT",
+      "textFile": "tools/release/licenses/jiff@1.0.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/jpeg-encoder@0.6.1",
+      "license": "(MIT OR Apache-2.0) AND IJG",
+      "textFile": "tools/release/licenses/jpeg-encoder@0.6.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/json-patch@4.2.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/json-patch@4.2.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/jsonptr@0.7.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/jsonptr@0.7.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/keyboard-types@0.8.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/keyboard-types@0.8.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/kurbo@0.13.1",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/kurbo@0.13.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/libc@0.2.191",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/libc@0.2.191.txt"
+    },
+    {
+      "purl": "pkg:cargo/libloading@0.8.9",
+      "license": "ISC",
+      "textFile": "tools/release/licenses/libloading@0.8.9.txt"
+    },
+    {
+      "purl": "pkg:cargo/libm@0.2.16",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/libm@0.2.16.txt"
+    },
+    {
+      "purl": "pkg:cargo/libsqlite3-sys@0.38.2",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/libsqlite3-sys@0.38.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/litemap@0.8.3",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/litemap@0.8.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/lock_api@0.4.14",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/lock_api@0.4.14.txt"
+    },
+    {
+      "purl": "pkg:cargo/log@0.4.35",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/log@0.4.35.txt"
+    },
+    {
+      "purl": "pkg:cargo/lru-slab@0.1.3",
+      "license": "MIT OR Apache-2.0 OR Zlib",
+      "textFile": "tools/release/licenses/lru-slab@0.1.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/macro_rules_attribute@0.2.3",
+      "license": "Apache-2.0 OR MIT OR Zlib",
+      "textFile": "tools/release/licenses/macro_rules_attribute@0.2.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/markup5ever@0.39.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/markup5ever@0.39.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/memchr@2.8.3",
+      "license": "Unlicense OR MIT",
+      "textFile": "tools/release/licenses/memchr@2.8.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/memmap2@0.9.12",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/memmap2@0.9.12.txt"
+    },
+    {
+      "purl": "pkg:cargo/mime@0.3.18",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/mime@0.3.18.txt"
+    },
+    {
+      "purl": "pkg:cargo/minimal-lexical@0.2.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/minimal-lexical@0.2.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/miniz_oxide@0.8.9",
+      "license": "MIT OR Zlib OR Apache-2.0",
+      "textFile": "tools/release/licenses/miniz_oxide@0.8.9.txt"
+    },
+    {
+      "purl": "pkg:cargo/miniz_oxide@0.9.1",
+      "license": "MIT OR Zlib OR Apache-2.0",
+      "textFile": "tools/release/licenses/miniz_oxide@0.9.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/mio@1.2.4",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/mio@1.2.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/mio@1.2.5",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/mio@1.2.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/monostate@0.1.18",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/monostate@0.1.18.txt"
+    },
+    {
+      "purl": "pkg:cargo/muda@0.20.0",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/muda@0.20.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/new_debug_unreachable@1.0.6",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/new_debug_unreachable@1.0.6.txt"
+    },
+    {
+      "purl": "pkg:cargo/nom@7.1.3",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/nom@7.1.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/ntapi@0.4.3",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/ntapi@0.4.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/num_cpus@1.17.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/num_cpus@1.17.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/num-complex@0.4.6",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/num-complex@0.4.6.txt"
+    },
+    {
+      "purl": "pkg:cargo/num-conv@0.2.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/num-conv@0.2.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/num-integer@0.1.47",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/num-integer@0.1.47.txt"
+    },
+    {
+      "purl": "pkg:cargo/num-traits@0.2.19",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/num-traits@0.2.19.txt"
+    },
+    {
+      "purl": "pkg:cargo/once_cell_polyfill@1.70.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/once_cell_polyfill@1.70.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/once_cell@1.21.4",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/once_cell@1.21.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/option-ext@0.2.0",
+      "license": "MPL-2.0",
+      "textFile": "tools/release/licenses/option-ext@0.2.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/parking_lot_core@0.9.12",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/parking_lot_core@0.9.12.txt"
+    },
+    {
+      "purl": "pkg:cargo/parking_lot@0.12.5",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/parking_lot@0.12.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/percent-encoding@2.3.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/percent-encoding@2.3.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/phf_shared@0.13.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/phf_shared@0.13.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/phf@0.13.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/phf@0.13.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/pico-args@0.5.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/pico-args@0.5.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/pin-project-lite@0.2.17",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/pin-project-lite@0.2.17.txt"
+    },
+    {
+      "purl": "pkg:cargo/pin-project-lite@0.2.18",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/pin-project-lite@0.2.18.txt"
+    },
+    {
+      "purl": "pkg:cargo/pkcs8@0.10.2",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/pkcs8@0.10.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/plist@1.10.4",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/plist@1.10.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/png@0.18.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/png@0.18.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/polycool@0.4.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/polycool@0.4.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/potential_utf@0.1.6",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/potential_utf@0.1.6.txt"
+    },
+    {
+      "purl": "pkg:cargo/powerfmt@0.2.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/powerfmt@0.2.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/ppv-lite86@0.2.21",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/ppv-lite86@0.2.21.txt"
+    },
+    {
+      "purl": "pkg:cargo/precomputed-hash@0.1.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/precomputed-hash@0.1.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/primal-check@0.3.4",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/primal-check@0.3.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/proc-macro2@1.0.107",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/proc-macro2@1.0.107.txt"
+    },
+    {
+      "purl": "pkg:cargo/pulp-wasm-simd-flag@0.1.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/pulp-wasm-simd-flag@0.1.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/pulp@0.22.3",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/pulp@0.22.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/quick-xml@0.42.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/quick-xml@0.42.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/quinn-proto@0.11.19",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/quinn-proto@0.11.19.txt"
+    },
+    {
+      "purl": "pkg:cargo/quinn-udp@0.5.16",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/quinn-udp@0.5.16.txt"
+    },
+    {
+      "purl": "pkg:cargo/quinn@0.11.12",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/quinn@0.11.12.txt"
+    },
+    {
+      "purl": "pkg:cargo/quote@1.0.47",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/quote@1.0.47.txt"
+    },
+    {
+      "purl": "pkg:cargo/rand_chacha@0.9.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rand_chacha@0.9.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/rand_core@0.10.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rand_core@0.10.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rand_core@0.6.4",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rand_core@0.6.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/rand_core@0.9.5",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rand_core@0.9.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/rand_distr@0.5.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rand_distr@0.5.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rand_pcg@0.10.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rand_pcg@0.10.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/rand_pcg@0.10.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rand_pcg@0.10.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/rand@0.10.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rand@0.10.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/rand@0.10.4",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rand@0.10.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/rand@0.9.5",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rand@0.9.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/raw-cpuid@11.6.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/raw-cpuid@11.6.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/raw-window-handle@0.6.2",
+      "license": "MIT OR Apache-2.0 OR Zlib",
+      "textFile": "tools/release/licenses/raw-window-handle@0.6.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/rayon-cond@0.4.0",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/rayon-cond@0.4.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/rayon-core@1.13.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rayon-core@1.13.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/rayon@1.12.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rayon@1.12.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/read-fonts@0.46.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/read-fonts@0.46.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/realfft@3.5.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/realfft@3.5.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/reborrow@0.5.5",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/reborrow@0.5.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/ref-cast@1.0.27",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/ref-cast@1.0.27.txt"
+    },
+    {
+      "purl": "pkg:cargo/regex-automata@0.4.19",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/regex-automata@0.4.19.txt"
+    },
+    {
+      "purl": "pkg:cargo/regex-syntax@0.8.12",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/regex-syntax@0.8.12.txt"
+    },
+    {
+      "purl": "pkg:cargo/regex@1.13.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/regex@1.13.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/relative-path@2.0.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/relative-path@2.0.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/reqwest@0.12.28",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/reqwest@0.12.28.txt"
+    },
+    {
+      "purl": "pkg:cargo/resvg@0.50.0",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/resvg@0.50.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/rfd@0.16.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/rfd@0.16.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rgb@0.8.53",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/rgb@0.8.53.txt"
+    },
+    {
+      "purl": "pkg:cargo/ring@0.17.14",
+      "license": "Apache-2.0 AND ISC",
+      "textFile": "tools/release/licenses/ring@0.17.14.txt"
+    },
+    {
+      "purl": "pkg:cargo/rmcp@3.11.0",
+      "license": "Apache-2.0",
+      "textFile": "tools/release/licenses/rmcp@3.11.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/roxmltree@0.21.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/roxmltree@0.21.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/rquickjs-core@0.14.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/rquickjs-core@0.14.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/rquickjs-sys@0.14.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/rquickjs-sys@0.14.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/rquickjs@0.14.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/rquickjs@0.14.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/rusqlite@0.40.2",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/rusqlite@0.40.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/rustc-hash@2.1.3",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/rustc-hash@2.1.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/rustfft@6.4.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rustfft@6.4.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rustls-pki-types@1.15.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rustls-pki-types@1.15.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rustls-pki-types@1.16.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rustls-pki-types@1.16.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/rustls-webpki@0.103.16",
+      "license": "ISC",
+      "textFile": "tools/release/licenses/rustls-webpki@0.103.16.txt"
+    },
+    {
+      "purl": "pkg:cargo/rustls-webpki@0.103.17",
+      "license": "ISC",
+      "textFile": "tools/release/licenses/rustls-webpki@0.103.17.txt"
+    },
+    {
+      "purl": "pkg:cargo/rustls@0.23.46",
+      "license": "Apache-2.0 OR ISC OR MIT",
+      "textFile": "tools/release/licenses/rustls@0.23.46.txt"
+    },
+    {
+      "purl": "pkg:cargo/ryu@1.0.23",
+      "license": "Apache-2.0 OR BSL-1.0",
+      "textFile": "tools/release/licenses/ryu@1.0.23.txt"
+    },
+    {
+      "purl": "pkg:cargo/safetensors@0.8.0",
+      "license": "Apache-2.0",
+      "textFile": "tools/release/licenses/safetensors@0.8.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/same-file@1.0.6",
+      "license": "Unlicense OR MIT",
+      "textFile": "tools/release/licenses/same-file@1.0.6.txt"
+    },
+    {
+      "purl": "pkg:cargo/schemars@0.8.22",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/schemars@0.8.22.txt"
+    },
+    {
+      "purl": "pkg:cargo/schemars@0.9.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/schemars@0.9.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/schemars@1.2.3",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/schemars@1.2.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/scopeguard@1.2.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/scopeguard@1.2.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/selectors@0.38.0",
+      "license": "MPL-2.0",
+      "textFile": "tools/release/licenses/selectors@0.38.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/semver@1.0.28",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/semver@1.0.28.txt"
+    },
+    {
+      "purl": "pkg:cargo/serde_core@1.0.229",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/serde_core@1.0.229.txt"
+    },
+    {
+      "purl": "pkg:cargo/serde_json@1.0.152",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/serde_json@1.0.152.txt"
+    },
+    {
+      "purl": "pkg:cargo/serde_json@1.0.154",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/serde_json@1.0.154.txt"
+    },
+    {
+      "purl": "pkg:cargo/serde_spanned@1.1.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/serde_spanned@1.1.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/serde_urlencoded@0.7.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/serde_urlencoded@0.7.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/serde_with@3.25.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/serde_with@3.25.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/serde-untagged@0.1.9",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/serde-untagged@0.1.9.txt"
+    },
+    {
+      "purl": "pkg:cargo/serde@1.0.229",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/serde@1.0.229.txt"
+    },
+    {
+      "purl": "pkg:cargo/serialize-to-javascript@0.1.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/serialize-to-javascript@0.1.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/servo_arc@0.4.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/servo_arc@0.4.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/sha2@0.10.9",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/sha2@0.10.9.txt"
+    },
+    {
+      "purl": "pkg:cargo/sha2@0.11.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/sha2@0.11.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/signature@2.2.0",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/signature@2.2.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/simd-adler32@0.3.10",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/simd-adler32@0.3.10.txt"
+    },
+    {
+      "purl": "pkg:cargo/simplecss@0.2.2",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/simplecss@0.2.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/siphasher@1.0.4",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/siphasher@1.0.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/skia-bindings@0.157.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/skia-bindings@0.157.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/skia-safe@0.157.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/skia-safe@0.157.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/skrifa@0.49.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/skrifa@0.49.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/slab@0.4.12",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/slab@0.4.12.txt"
+    },
+    {
+      "purl": "pkg:cargo/slotmap@1.1.1",
+      "license": "Zlib",
+      "textFile": "tools/release/licenses/slotmap@1.1.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/smallvec@1.16.6",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/smallvec@1.16.6.txt"
+    },
+    {
+      "purl": "pkg:cargo/socket2@0.6.5",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/socket2@0.6.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/softbuffer@0.4.8",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/softbuffer@0.4.8.txt"
+    },
+    {
+      "purl": "pkg:cargo/spki@0.7.3",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/spki@0.7.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/spm_precompiled@0.1.4",
+      "license": "Apache-2.0",
+      "textFile": "tools/release/licenses/spm_precompiled@0.1.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/stable_deref_trait@1.2.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/stable_deref_trait@1.2.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/static_assertions@1.1.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/static_assertions@1.1.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/strength_reduce@0.2.4",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/strength_reduce@0.2.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/strict-num@0.1.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/strict-num@0.1.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/string_cache@0.9.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/string_cache@0.9.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/strsim@0.11.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/strsim@0.11.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/subtle@2.6.1",
+      "license": "BSD-3-Clause",
+      "textFile": "tools/release/licenses/subtle@2.6.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/svgtypes@0.16.2",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/svgtypes@0.16.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/sync_wrapper@1.0.2",
+      "license": "Apache-2.0",
+      "textFile": "tools/release/licenses/sync_wrapper@1.0.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/sysinfo@0.30.13",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/sysinfo@0.30.13.txt"
+    },
+    {
+      "purl": "pkg:cargo/tao@0.37.3",
+      "license": "Apache-2.0",
+      "textFile": "tools/release/licenses/tao@0.37.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/tauri-plugin-dialog@2.7.3",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/tauri-plugin-dialog@2.7.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/tauri-plugin-fs@2.7.1",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/tauri-plugin-fs@2.7.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/tauri-runtime-wry@2.12.5",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/tauri-runtime-wry@2.12.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/tauri-runtime@2.12.4",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/tauri-runtime@2.12.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/tauri-utils@2.10.4",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/tauri-utils@2.10.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/tauri@2.12.3",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/tauri@2.12.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/tempfile@3.27.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/tempfile@3.27.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/tendril@0.5.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/tendril@0.5.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/thiserror@2.0.21",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/thiserror@2.0.21.txt"
+    },
+    {
+      "purl": "pkg:cargo/time-core@0.1.9",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/time-core@0.1.9.txt"
+    },
+    {
+      "purl": "pkg:cargo/time@0.3.55",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/time@0.3.55.txt"
+    },
+    {
+      "purl": "pkg:cargo/tiny-skia-path@0.12.0",
+      "license": "BSD-3-Clause",
+      "textFile": "tools/release/licenses/tiny-skia-path@0.12.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/tiny-skia@0.12.0",
+      "license": "BSD-3-Clause",
+      "textFile": "tools/release/licenses/tiny-skia@0.12.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/tinystr@0.8.4",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/tinystr@0.8.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/tinystr@0.8.5",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/tinystr@0.8.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/tinyvec@1.13.3",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/tinyvec@1.13.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/tokenizers@0.22.2",
+      "license": "Apache-2.0",
+      "textFile": "tools/release/licenses/tokenizers@0.22.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/tokenizers@0.23.2",
+      "license": "Apache-2.0",
+      "textFile": "tools/release/licenses/tokenizers@0.23.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/tokio-rustls@0.26.6",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/tokio-rustls@0.26.6.txt"
+    },
+    {
+      "purl": "pkg:cargo/tokio-util@0.7.20",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/tokio-util@0.7.20.txt"
+    },
+    {
+      "purl": "pkg:cargo/tokio@1.53.2",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/tokio@1.53.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/tokio@1.54.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/tokio@1.54.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/toml_datetime@1.1.3%2Bspec-1.1.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/toml_datetime@1.1.3+spec-1.1.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/toml_parser@1.1.6%2Bspec-1.1.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/toml_parser@1.1.6+spec-1.1.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/toml_writer@1.2.0%2Bspec-1.1.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/toml_writer@1.2.0+spec-1.1.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/toml@1.2.2%2Bspec-1.1.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/toml@1.2.2+spec-1.1.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/tower-http@0.6.11",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/tower-http@0.6.11.txt"
+    },
+    {
+      "purl": "pkg:cargo/tower-layer@0.3.3",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/tower-layer@0.3.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/tower-service@0.3.3",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/tower-service@0.3.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/tower@0.5.3",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/tower@0.5.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/tracing-core@0.1.36",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/tracing-core@0.1.36.txt"
+    },
+    {
+      "purl": "pkg:cargo/tracing@0.1.44",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/tracing@0.1.44.txt"
+    },
+    {
+      "purl": "pkg:cargo/transpose@0.2.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/transpose@0.2.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/tray-icon@0.25.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/tray-icon@0.25.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/try-lock@0.2.5",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/try-lock@0.2.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/typed-path@0.13.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/typed-path@0.13.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/typeid@1.0.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/typeid@1.0.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/typenum@1.20.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/typenum@1.20.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/unicode_categories@0.1.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/unicode_categories@0.1.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/unicode-bidi@0.3.18",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/unicode-bidi@0.3.18.txt"
+    },
+    {
+      "purl": "pkg:cargo/unicode-general-category@1.1.0",
+      "license": "Apache-2.0",
+      "textFile": "tools/release/licenses/unicode-general-category@1.1.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/unicode-ident@1.0.27",
+      "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "textFile": "tools/release/licenses/unicode-ident@1.0.27.txt"
+    },
+    {
+      "purl": "pkg:cargo/unicode-normalization-alignments@0.1.12",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/unicode-normalization-alignments@0.1.12.txt"
+    },
+    {
+      "purl": "pkg:cargo/unicode-normalization@0.1.26",
+      "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "textFile": "tools/release/licenses/unicode-normalization@0.1.26.txt"
+    },
+    {
+      "purl": "pkg:cargo/unicode-script@0.5.9",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/unicode-script@0.5.9.txt"
+    },
+    {
+      "purl": "pkg:cargo/unicode-segmentation@1.13.3",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/unicode-segmentation@1.13.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/unicode-vo@0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/unicode-vo@0.1.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/untrusted@0.9.0",
+      "license": "ISC",
+      "textFile": "tools/release/licenses/untrusted@0.9.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/url@2.5.8",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/url@2.5.8.txt"
+    },
+    {
+      "purl": "pkg:cargo/url@2.5.9",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/url@2.5.9.txt"
+    },
+    {
+      "purl": "pkg:cargo/urlpattern@0.6.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/urlpattern@0.6.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/usvg@0.50.0",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/usvg@0.50.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/utf_types@1.0.0",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/utf_types@1.0.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/utf8_iter@1.0.4",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/utf8_iter@1.0.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/utf8_iter@1.1.0",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/utf8_iter@1.1.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/utf8parse@0.2.2",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/utf8parse@0.2.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/uuid@1.26.1",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/uuid@1.26.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/uuid@1.29.3",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/uuid@1.29.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/walkdir@2.5.0",
+      "license": "Unlicense OR MIT",
+      "textFile": "tools/release/licenses/walkdir@2.5.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/walkdir@2.5.1",
+      "license": "Unlicense OR MIT",
+      "textFile": "tools/release/licenses/walkdir@2.5.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/want@0.3.2",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/want@0.3.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/web_atoms@0.2.6",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/web_atoms@0.2.6.txt"
+    },
+    {
+      "purl": "pkg:cargo/web-time@1.1.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/web-time@1.1.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/webpki-roots@1.0.10",
+      "license": "CDLA-Permissive-2.0",
+      "textFile": "tools/release/licenses/webpki-roots@1.0.10.txt"
+    },
+    {
+      "purl": "pkg:cargo/webpki-roots@1.0.12",
+      "license": "CDLA-Permissive-2.0",
+      "textFile": "tools/release/licenses/webpki-roots@1.0.12.txt"
+    },
+    {
+      "purl": "pkg:cargo/webview2-com-sys@0.39.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/webview2-com-sys@0.39.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/webview2-com@0.39.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/webview2-com@0.39.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/winapi-util@0.1.11",
+      "license": "Unlicense OR MIT",
+      "textFile": "tools/release/licenses/winapi-util@0.1.11.txt"
+    },
+    {
+      "purl": "pkg:cargo/winapi@0.3.9",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/winapi@0.3.9.txt"
+    },
+    {
+      "purl": "pkg:cargo/window-vibrancy@0.8.1",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/window-vibrancy@0.8.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows_x86_64_msvc@0.52.6",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows_x86_64_msvc@0.52.6.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows_x86_64_msvc@0.53.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows_x86_64_msvc@0.53.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows-collections@0.3.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows-collections@0.3.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows-core@0.52.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows-core@0.52.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows-core@0.62.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows-core@0.62.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows-future@0.3.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows-future@0.3.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows-link@0.2.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows-link@0.2.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows-numerics@0.3.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows-numerics@0.3.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows-result@0.4.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows-result@0.4.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows-strings@0.5.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows-strings@0.5.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows-sys@0.60.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows-sys@0.60.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows-sys@0.61.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows-sys@0.61.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows-targets@0.52.6",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows-targets@0.52.6.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows-targets@0.53.5",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows-targets@0.53.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows-threading@0.2.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows-threading@0.2.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows-version@0.1.7",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows-version@0.1.7.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows@0.52.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows@0.52.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/windows@0.62.2",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/windows@0.62.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/winnow@1.0.5",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/winnow@1.0.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/writeable@0.6.4",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/writeable@0.6.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/wry@0.57.3",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/wry@0.57.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/xmlwriter@0.1.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/xmlwriter@0.1.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/yoke@0.8.4",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/yoke@0.8.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/zerocopy@0.8.65",
+      "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/zerocopy@0.8.65.txt"
+    },
+    {
+      "purl": "pkg:cargo/zerofrom@0.1.8",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/zerofrom@0.1.8.txt"
+    },
+    {
+      "purl": "pkg:cargo/zeroize@1.9.2",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/zeroize@1.9.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/zerotrie@0.2.5",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/zerotrie@0.2.5.txt"
+    },
+    {
+      "purl": "pkg:cargo/zerovec@0.11.8",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/zerovec@0.11.8.txt"
+    },
+    {
+      "purl": "pkg:cargo/zerovec@0.11.9",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/zerovec@0.11.9.txt"
+    },
+    {
+      "purl": "pkg:cargo/zip@9.8.2",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/zip@9.8.2.txt"
+    },
+    {
+      "purl": "pkg:cargo/zlib-rs@0.6.9",
+      "license": "Zlib",
+      "textFile": "tools/release/licenses/zlib-rs@0.6.9.txt"
+    },
+    {
+      "purl": "pkg:cargo/zmij@1.0.23",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/zmij@1.0.23.txt"
+    },
+    {
+      "purl": "pkg:cargo/zune-core@0.5.3",
+      "license": "MIT OR Apache-2.0 OR Zlib",
+      "textFile": "tools/release/licenses/zune-core@0.5.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/zune-jpeg@0.5.15",
+      "license": "MIT OR Apache-2.0 OR Zlib",
+      "textFile": "tools/release/licenses/zune-jpeg@0.5.15.txt"
+    },
+    {
+      "purl": "pkg:npm/%40tauri-apps/api@2.12.5",
+      "license": "Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/_tauri-apps_api@2.12.5.txt"
+    },
+    {
+      "purl": "pkg:npm/csstype@3.2.4",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/csstype@3.2.4.txt"
+    },
+    {
+      "purl": "pkg:npm/seroval@1.6.12",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/seroval@1.6.12.txt"
+    },
+    {
+      "purl": "pkg:npm/seroval-plugins@1.6.12",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/seroval-plugins@1.6.12.txt"
+    },
+    {
+      "purl": "pkg:npm/solid-js@1.9.20",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/solid-js@1.9.20.txt"
+    },
+    {
+      "purl": "file:Reelwright",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/Reelwright@0.4.3.txt"
+    },
+    {
+      "purl": "file:\\expanded\\$PLUGINSDIR\\StartMenu",
+      "license": "Zlib",
+      "textFile": "tools/release/licenses/_expanded__PLUGINSDIR_StartMenu@installer plugin.txt"
+    },
+    {
+      "purl": "file:\\expanded\\$PLUGINSDIR\\System",
+      "license": "Zlib",
+      "textFile": "tools/release/licenses/_expanded__PLUGINSDIR_System@installer plugin.txt"
+    },
+    {
+      "purl": "file:\\expanded\\$PLUGINSDIR\\nsDialogs",
+      "license": "Zlib",
+      "textFile": "tools/release/licenses/_expanded__PLUGINSDIR_nsDialogs@installer plugin.txt"
+    },
+    {
+      "purl": "file:\\expanded\\$PLUGINSDIR\\nsis_tauri_utils",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/_expanded__PLUGINSDIR_nsis_tauri_utils@installer plugin.txt"
+    },
+    {
+      "purl": "file:\\expanded\\bin\\rw",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/_expanded_bin_rw@UNKNOWN.txt"
+    },
+    {
+      "purl": "file:\\expanded\\bin\\rw-agent-mcp",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/_expanded_bin_rw-agent-mcp@UNKNOWN.txt"
+    },
+    {
+      "purl": "file:\\expanded\\bin\\rw-agents",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/_expanded_bin_rw-agents@UNKNOWN.txt"
+    },
+    {
+      "purl": "file:\\expanded\\bin\\rw-components",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/_expanded_bin_rw-components@UNKNOWN.txt"
+    },
+    {
+      "purl": "file:\\expanded\\bin\\rw-motion",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/_expanded_bin_rw-motion@UNKNOWN.txt"
+    },
+    {
+      "purl": "file:\\expanded\\bin\\rw-pronounce",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/_expanded_bin_rw-pronounce@UNKNOWN.txt"
+    },
+    {
+      "purl": "file:\\expanded\\bin\\rw-voice",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/_expanded_bin_rw-voice@UNKNOWN.txt"
+    },
+    {
+      "purl": "file:\\expanded\\bin\\rw-worker",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/_expanded_bin_rw-worker@UNKNOWN.txt"
+    },
+    {
+      "purl": "pkg:cargo/bytemuck_derive@1.12.1",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/bytemuck_derive@1.12.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/curve25519-dalek-derive@0.1.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/curve25519-dalek-derive@0.1.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/darling@0.24.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/darling@0.24.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/darling_core@0.24.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/darling_core@0.24.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/displaydoc@0.2.7",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/displaydoc@0.2.7.txt"
+    },
+    {
+      "purl": "pkg:cargo/ident_case@1.0.1",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/ident_case@1.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/paste@1.0.15",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/paste@1.0.15.txt"
+    },
+    {
+      "purl": "pkg:cargo/reelwright@0.0.1",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/reelwright@0.0.1.txt"
+    },
+    {
+      "purl": "pkg:npm/reelwright-app@0.4.3",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/reelwright-app@0.4.3.txt"
+    },
+    {
+      "purl": "pkg:cargo/rustversion@1.0.23",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/rustversion@1.0.23.txt"
+    },
+    {
+      "purl": "pkg:cargo/rw-agent-mcp@0.0.1",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/rw-agent-mcp@0.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rw-agents@0.0.1",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/rw-agents@0.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rw-bridge@0.0.1",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/rw-bridge@0.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rw-components@0.0.1",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/rw-components@0.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rw-core@0.0.1",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/rw-core@0.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rw-hardware@0.0.1",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/rw-hardware@0.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rw-motion@0.0.1",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/rw-motion@0.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rw-pronounce@0.0.1",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/rw-pronounce@0.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rw-publish@0.0.1",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/rw-publish@0.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rw-record@0.0.1",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/rw-record@0.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rw-studio@0.0.1",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/rw-studio@0.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rw-voice@0.0.1",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/rw-voice@0.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/rw-worker@0.0.1",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/rw-worker@0.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/seq-macro@0.3.6",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/seq-macro@0.3.6.txt"
+    },
+    {
+      "purl": "pkg:cargo/serde_repr@0.1.21",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/serde_repr@0.1.21.txt"
+    },
+    {
+      "purl": "pkg:cargo/serde_with_macros@3.25.0",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/serde_with_macros@3.25.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/studio-library@0.0.1",
+      "license": "LicenseRef-PolyForm-Shield-1.0.0",
+      "textFile": "tools/release/licenses/studio-library@0.0.1.txt"
+    },
+    {
+      "purl": "pkg:cargo/syn@2.0.119",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/syn@2.0.119.txt"
+    },
+    {
+      "purl": "pkg:cargo/syn@3.0.10",
+      "license": "MIT OR Apache-2.0",
+      "textFile": "tools/release/licenses/syn@3.0.10.txt"
+    },
+    {
+      "purl": "pkg:cargo/synstructure@0.14.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/synstructure@0.14.0.txt"
+    },
+    {
+      "purl": "pkg:cargo/tracing-attributes@0.1.31",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/tracing-attributes@0.1.31.txt"
+    },
+    {
+      "purl": "pkg:cargo/yoke-derive@0.8.4",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/yoke-derive@0.8.4.txt"
+    },
+    {
+      "purl": "pkg:cargo/zerocopy-derive@0.8.65",
+      "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
+      "textFile": "tools/release/licenses/zerocopy-derive@0.8.65.txt"
+    },
+    {
+      "purl": "pkg:cargo/zerofrom-derive@0.1.8",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/zerofrom-derive@0.1.8.txt"
+    },
+    {
+      "purl": "pkg:cargo/zerovec-derive@0.11.6",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/zerovec-derive@0.11.6.txt"
+    },
+    {
+      "purl": "pkg:cargo/zerovec-derive@0.11.7",
+      "license": "Unicode-3.0",
+      "textFile": "tools/release/licenses/zerovec-derive@0.11.7.txt"
+    }
+  ]
+}

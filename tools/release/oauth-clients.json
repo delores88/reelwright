@@ -1,0 +1,5 @@
+{
+  "_note": "Public OAuth client IDs compiled into release builds (crates/rw-studio/src/publish.rs client_id). Not secrets: Google and LinkedIn show them in every sign-in URL. Any client secret stays in Windows Credential Manager and never in this repo. Registered by the Codex builder on Ben's accounts, 2026-11-25 (docs/inbox/codex-g3-youtube-testing.md).",
+  "RW_YOUTUBE_CLIENT_ID": "937074634411-mmmfg0sp4kuu6g1s80mqqur0bdimk300.apps.googleusercontent.com",
+  "RW_LINKEDIN_CLIENT_ID": ""
+}

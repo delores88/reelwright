@@ -1,0 +1,4 @@
+# Preserve the byte-exact upstream source snapshots and their original whitespace.
+license-upstream/*.txt -text -whitespace
+# Generated notices normalize line endings but retain upstream whitespace.
+licenses/*.txt text eol=lf -whitespace

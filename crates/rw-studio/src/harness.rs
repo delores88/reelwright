@@ -1,0 +1,697 @@
+//! Studio owns the turn, its process tree, and the association between a film and
+//! the native provider thread. Providers work in the ordinary film directory.
+use crate::{finishing::Toolkit, library};
+use anyhow::{Context, Result, bail, ensure};
+use rw_agents::OwnedProcess;
+pub use rw_core::creative_artifacts;
+pub use rw_core::creative_files::{Candidate, Version, candidates, versions};
+use rw_core::{creative_artifacts::Inventory, creative_files, project};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    fs::{self, File},
+    io::{BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
+    sync::{Arc, LazyLock, Mutex},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+pub use studio_library::windows_ops::folder_id as film_id;
+
+#[derive(Serialize)]
+pub struct Request {
+    pub request_id: String,
+    /// The film's chat this message belongs to ("" is the film's first chat). One AI per chat.
+    pub chat: String,
+    pub provider: String,
+    pub text: String,
+    pub mode: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub behavior: Option<String>,
+    pub attachments: Vec<PathBuf>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Turn {
+    pub request_id: String,
+    /// The chat it belongs to; turns from before 0.4.2 are the film's first chat ("").
+    #[serde(default)]
+    pub chat: String,
+    pub provider: String,
+    pub text: String,
+    pub reply: String,
+    pub status: String,
+    pub detail: String,
+    pub started_ms: u64,
+    pub version: Option<String>,
+    pub artifacts: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Record {
+    turn: Turn,
+    signature: String,
+    session: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct Approval {
+    request_id: String,
+    tool: String,
+    command: String,
+}
+
+#[derive(Clone, Serialize)]
+pub struct Active {
+    request_id: String,
+    chat: String,
+    activity: String,
+    reply: String,
+    approvals: Vec<Approval>,
+}
+/// One of the film's chats: locked to the AI that answered it (the last one, for chats from before 0.4.2).
+#[derive(Clone, Serialize)]
+pub struct Chat {
+    pub id: String,
+    pub provider: String,
+    pub title: String,
+    pub turns: usize,
+    pub last_ms: u64,
+}
+#[derive(Serialize)]
+pub struct State {
+    pub turns: Vec<Turn>,
+    pub active: Option<Active>,
+    pub chats: Vec<Chat>,
+}
+
+fn valid_chat(id: &str) -> bool {
+    id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+}
+
+fn names(dir: &Path) -> HashMap<String, String> {
+    File::open(dir.join("chat-names.json"))
+        .ok()
+        .and_then(|f| serde_json::from_reader(BufReader::new(f)).ok())
+        .unwrap_or_default()
+}
+
+/// The film's chats, most recent first. A chat's title is the name the user gave it, or its first message.
+pub fn chats(dir: &Path, turns: &[Turn]) -> Vec<Chat> {
+    let named = names(dir);
+    let mut out: Vec<Chat> = Vec::new();
+    for t in turns {
+        match out.iter_mut().find(|c| c.id == t.chat) {
+            Some(c) => {
+                c.provider = t.provider.clone();
+                c.turns += 1;
+                c.last_ms = c.last_ms.max(t.started_ms);
+            }
+            None => {
+                // The first line the user typed (not the tray's standing-preferences line on top).
+                let first = t
+                    .text
+                    .lines()
+                    .map(str::trim)
+                    .find(|l| {
+                        !l.is_empty() && !l.starts_with("Standing preferences from the tool tray")
+                    })
+                    .unwrap_or("")
+                    .trim_start_matches(['#', '*', '-', ' '])
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let mut title: String = first.chars().take(48).collect();
+                if first.chars().count() > 48 {
+                    title.push('…');
+                }
+                out.push(Chat {
+                    id: t.chat.clone(),
+                    provider: t.provider.clone(),
+                    title,
+                    turns: 1,
+                    last_ms: t.started_ms,
+                })
+            }
+        }
+    }
+    for c in &mut out {
+        if let Some(n) = named.get(&c.id).filter(|n| !n.trim().is_empty()) {
+            c.title = n.clone();
+        }
+    }
+    out.sort_by(|a, b| b.last_ms.cmp(&a.last_ms));
+    out
+}
+
+/// Name one of the film's chats (an empty name goes back to its first message).
+pub fn rename(dir: &Path, chat: &str, name: &str) -> Result<()> {
+    ensure!(valid_chat(chat), "That chat does not exist.");
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    ensure!(name.chars().count() <= 80, "Use a name of up to 80 characters.");
+    let mut all = names(dir);
+    if name.is_empty() {
+        all.remove(chat);
+    } else {
+        all.insert(chat.to_owned(), name);
+    }
+    fs::create_dir_all(dir)?;
+    project::write(&dir.join("chat-names.json"), &all)
+}
+
+struct Running {
+    view: Active,
+    stopped: bool,
+    child: Option<OwnedProcess>,
+}
+type Live = Arc<Mutex<Running>>;
+static RUNNING: LazyLock<Mutex<HashMap<PathBuf, Live>>> = LazyLock::new(Mutex::default);
+
+fn lock(dir: &Path) -> Result<File> {
+    fs::create_dir_all(dir)?;
+    let f = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("active.lock"))?;
+    f.try_lock()
+        .context("Another Studio turn or restore is using this film.")?;
+    Ok(f)
+}
+
+fn history(dir: &Path) -> Result<Vec<Record>> {
+    match File::open(dir.join("turns.json")) {
+        Ok(f) => Ok(serde_json::from_reader(BufReader::new(f)).context("Read film conversation")?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn save(dir: &Path, records: &[Record]) -> Result<()> {
+    project::write(&dir.join("turns.json"), &records)
+}
+
+pub fn baseline(dir: &Path, film: &Path) -> Result<Inventory> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join("baseline.json");
+    match File::open(&path) {
+        Ok(f) => return Ok(serde_json::from_reader(BufReader::new(f))?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    let inventory = creative_artifacts::inventory(film)?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(temp.as_file_mut(), &inventory)?;
+    temp.as_file().sync_all()?;
+    match temp.persist_noclobber(&path) {
+        Ok(_) => Ok(inventory),
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
+            Ok(serde_json::from_reader(BufReader::new(File::open(path)?))?)
+        }
+        Err(e) => Err(e.error.into()),
+    }
+}
+
+fn running(dir: &Path) -> Option<Live> {
+    RUNNING.lock().unwrap().get(dir).cloned()
+}
+struct Lease<'a>(&'a Path);
+impl Drop for Lease<'_> {
+    fn drop(&mut self) {
+        RUNNING.lock().unwrap().remove(self.0);
+    }
+}
+
+fn interrupted(t: &mut Turn) {
+    if t.status == "running" {
+        t.status = "interrupted".into();
+        t.detail = "Studio closed before this turn finished.".into();
+    }
+}
+
+pub fn state(dir: &Path) -> Result<State> {
+    let active = running(dir).map(|s| s.lock().unwrap().view.clone());
+    let mut turns: Vec<_> = history(dir)?.into_iter().map(|r| r.turn).collect();
+    if active.is_none() && lock(dir).is_ok() {
+        for t in &mut turns {
+            interrupted(t);
+        }
+    }
+    let chats = chats(dir, &turns);
+    Ok(State {
+        turns,
+        active,
+        chats,
+    })
+}
+
+pub fn restore(dir: &Path, film: &Path, turn: &str) -> Result<Version> {
+    let _lease = lock(dir)?;
+    creative_files::restore(film, turn)
+}
+
+pub fn stop(dir: &Path, id: &str) -> Result<()> {
+    let live = running(dir).context("This turn has already ended.")?;
+    let mut live = live.lock().unwrap();
+    ensure!(live.view.request_id == id, "That turn has already ended.");
+    live.stopped = true;
+    if let Some(child) = &mut live.child {
+        child.terminate()?;
+    }
+    Ok(())
+}
+
+fn write_input(child: &mut OwnedProcess, data: Value) -> Result<()> {
+    let mut input = child
+        .stdin
+        .as_mut()
+        .context("The session input is closed.")?;
+    serde_json::to_writer(&mut input, &data)?;
+    input.write_all(b"\n")?;
+    input.flush()?;
+    Ok(())
+}
+
+pub fn answer(dir: &Path, id: &str, approval: &str, allow: bool) -> Result<()> {
+    let live = running(dir).context("This turn has already ended.")?;
+    let mut live = live.lock().unwrap();
+    ensure!(
+        !live.stopped && live.view.request_id == id,
+        "That turn has already ended."
+    );
+    let index = live
+        .view
+        .approvals
+        .iter()
+        .position(|a| a.request_id == approval)
+        .context("This command is no longer awaiting approval.")?;
+    write_input(
+        live.child.as_mut().context("The session has ended.")?,
+        json!({"type":"approval","request_id":approval,"allow":allow}),
+    )?;
+    live.view.approvals.remove(index);
+    Ok(())
+}
+
+struct Protocol {
+    session: Option<String>,
+    completed: bool,
+    failure: Option<(String, String)>,
+}
+impl Protocol {
+    fn event(&mut self, live: &Live, e: &Value) -> Result<()> {
+        let val =
+            |key: &str| -> Result<&str> { e[key].as_str().context("Incomplete provider event.") };
+        let mut live = live.lock().unwrap();
+        ensure!(
+            !self.completed && self.failure.is_none(),
+            "Unexpected event after the end of the turn."
+        );
+        match val("event")? {
+            "session_started" => {
+                let id = val("session_id")?;
+                ensure!(
+                    !id.is_empty() && id.len() <= 512 && !id.chars().any(char::is_control),
+                    "Invalid provider conversation."
+                );
+                ensure!(
+                    self.session.as_deref().is_none_or(|prev| prev == id),
+                    "Unexpected provider conversation."
+                );
+                self.session = Some(id.to_owned());
+            }
+            "activity" => live.view.activity = format!("{} · {}", val("tool")?, val("action")?),
+            "message" => {
+                let text = val("text")?;
+                ensure!(
+                    live.view.reply.len() + text.len() <= 8 * 1024 * 1024,
+                    "The reply exceeded 8 MiB."
+                );
+                // Separate messages, so "...the sheet." and "I made..." never run together.
+                if !live.view.reply.is_empty() && !text.starts_with(char::is_whitespace) {
+                    live.view.reply.push_str("
+
+");
+                }
+                live.view.reply.push_str(text);
+            }
+            "approval_request" => {
+                let id = val("request_id")?;
+                ensure!(
+                    !id.is_empty() && !live.view.approvals.iter().any(|a| a.request_id == id),
+                    "Invalid approval ID."
+                );
+                live.view.approvals.push(Approval {
+                    request_id: id.into(),
+                    tool: val("tool")?.into(),
+                    command: val("command")?.into(),
+                });
+            }
+            "completed" => {
+                ensure!(
+                    self.session.as_deref() == Some(val("session_id")?)
+                        && live.view.approvals.is_empty(),
+                    "Incomplete provider conversation."
+                );
+                self.completed = true;
+            }
+            "provider_limit" => {
+                let detail = e["resets_at"]
+                    .as_str()
+                    .or(e["reset_hint"].as_str())
+                    .unwrap_or("The provider reported a usage limit.");
+                self.failure = Some(("provider_limit".into(), detail.into()));
+            }
+            "error" => self.failure = Some((val("code")?.into(), val("message")?.into())),
+            _ => bail!("Unrecognized provider event."),
+        }
+        Ok(())
+    }
+}
+
+fn drain(child: &mut OwnedProcess) -> Result<i32> {
+    let start = Instant::now();
+    loop {
+        if let Some(code) = child.try_wait()? {
+            if !child.idle()? {
+                child.terminate()?;
+            }
+            return Ok(code);
+        }
+        ensure!(
+            start.elapsed() < Duration::from_secs(5),
+            "The provider did not exit after closing its stream."
+        );
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+fn perform(
+    live: &Live,
+    exe: &Path,
+    args: &[OsString],
+    film: &Path,
+    env: &std::collections::BTreeMap<OsString, OsString>,
+    prompt: String,
+    protocol: &mut Protocol,
+    provider: &str,
+    mut emit: impl FnMut(&Value) -> Result<()>,
+) -> Result<()> {
+    let stdout = {
+        let mut live = live.lock().unwrap();
+        ensure!(!live.stopped, "The turn was stopped.");
+        let mut child = OwnedProcess::spawn(exe, args, film, env)?;
+        let output = child.stdout.take().context("Missing session output.")?;
+        // The adapter's stderr is diagnostic. Drain it without recording provider content.
+        let mut err = child
+            .stderr
+            .take()
+            .context("Missing session diagnostic stream.")?;
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut err, &mut std::io::sink());
+        });
+        write_input(&mut child, json!({"type":"prompt","text":prompt}))?;
+        live.child = Some(child);
+        output
+    };
+    let mut stream = BufReader::new(stdout);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let bytes = (&mut stream)
+            .take(1024 * 1024 + 1)
+            .read_until(b'\n', &mut line)?;
+        if bytes == 0 {
+            break;
+        }
+        ensure!(bytes <= 1024 * 1024, "Provider event exceeded 1 MiB.");
+        let event: Value = serde_json::from_slice(&line).context("Invalid provider event.")?;
+        ensure!(
+            event["provider"] == provider,
+            "Received an event for a different provider."
+        );
+        protocol.event(live, &event)?;
+        emit(&event)?;
+    }
+    // Stop can still terminate a process that closed stdout but has not exited.
+    let mut child = live
+        .lock()
+        .unwrap()
+        .child
+        .take()
+        .context("The session process has ended.")?;
+    let code = drain(&mut child)?;
+    ensure!(
+        protocol.failure.is_some() || (code == 0 && protocol.completed),
+        "The provider ended before confirming this turn."
+    );
+    Ok(())
+}
+
+pub fn send(
+    dir: &Path,
+    film: &Path,
+    exe: &Path,
+    kit: &Toolkit,
+    req: Request,
+    emit: impl Fn(Value),
+) -> Result<Turn> {
+    ensure!(
+        matches!(req.provider.as_str(), "codex" | "claude")
+            && matches!(req.mode.as_str(), "auto" | "manual" | "bypass"),
+        "Choose a provider and an approval mode."
+    );
+    ensure!(
+        !req.text.trim().is_empty() && req.text.len() <= 64 * 1024,
+        "Enter a prompt of up to 64 KiB."
+    );
+    ensure!(
+        !req.request_id.is_empty()
+            && req.request_id.len() <= 128
+            && req
+                .request_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)),
+        "Invalid request ID."
+    );
+    ensure!(valid_chat(&req.chat), "That chat does not exist.");
+    let ordinary = PathBuf::from(library::display(film));
+    let _lock = lock(dir)?;
+    let mut records = history(dir)?;
+    let signature = format!("{:x}", Sha256::digest(serde_json::to_vec(&req)?));
+    for r in &mut records {
+        interrupted(&mut r.turn);
+    }
+    if let Some(old) = records.iter().find(|r| r.turn.request_id == req.request_id) {
+        ensure!(
+            old.signature == signature,
+            "That request ID belongs to a different message."
+        );
+        return Ok(old.turn.clone());
+    }
+    // One AI per chat: the conversation is that AI's own, so another AI starts a chat of its own.
+    if let Some(last) = records.iter().rev().find(|r| r.turn.chat == req.chat) {
+        let name = |p: &str| if p == "codex" { "Codex" } else { "Claude" };
+        ensure!(
+            last.turn.provider == req.provider,
+            "This chat uses {}. Start a new {} chat to use {}.",
+            name(&last.turn.provider),
+            name(&req.provider),
+            name(&req.provider)
+        );
+    }
+    let resume = records
+        .iter()
+        .rev()
+        .find(|r| r.turn.chat == req.chat && r.turn.provider == req.provider && r.session.is_some())
+        .and_then(|r| r.session.clone());
+    let started_ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
+    let turn = Turn {
+        request_id: req.request_id.clone(),
+        chat: req.chat.clone(),
+        provider: req.provider.clone(),
+        text: req.text.clone(),
+        reply: String::new(),
+        status: "running".into(),
+        detail: String::new(),
+        started_ms,
+        version: None,
+        artifacts: Vec::new(),
+    };
+    let live = Arc::new(Mutex::new(Running {
+        view: Active {
+            request_id: req.request_id.clone(),
+            chat: req.chat.clone(),
+            activity: "Opening film".into(),
+            reply: String::new(),
+            approvals: vec![],
+        },
+        stopped: false,
+        child: None,
+    }));
+    RUNNING
+        .lock()
+        .unwrap()
+        .insert(dir.into(), Arc::clone(&live));
+    let _lease = Lease(dir);
+    creative_files::prepare(film)?;
+    let _ = baseline(dir, film)?;
+    let attached = rw_agents::attachments::prepare(film, &req.attachments)?;
+    let before = creative_artifacts::inventory(film)?;
+    let prompt = format!(
+        "Film tools and example argument lists: {}\nComposer attachments: {}\nComposer preference: {}\nFor deliverables, optionally write out/artifacts.json with an artifacts array containing project-relative path and title in display order. Other generated files are also visible in Studio.\n\nUser:\n{}",
+        serde_json::to_string(kit)?,
+        serde_json::to_string(&attached)?,
+        req.behavior
+            .as_deref()
+            .unwrap_or("ask_before_large_changes"),
+        req.text
+    );
+    let mut args: Vec<OsString> = [
+        "harness",
+        "--provider",
+        &req.provider,
+        "--mode",
+        &req.mode,
+        "--film",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    args.push(ordinary.as_os_str().to_owned());
+    for (flag, value) in [
+        ("--resume", resume.as_ref()),
+        ("--model", req.model.as_ref()),
+        ("--effort", req.effort.as_ref()),
+    ] {
+        if let Some(v) = value.filter(|v| !v.is_empty() && *v != "auto") {
+            args.extend([flag.into(), v.into()]);
+        }
+    }
+    let mut env = rw_agents::harness::environment();
+    env.extend(kit.env.iter().map(|(k, v)| (k.into(), v.into())));
+    records.push(Record {
+        turn,
+        signature,
+        session: None,
+    });
+    save(dir, &records)?;
+    let index = records.len() - 1;
+    let mut protocol = Protocol {
+        session: resume,
+        completed: false,
+        failure: None,
+    };
+    let result = perform(
+        &live,
+        exe,
+        &args,
+        &ordinary,
+        &env,
+        prompt,
+        &mut protocol,
+        &req.provider,
+        |e| {
+            if e["event"] == "session_started" {
+                records[index].session = e["session_id"].as_str().map(String::from);
+                save(dir, &records)?;
+            }
+            emit(e.clone());
+            Ok(())
+        },
+    );
+    let mut l = live.lock().unwrap();
+    // On protocol errors dispose of the adapter and descendants before reading outputs.
+    if let Some(mut child) = l.child.take() {
+        child.terminate()?;
+        drain(&mut child)?;
+    }
+    let t = &mut records[index].turn;
+    t.reply = std::mem::take(&mut l.view.reply);
+    (t.status, t.detail) = if l.stopped {
+        ("stopped".into(), "The turn was stopped.".into())
+    } else if let Some(failure) = protocol.failure {
+        failure
+    } else if let Err(e) = result {
+        ("failed".into(), e.to_string())
+    } else {
+        ("done".into(), String::new())
+    };
+    drop(l);
+    match creative_artifacts::list(film, &before) {
+        Ok(items) => {
+            t.artifacts = items
+                .into_iter()
+                .filter(|a| a.changed)
+                .map(|a| a.path)
+                .collect()
+        }
+        Err(e) => t
+            .detail
+            .push_str(&format!(" Could not list changed artifacts: {e}")),
+    }
+    match creative_files::snapshot(film, &req.request_id) {
+        Ok(v) => t.version = Some(v.turn_id),
+        Err(e) => {
+            if t.status == "done" {
+                t.status = "failed".into();
+            }
+            t.detail
+                .push_str(&format!(" Could not save the output version: {e}"));
+        }
+    }
+    let result = t.clone();
+    save(dir, &records)?;
+    drop(_lease);
+    emit(json!({"event":"finished","provider":req.provider,"turn":result}));
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turn(chat: &str, provider: &str, text: &str, ms: u64) -> Turn {
+        Turn {
+            request_id: format!("r{ms}"),
+            chat: chat.into(),
+            provider: provider.into(),
+            text: text.into(),
+            reply: String::new(),
+            status: "done".into(),
+            detail: String::new(),
+            started_ms: ms,
+            version: None,
+            artifacts: vec![],
+        }
+    }
+
+    #[test]
+    fn chats_keep_one_ai_each_and_list_newest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let turns = [
+            turn("", "codex", "Standing preferences from the tool tray: vertical\n\nMake the launch ad", 1),
+            turn("", "claude", "Carry on", 2),
+            turn("c1", "codex", "## Try a darker grade on the maze shot please, with more contrast in the blacks", 3),
+        ];
+        let list = chats(dir.path(), &turns);
+        assert_eq!(list.len(), 2);
+        assert_eq!((list[0].id.as_str(), list[0].provider.as_str(), list[0].turns), ("c1", "codex", 1));
+        assert!(list[0].title.starts_with("Try a darker grade") && list[0].title.ends_with('…'), "{}", list[0].title);
+        // A chat from before 0.4.2 that both AIs answered is locked to the last one.
+        assert_eq!((list[1].id.as_str(), list[1].provider.as_str(), list[1].turns), ("", "claude", 2));
+        assert_eq!(list[1].title, "Make the launch ad");
+        rename(dir.path(), "", "Launch ad").unwrap();
+        assert_eq!(chats(dir.path(), &turns)[1].title, "Launch ad");
+        rename(dir.path(), "", " ").unwrap();
+        assert_eq!(chats(dir.path(), &turns)[1].title, "Make the launch ad");
+        assert!(rename(dir.path(), "../x", "No").is_err());
+    }
+}

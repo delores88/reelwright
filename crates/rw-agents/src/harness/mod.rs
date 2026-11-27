@@ -1,0 +1,300 @@
+//! One native provider turn, with a resumable conversation and a Studio-owned stdin.
+mod claude;
+mod codex;
+use super::{NeedsSignIn, ProviderLimit, Session};
+use anyhow::{Context, Result, bail, ensure};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    io::{self, BufRead, Read, Write},
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver},
+    time::{Duration, Instant},
+};
+
+const GUIDE: &str = "You are directing this film in its project folder. Read the brief and assets there. Use work/ for scratch, work/previews/ for previews, and out/ for finished artwork and video. Use the installed creative tools available on PATH or in RW_FFMPEG_EXE, RW_BLENDER_EXE and RW_EXE. Keep film work in this folder. Report actual outputs and any tool failures.";
+
+/// Shared by Studio and the nested CLI supervisor. Copy only named OS, sign-in
+/// directory and local-tool settings. Never enumerate ambient credential values.
+pub fn environment() -> BTreeMap<OsString, OsString> {
+    let mut env: BTreeMap<_, _> = [
+        "SystemRoot",
+        "WINDIR",
+        "SystemDrive",
+        "ComSpec",
+        "PATH",
+        "PATHEXT",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "HOME",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "ProgramData",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "PROCESSOR_ARCHITECTURE",
+        "NUMBER_OF_PROCESSORS",
+        "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "CLAUDE_CODE_GIT_BASH_PATH",
+        "LANG",
+        "RW_CLAUDE_EXE",
+        "RW_CODEX_EXE",
+        "RW_EXE",
+        "RW_FFMPEG_EXE",
+        "RW_MOTION_EXE",
+        "RW_VOICE_EXE",
+        "RW_MING_WEIGHTS",
+        "RW_CHARLOTTE_ANCHOR",
+        "RW_BLENDER_EXE",
+    ]
+    .into_iter()
+    .filter_map(|k| std::env::var_os(k).map(|v| (OsString::from(k), v)))
+    .collect();
+    env.insert("DISABLE_AUTOUPDATER".into(), "1".into());
+    env.insert("DISABLE_INSTALLATION_CHECKS".into(), "1".into());
+    env
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum Input {
+    Prompt { text: String },
+    Approval { request_id: String, allow: bool },
+    Stop,
+}
+
+fn input() -> Receiver<Result<Input>> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut stdin = io::stdin().lock();
+        loop {
+            let mut bytes = Vec::new();
+            let frame = (|| -> Result<Option<Input>> {
+                let size = (&mut stdin)
+                    .take(128 * 1024 + 1)
+                    .read_until(b'\n', &mut bytes)?;
+                if size == 0 {
+                    return Ok(None);
+                }
+                ensure!(size <= 128 * 1024, "The Director input exceeded 128 KiB.");
+                Ok(Some(
+                    serde_json::from_slice(&bytes).context("Invalid Director input.")?,
+                ))
+            })();
+            match frame {
+                Ok(None) => break,
+                Ok(Some(f)) => {
+                    if tx.send(Ok(f)).is_err() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                    break;
+                }
+            }
+        }
+    });
+    rx
+}
+
+#[derive(Debug)]
+struct Refusal(&'static str, &'static str);
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.1)
+    }
+}
+impl std::error::Error for Refusal {}
+fn stopped() -> anyhow::Error {
+    Refusal("stopped", "The film session was stopped.").into()
+}
+
+pub fn failure(provider: Option<&str>, error: &anyhow::Error) -> Value {
+    if let Some(limit) = error.downcast_ref::<ProviderLimit>() {
+        return limit.receipt(false);
+    }
+    let (code, message) = if let Some(r) = error.downcast_ref::<Refusal>() {
+        (r.0, r.1.to_owned())
+    } else if error.is::<NeedsSignIn>() {
+        (
+            "needs_sign_in",
+            "Sign in to the provider CLI with your subscription before starting this film."
+                .to_owned(),
+        )
+    } else {
+        ("harness_failed", error.to_string())
+    };
+    json!({"event":"error","provider":provider,"code":code,"message":message})
+}
+
+struct Turn {
+    provider: &'static str,
+    film: PathBuf,
+    resume: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    manual: bool,
+    /// Bypass all permissions (the user chose it): no approval prompts, the provider's own full-access mode.
+    bypass: bool,
+    /// Frames received this turn (the watchdog allows less silence before the first).
+    frames: std::cell::Cell<u32>,
+    host: Receiver<Result<Input>>,
+    sequence: u32,
+}
+
+impl Turn {
+    fn emit(&self, event: &str, mut fields: Value) -> Result<()> {
+        fields["event"] = json!(event);
+        fields["provider"] = json!(self.provider);
+        let mut out = io::stdout().lock();
+        writeln!(out, "{fields}")?;
+        out.flush()?;
+        Ok(())
+    }
+    fn check(&self) -> Result<()> {
+        match self.host.try_recv() {
+            Ok(Ok(Input::Stop)) => Err(stopped()),
+            Ok(Err(e)) => Err(e),
+            Ok(Ok(_)) => bail!("This turn is not waiting for that response."),
+            Err(_) => Ok(()),
+        }
+    }
+    fn decide(&mut self, tool: &str, command: &str) -> Result<bool> {
+        ensure!(
+            !command.trim().is_empty() && command.len() <= 64 * 1024,
+            "Cannot display this approval request in full."
+        );
+        self.sequence += 1;
+        let id = format!("approval-{}", self.sequence);
+        self.emit(
+            "approval_request",
+            json!({"request_id":id,"tool":tool,"command":command}),
+        )?;
+        match self.host.recv() {
+            Ok(Ok(Input::Approval { request_id, allow })) if request_id == id => Ok(allow),
+            Ok(Ok(Input::Stop)) => Err(stopped()),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Ok(false),
+            _ => bail!("The approval did not match the pending command."),
+        }
+    }
+    fn spawn(&self, exe: &Path, args: &[OsString]) -> Result<Session> {
+        Session::spawn_environment(
+            exe,
+            args,
+            &self.film,
+            Instant::now() + Duration::from_secs(24 * 3600),
+            true,
+            &environment(),
+        )
+    }
+    fn frame(&self, s: &Session) -> Result<Value> {
+        // Watchdog (0.4.1): a provider that goes silent must never leave the turn spinning forever.
+        // A tool call returns within Claude Code's own 10-minute limit, so 30 minutes without a
+        // single frame (5 before the first) means the session stopped responding.
+        let waited = Instant::now();
+        let limit = if self.frames.get() == 0 { Duration::from_secs(5 * 60) } else { Duration::from_secs(30 * 60) };
+        let bytes = s
+            .line_checked(&mut || {
+                self.check()?;
+                if waited.elapsed() >= limit {
+                    return Err(Refusal("session_unresponsive", "The session stopped responding: nothing came back from the AI for a long time. Send your message again to carry on; finished files are kept.").into());
+                }
+                Ok(())
+            })?
+            .context("The provider closed before completing the turn.")?;
+        self.frames.set(self.frames.get() + 1);
+        serde_json::from_slice(&bytes).context("Invalid provider protocol message.")
+    }
+    fn started(&self, id: &str) -> Result<()> {
+        ensure!(
+            identifier(id) && self.resume.as_ref().is_none_or(|r| r == id),
+            "The provider did not open the selected conversation."
+        );
+        self.emit("session_started", json!({"session_id":id}))
+    }
+}
+
+fn identifier(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 160
+        && !s.starts_with('-')
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
+}
+
+pub fn cli(args: &[OsString]) -> Result<()> {
+    let mut flags = BTreeMap::new();
+    let mut pairs = args.chunks_exact(2);
+    for pair in &mut pairs {
+        let name = pair[0].to_str().context("Invalid film session option.")?;
+        ensure!(
+            matches!(
+                name,
+                "--provider" | "--film" | "--mode" | "--resume" | "--model" | "--effort"
+            ) && flags.insert(name, &pair[1]).is_none(),
+            "Unknown or repeated film session option."
+        );
+    }
+    ensure!(
+        pairs.remainder().is_empty(),
+        "A film session option needs a value."
+    );
+    let arg = |key: &str| flags.get(key).and_then(|v| v.to_str());
+    let provider = match arg("--provider") {
+        Some("claude") => "claude",
+        Some("codex") => "codex",
+        _ => bail!("Choose Claude or Codex."),
+    };
+    let (manual, bypass) = match arg("--mode") {
+        Some("auto") => (false, false),
+        Some("manual") => (true, false),
+        Some("bypass") => (false, true),
+        _ => bail!("Choose Auto, Manual or Bypass."),
+    };
+    if manual && provider == "codex" {
+        return Err(Refusal("manual_approval_unavailable", "This Codex protocol can run trusted commands without an approval card. Choose Claude for Manual, or select Codex Auto.").into());
+    }
+    let root = crate::disk::ProjectDir::root(
+        Path::new(flags.get("--film").context("Choose a film folder.")?),
+        false,
+    )?;
+    for name in ["--resume", "--model", "--effort"] {
+        ensure!(
+            arg(name).is_none_or(identifier),
+            "Invalid {name} selection."
+        );
+    }
+    let mut turn = Turn {
+        provider,
+        manual,
+        bypass,
+        frames: std::cell::Cell::new(0),
+        film: root.path().to_owned(),
+        resume: arg("--resume").map(str::to_owned),
+        model: arg("--model").map(str::to_owned),
+        effort: arg("--effort").map(str::to_owned),
+        host: input(),
+        sequence: 0,
+    };
+    let prompt = match turn.host.recv().context("Send a film prompt.")?? {
+        Input::Prompt { text } if !text.trim().is_empty() => text,
+        Input::Stop => return Err(stopped()),
+        _ => bail!("Begin the film session with a written prompt."),
+    };
+    let exe = crate::film::provider_executable(provider)?;
+    let id = if provider == "claude" {
+        claude::run(&mut turn, &exe, &prompt)?
+    } else {
+        codex::run(&mut turn, &exe, &prompt)?
+    };
+    turn.emit("completed", json!({"session_id":id}))
+}

@@ -1,0 +1,180 @@
+// The Library view's data and selection: read from the Library folder by
+// library_scan, filtered by the Projects dock, sorted by any column. Search
+// asks the Library index (library_search) and Recent lists the films opened
+// most recently in the Studio (library_recents).
+import { createSignal } from "solid-js";
+import { createStore } from "solid-js/store";
+import { inTauri, mediaUrl, studio, type FilmDetails, type LibFilm, type Library } from "../engine";
+
+export type Scope = { kind: "all" } | { kind: "recent" } | { kind: "needs" } | { kind: "archived" } | { kind: "project"; id: string } | { kind: "none" };
+export type SortKey = "name" | "project" | "length" | "status" | "edited";
+
+interface LibState {
+  data: Library | null;
+  error: string | null;
+  scope: Scope;
+  search: string;
+  sort: SortKey;
+  desc: boolean;
+  /** Selected film ids, in the order picked. */
+  selected: string[];
+  /** The last plain-clicked film, for shift-click ranges. */
+  anchor: string | null;
+  details: FilmDetails | null;
+  /** Real poster frames by film path (made from each film's first render, cached in its folder). */
+  posters: Record<string, string>;
+  /** Films the index found for the search, by path, best first; null with no search. */
+  found: string[] | null;
+  /** Films opened most recently in the Studio, newest first (library_recents). */
+  recent: string[] | null;
+}
+export const [lib, setLib] = createStore<LibState>({ data: null, error: null, scope: { kind: "all" }, search: "", sort: "edited", desc: true, selected: [], anchor: null, details: null, posters: {}, found: null, recent: null });
+
+/** Poster frames for films that have renders; the browser preview keeps its drawings. */
+async function loadPosters(films: LibFilm[]) {
+  if (!inTauri()) return;
+  const want = films.filter((f) => f.status === "rendered" || f.status === "made").map((f) => f.path);
+  if (!want.length) return;
+  try {
+    for (const [path, poster] of await studio.posters(want)) if (poster) setLib("posters", path, mediaUrl(poster));
+  } catch {
+    // No posters this time; the drawings stand in.
+  }
+}
+export const [scanning, setScanning] = createSignal(false);
+
+export async function scan() {
+  setScanning(true);
+  try {
+    const data = await studio.libraryScan();
+    setLib({ data, error: null });
+    void loadPosters(data.films);
+    void loadRecents();
+    if (lib.search.trim()) void runSearch(lib.search);
+    setLib("selected", (s) => s.filter((id) => data.films.some((f) => f.id === id)));
+    if (!lib.selected.length && data.films.length) select(data.films[0].id, "plain");
+    else void loadDetails();
+  } catch (e) {
+    setLib("error", (e as { detail?: string }).detail ?? "The Library could not be read.");
+  } finally {
+    setScanning(false);
+  }
+}
+
+const RECENT_MS = 14 * 24 * 3600 * 1000;
+
+async function loadRecents() {
+  try {
+    setLib("recent", await studio.recents());
+  } catch {
+    setLib("recent", null);
+  }
+}
+let searchTimer = 0;
+async function runSearch(q: string) {
+  try {
+    const found = await studio.search(q.trim(), null);
+    if (lib.search === q) setLib("found", found);
+  } catch {
+    // The index could not answer: filter by name here instead.
+    setLib("found", null);
+  }
+}
+/** The search field: the index answers (name and project), shortly after typing stops. */
+export function search(q: string) {
+  setLib("search", q);
+  window.clearTimeout(searchTimer);
+  if (!q.trim()) return setLib("found", null);
+  searchTimer = window.setTimeout(() => void runSearch(q), 150);
+}
+export const STATUS_WORD: Record<LibFilm["status"], string> = { writing: "Writing", script: "Script ready", voiced: "Voiced", rendered: "Scenes rendered", made: "Draft" };
+export const statusOf = (f: LibFilm) => f.review ?? STATUS_WORD[f.status];
+export const projectOf = (f: LibFilm) => lib.data?.projects.find((p) => p.id === f.project) ?? null;
+export const colorOf = (f: LibFilm) => projectOf(f)?.color ?? null;
+
+export function visible(scope: Scope = lib.scope): LibFilm[] {
+  const d = lib.data;
+  if (!d) return [];
+  const archived = new Set(d.projects.filter((p) => p.archived).map((p) => p.id));
+  const q = lib.search.trim().toLowerCase();
+  const now = Date.now();
+  const s = scope;
+  const recent = lib.recent;
+  const found = q && lib.found ? new Set(lib.found) : null;
+  const list = d.films.filter((f) => {
+    const inArchive = !!f.archived || (f.project != null && archived.has(f.project));
+    if (s.kind === "archived") return inArchive;
+    if (inArchive) return false;
+    // Recent: the films opened most recently (the index), or edited in the last two weeks before any was opened.
+    if (s.kind === "recent" && (recent?.length ? !recent.includes(f.path) : now - f.edited_ms > RECENT_MS)) return false;
+    if (s.kind === "needs" && !f.needs_you) return false;
+    if (s.kind === "project" && f.project !== s.id) return false;
+    if (s.kind === "none" && f.project != null) return false;
+    if (found) return found.has(f.path);
+    return !q || f.name.toLowerCase().includes(q) || (projectOf(f)?.name.toLowerCase().includes(q) ?? false);
+  });
+  if (s.kind === "recent" && recent?.length && lib.sort === "edited") return [...list].sort((a, b) => recent.indexOf(a.path) - recent.indexOf(b.path));
+  const key: Record<SortKey, (f: LibFilm) => string | number> = {
+    name: (f) => f.name.toLowerCase(),
+    project: (f) => projectOf(f)?.name.toLowerCase() ?? "~",
+    length: (f) => f.seconds ?? -1,
+    status: (f) => statusOf(f),
+    edited: (f) => f.edited_ms,
+  };
+  const k = key[lib.sort];
+  return [...list].sort((a, b) => {
+    const x = k(a),
+      y = k(b);
+    const c = x < y ? -1 : x > y ? 1 : 0;
+    return lib.desc ? -c : c;
+  });
+}
+
+/** Desktop list selection: click, ctrl-click to add or remove, shift-click for a range. */
+export function select(id: string, how: "plain" | "ctrl" | "shift" | "keep") {
+  if (how === "keep" && lib.selected.includes(id)) return;
+  if (how === "ctrl") {
+    setLib("selected", (s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  } else if (how === "shift" && lib.anchor) {
+    const ids = visible().map((f) => f.id);
+    const [a, b] = [ids.indexOf(lib.anchor), ids.indexOf(id)].sort((m, n) => m - n);
+    setLib("selected", a < 0 ? [id] : ids.slice(a, b + 1));
+  } else {
+    setLib({ selected: [id], anchor: id });
+  }
+  void loadDetails();
+}
+
+/** Films outside archived projects, and the projects that are not archived. */
+export const activeFilms = () => visible({ kind: "all" }).length;
+export const activeProjects = () => (lib.data?.projects ?? []).filter((p) => !p.archived).length;
+
+export const selectedFilms = () => (lib.data?.films ?? []).filter((f) => lib.selected.includes(f.id));
+
+async function loadDetails() {
+  const sel = selectedFilms();
+  if (sel.length !== 1) {
+    setLib("details", null);
+    return;
+  }
+  try {
+    setLib("details", await studio.filmDetails(sel[0].path));
+  } catch {
+    setLib("details", null);
+  }
+}
+
+export function ago(ms: number): string {
+  if (!ms) return "";
+  const d = new Date(ms);
+  const now = new Date();
+  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return `Today ${time}`;
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+export function gb(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} MB`;
+  if (bytes > 0) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return "0 KB";
+}

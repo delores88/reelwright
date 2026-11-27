@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "id": "explainer",
+  "name": "Explainer",
+  "palette": {
+    "stage": "#070B17",
+    "accent": "#FFC857",
+    "bg0": "#070B17",
+    "bg1": "#0E1630",
+    "bg2": "#16224A",
+    "grid": "#3A4A7A",
+    "ink": "#EEF2FF",
+    "ink2": "#AAB4D4",
+    "ink3": "#6B779C",
+    "ink4": "#3C4668",
+    "hub": "#FFC857",
+    "pooled": "#7CF3FF",
+    "good": "#3DDC97",
+    "bad": "#FF5D73",
+    "warn": "#FFB454"
+  },
+  "type": {
+    "title": { "font": { "bundled": "Inter SemiBold" }, "size": 0.083, "color": "$ink" },
+    "body": { "font": { "bundled": "Inter Regular" }, "size": 0.047, "color": "$ink" }
+  },
+  "motion": { "ease": "ease_out", "pace": 1 },
+  "transition": { "kind": "cut", "duration_ms": 0, "ease": "linear" },
+  "grade": { "exposure_ev": 0, "contrast": 1, "saturation": 1 },
+  "effects": [],
+  "music_mood": "steady and clear",
+  "captions": { "style": "body", "background": "$stage" }
+}

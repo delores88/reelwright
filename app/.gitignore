@@ -1,0 +1,5 @@
+node_modules/
+dist/
+# The worker binary staged for the installer (built from crates/rw-worker).
+stage/
+src-tauri/gen/

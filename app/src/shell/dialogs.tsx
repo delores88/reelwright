@@ -1,0 +1,601 @@
+// The app's dialogs: New film (a name, a project and the brief, BRIEF item
+// 6), Review settings (BRIEF item 4), a name for Rename / Duplicate / Make a
+// Short, the confirmation before Delete (the Recycle Bin), and Settings with
+// Claude Code, the Library location and Updates. The Claude Code step and
+// Send a report are in onboarding.tsx and report.tsx, mounted here too. Each is a modal over the window with a
+// scrim, closed by Escape or Cancel.
+import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createStore } from "solid-js/store";
+import type { Review, StageId } from "../engine";
+import { FORMATS, type AspectRatio } from "../engine/film02";
+import { lib } from "../state/library";
+import { bothSignedIn, nameOf, otherOf } from "../state/opinion";
+import { setUi, ui } from "../state/ui";
+import { act, autoCheck, nextStep, receiptText, setAutoCheck, update, updateNote } from "../state/updates";
+import { I, IB } from "../ui/icons";
+import { ClaudeCodePanel, OnboardingHost } from "./onboarding";
+import { ReportHost } from "./report";
+import { SoundHost } from "../studio/Sound";
+import {
+  chooseLocation,
+  confirm,
+  createFilm,
+  location,
+  newFilmOpen,
+  prompt,
+  reviewSettingsOpen,
+  scriptProvider,
+  setConfirm,
+  setNewFilmOpen,
+  setPrompt,
+  setReviewSettingsOpen,
+  setSettingsOpen,
+  settingsOpen,
+  shortRoot,
+} from "./actions";
+
+export function Modal(props: { title: string; sub?: string; width: number; onClose: () => void; children: JSX.Element; foot: JSX.Element }) {
+  const key = (e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      props.onClose();
+    }
+  };
+  onMount(() => window.addEventListener("keydown", key, true));
+  onCleanup(() => window.removeEventListener("keydown", key, true));
+  return (
+    <>
+      <div class="dscrim fixed" onMouseDown={props.onClose} />
+      <div class="dlg fixed" role="dialog" aria-modal="true" aria-label={props.title} style={{ width: `${props.width}px` }}>
+        <div class="dt">
+          {props.title}
+          <Show when={props.sub}>
+            <span>· {props.sub}</span>
+          </Show>
+          <span class="grow" />
+          <IB n="x" title="Close (Esc)" onClick={props.onClose} />
+        </div>
+        <div class="dbd">{props.children}</div>
+        <div class="dft">{props.foot}</div>
+      </div>
+    </>
+  );
+}
+
+const today = () => `Untitled film ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+
+function NewFilm() {
+  const scoped = lib.scope.kind === "project" ? lib.scope.id : "";
+  const [name, setName] = createSignal(today());
+  const [project, setProject] = createSignal<string>(scoped);
+  const [brief, setBrief] = createSignal("");
+  const [shape, setShape] = createSignal<AspectRatio>("16:9");
+  const [error, setError] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  let briefBox: HTMLTextAreaElement | undefined;
+  onMount(() => queueMicrotask(() => briefBox?.focus()));
+  const go = async (start: boolean) => {
+    setBusy(true);
+    setError(await createFilm(name().trim(), project() || null, brief(), start, shape()));
+    setBusy(false);
+  };
+  const who = () => (scriptProvider() === "codex" ? "Codex" : "Claude");
+  return (
+    <Modal
+      title="New film"
+      width={600}
+      onClose={() => setNewFilmOpen(false)}
+      foot={
+        <>
+          <span class="nfm">
+            <I n="shield" s="s" />
+            Script by {who()}
+            {ui.secondOpinion && bothSignedIn() ? `, second opinion from ${nameOf(otherOf(scriptProvider()))}` : ""} · {ui.reviewScript === "stop" ? "stops for your review before voicing" : ui.reviewScript === "notify" ? "tells you and keeps going" : "no script review"}
+            {ui.reviews.cut === "stop" ? ", and before the film is done" : ""}
+          </span>
+          <span class="grow" />
+          <button type="button" class="tbn big pl" onClick={() => setNewFilmOpen(false)}>
+            Cancel
+          </button>
+          <button type="button" class="tbn big" disabled={busy() || !name().trim()} onClick={() => void go(false)}>
+            Just make the folder
+          </button>
+          <button type="button" class="pbn big" disabled={busy() || !name().trim() || !brief().trim()} onClick={() => void go(true)}>
+            <I n="playc" s="s" />
+            Make the film
+          </button>
+        </>
+      }
+    >
+      <div class="nfrow">
+        <label class="nfl">
+          <span>Name</span>
+          <input class="nfi" value={name()} onInput={(e) => setName(e.currentTarget.value)} aria-label="Film name" spellcheck={false} />
+        </label>
+        <label class="nfl">
+          <span>Project</span>
+          <select class="nfi" value={project()} onChange={(e) => setProject(e.currentTarget.value)} aria-label="Project">
+            <option value="">No project</option>
+            <For each={(lib.data?.projects ?? []).filter((p) => !p.archived)}>{(p) => <option value={p.id}>{p.name}</option>}</For>
+          </select>
+        </label>
+        <label class="nfl">
+          <span>Shape</span>
+          <select class="nfi" value={shape()} onChange={(e) => setShape(e.currentTarget.value as AspectRatio)} aria-label="Shape" data-new-shape>
+            <For each={FORMATS}>{(f) => <option value={f.ratio}>{`${f.name} · ${f.width}×${f.height}`}</option>}</For>
+          </select>
+        </label>
+      </div>
+      <label class="nfl">
+        <span>Brief: what the film is for, who watches it, and what it should say</span>
+        <textarea
+          ref={briefBox}
+          class="nfi nfb"
+          value={brief()}
+          onInput={(e) => setBrief(e.currentTarget.value)}
+          aria-label="Brief"
+          placeholder="A 60-second film for store managers on why the busiest shop runs out first. Three scenes: a title, one statement, a close."
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && e.ctrlKey) {
+              e.preventDefault();
+              if (name().trim() && brief().trim()) void go(true);
+            }
+          }}
+        />
+      </label>
+      <div class="faint nfh">
+        Saved as brief.md in {shortRoot()}\{project() ? `${project()}\\` : ""}
+        {name().trim() || "…"}. Ctrl+Enter makes the film.
+      </div>
+      <Show when={error()}>
+        <div class="nferr">
+          <I n="quest" s="s" />
+          {error()}
+        </div>
+      </Show>
+    </Modal>
+  );
+}
+
+const STEPS: { id: "script" | StageId; name: string; d: string }[] = [
+  { id: "script", name: "Script", d: "Words, numbers and their sources, before anything is voiced" },
+  { id: "storyboard", name: "Storyboard", d: "One card a scene, before the narrator starts" },
+  { id: "voice", name: "Voice", d: "Every line's narration and its takes, before the music" },
+  { id: "music", name: "Music", d: "The soundtrack under the narration, before rendering" },
+  { id: "cut", name: "Cut", d: "The finished film, before it is done" },
+];
+const CHOICES: [Review, string][] = [
+  ["stop", "Stop for my review"],
+  ["notify", "Tell me and keep going"],
+  ["skip", "Skip"],
+];
+type Choices = Record<"script" | StageId, Review>;
+const PRESETS: { name: string; d: string; set: Choices }[] = [
+  { name: "Review everything", d: "Stop at all five steps", set: { script: "stop", storyboard: "stop", voice: "stop", music: "stop", cut: "stop" } },
+  { name: "Script and final cut only", d: "The default: stop twice", set: { script: "stop", storyboard: "skip", voice: "skip", music: "skip", cut: "stop" } },
+  { name: "Just make it", d: "No stops, tell me at the end", set: { script: "skip", storyboard: "skip", voice: "skip", music: "skip", cut: "notify" } },
+];
+
+function ReviewSettings() {
+  const [choices, setChoices] = createStore<Choices>({ script: ui.reviewScript, ...ui.reviews });
+  const [second, setSecond] = createSignal(ui.secondOpinion);
+  const writer = () => scriptProvider();
+  const other = () => otherOf(writer());
+  const preset = () => PRESETS.findIndex((p) => STEPS.every((st) => p.set[st.id] === choices[st.id]));
+  const stops = () => STEPS.filter((st) => choices[st.id] === "stop").length;
+  const save = () => {
+    setUi("reviewScript", choices.script);
+    setUi("secondOpinion", second());
+    setUi("reviews", { storyboard: choices.storyboard, voice: choices.voice, music: choices.music, cut: choices.cut });
+    setReviewSettingsOpen(false);
+  };
+  return (
+    <Modal
+      title="Review settings"
+      sub="every film you make on this computer"
+      width={940}
+      onClose={() => setReviewSettingsOpen(false)}
+      foot={
+        <>
+          <span>
+            With these settings: <b style={{ color: "var(--text)" }}>{stops() === 0 ? "no stops" : `${stops()} stop${stops() === 1 ? "" : "s"}`}</b> while a film is made. The film engine stops, tells you or skips at each step.
+          </span>
+          <span class="grow" />
+          <button type="button" class="tbn big pl" onClick={() => setReviewSettingsOpen(false)}>
+            Cancel
+          </button>
+          <button type="button" class="pbn big" onClick={save}>
+            Save
+          </button>
+        </>
+      }
+    >
+      <div class="seg3 lg" role="radiogroup" aria-label="Presets">
+        <For each={PRESETS}>
+          {(p, i) => (
+            <span classList={{ on: preset() === i() }} role="radio" aria-checked={preset() === i()} onClick={() => setChoices({ ...p.set })}>
+              {p.name}
+              <small>{p.d}</small>
+            </span>
+          )}
+        </For>
+      </div>
+      <div class="stph">
+        <span>Step</span>
+        <span>When it is ready</span>
+        <span>Have a second AI check it first</span>
+      </div>
+      <For each={STEPS}>
+        {(st) => (
+          <div class="stp" data-step={st.id}>
+            <div>
+              <h4>{st.name}</h4>
+              <small>{st.d}</small>
+            </div>
+            <div class="seg3" role="radiogroup" aria-label={`${st.name}: when it is ready`}>
+              <For each={CHOICES}>
+                {([id, label]) => (
+                  <span role="radio" data-choice={id} aria-checked={choices[st.id] === id} classList={{ on: choices[st.id] === id }} onClick={() => setChoices(st.id, id)}>
+                    {label}
+                  </span>
+                )}
+              </For>
+            </div>
+            <Show
+              when={st.id === "script"}
+              fallback={
+                <div class="chk off" title="A second AI check for this step is not built yet; the script's is">
+                  <span class="swt" />
+                  <span>Not built yet</span>
+                </div>
+              }
+            >
+              <Show
+                when={bothSignedIn()}
+                fallback={
+                  <div class="chk na" data-second-opinion="unavailable">
+                    <span class="swt" />
+                    <span>Needs Claude and Codex both signed in. One is enough to make films.</span>
+                  </div>
+                }
+              >
+                <label class="chk live" data-second-opinion={second() ? "on" : "off"}>
+                  <span class="swt" classList={{ on: second() }} role="switch" aria-checked={second()} aria-label={`Second opinion from ${nameOf(other())}`} tabIndex={0} onClick={() => setSecond((v) => !v)} onKeyDown={(e) => (e.key === " " || e.key === "Enter") && (e.preventDefault(), setSecond((v) => !v))} />
+                  <span>
+                    Second opinion from {nameOf(other())}
+                    <small>Uses your {nameOf(other())} subscription's usage on each script</small>
+                  </span>
+                </label>
+              </Show>
+            </Show>
+          </div>
+        )}
+      </For>
+      <div class="row muted" style={{ gap: "8px", "font-size": "12px", padding: "0 2px" }}>
+        <I n="bolt" s="s" />
+        Only the script step spends AI usage (and its second opinion, when on, spends the other provider's); the other steps run on this computer. A stop waits for your Approve in that step's review; "Tell me" puts a card in the chat and carries on.
+      </div>
+    </Modal>
+  );
+}
+
+/** A name: Rename, Duplicate as a new film, Make a Short. */
+function NameDialog() {
+  const p = prompt()!;
+  const [value, setValue] = createSignal(p.value);
+  const [error, setError] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  let box: HTMLInputElement | undefined;
+  onMount(() =>
+    queueMicrotask(() => {
+      box?.focus();
+      box?.select();
+    }),
+  );
+  const go = async () => {
+    if (!value().trim() || busy()) return;
+    setBusy(true);
+    const err = await p.run(value().trim());
+    setBusy(false);
+    if (err) setError(err);
+    else setPrompt(null);
+  };
+  return (
+    <Modal
+      title={p.title}
+      width={440}
+      onClose={() => setPrompt(null)}
+      foot={
+        <>
+          <span class="grow" />
+          <button type="button" class="tbn big pl" onClick={() => setPrompt(null)}>
+            Cancel
+          </button>
+          <button type="button" class="pbn big" disabled={busy() || !value().trim()} onClick={() => void go()}>
+            {p.ok}
+          </button>
+        </>
+      }
+    >
+      <label class="nfl">
+        <span>{p.label}</span>
+        <input
+          ref={box}
+          class="nfi"
+          value={value()}
+          aria-label="Name"
+          spellcheck={false}
+          onInput={(e) => setValue(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void go();
+            }
+          }}
+        />
+      </label>
+      <Show when={error()}>
+        <div class="nferr">
+          <I n="quest" s="s" />
+          {error()}
+        </div>
+      </Show>
+    </Modal>
+  );
+}
+
+/** The app's own confirmation (Delete goes to the Recycle Bin). */
+function ConfirmDialog() {
+  const c = confirm()!;
+  const [busy, setBusy] = createSignal(false);
+  const go = async () => {
+    setBusy(true);
+    await c.run();
+    setBusy(false);
+    setConfirm(null);
+  };
+  const keep = () => {
+    c.cancel?.();
+    setConfirm(null);
+  };
+  return (
+    <Modal
+      title={c.title}
+      width={440}
+      onClose={keep}
+      foot={
+        <>
+          <span class="grow" />
+          <button type="button" class="tbn big pl" onClick={keep}>
+            Keep it
+          </button>
+          <button type="button" class="pbn big" disabled={busy()} onClick={() => void go()}>
+            <I n="trash" s="s" />
+            {c.ok}
+          </button>
+        </>
+      }
+    >
+      <div class="cfm">
+        <span class="cfi">
+          <I n="trash" />
+        </span>
+        <div>
+          <p>{c.text}</p>
+          <Show when={c.detail}>
+            <p class="muted">{c.detail}</p>
+          </Show>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Settings > Updates (docs/UPDATER.md): the native updater's state and its one next step. */
+function UpdatesSection() {
+  const [confirming, setConfirming] = createSignal(false);
+  const step = () => nextStep();
+  const pct = () => {
+    const total = update.total_bytes ?? 0;
+    return total ? Math.min(100, Math.floor(((update.progress_bytes ?? 0) / total) * 100)) : 0;
+  };
+  const mb = (n: number | null | undefined) => ((n ?? 0) / 1e6).toFixed(1);
+  const expires = () => (update.expires_at ? new Date(update.expires_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : null);
+  const checked = () => (update.checked_at ? new Date(update.checked_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : null);
+  const run = () => {
+    const s = step();
+    if (!s) return;
+    if (s.action === "install") setConfirming(true);
+    else void act(s.action);
+  };
+  return (
+    <div class="sset upd" data-update-status={update.status}>
+      <h4>Updates</h4>
+      <p class="muted">
+        Reelwright {update.current_version || ""}
+        <Show when={update.available_version}>
+          {(v) => <> · {v()} available</>}
+        </Show>
+        <Show when={update.status === "current" && checked()}>{(c) => <> · up to date, checked {c()}</>}</Show>
+        <Show when={update.status === "unverifiable" && update.unverifiable_version}>{(v) => <> · {v()} on the DeloresAI Marketplace</>}</Show>
+      </p>
+      <div class="updrow" classList={{ warn: !update.ok || update.status === "unverifiable" }}>
+        <I n={!update.ok || update.status === "unverifiable" ? "alert" : update.status === "current" ? "checkc" : "download"} s="s" />
+        <span class="grow">{update.message || "Check for an approved Reelwright update."}</span>
+        <Show when={step()}>
+          {(s) => (
+            <button type="button" class={s().action === "check" ? "tbn ol" : "pbn"} disabled={update.busy || confirming()} onClick={run}>
+              {s().label}
+            </button>
+          )}
+        </Show>
+      </div>
+      <Show when={update.setup_guard}>
+        {(g) => (
+          <div class="updguard" role="status" data-guard={g().state}>
+            <p>{g().message}</p>
+            <Show when={g().can_continue}>
+              <div class="row">
+                <span class="grow" />
+                <button type="button" class="tbn" disabled={update.busy} onClick={() => void act("continue")}>
+                  Continue anyway
+                </button>
+              </div>
+            </Show>
+          </div>
+        )}
+      </Show>
+      <Show when={update.status === "awaiting_approval" && update.verification_code}>
+        <div class="updcode">
+          <div>
+            <small class="muted">Code to compare on the approval page</small>
+            <code>{update.verification_code}</code>
+          </div>
+          <span class="grow" />
+          <Show when={expires()}>{(t) => <span class="faint">Expires at {t()}</span>}</Show>
+          <button type="button" class="tbn ol" onClick={() => void act("open")}>
+            Open browser
+          </button>
+        </div>
+      </Show>
+      <Show when={update.status === "downloading"}>
+        <div class="updprog">
+          <span class="bar">
+            <i style={{ width: `${pct()}%` }} />
+          </span>
+          <span class="faint">
+            {mb(update.progress_bytes)} of {mb(update.total_bytes)} MB
+          </span>
+        </div>
+      </Show>
+      <Show when={confirming()}>
+        <div class="updconfirm" role="alertdialog" aria-label="Install the update">
+          <p>
+            Reelwright closes and Windows setup opens. Setup replaces Reelwright's programs only; it is not meant to touch your films, the components it downloaded, your settings or
+            your accounts. Reelwright is asked to open again when setup finishes.
+          </p>
+          <p class="muted">
+            Running work must finish first: a film being made, a Director message, a publish upload or export, a Library move, copy or delete, a recording or a render-helper action.
+            If an outside Claude or Codex session uses Reelwright's tools, disconnect it (or close that session) first.
+          </p>
+          <div class="row">
+            <span class="grow" />
+            <button type="button" class="tbn" onClick={() => setConfirming(false)}>
+              Not now
+            </button>
+            <button
+              type="button"
+              class="pbn"
+              onClick={() => {
+                setConfirming(false);
+                void act("install");
+              }}
+            >
+              Install update
+            </button>
+          </div>
+        </div>
+      </Show>
+      <Show when={updateNote()}>{(n) => <p class="faint">{n()}</p>}</Show>
+      <Show when={receiptText(update.last_update)}>{(r) => <p class="faint">{r()}</p>}</Show>
+      <Show when={update.receipt_note}>{(n) => <p class="faint updnote">{n()}</p>}</Show>
+      <label class="updauto">
+        <span class="swt" classList={{ on: autoCheck() }} />
+        <input type="checkbox" checked={autoCheck()} onChange={(e) => void setAutoCheck(e.currentTarget.checked)} />
+        <span>
+          <b>Check for updates automatically</b>
+          <small class="muted">
+            When Reelwright starts and once a day, it asks deloresai.com whether a newer release exists. It sends no account, file or usage information. Nothing downloads or
+            installs until you approve it in your browser and choose Install.
+          </small>
+        </span>
+      </label>
+    </div>
+  );
+}
+
+/** Settings > Claude Code: the first-run check, any time (shell/onboarding.tsx). */
+function ClaudeCodeSection() {
+  return (
+    <div class="sset aiset" data-settings="claude-code">
+      <h4>Claude Code</h4>
+      <p class="muted">Claude writes your films through the Claude Code program and your own Claude plan. Codex can write them instead.</p>
+      <ClaudeCodePanel />
+    </div>
+  );
+}
+
+/** Settings: Claude Code, the Library location (BRIEF item 6) and Updates. */
+function SettingsDialog() {
+  const l = () => location();
+  return (
+    <Modal
+      title="Settings"
+      width={560}
+      onClose={() => setSettingsOpen(false)}
+      foot={
+        <>
+          <span class="grow" />
+          <button type="button" class="pbn big" onClick={() => setSettingsOpen(false)}>
+            Done
+          </button>
+        </>
+      }
+    >
+      <ClaudeCodeSection />
+      <div class="sset">
+        <h4>Library location</h4>
+        <p class="muted">Every film is a plain folder here. Reelwright keeps it in Videos by default, which stays on this computer.</p>
+        <div class="locrow">
+          <I n="folder" s="s" />
+          <span class="ell" title={l()?.root}>
+            {l()?.root ?? lib.data?.root ?? ""}
+          </span>
+          <span class="grow" />
+          <Show when={l()?.chosen}>
+            <button type="button" class="tbn" title={l()?.default_root} onClick={() => void chooseLocation(true)}>
+              Use Videos\Reelwright
+            </button>
+          </Show>
+          <button type="button" class="tbn ol" onClick={() => void chooseLocation(false)}>
+            Change...
+          </button>
+        </div>
+        <Show when={l()?.onedrive}>
+          <div class="odn">
+            <I n="globe" s="s" />
+            This folder is in OneDrive: renders there will sync to OneDrive.
+          </div>
+        </Show>
+        <p class="faint">Changing it moves nothing: films already in the old folder stay there, and Add existing folder brings one in.</p>
+      </div>
+      <UpdatesSection />
+    </Modal>
+  );
+}
+
+export function Dialogs() {
+  return (
+    <>
+      <Show when={newFilmOpen()}>
+        <NewFilm />
+      </Show>
+      <Show when={reviewSettingsOpen()}>
+        <ReviewSettings />
+      </Show>
+      <Show when={prompt()} keyed>
+        <NameDialog />
+      </Show>
+      {/* Before the confirmation, so a confirmation asked from the Add sound picker shows above it. */}
+      <SoundHost />
+      <Show when={confirm()} keyed>
+        <ConfirmDialog />
+      </Show>
+      <Show when={settingsOpen()}>
+        <SettingsDialog />
+      </Show>
+      <OnboardingHost />
+      <ReportHost />
+    </>
+  );
+}

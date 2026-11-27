@@ -1,0 +1,71 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Reelwright",
+  "version": "0.4.3",
+  "identifier": "com.deloresai.reelwright",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Reelwright",
+        "dragDropEnabled": false,
+        "width": 1200,
+        "height": 660,
+        "minWidth": 960,
+        "minHeight": 600,
+        "center": true,
+        "visible": false,
+        "zoomHotkeysEnabled": false,
+        "decorations": false,
+        "backgroundColor": "#e7eaf0"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: http://rwmedia.localhost https://rwmedia.localhost; media-src http://rwmedia.localhost https://rwmedia.localhost https://upload.wikimedia.org; connect-src ipc: http://ipc.localhost; font-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'",
+      "capabilities": [
+        "main-window"
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "publisher": "DeloresAI",
+    "category": "Video",
+    "shortDescription": "Describe the film you need. A production team builds it on your own machines.",
+    "longDescription": "Reelwright builds narrated, captioned, checked films from a description, using your own computers. Render helpers let it send GPU work to other Windows PCs with NVIDIA RTX cards on your network.",
+    "copyright": "Copyright (c) 2026 Ben Van Dorn / DeloresAI",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../stage/bin/": "bin/"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "skip"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "startMenuFolder": "DeloresAI",
+        "installerHooks": "installer-hooks.nsh"
+      }
+    },
+    "license": "LicenseRef-PolyForm-Shield-1.0.0",
+    "licenseFile": "installer-license.txt"
+  }
+}

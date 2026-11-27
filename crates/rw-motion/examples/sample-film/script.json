@@ -1,0 +1,96 @@
+{
+  "title": "Stock follows demand",
+  "scenes": [
+    {
+      "id": "s01",
+      "template": "title",
+      "params": {
+        "eyebrow": "Inventory flow",
+        "title": "Stock follows demand",
+        "accent": "demand",
+        "subtitle": "Why every store gets a different delivery"
+      },
+      "narration": [
+        "Every store sells differently.",
+        "So stock should follow demand, not habit."
+      ]
+    },
+    {
+      "id": "s02",
+      "template": "units_stack",
+      "params": {
+        "eyebrow": "One delivery",
+        "title": "200 units, five stores",
+        "source_label": "Hub",
+        "stacks": [
+          {
+            "label": "Store 01",
+            "count": 52
+          },
+          {
+            "label": "Store 02",
+            "count": 31
+          },
+          {
+            "label": "Store 03",
+            "count": 64
+          },
+          {
+            "label": "Store 04",
+            "count": 19
+          },
+          {
+            "label": "Store 05",
+            "count": 34
+          }
+        ],
+        "caption": "Every unit lands where it sells"
+      },
+      "narration": [
+        "Two hundred units arrive at the hub.",
+        "Each store gets what it sells: sixty-four to the busiest, nineteen to the quietest.",
+        "Nothing sits where nobody buys it."
+      ]
+    },
+    {
+      "id": "s03",
+      "template": "bar_chart",
+      "params": {
+        "eyebrow": "Weekly demand",
+        "title": "Where the units sell",
+        "bars": [
+          {
+            "label": "Store 01",
+            "value": 52
+          },
+          {
+            "label": "Store 02",
+            "value": 31
+          },
+          {
+            "label": "Store 03",
+            "value": 64
+          },
+          {
+            "label": "Store 04",
+            "value": 19
+          },
+          {
+            "label": "Store 05",
+            "value": 34
+          }
+        ],
+        "callout": {
+          "bar": 2,
+          "text": "Twice Store 02"
+        },
+        "caption": "The next delivery follows the tallest bar"
+      },
+      "narration": [
+        "Here is a week of demand, store by store.",
+        "Store three sells twice what store two does.",
+        "That is where the next delivery should go."
+      ]
+    }
+  ]
+}

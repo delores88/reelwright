@@ -1,0 +1,144 @@
+// The browser preview's answers for 0.2's film choices (app/src-tauri/src/film02.rs):
+// the film's shape and captions, the subtitle files a captioned make writes, and
+// post drafts shaped like `rw film post-text`'s reply (crates/rw-core/src/post.rs).
+//
+// URL switches: ?captions=export (the sample film was made with subtitle files),
+// ?captions=stale (its narration changed after they were made),
+// ?captions=align-fail (a captioned make cannot line the captions up),
+// ?post=nowriter (the film has no writer session to draft in).
+import type { FilmDetails, JobView } from "../engine";
+import type { AspectRatio, CaptionsChoice, FilmLook, PostDraft, PostField } from "../engine/film02";
+import type { Platform } from "../engine/slice4";
+
+const SIZES: Record<AspectRatio, [number, number]> = { "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1080, 1080], "4:5": [1080, 1350] };
+const q = () => new URLSearchParams(location.search);
+interface Film {
+  ratio: AspectRatio;
+  captions: CaptionsChoice;
+  /** Subtitle files written by the last captioned make. */
+  files: boolean;
+}
+const films = new Map<string, Film>();
+function of(path: string): Film {
+  let f = films.get(path);
+  if (!f) {
+    const sample = path.endsWith("Shelf Reset Basics");
+    const made = sample && (q().get("captions") === "export" || q().get("captions") === "stale");
+    f = { ratio: "16:9", captions: made ? "export" : "off", files: made };
+    films.set(path, f);
+  }
+  return f;
+}
+function look(path: string): FilmLook {
+  const f = of(path);
+  const [width, height] = SIZES[f.ratio];
+  const out = `${path}\\out\\captions`;
+  return { aspect_ratio: f.ratio, width, height, captions: f.captions, subtitles: f.files ? [{ kind: "srt", path: `${out}.srt`, bytes: 4182 }, { kind: "vtt", path: `${out}.vtt`, bytes: 4207 }] : [] };
+}
+const refuse = (title: string, detail: string, fix: string) => ({ kind: "refused", title, detail, fix });
+
+/** What the checks read back: every make's captions choice, as the app sent it. */
+const w = window as unknown as { __rwMakes?: { path: string; captions: unknown }[]; __rwPostText?: unknown[] };
+
+/** The Library's Exports for a film: its exports plus the subtitle files a captioned make wrote. */
+export function withSubtitles(path: string, d: FilmDetails): FilmDetails {
+  const l = look(path);
+  return { ...d, exports: [...d.exports, ...l.subtitles.map((s) => ({ name: s.kind === "vtt" ? "Subtitles (VTT)" : "Subtitles (SRT)", path: s.path, bytes: s.bytes, modified_ms: Date.now() - 3_600_000 }))] };
+}
+
+const CREDIT = "Music: “Morning Shift” (CC BY 4.0) https://openverse.org/audio/5d1e2c";
+/** The engine's own limits (post.rs BodyLimit), to say overflows as the engine does. */
+const BODY: Partial<Record<Platform, [number, string]>> = { youtube: [5000, "UTF-8 bytes"], linkedin: [3000, "characters"], instagram: [2200, "characters"], tiktok: [2200, "UTF-16 units"], x: [280, "estimated weighted characters"], vimeo: [5000, "characters"] };
+const DESCRIBE: Record<Platform, string> = {
+  youtube: "Why the busiest shop runs out first, and the two-minute count that stops it: what to count, when to order, and how to tell a slow week from an empty shelf.",
+  linkedin: "Stock-outs start in the busiest stores. A short walk-through of the count-first routine that keeps the shelf full without over-ordering.",
+  tiktok: "The busiest shop runs out first. Here is the two-minute fix.",
+  instagram: "Busy shelf, empty shelf. The count that keeps them full.",
+  x: "The busiest shop runs out first because it sells through its safety stock before anyone counts. Count first, then order: a two-minute routine that tells a slow week from an empty shelf, every day, before the rush starts.",
+  facebook: "Ever wonder why the busiest shop is always out of the thing you came for? This short film shows the count that fixes it.",
+  vimeo: "A short explainer on stock-outs in busy stores and the count-first routine that prevents them.",
+};
+function draft(path: string, p: Platform, fields: PostField[]): PostDraft {
+  const name = path.split("\\").pop() ?? "The film";
+  const d: PostDraft = { post_text: "", credits: path.endsWith("Shelf Reset Basics") ? [CREDIT] : [] };
+  if (fields.includes("title")) d.title = `${name}: the count that keeps the shelf full`;
+  if (fields.includes("description")) d.description = DESCRIBE[p];
+  if (fields.includes("hashtags")) d.hashtags = ["#Retail", "#Inventory", "#StoreOps"];
+  if (fields.includes("tags")) d.tags = ["inventory", "stock-outs", "store operations", "replenishment"];
+  if (fields.includes("chapters")) d.chapters = [{ seconds: 0, label: "The busiest shop" }, { seconds: 14, label: "Count first" }, { seconds: 38, label: "Then order" }];
+  if (fields.includes("captions")) d.captions = { path: `out/captions.${p === "vimeo" ? "vtt" : "srt"}`, sha256: "9b1f0c2e7a4d5be18c37f2a90d6e4b15c8a3f7e2d1b0c9a8f7e6d5c4b3a29180" };
+  const body = [d.description, d.chapters?.map((c) => `${Math.floor(c.seconds / 60)}:${String(c.seconds % 60).padStart(2, "0")} ${c.label}`).join("\n"), d.hashtags?.join(" "), d.credits.join("\n")].filter((x) => x);
+  d.post_text = body.join("\n\n");
+  return d;
+}
+
+export async function answer(cmd: string, args: Record<string, unknown>): Promise<unknown> {
+  switch (cmd) {
+    case "film_look":
+      return look(String(args.path));
+    case "film_format_set": {
+      const ratio = String(args.aspectRatio) as AspectRatio;
+      if (!SIZES[ratio]) throw refuse("That choice is not offered", `"${ratio}" is not one of the film shapes (16:9, 9:16, 1:1 or 4:5).`, "Choose one of the options shown, then try again.");
+      of(String(args.path)).ratio = ratio;
+      return look(String(args.path));
+    }
+    case "film_captions_set": {
+      const c = String(args.captions) as CaptionsChoice;
+      if (!["off", "export", "burn-in", "both"].includes(c)) throw refuse("That choice is not offered", `"${c}" is not a captions choice.`, "Choose one of the options shown, then try again.");
+      of(String(args.path)).captions = c;
+      return look(String(args.path));
+    }
+    case "film_make": {
+      // Recorded for the checks; install.ts simulates the make itself.
+      const path = String(args.path);
+      (w.__rwMakes ??= []).push({ path, captions: args.captions ?? null });
+      const f = of(path);
+      if (typeof args.captions === "string") f.captions = args.captions as CaptionsChoice;
+      if (f.captions !== "off" && q().get("captions") === "align-fail") {
+        const now = Date.now();
+        return {
+          id: `make-preview-${now}`, film: path, film_name: path.split("\\").pop() ?? "", kind: "make", provider: "claude", review: "skip", state: "failed", stage: "finished", text: "The captions could not be lined up with the narration",
+          fraction: 1, started_ms: now, updated_ms: now, finish_ms: null, finished_ms: now, seconds: 41, scenes: [], lines_total: 0, lines_done: 0, takes_voiced: 0, takes_reused: 0,
+          rendered: [], skipped: [], device: null, tokens: null, output: null, duration: null, stage_seconds: {}, question: null, sign_in: null, log: null, model: null, effort: null, attachments: [],
+          error: { kind: "captions", title: "The captions could not be lined up with the narration", detail: "Reelwright lines captions up with the English speech recognizer built into Windows, and it could not match this narration.", fix: "Make the film again, or set Captions to Off to make it without them." },
+        } as unknown as JobView;
+      }
+      if (f.captions === "export" || f.captions === "both") f.files = true;
+      return undefined;
+    }
+    case "film_post_text": {
+      const path = String(args.path);
+      const asked = (args.destinations ?? {}) as Partial<Record<Platform, PostField[]>>;
+      (w.__rwPostText ??= []).push(structuredClone(asked));
+      await new Promise((r) => setTimeout(r, 250));
+      const wantsText = Object.values(asked).some((fs) => fs?.some((f) => f !== "captions"));
+      if (wantsText && q().get("post") === "nowriter")
+        throw { kind: "post", title: "There is no writer to ask for this film", detail: "Post text comes from the session that wrote this film's script, and this film has none Reelwright can go back to.", fix: "Write the post text yourself in the boxes, or turn on only Captions." };
+      if (Object.values(asked).some((fs) => fs?.includes("captions"))) {
+        if (q().get("captions") === "stale")
+          throw { kind: "captions", title: "The captions are out of date", detail: "The narration changed after the captions were lined up with it.", fix: "Make the film again with captions on; it lines them up with the new narration." };
+        if (!of(path).files)
+          throw { kind: "captions", title: "There are no subtitle files yet", detail: "This film has not been made with subtitle files.", fix: "Choose Subtitle files or Both for Captions in the Look dock, then make the film again." };
+      }
+      const destinations: Partial<Record<Platform, PostDraft>> = {};
+      const warnings: Partial<Record<Platform, string[]>> = {};
+      for (const [p, fs] of Object.entries(asked) as [Platform, PostField[]][]) {
+        const d = draft(path, p, fs);
+        destinations[p] = d;
+        const limit = BODY[p];
+        // X counts links as 23 and most characters as 1 (post.rs); the sample's text has one link.
+        const n = p === "x" ? Array.from(d.post_text.replace(/https?:\/\/\S+/g, "x".repeat(23))).length : p === "youtube" ? new TextEncoder().encode(d.post_text).length : p === "tiktok" ? d.post_text.length : Array.from(d.post_text).length;
+        // 0.2.1: destinations[platform].limits.post_text (Facebook: no fixed limit). ?limits=none is an engine without it.
+        if (q().get("limits") !== "none" && (limit || p === "facebook")) {
+          const max = limit?.[0] ?? null;
+          const unit = { youtube: "UTF-8 bytes", tiktok: "UTF-16 units", x: "estimated weighted characters" }[p as string] ?? "characters";
+          d.limits = { post_text: { max, unit, used: n, remaining: max == null ? null : Math.max(0, max - n), over_by: max == null ? null : Math.max(0, n - max), estimated: p === "x" } };
+        }
+        if (limit && n > limit[0])
+          warnings[p] = [`The assembled post uses ${n} ${limit[1]} against a limit of ${limit[0]}. Shorten the copy, hashtags or chapters while retaining track credits.${p === "x" ? " Confirm the count in the X composer." : ""}`];
+      }
+      return { ok: true, destinations, provider: "claude", writer_request_id: "1764100000123456789", script_sha256: "5e0c1d", cut_revision: wantsText ? "cut-preview-1" : null, warnings };
+    }
+  }
+  return undefined;
+}

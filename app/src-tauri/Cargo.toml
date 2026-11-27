@@ -1,0 +1,44 @@
+[package]
+name = "reelwright"
+description = "Reelwright: describe the film you need, and a production team builds it on your own machines"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+default-run = "reelwright"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[[bin]]
+name = "reelwright"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "=2.7.2", features = [] }
+
+[dependencies]
+rw-bridge = { path = "../../crates/rw-bridge" }
+rw-studio = { path = "../../crates/rw-studio" }
+tauri = { version = "=2.12.3", features = [] }
+tauri-plugin-dialog = "=2.7.3"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.152"
+base64 = "=0.22.1"
+anyhow = "=1.0.105"
+# The in-app updater (src/updates.rs, update_verify.rs, update_helper.rs,
+# update_storage.rs; ported from CodaClauda 58712b2, docs/UPDATER.md). Versions
+# are the ones already in this workspace's Cargo.lock; ed25519-dalek (absent
+# before) is CodaClauda's pin. reqwest leaves out "stream" (unused here).
+tokio = { version = "=1.54.1", features = ["process", "time", "io-util", "sync", "fs", "macros", "rt-multi-thread"] }
+reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls", "json"] }
+sha2 = "=0.10.9"
+ed25519-dalek = "=2.2.0"
+chrono = { version = "=0.4.45", features = ["serde"] }
+semver = "=1.0.28"
+zeroize = "=1.9.2"
+getrandom = "=0.3.4"
+quick-xml = "=0.42.0"
+tempfile = "=3.27.0"
+# Help > Send a report redacts every string before it is shown (src/report.rs); already in this workspace's lock.
+regex = "=1.13.2"

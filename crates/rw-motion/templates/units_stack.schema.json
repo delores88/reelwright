@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "units_stack",
+  "description": "Glowing units flow from a source into labeled stacks, and each stack shows its count. One unit on screen is one unit counted, so use it for small whole numbers (for large numbers use bar_chart). Timing: the units flow during the first sentence, the stacks are framed and their counts settle with the second, the caption arrives with the third.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "stacks"
+  ],
+  "properties": {
+    "stacks": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 6,
+      "description": "The stacks, left to right. The counts of all stacks together may not exceed 300.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "count"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 18,
+            "description": "Name under the stack."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "How many units land in this stack."
+          }
+        }
+      }
+    },
+    "eyebrow": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "description": "Small label in the top-left corner, shown in capitals."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48,
+      "description": "One-line headline in the top-left corner."
+    },
+    "source_label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 14,
+      "description": "Name under the source the units leave from. Default: Inbound."
+    },
+    "caption": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 70,
+      "description": "One line at the foot of the frame."
+    }
+  },
+  "examples": [
+    {
+      "eyebrow": "Inventory flow",
+      "title": "Stock follows demand",
+      "source_label": "Inbound",
+      "stacks": [
+        {
+          "label": "Store 01",
+          "count": 52
+        },
+        {
+          "label": "Store 02",
+          "count": 31
+        },
+        {
+          "label": "Store 03",
+          "count": 64
+        },
+        {
+          "label": "Store 04",
+          "count": 19
+        },
+        {
+          "label": "Store 05",
+          "count": 34
+        }
+      ],
+      "caption": "200 units land where they sell"
+    }
+  ]
+}

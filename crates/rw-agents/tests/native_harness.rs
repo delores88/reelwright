@@ -1,0 +1,274 @@
+//! This binary doubles as the installed CLI in a disposable film. No account or model is used.
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    io::{self, BufRead, BufReader, Write},
+    path::Path,
+    process::{Command, Stdio},
+    time::Duration,
+};
+
+const ID: &str = "7878c229-e27e-425a-8e84-8158de8df152";
+fn send(mut w: impl Write, v: Value) -> Result<()> {
+    writeln!(w, "{v}")?;
+    w.flush()?;
+    Ok(())
+}
+fn emit(v: Value) -> Result<()> {
+    send(io::stdout().lock(), v)
+}
+fn next(r: &mut impl BufRead) -> Result<Value> {
+    let mut s = String::new();
+    ensure!(r.read_line(&mut s)? > 0, "peer closed");
+    Ok(serde_json::from_str(&s)?)
+}
+fn checked_env() -> Result<()> {
+    ensure!(
+        env::var_os("RW_PRIVATE_TEST_SENTINEL").is_none(),
+        "unexpected host variable"
+    );
+    ensure!(
+        env::var_os("RW_FFMPEG_EXE").is_some(),
+        "tool path did not arrive"
+    );
+    ensure!(
+        Path::new("film.marker").is_file(),
+        "wrong working directory"
+    );
+    Ok(())
+}
+
+fn claude() -> Result<()> {
+    checked_env()?;
+    let args: Vec<_> = env::args().collect();
+    let get = |key: &str| args.windows(2).find(|v| v[0] == key).map(|v| v[1].as_str());
+    ensure!(
+        get("--permission-prompts") == Some("host")
+            && get("--permission-prompt-tool") == Some("stdio")
+    );
+    ensure!(
+        args.iter()
+            .all(|x| x != "--restricted" && x != "--dangerously-skip-permissions")
+    );
+    let rules: Value =
+        serde_json::from_str(get("--settings").context("Missing native manual policy")?)?;
+    ensure!(rules["permissions"]["ask"] == json!(["Bash", "PowerShell"]));
+    let mut input = io::stdin().lock();
+    let user = next(&mut input)?;
+    let prompt = user["message"]["content"]
+        .as_str()
+        .context("Expected prompt")?;
+    if prompt == "continue" {
+        ensure!(get("--resume") == Some(ID));
+    }
+    emit(json!({"type":"system","subtype":"init","session_id":ID}))?;
+    if prompt == "stop" {
+        std::thread::sleep(Duration::from_secs(15));
+        return Ok(());
+    }
+    if prompt == "limit" {
+        return emit(
+            json!({"type":"result","subtype":"error_during_execution","is_error":true,
+        "errors":[{"code":"usage_limit_exceeded","resets_at":"2026-11-30T03:00:00Z"}],"session_id":ID}),
+        );
+    }
+    emit(
+        json!({"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"make a preview"}}]}}),
+    )?;
+    let args = json!({"command":"make a preview"});
+    emit(
+        json!({"type":"control_request","request_id":"specific-provider-request","request":{
+        "subtype":"can_use_tool","tool_name":"Bash","input":args}}),
+    )?;
+    let answer = next(&mut input)?;
+    ensure!(answer["response"]["request_id"] == "specific-provider-request");
+    let result = &answer["response"]["response"];
+    if result["behavior"] == "allow" {
+        ensure!(result["updatedInput"] == args);
+        fs::write("preview.marker", "approved")?;
+    } else {
+        ensure!(result["behavior"] == "deny");
+    }
+    emit(json!({"type":"assistant","message":{"content":[{"type":"text","text":"Finished"}]}}))?;
+    emit(
+        json!({"type":"result","subtype":"success","is_error":false,"session_id":ID,"result":"Finished"}),
+    )
+}
+
+fn codex() -> Result<()> {
+    checked_env()?;
+    let mut input = io::stdin().lock();
+    let expect = |frame: &Value, m: &str| -> Result<()> {
+        ensure!(frame["method"] == m, "Expected {m}");
+        Ok(())
+    };
+    let init = next(&mut input)?;
+    expect(&init, "initialize")?;
+    emit(json!({"id":init["id"],"result":{}}))?;
+    expect(&next(&mut input)?, "initialized")?;
+    let account = next(&mut input)?;
+    expect(&account, "account/read")?;
+    ensure!(account["params"]["refreshToken"] == false);
+    emit(json!({"id":account["id"],"result":{"account":{"type":"chatgpt"}}}))?;
+    let start = next(&mut input)?;
+    let cwd = env::current_dir()?;
+    if start["method"] == "thread/resume" {
+        ensure!(start["params"]["threadId"] == ID);
+    } else {
+        expect(&start, "thread/start")?;
+        ensure!(start["params"]["cwd"] == json!(cwd));
+    }
+    emit(
+        json!({"id":start["id"],"result":{"thread":{"id":ID},"cwd":cwd,"sandbox":{"type":"workspaceWrite","writableRoots":[],"networkAccess":false}}}),
+    )?;
+    let intent = next(&mut input)?;
+    expect(&intent, "turn/start")?;
+    ensure!(
+        intent["params"]["sandboxPolicy"]["type"] == "workspaceWrite"
+            && intent["params"]["threadId"] == ID
+    );
+    let turn = "abc";
+    emit(json!({"id":intent["id"],"result":{"turn":{"id":turn}}}))?;
+    emit(
+        json!({"method":"item/started","params":{"threadId":ID,"turnId":turn,
+        "item":{"type":"commandExecution","command":"make a preview"}}}),
+    )?;
+    emit(
+        json!({"id":997,"method":"item/commandExecution/requestApproval","params":{
+        "threadId":ID,"turnId":turn,"itemId":"command1","command":"make a preview","cwd":cwd}}),
+    )?;
+    let answer = next(&mut input)?;
+    ensure!(answer["id"] == 997 && answer["result"]["decision"] == "accept");
+    fs::write("preview.marker", "approved")?;
+    emit(
+        json!({"method":"item/completed","params":{"threadId":ID,"turnId":turn,"item":{"type":"agentMessage","text":"Finished"}}}),
+    )?;
+    emit(
+        json!({"method":"turn/completed","params":{"threadId":ID,"turn":{"id":turn,"status":"completed"}}}),
+    )
+}
+
+fn exercise(
+    film: &Path,
+    provider: &str,
+    mode: &str,
+    prompt: &str,
+    allow: bool,
+) -> Result<Vec<Value>> {
+    let marker = film.join("preview.marker");
+    if marker.exists() {
+        fs::remove_file(&marker)?;
+    }
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rw-agents"));
+    command
+        .args(["harness", "--provider", provider, "--mode", mode, "--film"])
+        .arg(film)
+        .env("RW_CLAUDE_EXE", env::current_exe()?)
+        .env("RW_CODEX_EXE", env::current_exe()?)
+        .env("RW_PRIVATE_TEST_SENTINEL", "fixture")
+        .env("RW_FFMPEG_EXE", film.join("ffmpeg.exe"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
+    if prompt == "continue" {
+        command.args(["--resume", ID]);
+    }
+    let mut child = command.spawn()?;
+    let mut input = child.stdin.take().unwrap();
+    let mut events = Vec::new();
+    if (provider, mode) != ("codex", "manual") {
+        send(&mut input, json!({"type":"prompt","text":prompt}))?;
+    }
+    for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+        let event: Value = serde_json::from_str(&line?)?;
+        ensure!(event["provider"] == provider);
+        if event["event"] == "approval_request" {
+            ensure!(
+                !marker.exists()
+                    && event["command"]
+                        .as_str()
+                        .unwrap()
+                        .contains("make a preview")
+            );
+            send(
+                &mut input,
+                json!({"type":"approval","request_id":event["request_id"],"allow":allow}),
+            )?;
+        }
+        if event["event"] == "session_started" && prompt == "stop" {
+            send(&mut input, json!({"type":"stop"}))?;
+        }
+        events.push(event);
+    }
+    let status = child.wait()?;
+    let last = events.last().context("Missing outcome")?;
+    if last["event"] == "completed" {
+        ensure!(status.success() && marker.exists() == allow && last["session_id"] == ID);
+    } else {
+        ensure!(!status.success() && !marker.exists());
+    }
+    Ok(events)
+}
+
+fn main() -> Result<()> {
+    match env::args().nth(1).as_deref() {
+        Some("--restricted") => {
+            checked_env()?;
+            return emit(json!({"loggedIn":true,"authMethod":"claude.ai"}));
+        }
+        Some("-p") => return claude(),
+        Some("app-server") => return codex(),
+        _ => (),
+    }
+    let tmp = tempfile::tempdir()?;
+    let film = tmp.path();
+    fs::write(film.join("film.marker"), "fixture")?;
+    for (provider, mode, allow, prompt) in [
+        ("claude", "manual", false, "first"),
+        ("claude", "manual", true, "continue"),
+        ("codex", "auto", true, "first"),
+        ("codex", "auto", true, "continue"),
+    ] {
+        let events = exercise(film, provider, mode, prompt, allow)?;
+        let names: Vec<_> = events
+            .iter()
+            .map(|e| e["event"].as_str().unwrap_or(""))
+            .collect();
+        ensure!(
+            names
+                == [
+                    "session_started",
+                    "activity",
+                    "approval_request",
+                    "message",
+                    "completed"
+                ],
+            "{names:?} {events:?}"
+        );
+        println!(
+            "PASS {provider} {mode} {prompt}, approval {allow} reached exactly its original request"
+        );
+    }
+    ensure!(
+        exercise(film, "codex", "manual", "first", false)?[0]["code"]
+            == "manual_approval_unavailable"
+    );
+    println!("PASS unsupported Codex Manual fails before launch");
+    let end = std::time::Instant::now();
+    ensure!(
+        exercise(film, "claude", "manual", "stop", false)?
+            .last()
+            .unwrap()["code"]
+            == "stopped"
+            && end.elapsed() < Duration::from_secs(10)
+    );
+    println!("PASS Stop ends a blocked native turn");
+    let limit = exercise(film, "claude", "manual", "limit", false)?;
+    ensure!(
+        limit.last().unwrap()["event"] == "provider_limit"
+            && limit.last().unwrap()["resets_at"] == "2026-11-30T03:00:00Z",
+        "{limit:?}"
+    );
+    println!("PASS subscription pause carries the provider reset time");
+    Ok(())
+}

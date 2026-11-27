@@ -1,0 +1,32 @@
+[
+  {
+    "name": "Inter Regular",
+    "file": "Inter-Regular.ttf",
+    "version": "4.001",
+    "sha256": "e279beb157bcaab034c83ad49db67d9b3acacb40e86f83d1c5dd3eaed6faeb0f",
+    "source": "https://github.com/rsms/inter/tree/66647c0bb",
+    "license": "OFL-1.1",
+    "licenseFile": "Inter-OFL.txt",
+    "licenseTextSha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345"
+  },
+  {
+    "name": "Inter SemiBold",
+    "file": "Inter-SemiBold.ttf",
+    "version": "4.001",
+    "sha256": "608e16ac035152de00fc2d2c2c146ad795fa24cc88fb09b22cd194d93c6dee61",
+    "source": "https://github.com/rsms/inter/tree/66647c0bb",
+    "license": "OFL-1.1",
+    "licenseFile": "Inter-OFL.txt",
+    "licenseTextSha256": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345"
+  },
+  {
+    "name": "Source Serif 4 Regular",
+    "file": "SourceSerif4-Regular.otf",
+    "version": "4.005",
+    "sha256": "edf160d0d584deee8a3bb2c3371b2a7624ca63580fbe02c57c1f4c91e84d8787",
+    "source": "https://github.com/adobe-fonts/source-serif/blob/2823e993c53fca27c5c8749f529b56a5a7c77b6b/OTF/SourceSerif4-Regular.otf",
+    "license": "OFL-1.1",
+    "licenseFile": "SourceSerif4-OFL.txt",
+    "licenseTextSha256": "75784a295293a8992f5a8d99210566e0064a012e6dab6731305e3787f15896c7"
+  }
+]

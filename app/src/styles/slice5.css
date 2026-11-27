@@ -1,0 +1,62 @@
+/* Slice 5: review gates, the Music and Cut areas, the writer's spellings, the sign-in card's actions. No red. */
+
+/* ---- the gate strip above a review's footer ---- */
+.gate { flex: none; display: flex; align-items: center; gap: var(--sp-2); min-height: 40px; padding: var(--sp-1) var(--sp-4); color: var(--muted); background: var(--step); }
+.gate .rev { font-size: var(--fs-caption); color: var(--faint); cursor: default; }
+.gate[data-state="awaiting_review"] { color: var(--text); }
+.gate[data-state="awaiting_review"] > svg, .gate[data-state="awaiting_review"] > .i { color: var(--accent); }
+.gate[data-state="approved"] > svg, .gate[data-state="approved"] > .i { color: var(--accent); }
+.gate[data-state="stale"] { background: var(--raise); box-shadow: inset 0 0 0 1px var(--hair); color: var(--text); }
+.gate .lnk { white-space: nowrap; }
+
+/* ---- Music and Cut ---- */
+.rv.stg .stbody { flex: 1 1 0; min-height: 0; overflow: auto; padding: var(--sp-2) var(--sp-4) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); }
+.rv.stg .sech2 { font-size: var(--fs-caption); font-weight: var(--fw-strong); color: var(--muted); display: flex; gap: var(--sp-3); margin-top: var(--sp-1); }
+.rv.stg .sech2 span { font-weight: 400; color: var(--faint); }
+.stl { display: flex; flex-direction: column; gap: 2px; }
+.stc { display: grid; grid-template-columns: 28px var(--ctl-h) 1fr auto; align-items: center; gap: var(--sp-3); min-height: var(--row-h); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-ctl); }
+.stc:nth-child(odd) { background: var(--step); }
+.cut .stc { grid-template-columns: 48px 1fr auto; }
+.cutb { flex-direction: row !important; align-items: flex-start; }
+.cutv { flex: 1 1 60%; min-width: 0; background: #0b0c0e; border-radius: var(--r-card); aspect-ratio: 16 / 9; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.cutv video { width: 100%; height: 100%; object-fit: contain; }
+.cutf { flex: 1 1 40%; min-width: 260px; display: flex; flex-direction: column; gap: var(--sp-2); }
+.kv { display: grid; grid-template-columns: 104px 1fr; gap: var(--sp-3); color: var(--muted); }
+.kv b { color: var(--text); font-weight: var(--fw-strong); }
+
+/* ---- storyboard cards from the engine's presented content ---- */
+.sbc .chg { position: absolute; left: var(--sp-2); bottom: var(--sp-2); font-size: var(--fs-caption); padding: 2px var(--sp-2); border-radius: var(--r-ctl); background: var(--raise); color: var(--muted); }
+
+/* ---- Voice review: takes and the writer's spellings ---- */
+.takes { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; }
+.pickt { font-size: var(--fs-caption); color: var(--muted); white-space: nowrap; }
+.pickt:hover { color: var(--accent); }
+.suggest { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; font-size: var(--fs-caption); color: var(--muted); }
+.suggest .who { color: var(--faint); }
+.dictrow { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; padding: var(--sp-2) var(--sp-4); font-size: var(--fs-caption); color: var(--muted); border-top: 1px solid var(--hair); }
+.dictrow .lbl { font-weight: 600; color: var(--text); }
+.dictrow .state { flex: 1 1 260px; }
+.addsp { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.addsp input { width: 140px; }
+
+/* ---- the sign-in card's actions ---- */
+.qcard.signin .arow .opt[data-action] { white-space: nowrap; }
+.qcard.signin .sdone { display: flex; align-items: center; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-caption); margin-top: var(--sp-2); }
+
+/* ---- composer: an SVG chip's note ---- */
+.fc small.note { color: var(--faint); }
+.cutph { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); color: #b9bcc4; }
+
+/* ---- Machines: Keep earlier results ---- */
+.mx .recovery-line { flex-wrap: wrap; }
+.mx .keep-list { flex: 1 0 calc(100% - var(--sp-4)); display: flex; flex-direction: column; gap: var(--sp-1); margin: 2px 0 var(--sp-1) var(--sp-4); }
+.mx .keep-line { display: flex; align-items: center; gap: var(--sp-3); }
+.mx .keep-line .mono { flex: 1; font-size: var(--fs-caption); color: var(--muted); }
+
+/* ---- the Director asks before changing the film ---- */
+.qcard.confirm .cfx { margin: 2px 0 var(--sp-1); }
+.qcard.confirm .cfr { font-size: var(--fs-caption); }
+.qcard.confirm .cfp { font: var(--fs-caption)/var(--lh-caption) var(--font-mono); background: var(--step); border-radius: var(--r-ctl); padding: var(--sp-2); max-height: 120px; overflow: auto; white-space: pre-wrap; user-select: text; }
+.qcard.confirm .cfs { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 var(--sp-2); padding-left: var(--sp-2); border-left: 2px solid var(--step2); font-size: var(--fs-caption); }
+.qcard.confirm .cfs .cfl { overflow-wrap: anywhere; }
+.qcard.confirm [data-pinned-take] { margin-bottom: var(--sp-1); }

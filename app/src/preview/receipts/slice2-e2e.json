@@ -1,0 +1,526 @@
+{
+  "approve_1": {
+    "result": "approved",
+    "seconds": 0.0384915
+  },
+  "compare_after_edit": {
+    "out/film.mp4": {
+      "same_mtime": false,
+      "same_sha256": false,
+      "sha256": "0531f7e0ac3fe42175a6e708c7526de94202158a20539d16d43115581cb9975e"
+    },
+    "render/s01.mp4": {
+      "same_mtime": true,
+      "same_sha256": true,
+      "sha256": "c6bf357c5b612408c80528d3cec3fbae3053d5c85f7770ad87598cefbfbdafcb"
+    },
+    "render/s02.mp4": {
+      "same_mtime": false,
+      "same_sha256": false,
+      "sha256": "7542f813b46628afa3c17857a5d174171cfc06e26923ae102656da2a31c16d46"
+    },
+    "render/s03.mp4": {
+      "same_mtime": true,
+      "same_sha256": true,
+      "sha256": "c08f179b0375b5313ee9f5dccf7d61b7fb0a1bdca0aef7d24260d5e9733c4c56"
+    },
+    "voice/scenes/s01.wav": {
+      "same_mtime": true,
+      "same_sha256": true,
+      "sha256": "f635ba2e4453e25eebe8d70cf141e23a9b16dfb68b721ca10c05bbf0c7192d70"
+    },
+    "voice/scenes/s02.wav": {
+      "same_mtime": false,
+      "same_sha256": false,
+      "sha256": "f21a59cf4c9ee17c8754cb787a616f524f70f25626bf7eba384c625f9fbbaefd"
+    },
+    "voice/scenes/s03.wav": {
+      "same_mtime": true,
+      "same_sha256": true,
+      "sha256": "e62d19cc7e608562baea4af93630857538e1b4acd5d34b0ff4b4259b22f74e2a"
+    }
+  },
+  "edit": {
+    "approve": "refreshed",
+    "approve_seconds": 0.095302,
+    "changes_since_approval": 1,
+    "from": "The empty hooks show what sold yesterday.",
+    "gate_after_edit": "open",
+    "rw_edit_seconds": 0.073092,
+    "scene": "s02",
+    "sentence": "s02-n001",
+    "to": "The empty hooks show what sold out yesterday.",
+    "undo_menu": "Undo change to line s02-n001"
+  },
+  "engine": {
+    "agents": {
+      "from": "developer build",
+      "path": "C:\\Users\\you\\AppData\\Local\\DeloresStudio/target/release/rw-agents.exe",
+      "sha256": "ce02ccb144a38da1d56a238ffedb7f636f56c4135d533266a71dceb9addc04f2"
+    },
+    "anchor": {
+      "from": "developer build",
+      "path": "D:/tts/cache/ming_anchors/UK_Charlotte_b3b81d99e2676f6e.json",
+      "sha256": "1d8046c80cc50e17764f2273022c5444b00de06e337add2e765b77f62d048165"
+    },
+    "codex": {
+      "from": "installed",
+      "path": "C:\\Users\\you\\AppData\\Local\\OpenAI\\Codex\\bin\\b6c7fc9497179c98\\codex.exe",
+      "sha256": "9cbcc600be53a3aa18c1d55b36b462ebd2844ac16e24b991654774b0819599d5"
+    },
+    "ffmpeg": {
+      "from": "developer build",
+      "path": "D:/tts/bin/ffmpeg.exe",
+      "sha256": "2ce797a0f88d7f067180338fb227f7b1928ea727bd9a4d7a1d022f7c52af71a3"
+    },
+    "motion": {
+      "from": "developer build",
+      "path": "C:/Users/you/worktrees/reelwright-backend/s9-fix-evidence/tested-bin/rw-motion.exe",
+      "sha256": "d8455b6933a76975a8f6d9340262c9a5613116eb8cc8e48808d3ed9ea0276a61"
+    },
+    "rw": {
+      "from": "developer build",
+      "path": "C:\\Users\\you\\AppData\\Local\\DeloresStudio/target/release/rw.exe",
+      "sha256": "e6288314f14146e20a55a94ccf41ec0896dda0ae8731bb3ec38d8ec8caf97548"
+    },
+    "voice": {
+      "from": "developer build",
+      "path": "C:/Users/you/worktrees/reelwright-backend/s9-fix-evidence/tested-bin/rw-voice.exe",
+      "sha256": "c53e8a3456e61e898d71690b8f7b5dfe5497a1dfc7b6223f33749527382b0c17"
+    },
+    "weights": {
+      "from": "developer build",
+      "path": "D:/tts/models/Ming-3.0-tts-0.5B",
+      "sha256": null
+    }
+  },
+  "film": {
+    "brief_sha256": "a205c61f5c7e0cf47b4adf38b6c84a3854221532f6cecffee1e27d724b27fb73",
+    "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\e2e\\Reelwright\\UI slice 2\\The Morning Count"
+  },
+  "hashes_after_make_2": {
+    "out/film.mp4": {
+      "bytes": 2394384,
+      "mtime_ns": 1795584500745258100,
+      "sha256": "7c85063dfa5c12be0c1d4c5ea9332394568270d1c2c015bb8326e9ed4e3d9c0b"
+    },
+    "render/s01.mp4": {
+      "bytes": 451467,
+      "mtime_ns": 1795584496054403200,
+      "sha256": "c6bf357c5b612408c80528d3cec3fbae3053d5c85f7770ad87598cefbfbdafcb"
+    },
+    "render/s02.mp4": {
+      "bytes": 1232830,
+      "mtime_ns": 1795584498480329500,
+      "sha256": "b401328dc2bc2d2059d9b83c3dbe9a82e6af4617313e2e5cac21fd028b7e4b8c"
+    },
+    "render/s03.mp4": {
+      "bytes": 526720,
+      "mtime_ns": 1795584500110484900,
+      "sha256": "c08f179b0375b5313ee9f5dccf7d61b7fb0a1bdca0aef7d24260d5e9733c4c56"
+    },
+    "voice/scenes/s01.wav": {
+      "bytes": 398948,
+      "mtime_ns": 1795584475714876300,
+      "sha256": "f635ba2e4453e25eebe8d70cf141e23a9b16dfb68b721ca10c05bbf0c7192d70"
+    },
+    "voice/scenes/s02.wav": {
+      "bytes": 496868,
+      "mtime_ns": 1795584484324080800,
+      "sha256": "54a5419fcceaba333017926dd5b8b5647508a1cf8b2e560e6daf928dc748e8b5"
+    },
+    "voice/scenes/s03.wav": {
+      "bytes": 499748,
+      "mtime_ns": 1795584493728354700,
+      "sha256": "e62d19cc7e608562baea4af93630857538e1b4acd5d34b0ff4b4259b22f74e2a"
+    }
+  },
+  "make_1_script_review": {
+    "device": null,
+    "duration": null,
+    "engine_seconds": {
+      "script": 10.562
+    },
+    "error": null,
+    "log": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\e2e\\Reelwright\\UI slice 2\\The Morning Count\\.reelwright\\logs\\make-1795584453581.jsonl",
+    "progress_texts": [
+      "Writing the script with Codex",
+      "Script ready for your review"
+    ],
+    "rendered": [],
+    "skipped": [],
+    "state": "awaiting_review",
+    "stopped": null,
+    "takes_reused": 0,
+    "takes_voiced": 0,
+    "tokens": 7476,
+    "wall_seconds": 11.032
+  },
+  "make_2_film": {
+    "device": "D3D12: NVIDIA GeForce RTX 4090 Laptop GPU",
+    "duration": 9.69,
+    "engine_seconds": {
+      "join": 0.443,
+      "render": 6.243,
+      "script": 0.005,
+      "voice": 29.407
+    },
+    "error": null,
+    "log": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\e2e\\Reelwright\\UI slice 2\\The Morning Count\\.reelwright\\logs\\make-1795584464648.jsonl",
+    "progress_texts": [
+      "Loading the narrator",
+      "Voicing line 1 of 3",
+      "Voicing line 2 of 3",
+      "Voicing line 3 of 3",
+      "Voiced every line",
+      "Rendering 3 scenes",
+      "Rendered 166 of 581 frames",
+      "Rendered 373 of 581 frames",
+      "Rendered 581 of 581 frames",
+      "Joining the scenes and the narration",
+      "Made the film · rendered 3 scenes"
+    ],
+    "rendered": [
+      "s01",
+      "s02",
+      "s03"
+    ],
+    "skipped": [],
+    "state": "done",
+    "stopped": null,
+    "takes_reused": 0,
+    "takes_voiced": 3,
+    "tokens": 7476,
+    "wall_seconds": 36.542
+  },
+  "make_3_stopped": {
+    "device": null,
+    "duration": null,
+    "engine_seconds": {},
+    "error": null,
+    "log": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\e2e\\Reelwright\\UI slice 2\\The Morning Count\\.reelwright\\logs\\make-1795584501478.jsonl",
+    "progress_texts": [
+      "Loading the narrator",
+      "Voicing line 1 of 3",
+      "Voicing line 2 of 3",
+      "Stopped. Finished scenes are kept; making it again carries on from there."
+    ],
+    "rendered": [],
+    "skipped": [],
+    "state": "cancelled",
+    "stopped": {
+      "at_seconds": 0.469,
+      "children": [
+        {
+          "exe": "conhost.exe",
+          "gone_within_3s": true,
+          "pid": 5856
+        },
+        {
+          "exe": "rw-voice.exe",
+          "gone_within_3s": true,
+          "pid": 40956
+        }
+      ],
+      "rw_gone": true,
+      "rw_pid": 3336
+    },
+    "takes_reused": 1,
+    "takes_voiced": 0,
+    "tokens": null,
+    "wall_seconds": 7.194
+  },
+  "make_4_after_edit": {
+    "device": "D3D12: NVIDIA GeForce RTX 4090 Laptop GPU",
+    "duration": 9.87,
+    "engine_seconds": {
+      "join": 0.51,
+      "render": 2.674,
+      "script": 0.01,
+      "voice": 10.676
+    },
+    "error": null,
+    "log": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\e2e\\Reelwright\\UI slice 2\\The Morning Count\\.reelwright\\logs\\make-1795584508672.jsonl",
+    "progress_texts": [
+      "Loading the narrator",
+      "Voicing line 1 of 3",
+      "Voicing line 2 of 3",
+      "Voicing line 3 of 3",
+      "Voiced every line",
+      "Rendering 1 scene",
+      "Rendered 218 of 218 frames",
+      "Joining the scenes and the narration",
+      "Made the film · rendered 1 scene, kept 2"
+    ],
+    "rendered": [
+      "s02"
+    ],
+    "skipped": [
+      "s01",
+      "s03"
+    ],
+    "state": "done",
+    "stopped": null,
+    "takes_reused": 2,
+    "takes_voiced": 1,
+    "tokens": 7476,
+    "wall_seconds": 14.028
+  },
+  "media": {
+    "film_media": {
+      "film": {
+        "bytes": 2394384,
+        "modified_ms": 1795584526410,
+        "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\e2e\\Reelwright\\UI slice 2\\The Morning Count\\out\\film.mp4"
+      },
+      "poster": {
+        "bytes": 10631,
+        "modified_ms": 1795584526873,
+        "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\e2e\\Reelwright\\UI slice 2\\The Morning Count\\.reelwright\\poster.jpg"
+      },
+      "scenes": [
+        {
+          "id": "s01",
+          "video": {
+            "bytes": 451467,
+            "modified_ms": 1795584496054,
+            "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\e2e\\Reelwright\\UI slice 2\\The Morning Count\\render\\s01.mp4"
+          }
+        },
+        {
+          "id": "s02",
+          "video": {
+            "bytes": 1232830,
+            "modified_ms": 1795584525806,
+            "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\e2e\\Reelwright\\UI slice 2\\The Morning Count\\render\\s02.mp4"
+          }
+        },
+        {
+          "id": "s03",
+          "video": {
+            "bytes": 526720,
+            "modified_ms": 1795584500110,
+            "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\e2e\\Reelwright\\UI slice 2\\The Morning Count\\render\\s03.mp4"
+          }
+        }
+      ]
+    },
+    "notes": [
+      {
+        "made_ms": 1795584526905,
+        "n": 1,
+        "state": "open",
+        "t": 2.0,
+        "text": "Hold the title a beat longer"
+      }
+    ],
+    "outside_library_refused": true,
+    "poster": {
+      "bytes": 10631,
+      "modified_ms": 1795584526873,
+      "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\e2e\\Reelwright\\UI slice 2\\The Morning Count\\.reelwright\\poster.jpg"
+    },
+    "poster_cached_same": true,
+    "poster_seconds": 0.1517402,
+    "range": {
+      "span": [
+        0,
+        65535
+      ],
+      "status": 206,
+      "total": 2394384
+    }
+  },
+  "review_after_voice": {
+    "estimated": false,
+    "scenes": [
+      {
+        "estimated": false,
+        "id": "s01",
+        "seconds": 2.77
+      },
+      {
+        "estimated": false,
+        "id": "s02",
+        "seconds": 3.4499999999999997
+      },
+      {
+        "estimated": false,
+        "id": "s03",
+        "seconds": 3.4699999999999998
+      }
+    ],
+    "seconds": 9.69
+  },
+  "review_before_voice": {
+    "baseline": "draft",
+    "changes": 0,
+    "estimated": true,
+    "gate": {
+      "approved_once": false,
+      "brief_changed": false,
+      "policy": "stop",
+      "provider": "codex",
+      "script_done": true,
+      "state": "review",
+      "tokens": 7476
+    },
+    "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\e2e\\Reelwright\\UI slice 2\\The Morning Count",
+    "scenes": [
+      {
+        "estimated": true,
+        "id": "s01",
+        "lines": [
+          {
+            "estimated": true,
+            "id": "s01-n001",
+            "seconds": 2.39,
+            "text": "Every morning starts with a count.",
+            "was": null,
+            "words": 6
+          }
+        ],
+        "name": "The Morning Count",
+        "on_screen": [
+          "STOCKROOM",
+          "The Morning Count"
+        ],
+        "rendered": false,
+        "seconds": 3.1900000000000004,
+        "template": "title"
+      },
+      {
+        "estimated": true,
+        "id": "s02",
+        "lines": [
+          {
+            "estimated": true,
+            "id": "s02-n001",
+            "seconds": 2.7300000000000004,
+            "text": "The empty hooks show what sold yesterday.",
+            "was": null,
+            "words": 7
+          }
+        ],
+        "name": "The empty hooks show what sold yesterday.",
+        "on_screen": [
+          "empty hooks",
+          "The empty hooks show what sold yesterday."
+        ],
+        "rendered": false,
+        "seconds": 3.5300000000000002,
+        "template": "statement"
+      },
+      {
+        "estimated": true,
+        "id": "s03",
+        "lines": [
+          {
+            "estimated": true,
+            "id": "s03-n001",
+            "seconds": 2.7300000000000004,
+            "text": "Fill what sold before the doors open.",
+            "was": null,
+            "words": 7
+          }
+        ],
+        "name": "Fill what sold",
+        "on_screen": [
+          "BEFORE OPENING",
+          "Fill what sold"
+        ],
+        "rendered": false,
+        "seconds": 3.5300000000000002,
+        "template": "title"
+      }
+    ],
+    "seconds": 10.25,
+    "title": "The Morning Count",
+    "words": 20
+  },
+  "total_seconds": 82.4059804,
+  "undo": {
+    "approve": "refreshed",
+    "compare_to_first": {
+      "out/film.mp4": {
+        "same_mtime": false,
+        "same_sha256": true,
+        "sha256": "7c85063dfa5c12be0c1d4c5ea9332394568270d1c2c015bb8326e9ed4e3d9c0b"
+      },
+      "render/s01.mp4": {
+        "same_mtime": true,
+        "same_sha256": true,
+        "sha256": "c6bf357c5b612408c80528d3cec3fbae3053d5c85f7770ad87598cefbfbdafcb"
+      },
+      "render/s02.mp4": {
+        "same_mtime": false,
+        "same_sha256": true,
+        "sha256": "b401328dc2bc2d2059d9b83c3dbe9a82e6af4617313e2e5cac21fd028b7e4b8c"
+      },
+      "render/s03.mp4": {
+        "same_mtime": true,
+        "same_sha256": true,
+        "sha256": "c08f179b0375b5313ee9f5dccf7d61b7fb0a1bdca0aef7d24260d5e9733c4c56"
+      },
+      "voice/scenes/s01.wav": {
+        "same_mtime": true,
+        "same_sha256": true,
+        "sha256": "f635ba2e4453e25eebe8d70cf141e23a9b16dfb68b721ca10c05bbf0c7192d70"
+      },
+      "voice/scenes/s02.wav": {
+        "same_mtime": false,
+        "same_sha256": true,
+        "sha256": "54a5419fcceaba333017926dd5b8b5647508a1cf8b2e560e6daf928dc748e8b5"
+      },
+      "voice/scenes/s03.wav": {
+        "same_mtime": true,
+        "same_sha256": true,
+        "sha256": "e62d19cc7e608562baea4af93630857538e1b4acd5d34b0ff4b4259b22f74e2a"
+      }
+    },
+    "film_matches_first_film": true,
+    "make_5": {
+      "device": "D3D12: NVIDIA GeForce RTX 4090 Laptop GPU",
+      "duration": 9.69,
+      "engine_seconds": {
+        "join": 0.434,
+        "render": 2.266,
+        "script": 0.01,
+        "voice": 0.57
+      },
+      "error": null,
+      "log": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\e2e\\Reelwright\\UI slice 2\\The Morning Count\\.reelwright\\logs\\make-1795584523135.jsonl",
+      "progress_texts": [
+        "Loading the narrator",
+        "Voicing line 1 of 3",
+        "Voicing line 2 of 3",
+        "Voicing line 3 of 3",
+        "Voiced every line",
+        "Rendering 1 scene",
+        "Rendered 207 of 207 frames",
+        "Joining the scenes and the narration",
+        "Made the film · rendered 1 scene, kept 2"
+      ],
+      "rendered": [
+        "s02"
+      ],
+      "skipped": [
+        "s01",
+        "s03"
+      ],
+      "state": "done",
+      "stopped": null,
+      "takes_reused": 3,
+      "takes_voiced": 0,
+      "tokens": 7476,
+      "wall_seconds": 3.513
+    },
+    "redo": "Redid the change to line s02-n001",
+    "redo_menu": "Redo change to line s02-n001",
+    "text_after_redo": "The empty hooks show what sold out yesterday.",
+    "text_after_undo": "The empty hooks show what sold yesterday.",
+    "three_commands_seconds": 0.2298848,
+    "undo": "Undid the change to line s02-n001",
+    "undo_again": "Undid the change to line s02-n001"
+  }
+}

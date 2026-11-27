@@ -1,0 +1,157 @@
+use anyhow::{Context, Result, ensure};
+use std::{
+    fs::File,
+    mem::size_of,
+    path::{Component, Path, PathBuf, Prefix},
+};
+pub(super) use studio_library::windows_ops::{directory, folder_id, id_for_handle, rename_dir};
+#[cfg(test)]
+pub(super) use studio_library::windows_ops::{moved_path, resolve_saved};
+use windows::{
+    Win32::{Storage::FileSystem::*, System::Com::*, UI::Shell::*},
+    core::HSTRING,
+};
+pub(crate) fn copy_new(from: &Path, to: &Path) -> Result<()> {
+    // CopyFile keeps Windows file attributes and alternate streams. The caller
+    // holds a checked source and destination directory; forbid replacement.
+    unsafe {
+        CopyFileW(
+            &HSTRING::from(from.as_os_str()),
+            &HSTRING::from(to.as_os_str()),
+            true,
+        )?;
+    }
+    Ok(())
+}
+pub(crate) fn recycle_confirmed(
+    index: &mut studio_library::Library,
+    source: File,
+    original: &Path,
+    expected_id: &str,
+) -> Result<()> {
+    use studio_library::windows_ops::{set_stage_sealed, stage_control};
+    let parent = original.parent().context("missing film parent")?;
+    let name = original.file_name().context("missing film name")?;
+    ensure!(
+        id_for_handle(&source)? == expected_id,
+        "the confirmed film changed"
+    );
+    let stage_path = tempfile::Builder::new()
+        .prefix(".rw-recycle-")
+        .tempdir_in(parent)?
+        .keep();
+    // Never arm recursive temporary-directory cleanup around a user's film.
+    let stage = stage_control(&stage_path)?;
+    let stage_id = id_for_handle(&stage)?;
+    set_stage_sealed(&stage, false)?;
+    index.plan_recycle(expected_id, original, &stage_path, &stage_id)?;
+    let staged = stage_path.join(name);
+    rename_dir(&source, &staged)?;
+    set_stage_sealed(&stage, true)?;
+    // FAT and other filesystems that ignore ACLs must refuse the handoff.
+    match directory(&stage_path, FILE_ADD_SUBDIRECTORY.0, 7) {
+        Err(e)
+            if e.downcast_ref::<std::io::Error>()
+                .and_then(std::io::Error::raw_os_error)
+                == Some(5) => {}
+        _ => anyhow::bail!("the staging volume cannot protect the confirmed film name"),
+    }
+    // The original handle excluded other deletes through staging and sealing.
+    // Shell may now move this child out; the sealed parent excludes substitutes.
+    drop(source);
+    let result = shell_recycle(&staged, expected_id);
+    set_stage_sealed(&stage, false)?;
+    result?;
+    index.mark_recycled(expected_id)
+}
+
+fn shell_recycle(path: &Path, expected_id: &str) -> Result<()> {
+    // A dedicated STA also works when the caller is a Tauri MTA thread.
+    // Shell parsing accepts a DOS path, including one originally returned by
+    // GetFinalPathNameByHandleW with a verbatim disk prefix.
+    let absolute = std::path::absolute(path)?;
+    let mut components = absolute.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        anyhow::bail!("missing drive");
+    };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+        anyhow::bail!("a local Recycle Bin is required");
+    };
+    let root = PathBuf::from(format!("{}:\\", char::from(letter)));
+    let mut path = root.clone();
+    for part in components {
+        match part {
+            Component::RootDir => (),
+            Component::Normal(name) => path.push(name),
+            _ => anyhow::bail!("invalid folder path"),
+        }
+    }
+    let expected_id = expected_id.to_owned();
+    std::thread::spawn(move || -> Result<()> {
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        }
+        struct Apartment;
+        impl Drop for Apartment {
+            fn drop(&mut self) {
+                unsafe { CoUninitialize() }
+            }
+        }
+        let _apartment = Apartment;
+        unsafe {
+            let mut bin = SHQUERYRBINFO {
+                cbSize: size_of::<SHQUERYRBINFO>() as u32,
+                ..Default::default()
+            };
+            SHQueryRecycleBinW(&HSTRING::from(root.as_os_str()), &raw mut bin)
+                .context("Recycle Bin unavailable on this volume")?;
+            let selected = directory(&path, FILE_READ_ATTRIBUTES.0, 7)?;
+            ensure!(
+                id_for_handle(&selected)? == expected_id,
+                "the selected film changed"
+            );
+            let from: IShellItem =
+                SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None)?;
+            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
+            op.SetOperationFlags(
+                FOFX_RECYCLEONDELETE | FOF_NO_UI | FOFX_EARLYFAILURE | FOFX_NOCOPYHOOKS,
+            )?;
+            op.DeleteItem(&from, None)?;
+            op.PerformOperations()?;
+            ensure!(
+                !op.GetAnyOperationsAborted()?.as_bool(),
+                "recycling was cancelled"
+            );
+            studio_library::windows_ops::verified_bin_path(&selected, &expected_id)?;
+        }
+        Ok(())
+    })
+    .join()
+    .map_err(|_| anyhow::anyhow!("recycle worker exited"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rename_supports_every_buffer_alignment_for_dos_and_verbatim_paths() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        for (index, parent) in [root.path().to_owned(), root.path().canonicalize()?]
+            .iter()
+            .enumerate()
+        {
+            for suffix in ["x", "xx", "xxx", "xxxx"] {
+                let old = root.path().join(format!("draft-{index}-{suffix}"));
+                std::fs::create_dir(&old)?;
+                let id = folder_id(&old)?;
+                let handle = directory(&old, FILE_READ_ATTRIBUTES.0 | DELETE.0, 3)?;
+                let target = parent.join(format!("output-{index}-{suffix}"));
+                rename_dir(&handle, &target)?;
+                drop(handle);
+                assert_eq!(folder_id(&target)?, id);
+            }
+        }
+        Ok(())
+    }
+}

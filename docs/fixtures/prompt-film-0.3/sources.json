@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "title": "What the Surface Kept",
+  "brief": {
+    "path": "brief.md",
+    "size": 1182,
+    "sha256": "b7cbcb33cab0d15d0bc1ab3fadc7ce45190a5042a5570763b79823e9fbd15bc1",
+    "author": "Reelwright proof fixture (Codex)"
+  },
+  "assets": [
+    {
+      "path": "assets/aldrin-on-the-surface.jpg",
+      "title": "Buzz Aldrin on the lunar surface",
+      "sha256": "a6a78891a62784d586595edb55d688c35330e1958967eaed8420d817ec227240",
+      "size": 496127,
+      "width": 1920,
+      "height": 1874,
+      "author": "NASA / Neil Armstrong",
+      "nasa_id": "AS11-40-5903",
+      "exposure_date": "1969-07-20",
+      "source_page": "https://images.nasa.gov/details/as11-40-5903",
+      "source_url": "https://images-assets.nasa.gov/image/as11-40-5903/as11-40-5903~large.jpg",
+      "credit_evidence": "https://www.nasa.gov/wp-content/uploads/static/history/alsj/a11/images11.html"
+    },
+    {
+      "path": "assets/bootprint-in-regolith.jpg",
+      "title": "Bootprint in lunar soil",
+      "sha256": "315025df66a3d3762874841b27288c386d46f06f8d2a9a563f1403727a0d3ee0",
+      "size": 515279,
+      "width": 1912,
+      "height": 1920,
+      "author": "NASA / Edwin “Buzz” Aldrin",
+      "nasa_id": "AS11-40-5878",
+      "exposure_date": "1969-07-20",
+      "source_page": "https://images.nasa.gov/details/as11-40-5878",
+      "source_url": "https://images-assets.nasa.gov/image/as11-40-5878/as11-40-5878~large.jpg",
+      "credit_evidence": "https://science.nasa.gov/resource/apollo-11-bootprint/"
+    },
+    {
+      "path": "assets/contour-and-point.svg",
+      "title": "Contour and point",
+      "sha256": "0a0fefd8c4ba3016f8b7ac6ace2290239085e7460820aaa913af5e0031fd09f8",
+      "size": 388,
+      "width": 120,
+      "height": 120,
+      "author": "Reelwright proof fixture (Codex)",
+      "source_url": null,
+      "origin": "Original vector artwork in this file."
+    },
+    {
+      "path": "assets/telemetry-sweep.mp4",
+      "title": "Signal study",
+      "sha256": "1ea8fefc20a7d35ecbe67e0630ba9a68ce99a5a13a6c475f8646b491b73db4ab",
+      "size": 143680,
+      "width": 720,
+      "height": 720,
+      "duration_s": 3,
+      "fps": 24,
+      "frames": 72,
+      "codec": "H.264",
+      "audio": {
+        "codec": "AAC",
+        "sample_rate_hz": 48000,
+        "channels": 1,
+        "note_hz": 660,
+        "pulse_start_s": 1.1,
+        "pulse_end_s": 1.35,
+        "measured_windows": [
+          {
+            "start_s": 0.2,
+            "duration_s": 0.1,
+            "mean_dbfs": -91
+          },
+          {
+            "start_s": 1.1,
+            "duration_s": 0.1,
+            "mean_dbfs": -15.5
+          },
+          {
+            "start_s": 2,
+            "duration_s": 0.1,
+            "mean_dbfs": -91
+          }
+        ]
+      },
+      "author": "Reelwright proof fixture (Codex)",
+      "source_url": null,
+      "origin": "Original synthetic scope illustration and tone, generated with FFmpeg lavfi.",
+      "reproduce": {
+        "working_directory": "proof-seed",
+        "program": "ffmpeg",
+        "tested_build": "FFmpeg 9.0.2-full_build-www.gyan.dev, Windows x64",
+        "argv": [
+          "-hide_banner",
+          "-v",
+          "error",
+          "-nostdin",
+          "-filter_threads",
+          "4",
+          "-f",
+          "lavfi",
+          "-i",
+          "nullsrc=s=720x720:r=24:d=3,format=yuv444p,geq=lum='24+6*lt(mod(X,60),1.2)+6*lt(mod(Y,60),1.2)+17*lt(abs(hypot(X-360,Y-360)-240),1.3)+118*exp(-pow((hypot(X-360,Y-360)-34-92*T)/3.0,2))+156*exp(-pow((Y-402-21*sin(2*PI*X/280+1.3*T)-8*sin(2*PI*X/73-3*T))/3,2))':cb='124-32*exp(-pow((hypot(X-360,Y-360)-34-92*T)/4.4,2))':cr='126+45*exp(-pow((hypot(X-360,Y-360)-34-92*T)/4.4,2))'",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=660:sample_rate=48000:duration=0.25,afade=t=in:d=0.005,afade=t=out:st=0.025:d=0.225,volume=2.2,adelay=1100:all=1,apad=whole_dur=3",
+          "-map",
+          "0:v:0",
+          "-map",
+          "1:a:0",
+          "-t",
+          "3",
+          "-c:v",
+          "libx264",
+          "-preset",
+          "medium",
+          "-threads:v",
+          "2",
+          "-crf",
+          "17",
+          "-pix_fmt",
+          "yuv420p",
+          "-c:a",
+          "aac",
+          "-b:a",
+          "128k",
+          "-ar",
+          "48000",
+          "-map_metadata",
+          "-1",
+          "-movflags",
+          "+faststart",
+          "assets/telemetry-sweep.mp4"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+[package]
+name = "rw-motion"
+version = "0.0.1"
+edition = "2024"
+license = "LicenseRef-PolyForm-Shield-1.0.0"
+description = "Reelwright's 2D motion engine: QuickJS scene templates drawn by Skia (Direct3D 12, Vulkan or CPU), and the `film` command that turns a project's script and voice timeline into one video per scene"
+
+# Product crates build on their own for now (see crates/rw-components).
+[workspace]
+
+[lib]
+name = "rw_motion"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rw-motion"
+path = "src/bin/rw-motion.rs"
+
+[dependencies]
+rw-agents = { path = "../rw-agents" }
+rw-core = { path = "../rw-core" }
+unicode-segmentation = "1"
+anyhow = "1"
+# Vulkan loader bindings for the second GPU path (the driver ships the loader; no SDK needed).
+ash = "0.38"
+rayon = "1"
+rquickjs = { version = "0.14", features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+# The feature set matches a prebuilt Skia binary, so nothing here builds Skia from source.
+skia-safe = { version = "0.157", features = ["d3d", "gl", "vulkan", "textlayout", "svg"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+] }
+
+[profile.release]
+opt-level = 3
+debug = false
+incremental = false
+codegen-units = 16

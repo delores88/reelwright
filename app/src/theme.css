@@ -1,0 +1,72 @@
+/* Reelwright theme tokens.
+ *
+ * The palettes live in two places:
+ * - styles/brand-tokens.css: the approved brand (brand/final/tokens.css), the --rw-* values.
+ * - styles/r2.css: the shell's surfaces and text for light (the default) and charcoal dark
+ *   (.dark on <html>), copied from the approved round 2 mockups: --win, --surf, --raise,
+ *   --step, --step2, --hair, --text, --muted, --faint, --accent, --accent-fill, --hl...
+ *
+ * This file maps the older --color-* tokens, which the Machines view (screens/Machines.tsx,
+ * styles/machines.css) still uses, onto those palettes, so every view follows the light and
+ * dark choice. No red anywhere: the error colour is the brand's hot orange.
+ *
+ * The window's first-paint background in src-tauri/tauri.conf.json matches light --win.
+ */
+:root {
+  color-scheme: light;
+
+  --color-bg-sunken: var(--win);
+  --color-bg: var(--surf);
+  --color-surface: var(--raise);
+  --color-surface-raised: var(--step);
+  --color-surface-hover: var(--step);
+  --color-border: var(--hair);
+  --color-border-strong: var(--step2);
+
+  --color-text: var(--text);
+  --color-text-muted: var(--muted);
+  --color-text-faint: var(--faint);
+  --color-text-on-accent: var(--on-accent);
+
+  --color-accent: var(--accent-fill);
+  --color-accent-hover: var(--rw-accent-bright);
+  --color-accent-deep: var(--rw-accent-deep);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-ring: rgba(43, 139, 255, 0.55);
+
+  --color-highlight: var(--rw-highlight);
+  --color-highlight-strong: var(--rw-highlight-strong);
+  --color-highlight-soft: var(--hl-soft);
+
+  --color-chart-1: var(--rw-chart-1);
+  --color-chart-2: var(--rw-chart-2);
+  --color-chart-3: var(--rw-chart-3);
+  --color-chart-4: var(--rw-chart-4);
+  --color-chart-5: var(--rw-chart-5);
+  --color-chart-6: var(--rw-chart-6);
+
+  --color-ok: var(--ok);
+  --color-ok-soft: rgba(52, 209, 127, 0.14);
+  --color-warning: var(--warn);
+  --color-warning-soft: var(--hl-soft);
+  --color-error: #c2521a; /* --rw-error (#ff7a2f) deepened to read on light surfaces; still orange */
+  --color-error-soft: rgba(255, 122, 47, 0.11);
+  --color-error-border: rgba(255, 122, 47, 0.5);
+
+  --color-scrim: var(--smoke);
+  --color-shadow: rgba(15, 27, 67, 0.2);
+  --color-track: var(--step2);
+
+  /* type, corners and motion are the token layer's (styles/tokens.css) */
+  --font-ui: var(--font-text);
+  --radius-s: var(--r-ctl);
+  --radius-m: var(--r-card);
+  --radius-l: var(--r-card);
+  --motion-fast: var(--t-fast);
+  --motion: var(--t-fast);
+}
+:root.dark {
+  color-scheme: dark;
+  --color-error: var(--rw-error);
+  --color-shadow: rgba(0, 0, 0, 0.5);
+}

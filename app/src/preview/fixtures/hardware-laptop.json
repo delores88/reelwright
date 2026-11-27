@@ -1,0 +1,32 @@
+{
+  "code": "driver_update_recommended",
+  "voice_backend": "cpu",
+  "headline": "This computer can make films. A newer NVIDIA driver is recommended for the NVIDIA GeForce RTX 4090 Laptop GPU.",
+  "narration": "Narration runs on the processor. Your NVIDIA driver 596.21 supports CUDA 13.2; the GPU narrator needs CUDA 13.4.",
+  "rendering": "Rendering uses the NVIDIA GeForce RTX 4090 Laptop GPU (16.0 GiB). Recommended quality: 4K60.",
+  "driver_update": "An NVIDIA driver that supports CUDA 13.4 (Reelwright recommends driver 615 or newer) would let the GPU narrator use your NVIDIA GeForce RTX 4090 Laptop GPU. Its speed on this computer has not been measured yet. Rendering already uses the NVIDIA GeForce RTX 4090 Laptop GPU, so nothing else changes.",
+  "graphics": [
+    {
+      "name": "NVIDIA GeForce RTX 4090 Laptop GPU",
+      "role": "Used for rendering",
+      "memory": "16.0 GiB",
+      "driver": "NVIDIA driver 596.21 · CUDA 13.2 · compute 8.9"
+    },
+    {
+      "name": "Intel(R) Arc(TM) Graphics",
+      "role": "Also present",
+      "memory": "0.1 GiB",
+      "driver": null
+    },
+    {
+      "name": "Microsoft Basic Render Driver",
+      "role": "Software adapter (not used)",
+      "memory": "0.0 GiB",
+      "driver": null
+    }
+  ],
+  "processor": "Intel(R) Core(TM) Ultra 9 185H · 16 cores, 22 threads · Windows 11 Pro",
+  "memory": "31 GiB memory, 11.9 GiB free now",
+  "disk": "14.4 GiB free, enough for the 5.0 GiB the setup needs",
+  "quality": "4K60"
+}

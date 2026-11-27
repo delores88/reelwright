@@ -1,0 +1,674 @@
+mod intent;
+use super::*;
+use crate::transport::{Headers, Reply};
+use reqwest::Method;
+use std::{
+    collections::{BTreeMap, VecDeque},
+    fs,
+    sync::{Arc, Mutex},
+};
+use url::Url;
+
+#[derive(Clone, Default)]
+struct FakeVault(
+    Arc<Mutex<BTreeMap<String, String>>>,
+    Arc<Mutex<Option<String>>>,
+);
+impl Vault for FakeVault {
+    fn youtube_client_secret(&self, client_id: &str) -> Result<Option<Secret>> {
+        if client_id == "fixture-client" {
+            return Ok(Some(Secret::from_native_oauth("fixture-google-parameter".into())?));
+        }
+        Ok(None)
+    }
+    fn get(&self, k: &str) -> Result<Option<Secret>> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(k)
+            .cloned()
+            .map(Secret::from_native_oauth)
+            .transpose()
+    }
+    fn put(&self, k: &str, v: &Secret) -> Result<()> {
+        self.0.lock().unwrap().insert(k.into(), v.0.to_string());
+        Ok(())
+    }
+    fn remove(&self, k: &str) -> Result<()> {
+        ensure!(
+            self.1.lock().unwrap().as_deref() != Some(k),
+            "fixture vault removal interrupted"
+        );
+        self.0.lock().unwrap().remove(k);
+        Ok(())
+    }
+}
+type Step = (Method, &'static str, bool, Option<Reply>);
+#[derive(Clone, Default)]
+struct Wire {
+    queue: Arc<Mutex<VecDeque<Step>>>,
+    calls: Arc<Mutex<Vec<(String, Headers, Vec<u8>)>>>,
+}
+impl Wire {
+    fn step(
+        &self,
+        method: Method,
+        path: &'static str,
+        bearer: bool,
+        status: u16,
+        headers: &[(&str, &str)],
+        body: Value,
+    ) {
+        let r = Reply {
+            status,
+            headers: headers
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            body: serde_json::to_vec(&body).unwrap(),
+        };
+        self.queue
+            .lock()
+            .unwrap()
+            .push_back((method, path, bearer, Some(r)));
+    }
+}
+impl Transport for Wire {
+    fn send(
+        &self,
+        method: Method,
+        url: &Url,
+        t: Option<&Secret>,
+        h: Headers,
+        bytes: Vec<u8>,
+    ) -> Result<Reply> {
+        let (verb, path, bearer, result) = self
+            .queue
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("unexpected outbound operation");
+        assert_eq!(verb, method);
+        assert_eq!(url.path(), path);
+        assert_eq!(bearer, t.is_some());
+        if let Some(secret) = t {
+            assert_eq!(secret.0.as_str(), "dummy-test-bearer");
+        }
+        self.calls.lock().unwrap().push((url.to_string(), h, bytes));
+        result.context("fixture transport lost reply")
+    }
+}
+struct Fixture {
+    _tmp: tempfile::TempDir,
+    state: PathBuf,
+    film: PathBuf,
+    host: Host,
+    wire: Wire,
+    vault: FakeVault,
+    account: Account,
+    draft: Draft,
+    video: Vec<u8>,
+}
+impl Fixture {
+    fn new(platform: Platform) -> Result<Self> {
+        let tmp = tempfile::tempdir()?;
+        let film = tmp.path().join("film");
+        fs::create_dir_all(film.join("out"))?;
+        let mut video = b"\0\0\0\x18ftypisom".to_vec();
+        video.extend((0..900).map(|v| (v % 251) as u8));
+        fs::write(film.join("out/film.mp4"), &video)?;
+        let state = tmp.path().join("host");
+        let vault = FakeVault::default();
+        let wire = Wire::default();
+        let host = Host::with(&state, Box::new(vault.clone()), Box::new(wire.clone()))?;
+        let (kind, scopes, visibility, youtube) = if platform == Platform::Youtube {
+            (
+                AccountKind::Channel,
+                vec![
+                    "https://www.googleapis.com/auth/youtube.upload".into(),
+                    "https://www.googleapis.com/auth/youtube.readonly".into(),
+                ],
+                Visibility::Private,
+                Some(YoutubeChoices {
+                    made_for_kids: false,
+                    contains_synthetic_media: true,
+                    notify_subscribers: false,
+                }),
+            )
+        } else {
+            (
+                AccountKind::Member,
+                vec!["w_member_social".into(), "openid".into(), "profile".into()],
+                Visibility::Connections,
+                None,
+            )
+        };
+        let account = Account {
+            platform,
+            id: "fixture_owner".into(),
+            display: "Local fixture".into(),
+            kind,
+            application_approved: true,
+            scopes,
+            grant_expires_unix: now() + 3600,
+            price_usd_micros: None,
+        };
+        host.save_connection(&account)?;
+        vault.put(
+            &grant_key(platform, &account.id, "access")?,
+            &Secret::from_native_oauth("dummy-test-bearer".into())?,
+        )?;
+        let draft = Draft {
+            platform,
+            account: account.id.clone(),
+            video: "film.mp4".into(),
+            title: "Lamp".into(),
+            caption: "A local film.".into(),
+            visibility,
+            youtube,
+        };
+        Ok(Self {
+            _tmp: tmp,
+            state,
+            film,
+            host,
+            wire,
+            vault,
+            account,
+            draft,
+            video,
+        })
+    }
+    fn reopen(&mut self) -> Result<()> {
+        self.host = Host::with(
+            &self.state,
+            Box::new(self.vault.clone()),
+            Box::new(self.wire.clone()),
+        )?;
+        Ok(())
+    }
+    fn identity(&self) {
+        match self.account.platform {
+            Platform::Youtube => self.wire.step(
+                Method::GET,
+                "/youtube/v3/channels",
+                true,
+                200,
+                &[],
+                json!({"items":[{"id":self.account.id}]}),
+            ),
+            Platform::Linkedin => self.wire.step(
+                Method::GET,
+                "/v2/userinfo",
+                true,
+                200,
+                &[],
+                json!({"sub":self.account.id}),
+            ),
+            _ => unreachable!(),
+        }
+    }
+}
+const UP: &str = "/upload/youtube/v3/videos";
+#[test]
+fn youtube_click_recovery_and_receipt() -> Result<()> {
+    let mut f = Fixture::new(Platform::Youtube)?;
+    let ticket = f.host.review(&f.film, f.draft.clone(), &f.account)?;
+    assert!(f.wire.calls.lock().unwrap().is_empty());
+    println!(
+        "review card bound to destination, video SHA, visibility, audience and disclosure; zero requests before click"
+    );
+    f.identity();
+    f.wire.step(
+        Method::POST,
+        UP,
+        true,
+        200,
+        &[(
+            "location",
+            "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=dummy-private-session",
+        )],
+        Value::Null,
+    );
+    f.wire
+        .queue
+        .lock()
+        .unwrap()
+        .push_back((Method::PUT, UP, true, None));
+    assert!(f.host.on_publish_click(&ticket, &f.account).is_err());
+    {
+        let calls = f.wire.calls.lock().unwrap();
+        assert_eq!(calls[2].2, f.video);
+        assert!(calls[1].0.contains("notifySubscribers=false"));
+        let init: Value = serde_json::from_slice(&calls[1].2)?;
+        assert_eq!(
+            init["status"],
+            json!({"privacyStatus":"private","selfDeclaredMadeForKids":false,"containsSyntheticMedia":true})
+        );
+    }
+    assert!(f.host.on_publish_click(&ticket, &f.account).is_err());
+    let another = f.host.review(&f.film, f.draft.clone(), &f.account)?;
+    assert!(f.host.on_publish_click(&another, &f.account).is_err());
+    assert!(!f.film.join("publishing/receipts").exists());
+    f.reopen()?;
+    // After a restart the records alone name the open delivery (S10 review):
+    // its intent, phase, platform, approved title and film folder. A new
+    // review of the same film is still refused while it is unresolved.
+    let calls_before = f.wire.calls.lock().unwrap().len();
+    let open = f.host.history(&f.account)?;
+    assert_eq!(open.len(), 1);
+    assert_eq!(
+        (&open[0]["id"], &open[0]["status"], &open[0]["platform"], &open[0]["title"]),
+        (&json!(ticket.id()), &json!("resumable"), &json!("youtube"), &json!("Lamp"))
+    );
+    assert_eq!(
+        Path::new(open[0]["film"].as_str().unwrap()),
+        f.film.canonicalize()?.as_path()
+    );
+    let after_restart = f.host.review(&f.film, f.draft.clone(), &f.account)?;
+    assert!(f.host.on_publish_click(&after_restart, &f.account).is_err());
+    assert_eq!(f.wire.calls.lock().unwrap().len(), calls_before);
+    f.identity();
+    f.wire.step(
+        Method::PUT,
+        UP,
+        true,
+        308,
+        &[("range", "bytes=0-127")],
+        Value::Null,
+    );
+    let resource = json!({"id":"fixture_video","snippet":{"channelId":f.account.id},"status":{"privacyStatus":"private","uploadStatus":"uploaded"}});
+    f.wire
+        .step(Method::PUT, UP, true, 201, &[], resource.clone());
+    assert_eq!(
+        f.host.recover(&ticket.id, &f.account)?["status"],
+        "processing"
+    );
+    assert_eq!(f.wire.calls.lock().unwrap()[5].2, f.video[128..]);
+    assert_eq!(
+        f.wire.calls.lock().unwrap()[4].1["content-range"],
+        format!("bytes */{}", f.video.len())
+    );
+    assert!(!f.film.join("publishing/receipts").exists());
+    let mut done = resource;
+    fs::rename(
+        f.film.join("out/film.mp4"),
+        f.film.join("archived-film.mp4"),
+    )?;
+    done["status"]["uploadStatus"] = json!("processed");
+    f.wire.step(
+        Method::GET,
+        "/youtube/v3/videos",
+        true,
+        200,
+        &[],
+        json!({"items":[done]}),
+    );
+    let receipt = f.host.recover(&ticket.id, &f.account)?;
+    println!(
+        "Confirmed YouTube processing from the existing remote ID after archiving the local MP4"
+    );
+    assert_eq!(receipt["status"], "published");
+    assert_eq!(receipt["visibility"], "private");
+    let path = f
+        .film
+        .join("publishing/receipts")
+        .join(format!("{}.json", ticket.id));
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path)?)?, receipt);
+    assert_eq!(f.host.recover(&ticket.id, &f.account)?, receipt);
+    assert!(f.wire.queue.lock().unwrap().is_empty());
+    let history = serde_json::to_string(&f.host.history(&f.account)?)?;
+    assert!(!history.contains("dummy-test-bearer") && !history.contains("dummy-private-session"));
+    assert!(f.vault.get(&ticket.id)?.is_none());
+    println!(
+        "YouTube fixture: one initiation, lost chunk reply, reopened SQLite, probed original session, resumed from byte 128, confirmed processing, one Library receipt, zero duplicate dispatches"
+    );
+    Ok(())
+}
+fn linkedin_flow(lost: bool) -> Result<()> {
+    let mut f = Fixture::new(Platform::Linkedin)?;
+    let ticket = f.host.review(&f.film, f.draft.clone(), &f.account)?;
+    let video = "urn:li:video:local";
+    let video_key = "/rest/videos/urn%3Ali%3Avideo%3Alocal";
+    let owner = "urn:li:person:fixture_owner";
+    f.identity();
+    f.wire.step(Method::POST,"/rest/videos",true,200,&[],json!({"value":{"video":video,"uploadToken":"","uploadInstructions":[
+        {"firstByte":0,"lastByte":63,"uploadUrl":"https://www.linkedin.com/dms-uploads/part-one"},
+        {"firstByte":64,"lastByte":f.video.len()-1,"uploadUrl":"https://www.linkedin.com/dms-uploads/part-two"}]}}));
+    for (url, tag) in [
+        ("/dms-uploads/part-one", "part-one"),
+        ("/dms-uploads/part-two", "part-two"),
+    ] {
+        f.wire
+            .step(Method::PUT, url, false, 200, &[("etag", tag)], Value::Null);
+    }
+    f.wire
+        .step(Method::POST, "/rest/videos", true, 200, &[], json!({}));
+    f.wire.step(
+        Method::GET,
+        video_key,
+        true,
+        200,
+        &[],
+        json!({"id":video,"owner":owner,"status":"PROCESSING"}),
+    );
+    assert_eq!(
+        f.host.on_publish_click(&ticket, &f.account)?["status"],
+        "processing"
+    );
+    assert_eq!(f.wire.calls.lock().unwrap()[2].2, f.video[..64]);
+    f.reopen()?;
+    let calls_before = f.wire.calls.lock().unwrap().len();
+    let (original_draft, original_receipt): (String, String) = f.host.db.query_row(
+        "SELECT draft,receipt FROM intents WHERE id=?1",
+        [&ticket.id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut revised: Value = serde_json::from_str(&original_draft)?;
+    revised["caption"] = json!("caption revised after approval");
+    f.host.db.execute(
+        "UPDATE intents SET draft=?1 WHERE id=?2",
+        params![revised.to_string(), ticket.id],
+    )?;
+    assert!(f.host.recover(&ticket.id, &f.account).is_err());
+    f.host.db.execute(
+        "UPDATE intents SET draft=?1,receipt=?2 WHERE id=?3",
+        params![
+            original_draft,
+            r#"{"video":"urn:li:video:other"}"#,
+            ticket.id
+        ],
+    )?;
+    assert!(f.host.recover(&ticket.id, &f.account).is_err());
+    f.host.db.execute(
+        "UPDATE intents SET receipt=?1 WHERE id=?2",
+        params![original_receipt, ticket.id],
+    )?;
+    let mut replacement = f.video.clone();
+    replacement[20] ^= 1;
+    fs::write(f.film.join("out/film.mp4"), replacement)?;
+    assert!(f.host.recover(&ticket.id, &f.account).is_err());
+    fs::write(f.film.join("out/film.mp4"), &f.video)?;
+    assert_eq!(f.wire.calls.lock().unwrap().len(), calls_before);
+    f.identity();
+    f.wire.step(
+        Method::GET,
+        video_key,
+        true,
+        200,
+        &[],
+        json!({"id":video,"owner":owner,"status":"AVAILABLE"}),
+    );
+    if lost {
+        f.wire
+            .queue
+            .lock()
+            .unwrap()
+            .push_back((Method::POST, "/rest/posts", true, None));
+        assert!(f.host.recover(&ticket.id, &f.account).is_err());
+        f.reopen()?;
+        assert!(f.host.recover(&ticket.id, &f.account).is_err());
+        assert!(f.host.on_publish_click(&ticket, &f.account).is_err());
+        assert_eq!(f.host.history(&f.account)?[0]["status"], "unknown");
+        let calls_before = f.wire.calls.lock().unwrap().len();
+        f.host.db.execute(
+            "UPDATE intents SET status='linkedin_processing',receipt=?1 WHERE id=?2",
+            params![original_receipt, ticket.id],
+        )?;
+        assert!(f.host.recover(&ticket.id, &f.account).is_err());
+        f.host.db.execute(
+            "UPDATE intents SET status='unknown',receipt=NULL WHERE id=?1",
+            [&ticket.id],
+        )?;
+        f.host.reconcile_after_destination_check(
+            &ticket.id,
+            &f.account,
+            ObservedDelivery::Present,
+        )?;
+        f.reopen()?;
+        let retry = f.host.review(&f.film, f.draft.clone(), &f.account)?;
+        assert!(f.host.on_publish_click(&retry, &f.account).is_err());
+        assert_eq!(f.host.history(&f.account)?[0]["status"], "closed_present");
+        assert_eq!(f.wire.calls.lock().unwrap().len(), calls_before);
+        assert!(!f.film.join("publishing/receipts").exists());
+        println!(
+            "LinkedIn lost post response: unknown survived reopen; second dispatch refused; no Library receipt"
+        );
+    } else {
+        f.wire.step(
+            Method::POST,
+            "/rest/posts",
+            true,
+            201,
+            &[("x-restli-id", "urn:li:share:123")],
+            Value::Null,
+        );
+        let receipt = f.host.recover(&ticket.id, &f.account)?;
+        assert_eq!(receipt["post_id"], "urn:li:share:123");
+        let calls = f.wire.calls.lock().unwrap();
+        let post: Value = serde_json::from_slice(&calls.last().unwrap().2)?;
+        assert_eq!(post["visibility"], "CONNECTIONS");
+        assert_eq!(post["author"], owner);
+        println!(
+            "LinkedIn fixture: verified member, two signed media PUTs without a bearer, ordered finalization, wait for AVAILABLE, single post ID confirmed"
+        );
+    }
+    assert!(f.wire.queue.lock().unwrap().is_empty());
+    Ok(())
+}
+#[test]
+fn linkedin_member_and_unknown_delivery() -> Result<()> {
+    linkedin_flow(false)?;
+    linkedin_flow(true)
+}
+#[test]
+fn google_exchange_diagnostics_do_not_echo_provider_data() -> Result<()> {
+    for (response, expected) in [
+        (
+            json!({"error":"invalid_request","error_description":"client_secret is missing."}),
+            "Google token endpoint returned HTTP 400: client_secret is missing",
+        ),
+        (
+            json!({"error":"invalid_grant","error_description":"fixture-private-data"}),
+            "Google token endpoint returned HTTP 400: invalid_grant",
+        ),
+        (
+            json!({"error":"fixture-private-data","error_description":"client_secret is missing: fixture-private-data"}),
+            "Google token endpoint returned HTTP 400",
+        ),
+    ] {
+        let f = Fixture::new(Platform::Youtube)?;
+        let auth = oauth::Authorization::begin(Platform::Youtube, "fixture-client", 37111)?;
+        let state = auth
+            .authorization_url()
+            .query_pairs()
+            .find(|(k, _)| k == "state")
+            .unwrap()
+            .1
+            .into_owned();
+        let mut callback = Url::parse("http://127.0.0.1:37111/")?;
+        callback
+            .query_pairs_mut()
+            .append_pair("state", &state)
+            .append_pair("code", "dummy-callback");
+        f.wire
+            .step(Method::POST, "/token", false, 400, &[], response);
+        let error = f
+            .host
+            .finish_connect(auth, &callback, true)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, expected);
+        assert_eq!(f.wire.calls.lock().unwrap().len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn native_pkce_binding_and_redacted_account() -> Result<()> {
+    let f = Fixture::new(Platform::Youtube)?;
+    let auth = oauth::Authorization::begin(Platform::Youtube, "fixture-client", 37111)?;
+    let state = auth
+        .authorization_url()
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .unwrap()
+        .1
+        .into_owned();
+    let challenge = auth
+        .authorization_url()
+        .query_pairs()
+        .find(|(k, _)| k == "code_challenge")
+        .unwrap()
+        .1
+        .into_owned();
+    let mut callback = Url::parse("http://127.0.0.1:37111/")?;
+    callback
+        .query_pairs_mut()
+        .append_pair("code", "dummy-callback")
+        .append_pair("state", &state);
+    f.wire.step(Method::POST,"/token",false,200,&[],json!({"token_type":"Bearer","access_token":"dummy-test-bearer","refresh_token":"dummy-refresh","expires_in":120}));
+    f.wire.step(
+        Method::GET,
+        "/youtube/v3/channels",
+        true,
+        200,
+        &[],
+        json!({"items":[{"id":"fixture_owner","snippet":{"title":"Fixture channel"}}]}),
+    );
+    assert!(!auth.authorization_url().query_pairs().any(|(key, _)| key == "client_secret"));
+    let a = f.host.finish_connect(auth, &callback, true)?;
+    {
+        use base64::Engine;
+        let calls = f.wire.calls.lock().unwrap();
+        let verifier = url::form_urlencoded::parse(&calls[0].2)
+            .find(|(k, _)| k == "code_verifier")
+            .unwrap()
+            .1;
+        assert_eq!(
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .encode(Sha256::digest(verifier.as_bytes())),
+            challenge
+        );
+    }
+    assert_eq!(a.id, "fixture_owner");
+    assert!(!serde_json::to_string(&f.host.accounts()?)?.contains("dummy-test-bearer"));
+    f.wire.step(
+        Method::POST,
+        "/token",
+        false,
+        200,
+        &[],
+        json!({"token_type":"Bearer","access_token":"dummy-test-bearer","expires_in":600}),
+    );
+    f.identity();
+    let updated = f.host.refresh_youtube(&a)?;
+    assert!(updated.grant_expires_unix > a.grant_expires_unix);
+    {
+        let calls = f.wire.calls.lock().unwrap();
+        let mut token_requests = 0;
+        for (url, _, body) in calls.iter() {
+            let credential = url::form_urlencoded::parse(body).find(|(key, _)| key == "client_secret");
+            if url == "https://oauth2.googleapis.com/token" {
+                token_requests += 1;
+                assert!(credential.is_some_and(|(_, value)| value == "fixture-google-parameter"));
+            } else {
+                assert!(credential.is_none());
+            }
+        }
+        assert_eq!(token_requests, 2);
+    }
+    assert!(!serde_json::to_string(&updated)?.contains("fixture-google-parameter"));
+    f.host.disconnect(&updated)?;
+    assert!(f.host.accounts()?.is_empty());
+    assert!(f.vault.0.lock().unwrap().is_empty());
+    println!(
+        "native PKCE fixture: matched S256 challenge, verified provider identity before fake-vault storage, refreshed, disconnected; account output contained no token"
+    );
+    Ok(())
+}
+#[test]
+fn protective_refusals_and_export() -> Result<()> {
+    let f = Fixture::new(Platform::Youtube)?;
+    let t = f.host.review(&f.film, f.draft.clone(), &f.account)?;
+    let mut other = f.account.clone();
+    other.id = "different".into();
+    assert!(f.host.on_publish_click(&t, &other).is_err());
+    fs::write(
+        f.film.join("out/film.mp4"),
+        [f.video.clone(), vec![1]].concat(),
+    )?;
+    assert!(f.host.on_publish_click(&t, &f.account).is_err());
+    fs::write(f.film.join("out/film.mp4"), &f.video)?;
+    for path in [
+        "../private.mp4",
+        "C:/outside.mp4",
+        "nested/film.mp4",
+        "clip:ads.mp4",
+        "CON.mp4",
+    ] {
+        let mut d = f.draft.clone();
+        d.video = path.into();
+        assert!(preview(&f.film, &d).is_err());
+    }
+    let mut no_choices = f.draft.clone();
+    no_choices.youtube = None;
+    assert!(preview(&f.film, &no_choices).is_err());
+    let mut revoked = f.account.clone();
+    revoked.application_approved = false;
+    f.host.save_connection(&revoked)?;
+    assert!(f.host.on_publish_click(&t, &f.account).is_err());
+    for url in [
+        "https://example.org/upload/youtube/v3/videos?upload_id=x",
+        "http://www.googleapis.com/upload/youtube/v3/videos?upload_id=x",
+        "https://user@www.googleapis.com/upload/youtube/v3/videos?upload_id=x",
+    ] {
+        assert!(youtube::upload_url(url).is_err());
+    }
+    for platform in [
+        Platform::X,
+        Platform::Tiktok,
+        Platform::Instagram,
+        Platform::Facebook,
+        Platform::Vimeo,
+    ] {
+        let mut a = f.account.clone();
+        a.platform = platform;
+        a.kind = AccountKind::Personal;
+        a.price_usd_micros = Some(15000);
+        let mut d = f.draft.clone();
+        d.platform = platform;
+        d.youtube = None;
+        let t = f.host.review(&f.film, d, &a)?;
+        assert!(f.host.on_publish_click(&t, &a).is_err());
+    }
+    assert!(f.wire.calls.lock().unwrap().is_empty());
+    let export = manual_export(&f.film, &f.draft)?;
+    let dir = f.film.join(export["directory"].as_str().unwrap());
+    assert_eq!(fs::read(dir.join("video.mp4"))?, f.video);
+    assert_eq!(
+        fs::read_to_string(dir.join("caption.txt"))?,
+        "Lamp\n\nA local film."
+    );
+    assert!(!f.film.join("publishing/receipts").exists());
+    let auth = oauth::Authorization::begin(Platform::Youtube, "fixture-client", 37111)?;
+    assert!(
+        auth.authorization_url()
+            .as_str()
+            .contains("code_challenge_method=S256")
+    );
+    assert!(
+        f.host
+            .finish_connect(
+                auth,
+                &Url::parse("http://127.0.0.1:37111/?code=dummy&state=wrong")?,
+                true
+            )
+            .is_err()
+    );
+    assert!(f.wire.calls.lock().unwrap().is_empty());
+    println!(
+        "refused changed media, destination, revoked grant, missing choices, out-of-project files, off-domain upload URI, five unavailable/paid routes and bad OAuth state; zero transport calls. Manual export matched video and caption."
+    );
+    Ok(())
+}

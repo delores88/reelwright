@@ -1,0 +1,147 @@
+// What the player is showing and the transport that drives it.
+//
+// TODO(native-player): the BRIEF asks for a native graphics surface fed by
+// Rust (ARCHITECTURE D2). Until that piece is built, the picture is an
+// interim WebView2 <video> element inside the player area only (Player.tsx),
+// reading the film through the app's `rwmedia` protocol. Everything else
+// (the time strip, scene markers, transport buttons and keys) goes through
+// this module, so swapping the surface changes this file and the <video> tag
+// and nothing else.
+import { createSignal } from "solid-js";
+import { mediaUrl } from "../engine";
+import { film, onSeek, sceneAt, seek, setFilm } from "../state/film";
+
+export interface Source {
+  /** The finished film (with sound), or one scene's render (picture only). */
+  kind: "film" | "scene";
+  url: string;
+  /** Film time at the source's 0. */
+  offset: number;
+  scene?: string;
+}
+
+export const [source, setSource] = createSignal<Source | null>(null);
+export const [playing, setPlaying] = createSignal(false);
+/** 1 for normal play, 2 or 4 after L pressed again, negative while J rewinds. */
+export const [speed, setSpeed] = createSignal(1);
+
+let video: HTMLVideoElement | null = null;
+let raf = 0;
+let rewindFrom = 0;
+let rewindT0 = 0;
+
+const clamp = (t: number) => Math.max(0, Math.min(film.total, t));
+
+/** The best source for time t: the film when it is made, else the scene's render. */
+function sourceAt(t: number): Source | null {
+  const m = film.media;
+  if (!m) return null;
+  if (m.film) return { kind: "film", url: mediaUrl(m.film), offset: 0 };
+  const i = sceneAt(t);
+  const scene = film.scenes[i];
+  const v = scene && m.scenes.find((s) => s.id === scene.id)?.video;
+  return v && scene ? { kind: "scene", url: mediaUrl(v), offset: scene.start, scene: scene.id } : null;
+}
+
+function pickSource(t: number) {
+  const next = sourceAt(t);
+  const cur = source();
+  if (next?.url !== cur?.url || next?.offset !== cur?.offset) setSource(next);
+}
+
+/** The <video> element mounts and unmounts with the stage. */
+export function attachVideo(el: HTMLVideoElement | null) {
+  video = el;
+  if (el) {
+    el.addEventListener("loadedmetadata", () => {
+      const s = source();
+      if (s) el.currentTime = Math.max(0, film.playhead - s.offset);
+      if (playing() && speed() > 0) void el.play().catch(() => setPlaying(false));
+    });
+    el.addEventListener("ended", () => {
+      const s = source();
+      // A scene render ends: carry on into the next scene, or stop at the end.
+      if (s?.kind === "scene" && playing()) {
+        const i = sceneAt(film.playhead);
+        const next = film.scenes[i + 1];
+        if (next) {
+          setFilm("playhead", next.start);
+          pickSource(next.start);
+          return;
+        }
+      }
+      stop();
+    });
+  }
+}
+
+/** The film's media changed (opened, or a job made new renders): show the best source again. */
+export function refreshSource() {
+  pickSource(film.playhead);
+}
+
+function tick() {
+  const v = video;
+  const s = source();
+  if (speed() < 0) {
+    const t = clamp(rewindFrom + speed() * ((performance.now() - rewindT0) / 1000));
+    setFilm("playhead", t);
+    if (v && s) v.currentTime = Math.max(0, t - s.offset);
+    if (t <= 0) return stop();
+  } else if (v && s && !v.paused) {
+    setFilm("playhead", clamp(s.offset + v.currentTime));
+  }
+  raf = requestAnimationFrame(tick);
+}
+
+export function play(rate = 1) {
+  if (!film.path || !film.total) return;
+  if (film.playhead >= film.total - 0.02) seek(0);
+  pickSource(film.playhead);
+  setSpeed(rate);
+  setPlaying(true);
+  cancelAnimationFrame(raf);
+  if (rate < 0) {
+    rewindFrom = film.playhead;
+    rewindT0 = performance.now();
+    video?.pause();
+  } else if (video && source()) {
+    video.playbackRate = rate;
+    void video.play().catch(() => setPlaying(false));
+  }
+  raf = requestAnimationFrame(tick);
+}
+export function stop() {
+  setPlaying(false);
+  setSpeed(1);
+  cancelAnimationFrame(raf);
+  video?.pause();
+}
+export const toggle = () => (playing() ? stop() : play(1));
+
+/** J, K, L: back, stop, forward; pressing J or L again goes faster (2x, 4x). */
+export function shuttle(key: "J" | "K" | "L") {
+  if (key === "K") return stop();
+  const dir = key === "L" ? 1 : -1;
+  const cur = playing() ? speed() : 0;
+  const next = Math.sign(cur) === dir ? Math.min(4, Math.abs(cur) * 2) * dir : dir;
+  play(next);
+}
+
+export { seek };
+// Every seek (time strip, Scenes dock, notes, keys) moves the picture too.
+onSeek((to) => {
+  pickSource(to);
+  const s = source();
+  if (video && s && Number.isFinite(to - s.offset)) {
+    try {
+      video.currentTime = Math.max(0, to - s.offset);
+    } catch {
+      // Not loaded yet: loadedmetadata seeks it.
+    }
+  }
+  if (speed() < 0) {
+    rewindFrom = to;
+    rewindT0 = performance.now();
+  }
+});

@@ -1,0 +1,25 @@
+[package]
+name = "rw-studio"
+description = "Reelwright's studio data for the interface: the Library of project folders, a film's scenes, the film engine's jobs and edits, and the AI providers' models"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+rw-core = { path = "../rw-core" }
+studio-library = { path = "../studio-library" }
+rw-agents = { path = "../rw-agents" }
+rw-record = { path = "../rw-record" }
+rw-publish = { path = "../rw-publish" }
+rw-hardware = { path = "../rw-hardware" }
+hound = "3.5"
+url = "2"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.152"
+
+anyhow = "1"
+tempfile = "3"
+sha2 = "=0.10.9"
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }

@@ -1,0 +1,409 @@
+/* The working window on top of the mockups' styles (r2.css, r2b.css, r2c.css): the window grid,
+   real buttons that look like the mockups' text and icon buttons, hover and focus states, menus,
+   folded docks, empty states, and the pieces the mockups drew as pictures. Instant: no
+   transitions, no fades, no loading skeletons. No red anywhere. Sizes are tokens.css's. */
+
+/* ---------------- a desktop window, not a page ----------------
+   The arrow cursor everywhere (Windows apps do not show the pointing hand), interface text that
+   does not select like a web page (text fields, the chat transcript and the script still do), no
+   images or links dragged out as files, no underlined links, a 2 px focus ring only for the
+   keyboard, thin scrollbars like Windows 11's, and hover / press fills that change at once. */
+html, body, #root { height: 100%; }
+html { touch-action: pan-x pan-y; }
+body { user-select: none; }
+input, textarea, [contenteditable] { user-select: text; cursor: text; }
+img { -webkit-user-drag: none; }
+a { color: var(--accent); text-decoration: none; cursor: default; }
+::selection { background: var(--accent-soft); color: var(--text); }
+.win { display: grid; grid-template-rows: var(--bar-title) minmax(0, 1fr) var(--bar-status); grid-template-columns: minmax(0, 1fr); height: 100%; }
+.body { padding-bottom: 0; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: default; text-align: inherit; }
+button:disabled { opacity: .4; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+::-webkit-scrollbar { width: 12px; height: 12px; background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--step2); background-clip: padding-box; border: 4px solid transparent; border-radius: 6px; min-height: 32px; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--faint); border-width: 3px; }
+::-webkit-scrollbar-corner, ::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-button { display: none; }
+
+/* the app's own tooltip (shell/native.ts): Windows 11's, small and quiet */
+.tip { position: fixed; z-index: 200; max-width: 320px; padding: 5px var(--sp-2) 7px; border-radius: var(--r-ctl); background: var(--raise); color: var(--text); box-shadow: var(--elev-flyout); font-size: var(--fs-caption); line-height: var(--lh-caption); pointer-events: none; white-space: pre-line; }
+.tip[hidden] { display: none; }
+
+/* ---------------- buttons ----------------
+   Text and icon buttons show their shape on hover (a subtle fill) and go a little darker when
+   pressed; the primary button is the accent, a shade lighter on hover and deeper when pressed;
+   .tbn.ol is Windows' standard button, a raised face with a hairline edge. */
+.ib:hover:not(:disabled), .tbn:hover:not(:disabled), .selb:hover, .chipf:hover, .recbtn:hover, .tgb:hover { background: var(--fill-hover); }
+.ib:active:not(:disabled), .tbn:active:not(:disabled), .selb:active, .chipf:active, .recbtn:active, .tgb:active { background: var(--fill-press); }
+.ib[aria-pressed="true"] { color: var(--accent); }
+.dh .ib { color: var(--faint); }
+.dh .ib:hover:not(:disabled) { color: var(--text); }
+.pbn:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-fill) 88%, white); }
+.pbn:active:not(:disabled) { background: color-mix(in srgb, var(--accent-fill) 86%, black); }
+.tbn.ol, .tbn.std { background: var(--fill-ctl); box-shadow: inset 0 0 0 1px var(--stroke-ctl), inset 0 -1px 0 var(--stroke-ctl-b); color: var(--text); }
+.tbn.ol:hover:not(:disabled), .tbn.std:hover:not(:disabled) { background: color-mix(in srgb, var(--fill-ctl) 94%, var(--text)); }
+.tbn.ol:active:not(:disabled), .tbn.std:active:not(:disabled) { background: color-mix(in srgb, var(--fill-ctl) 90%, var(--text)); box-shadow: inset 0 0 0 1px var(--stroke-ctl); }
+.opt:hover:not(:disabled) { background: color-mix(in srgb, var(--fill-ctl) 94%, var(--text)); }
+.opt:active:not(:disabled) { background: color-mix(in srgb, var(--fill-ctl) 90%, var(--text)); }
+.lnk { color: var(--faint); font-size: inherit; }
+.lnk:hover { color: var(--accent); }
+
+/* ---------------- title strip ----------------
+   The menu bar, the film's name centred in the room left between the menus and the window
+   buttons (it shortens with an ellipsis, never runs under a menu), the light/dark switch and the
+   window buttons. 40 px tall with 32 px menu items, like Windows 11's own menu bars. */
+.mb { user-select: none; }
+.mb .menu > button { height: var(--ctl-h); padding: 0 var(--sp-2); border-radius: var(--r-ctl); }
+.mb .menu > button:hover, .mb .menu > button.open { background: var(--fill-hover); }
+.mb .menu > button:active { background: var(--fill-press); }
+.mb .menu u { text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.mb .wt { position: static; transform: none; flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; height: 100%; padding: 0 var(--sp-3); }
+.mb .wt-film { color: var(--muted); height: var(--ctl-h-compact); padding: 0 var(--sp-2); border-radius: var(--r-ctl); white-space: nowrap; min-width: 0; max-width: 520px; overflow: hidden; text-overflow: ellipsis; }
+.mb .wt-film:hover { background: var(--fill-hover); }
+.mb .wt-film b { color: var(--text); }
+.mb .wt > span { white-space: pre; margin-left: calc(-1 * var(--sp-1)); flex: none; }
+.mb .r { margin-left: 0; flex: none; }
+.theme button { width: 32px; height: var(--ctl-h-compact); display: flex; align-items: center; justify-content: center; color: var(--faint); border-radius: var(--r-ctl); }
+.theme button:hover:not(.on) { color: var(--text); }
+.theme button.on { background: var(--raise); color: var(--accent); box-shadow: var(--elev-ctl); }
+.dark .theme button { color: var(--muted); }
+.dark .theme button.on { box-shadow: inset 0 0 0 1px var(--hair); color: var(--accent); }
+.wc button { width: 46px; height: 100%; display: flex; align-items: center; justify-content: center; color: var(--text); }
+.wc button:hover { background: var(--fill-hover); }
+.wc button:active { background: var(--fill-press); }
+.wc button.close:hover { background: var(--text); color: var(--win); } /* not red: a strong neutral */
+.wc svg { width: 10px; height: 10px; stroke: currentColor; fill: none; stroke-width: 1; }
+
+/* ---------------- menus and popovers ---------------- */
+.pop.ov { position: fixed; z-index: 60; min-width: 220px; max-height: calc(100vh - 20px); overflow: visible; }
+.pop .ml { outline: none; display: flex; flex-direction: column; }
+.pop .pr { cursor: default; }
+.pop .pr.on { background: var(--fill-hover); }
+.pop .pr.dis { color: var(--faint); }
+.pop .pr.still { min-height: var(--ctl-h-compact); }
+.pop .pr .mi { width: 16px; display: flex; justify-content: center; color: var(--muted); flex: none; }
+.pop .pr .mi:empty { width: 0; margin-right: calc(-1 * var(--sp-3)); }
+.pop .pr .ml-l { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pop .pr.two { align-items: flex-start; padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
+.pop .pr.two .mi { margin-top: 2px; }
+.pop .pr .ml-l small { display: block; font-size: var(--fs-caption); color: var(--faint); line-height: var(--lh-caption); white-space: normal; }
+.pop .pr .d { margin-left: auto; font-size: var(--fs-caption); color: var(--faint); padding-left: var(--sp-5); white-space: nowrap; }
+.pop .pr .ck + .d { margin-left: var(--sp-2); }
+.pop .pr { position: relative; }
+.pop .pr .ml-l b { font-weight: var(--fw-strong); }
+.pop.menu-dd { min-width: 264px; }
+.pop .sub { position: absolute; left: calc(100% - var(--sp-1)); top: calc(-1 * var(--sp-1)); width: 232px; z-index: 61; }
+.pop .ptag { width: 8px; height: 8px; }
+.pop.mpop .pr { min-height: var(--ctl-h); }
+.pop .pr.top { cursor: default; background: none; }
+.pop .pr.top b { font-size: var(--fs-body); }
+.lpop2 .pr .ml-l b { display: inline; }
+.keys { padding: var(--sp-2) var(--sp-2) var(--sp-3); }
+.kgrid { display: grid; grid-template-columns: 1fr auto 1fr auto; gap: var(--sp-2) var(--sp-3); padding: var(--sp-1) var(--sp-2); max-height: 70vh; overflow: auto; }
+.kgrid .kbd { justify-self: end; }
+
+/* ---------------- gutters: resizable edges ---------------- */
+.gv.live, .gh.live { cursor: col-resize; }
+.gh.live { cursor: row-resize; }
+.gv.live:hover::after, .gh.live:hover::after { background: var(--faint); }
+.gv.hot::after { top: var(--sp-2); bottom: var(--sp-2); height: auto; background: var(--accent-fill); }
+
+/* ---------------- stage ---------------- */
+.frame .art { position: absolute; inset: 0; }
+.rp .arow { margin-top: var(--sp-1); }
+.rp .arow.p { margin-top: var(--sp-2); }
+.rp .arow.c { margin: var(--sp-1) 0 0 0; }
+.frame.empty { background: radial-gradient(120% 120% at 40% 40%, #15171c, #0b0c0f); display: flex; align-items: center; justify-content: center; }
+.frame.empty .ph-in { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); color: #9a9ca3; text-align: center; padding: var(--sp-5); max-width: 70%; }
+.frame.empty .ph-in b { font: var(--fw-strong) var(--fs-subtitle)/var(--lh-subtitle) var(--font-display); color: #e9e9e6; }
+.frame.empty .ph-in small { font-size: var(--fs-caption); color: #74777e; margin-top: var(--sp-2); }
+.stage .onpin { z-index: 2; }
+.pin { z-index: 1; }
+.playb:hover { background: radial-gradient(circle, #ffffff 0%, #fff7dc 62%, #ffd774 100%); }
+.playb:active { filter: brightness(.96); }
+/* Auto | Manual: a segmented switch, the camera's mode control */
+.mode { height: var(--ctl-h); }
+.mode button { height: calc(var(--ctl-h) - 4px); padding: 0 var(--sp-3); display: flex; align-items: center; border-radius: var(--r-ctl); color: var(--faint); font-size: var(--fs-caption); font-weight: var(--fw-strong); letter-spacing: .06em; }
+.mode button:hover:not(.on) { color: var(--muted); background: var(--fill-hover); }
+.mode button.on { background: var(--raise); box-shadow: var(--elev-ctl); }
+.mode button.on.a { color: #0f8a52; } .mode button.on.m { color: var(--accent); }
+.dark .mode button.on { box-shadow: inset 0 0 0 1px var(--hair); }
+.dark .mode button.on.a { color: var(--rw-success); }
+.ro { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.ro button { height: var(--ctl-h-compact); padding: 0 var(--sp-2); border-radius: var(--r-ctl); color: var(--muted); white-space: nowrap; }
+.ro button:hover { background: var(--fill-hover); color: var(--text); }
+.ctlg button { height: calc(var(--ctl-h) - 4px); padding: 0 var(--sp-3); display: flex; align-items: center; gap: var(--sp-2); color: var(--muted); border-radius: var(--r-ctl); white-space: nowrap; }
+.ctlg button:hover:not(.lit):not(:disabled) { background: var(--raise); color: var(--text); }
+.ctlg button.lit { background: var(--accent-fill); color: var(--on-accent); font-weight: var(--fw-strong); }
+.relq { display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-2) 0 0; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4); background: var(--hl-soft); border-radius: var(--r-card); flex: none; }
+.relq .i { color: var(--accent); }
+
+/* ---------------- docks ---------------- */
+.dock.over { box-shadow: inset 3px 0 0 var(--accent-fill); }
+.dock.folded { width: var(--ctl-h); flex: none; display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); padding: var(--sp-3) 0; color: var(--muted); font-size: var(--fs-caption); font-weight: var(--fw-strong); }
+.dock.folded span { writing-mode: vertical-rl; white-space: nowrap; }
+.dock.folded:hover { color: var(--text); background: var(--step); }
+.dh .t:hover { color: var(--text); }
+.dockrow { min-height: 0; overflow-x: auto; overflow-y: hidden; }
+.dockrow > .dock { min-height: 0; }
+/* Manual's docks keep their widths from Docks.tsx (ROW_WIDTHS) as a floor; Body-sized text needs a
+   little more, so each has a minimum here (the row scrolls sideways when they do not all fit). */
+.dockrow > .dock[data-dock="scenes"] { min-width: 248px; }
+.dockrow > .dock[data-dock="contents"] { min-width: 288px; }
+.dockrow > .dock[data-dock="mixer"] { min-width: 248px; }
+.dockrow > .dock[data-dock="look"] { min-width: 256px; }
+.dockrow > .dock[data-dock="export"] { min-width: 236px; }
+.ls { overflow-y: auto; }
+.rw:hover:not(.on):not(.sel) { background: var(--fill-hover); }
+.rw.dim .ell { opacity: .45; }
+.rw .tgb { display: flex; color: var(--faint); border-radius: var(--r-ctl); padding: 2px; }
+.rw .tgb.off { opacity: .35; }
+.rw .waitm { color: var(--warn); display: flex; margin: 0 -3.5px; }
+.rw .t0 { color: var(--faint); font-size: var(--fs-caption); width: 40px; flex: none; }
+.npm.done { background: var(--step2); color: var(--muted); }
+.dempty { color: var(--faint); padding: var(--sp-2); line-height: var(--lh-body); white-space: normal; }
+.fs { width: 100%; text-align: left; }
+.fs:hover { background: color-mix(in srgb, var(--fill-ctl) 94%, var(--text)); }
+.fs.pinned:hover { background: var(--raise); }
+.fs .ell { flex: 1 1 auto; min-width: 0; }
+.fs .i:last-child { margin-left: auto; }
+.fs .swl { width: 12px; height: 12px; border-radius: 3px; display: block; }
+.pn { cursor: default; border-radius: var(--r-ctl); }
+.pn:hover { background: var(--fill-hover); }
+.fader { cursor: ns-resize; }
+.jobr { display: grid; grid-template-columns: 10px minmax(0, 1fr) 80px auto; align-items: center; gap: var(--sp-2); height: var(--ctl-h); padding: 0 var(--sp-2); font-size: var(--fs-caption); }
+.acc { padding: 0 var(--sp-3) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); }
+.acc p { font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.notes .rw { cursor: default; }
+
+/* ---------------- Director chat ---------------- */
+.chat { overflow-y: auto; }
+.chat .rp { user-select: text; }
+.chat .um { user-select: text; white-space: pre-wrap; }
+.chat .tbn, .chat .pbn, .chat .clip, .chat .opt { cursor: default; }
+.chat .clip:hover { background: var(--step2); }
+.qopts { margin-top: var(--sp-2); }
+.act .mk.off { color: var(--faint); }
+.orType { font-size: var(--fs-caption); margin-left: var(--sp-1); }
+.tcd { text-align: left; }
+.tcd:hover:not(.on) { box-shadow: 0 0 0 1px var(--step2); }
+.tcd .th .art { position: absolute; inset: 0; }
+.tcd .th .art svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.empty-chat { margin: auto 0 0; display: flex; flex-direction: column; gap: var(--sp-1); color: var(--muted); padding: 0 var(--sp-1) var(--sp-2); }
+.empty-chat b { color: var(--text); font-weight: var(--fw-strong); }
+.director .dh .t { background: none; }
+
+/* ---------------- composer ---------------- */
+.comp { cursor: text; }
+.comp button { cursor: default; }
+.comp.drop { box-shadow: 0 0 0 2px var(--accent-fill), 0 2px 8px rgba(var(--shadow-rgb), .06); }
+.comp:focus-within { box-shadow: var(--elev-card), inset 0 -2px 0 var(--accent-fill); }
+.comp textarea.txt { display: block; width: 100%; resize: none; border: 0; outline: none; background: none; font: inherit; line-height: var(--lh-body); color: var(--text); padding: 2px var(--sp-1) var(--sp-2); min-height: 30px; max-height: 160px; overflow-y: auto; }
+.comp textarea.txt::placeholder { color: var(--faint); }
+.comp .brow .hint { font-size: var(--fs-caption); margin-left: var(--sp-1); white-space: nowrap; }
+/* the composer's pickers are secondary to what is typed: Caption text on full-height controls */
+.comp .brow .selb, .comp .brow .recbtn { font-size: var(--fs-caption); }
+.comp .fc .x:hover { color: var(--text); }
+.selb b { color: var(--text); }
+.send:hover { background: color-mix(in srgb, var(--accent-fill) 88%, white); }
+.send:active { background: color-mix(in srgb, var(--accent-fill) 86%, black); }
+.recbtn { cursor: default; }
+.stopb { height: var(--ctl-h); border-radius: calc(var(--ctl-h) / 2); padding: 0 var(--sp-4) 0 var(--sp-3); }
+.ringw { animation: none; }
+.ringw::before { animation: rw-pulse 1.4s ease-out infinite; }
+@keyframes rw-pulse { 0% { transform: scale(.82); opacity: .55; } 100% { transform: scale(1.08); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ringw::before { animation: none; } }
+
+/* ---------------- recorder clip card and dock ---------------- */
+.clipc { flex: none; }
+.clipc .tr .pl { border: 0; }
+.clipc .tw .wv { position: absolute; inset: 0; }
+.clipc .tw .wv svg { width: 100%; height: 100%; display: block; }
+.clipc .tw .hd { cursor: ew-resize; }
+.clipc .tsm { font-size: var(--fs-caption); }
+.clipc .lblb:hover { filter: brightness(.97); }
+input.cwords { width: 100%; border: 0; outline: none; font: inherit; color: var(--text); }
+input.cwords::placeholder { color: var(--faint); }
+.recpanel { padding: 0 var(--sp-3) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); min-height: 0; overflow: auto; }
+.recidle { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) 2px; }
+.recidle b { display: block; }
+.recidle small { display: block; color: var(--muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.recidle small.faint { color: var(--faint); margin-top: var(--sp-1); }
+.ringw.big { cursor: default; }
+.ringw.big .core { width: 32px; height: 32px; }
+.recpanel .recb { padding: var(--sp-1) 0; }
+.recpanel .recmeta { padding: 0; gap: var(--sp-2); }
+.recpanel .recdev { font-size: var(--fs-caption); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pop .pr .badge { font-style: normal; font-weight: 400; font-size: var(--fs-badge); color: var(--accent); background: var(--accent-soft); border-radius: var(--r-ctl); padding: 0 var(--sp-1); line-height: var(--lh-caption); margin-left: var(--sp-2); }
+
+/* ---------------- status bar ---------------- */
+.sb .notice { color: var(--muted); max-width: 720px; overflow: hidden; text-overflow: ellipsis; }
+.sb .notice.stub { color: var(--hl-text); }
+.sb .sbm { width: var(--ctl-h-compact); height: var(--ctl-h-compact); flex: none; }
+.sb > span { min-width: 0; flex: 0 1 auto; overflow: hidden; }
+.sb > span.grow { flex: 1 1 0; }
+
+/* ---------------- Library ---------------- */
+.fld input { border: 0; outline: none; background: none; font: inherit; color: var(--text); width: 100%; min-width: 0; }
+.fld input::placeholder { color: var(--faint); }
+.fld:focus-within { box-shadow: inset 0 0 0 1px var(--stroke-ctl), inset 0 -2px 0 var(--accent-fill); background: var(--raise); }
+.vt button { width: 32px; height: calc(var(--ctl-h) - 4px); display: flex; align-items: center; justify-content: center; color: var(--faint); border-radius: var(--r-ctl); }
+.vt button:hover:not(.on) { color: var(--text); background: var(--fill-hover); }
+.vt button.on { background: var(--raise); color: var(--accent); box-shadow: var(--elev-ctl); }
+.dark .vt button.on { box-shadow: inset 0 0 0 1px var(--hair); }
+.pgrid { overflow-y: auto; padding-bottom: var(--sp-3); }
+.pc { cursor: default; }
+.pc:hover:not(.on) { background: var(--fill-hover); }
+.pc .phs, .dp .ph .phs { position: absolute; inset: 0; }
+.pc .phs svg, .dp .phs svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pc.new { width: auto; }
+.pc.new:hover { border-color: var(--accent-fill); color: var(--text); }
+.pj { width: 100%; text-align: left; }
+.pj:hover:not(.on) { background: var(--fill-hover); }
+.pjs { padding: 0 var(--sp-2); }
+.pjh.other { padding-top: var(--sp-4); }
+.pjfoot { padding: var(--sp-2) var(--sp-3) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); }
+.pjfoot .tbn { padding: 0; }
+.pjfoot .tbn:hover { background: none; text-decoration: none; }
+.pjfoot .faint { font-size: var(--fs-caption); }
+.lgr.hd button { display: flex; align-items: center; gap: var(--sp-1); white-space: nowrap; color: var(--faint); font-size: var(--fs-caption); }
+.lgr.hd button.s { color: var(--text); font-weight: var(--fw-strong); }
+.lrs { overflow-y: auto; }
+.lr:hover:not(.on) { background: var(--fill-hover); }
+.dp { overflow-y: auto; }
+.dp .ph .pb { border: 0; }
+.dp .dr .pl { border: 0; }
+.dp .minis { display: flex; gap: var(--sp-1); margin-bottom: var(--sp-2); }
+.dp .ph.mini { flex: 1; margin: 0; border-radius: var(--r-ctl); }
+.dp .ph.mini svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.dp .szt { font-size: var(--fs-caption); }
+.dp .dr .i { color: var(--muted); }
+.dr > .ell { flex: 0 1 auto; min-width: 0; }
+.pj > .ell { flex: 0 1 auto; min-width: 0; }
+.pj .c, .pj .npm { flex: none; padding-left: var(--sp-1); }
+.dr .m { flex: none; padding-left: var(--sp-2); }
+.dp .foot { flex-wrap: wrap; }
+.rvh .meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.mx .dialog-foot .button { min-width: var(--ctl-min-w); flex: none; }
+.mx .dialog-foot .button.subtle { background: var(--fill-ctl); box-shadow: inset 0 0 0 1px var(--stroke-ctl), inset 0 -1px 0 var(--stroke-ctl-b); }
+.mx .dialog-foot .button.subtle:hover { background: color-mix(in srgb, var(--fill-ctl) 94%, var(--text)); }
+.libempty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-2); padding: var(--sp-6); text-align: center; color: var(--muted); }
+.libempty b { color: var(--text); font-size: var(--fs-body-lg); line-height: var(--lh-body-lg); font-weight: var(--fw-strong); }
+.libempty .em { width: 48px; height: 48px; border-radius: var(--r-card); background: var(--step); display: flex; align-items: center; justify-content: center; color: var(--accent); margin-bottom: var(--sp-1); }
+.libempty .em .i { width: 24px; height: 24px; }
+.libempty > span { max-width: 400px; line-height: var(--lh-body); }
+.rv { min-width: 0; }
+
+/* ---------------- Machines inside the shell ---------------- */
+.surf.mx { flex: 1 1 0; }
+.mx .page { padding-top: var(--sp-5); }
+
+/* ---------------- narrow windows ----------------
+   At the smallest window (and with a wide Director) the panels give way in order instead of
+   running into each other: side docks shrink to a floor, the Library's toolbar wraps, its grid
+   and list drop to fewer columns, and the time strip hides its least useful words first. */
+.body > .surf.dock:not(.folded) { flex-shrink: 1; min-width: 168px; }
+.body > .surf.dock:not(.folded):has(.dp) { min-width: 200px; }
+.body > .director { flex-shrink: 1; min-width: 272px; }
+.body > .col.grow { min-width: 280px; }
+
+/* the Library's toolbar wraps instead of running under the Details dock: the title, search, view
+   and New film first, then the filters and sort */
+.libh > h1 { order: 0; }
+.libh > .fld { order: 1; flex: 1 1 160px; min-width: 96px; max-width: 280px; }
+.libh > .vt { order: 2; }
+.libh > .pbn { order: 2; }
+.libh > .chipf, .libh > .grow { order: 3; }
+.libh > .chipf { padding: 0 var(--sp-1) 0 var(--sp-2); }
+.libh > .grow { flex: 1 1 0; }
+
+/* New film's footer: its note about the script gets a line of its own above the buttons */
+.dlg .dft:has(> .nfm) { flex-wrap: wrap; row-gap: var(--sp-3); }
+.dlg .dft > .nfm { flex: 1 0 100%; }
+
+/* the transport row: timecode, scene, the transport centred between them and the tools; nothing
+   runs under anything, the scene name shortens first */
+.pbar { container-type: inline-size; }
+.trow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) auto auto auto auto; }
+.trow .mid { position: static; transform: none; }
+.trow .snav { max-width: none; }
+@container (max-width: 680px) {
+  .trow .tc small { display: none; }
+  .trow .tbn .kbd { display: none; }
+  .cstrip .mode svg { display: none; }
+  .cstrip .mode { padding-left: 2px; }
+  .cstrip .ctlg small { display: none; }
+}
+@container (max-width: 560px) {
+  .trow .snav .muted { display: none; }
+  .trow .tbn { padding: 0 var(--sp-2); }
+  .trow { gap: 2px; }
+  .trow .ib, .cstrip > .ib { width: 28px; }
+  .cstrip { gap: var(--sp-1); }
+  .cstrip .ro { display: none; }
+  .cstrip .ctlg button, .cstrip .mode button, .cstrip > .tbn { padding: 0 var(--sp-2); }
+}
+
+/* the Library's list: the least needed columns go first as it narrows */
+.surf.rv { container-type: inline-size; }
+@container (max-width: 720px) {
+  .lgr { grid-template-columns: 48px minmax(0, 1fr) 128px 56px 124px 96px; }
+  .lgr > :nth-child(7) { display: none !important; }
+}
+@container (max-width: 580px) {
+  .lgr { grid-template-columns: 48px minmax(0, 1fr) 120px 124px; }
+  .lgr > :nth-child(4), .lgr > :nth-child(6), .lgr > :nth-child(7) { display: none !important; }
+}
+@container (max-width: 440px) {
+  .lgr { grid-template-columns: 48px minmax(0, 1fr) 124px; }
+  .lgr > :nth-child(3), .lgr > :nth-child(4), .lgr > :nth-child(6), .lgr > :nth-child(7) { display: none !important; }
+}
+
+@container (max-width: 340px) {
+  .lgr { grid-template-columns: 48px minmax(0, 1fr); }
+  .lgr > :nth-child(n + 3) { display: none !important; }
+}
+/* the Director's composer when the dock is narrow: its icon buttons and pickers tighten first */
+.surf.director { container-type: inline-size; }
+@container (max-width: 440px) {
+  .comp .brow .selb > .i.xs { display: none; }
+}
+@container (max-width: 400px) {
+  .comp .brow .ib { width: 28px; }
+  .comp .brow .selb, .comp .brow .recbtn { padding: 0 var(--sp-1); }
+}
+
+/* the review areas when the window (or the Director) leaves them little room */
+@container (max-width: 760px) {
+  /* Voice review: each line's words get the full width, its takes, pace and level sit under them */
+  .al { grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1fr) 64px 72px; row-gap: var(--sp-1); padding-top: var(--sp-1); padding-bottom: var(--sp-1); }
+  .al > :nth-child(2) { grid-column: 2 / -1; }
+  .al > :nth-child(3) { grid-column: 2; }
+  .fix { flex-wrap: wrap; margin-left: var(--sp-6); }
+  /* Script review: the comments go under their scene instead of a third column */
+  .docin { grid-template-columns: 64px minmax(0, 1fr); column-gap: var(--sp-4); }
+  .docin .chp { grid-template-columns: 64px 1fr; column-gap: var(--sp-4); }
+  .docin .cmt { grid-column: 2; margin-top: 0; margin-bottom: var(--sp-3); }
+  .docin .ttl, .docin .tsub { grid-column: 2; }
+  /* the review footer's summary gives way to its buttons */
+  .rvf .sum { min-width: 0; overflow: hidden; }
+  .rvf .sum span { white-space: nowrap; }
+  .cand { grid-template-columns: 24px 112px minmax(0, 1fr) 96px var(--ctl-h) 80px; }
+}
+@container (max-width: 560px) {
+  .rvf .sum span:nth-child(n + 3) { display: none; }
+  .rvh .meta { display: none; }
+}
+
+/* scrolling columns keep their pieces whole (a poster, a card) and scroll instead of squashing them */
+.dp > *, .aud > *, .alist > *, .setupw > *, .pubp > *, .chat > *, .recpanel > *, .rv.stg .stbody > *, .setup > *, .needs > *, .hw > *, .mx .page > * { flex-shrink: 0; }
+/* the Library's restore-conflict note: its words keep a readable width, its actions wrap under them */
+.libconf .lcf { flex-wrap: wrap; align-items: flex-start; }
+.libconf .lcf > .lci { margin-top: 2px; }
+.libconf .lcf > .grow { flex: 1 1 calc(100% - 40px); min-width: 0; }
+.libconf .lcf > .tbn { margin-left: auto; }
+.libconf .lcf > .tbn + .tbn { margin-left: 0; }

@@ -1,0 +1,18 @@
+/* 0.2: the captions and size notes under their dock fields, New film's Shape, and the Publish dock's post text. */
+.form .fnote { margin: -2px 0 2px 72px; font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--faint); }
+.nfrow > label:nth-child(3) { grid-column: 1 / -1; }
+
+.ptx { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-card); background: var(--raise); }
+.ptxh { display: flex; flex-direction: column; }
+.ptxh .faint { font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.ptrow { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.ptrow .ptn { width: 84px; flex: none; font-weight: var(--fw-strong); }
+.ptchips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.ptchip { height: calc(var(--ctl-h) - 4px); padding: 0 var(--sp-2); border-radius: var(--r-ctl); background: var(--step); color: var(--muted); font-size: var(--fs-caption); }
+.ptchip.on { background: var(--accent-soft); color: var(--accent); font-weight: var(--fw-strong); }
+.ptd { display: flex; flex-direction: column; gap: var(--sp-1); padding-top: var(--sp-2); border-top: 1px solid var(--hair); }
+.ptdh { display: flex; align-items: baseline; gap: var(--sp-2); }
+.ptdh .num { font-size: var(--fs-caption); }
+/* Overflow is said plainly in the highlight tone the callouts use; never red. */
+.ptover { padding: 2px var(--sp-2); border-radius: var(--r-ctl); background: var(--hl-soft); color: var(--hl-text); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.ptnote { color: var(--faint); font-size: var(--fs-caption); line-height: var(--lh-caption); }

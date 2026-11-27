@@ -1,0 +1,68 @@
+{
+  "scenes": [
+    {
+      "id": "title",
+      "start": 0.0,
+      "end": 5.0,
+      "sentences": [
+        {
+          "start": 0.4,
+          "end": 2.2
+        },
+        {
+          "start": 2.6,
+          "end": 4.4
+        }
+      ]
+    },
+    {
+      "id": "statement",
+      "start": 5.0,
+      "end": 11.0,
+      "sentences": [
+        {
+          "start": 5.4,
+          "end": 7.2
+        },
+        {
+          "start": 7.65,
+          "end": 10.4
+        }
+      ]
+    },
+    {
+      "id": "units_stack",
+      "start": 11.0,
+      "end": 18.0,
+      "sentences": [
+        {
+          "start": 11.4,
+          "end": 13.1
+        },
+        {
+          "start": 14.9,
+          "end": 16.6
+        }
+      ]
+    },
+    {
+      "id": "bar_chart",
+      "start": 18.0,
+      "end": 26.0,
+      "sentences": [
+        {
+          "start": 18.4,
+          "end": 20.2
+        },
+        {
+          "start": 20.6,
+          "end": 22.3
+        },
+        {
+          "start": 22.7,
+          "end": 25.3
+        }
+      ]
+    }
+  ]
+}

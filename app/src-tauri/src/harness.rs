@@ -1,0 +1,148 @@
+//! Existing Studio docks access the film session through this native boundary.
+use crate::{
+    studio::{blocking, library_root, places},
+    update_storage::{ADMISSION, work},
+};
+use rw_studio::{
+    StudioError, finishing,
+    harness::{self, Request, State, Turn},
+    intake, tools,
+};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use tauri::{Emitter, Manager};
+
+pub(super) fn card(e: anyhow::Error) -> StudioError {
+    StudioError::new(
+        "session",
+        "Film session",
+        e.to_string(),
+        "Check the active film and try again.",
+    )
+}
+
+pub(super) fn store(app: &tauri::AppHandle, film: &Path) -> Result<PathBuf, StudioError> {
+    let root = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| StudioError::refused("Studio storage is unavailable."))?;
+    Ok(root
+        .join("film-sessions")
+        .join(harness::film_id(film).map_err(card)?))
+}
+
+fn paths(app: &tauri::AppHandle, path: &str) -> Result<(PathBuf, PathBuf), StudioError> {
+    let film = intake::film_dir(&library_root(app)?, path)?;
+    let journal = store(app, &film)?;
+    Ok((film, journal))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn harness_send(
+    app: tauri::AppHandle,
+    path: String,
+    request_id: String,
+    chat: Option<String>,
+    provider: String,
+    text: String,
+    mode: String,
+    model: Option<String>,
+    effort: Option<String>,
+    behavior: Option<String>,
+    attachments: Option<Vec<String>>,
+) -> Result<Turn, StudioError> {
+    let _permit = ADMISSION.enter(work::DIRECTOR)?;
+    let (film, dir) = paths(&app, &path)?;
+    let places = places(&app);
+    blocking(move || {
+        let adapter = tools::find(&places, "agents")?;
+        let kit = finishing::toolkit(&places, &film);
+        let id = request_id.clone();
+        let req = Request {
+            request_id,
+            chat: chat.unwrap_or_default(),
+            provider,
+            text,
+            mode,
+            model,
+            effort,
+            behavior,
+            attachments: attachments
+                .unwrap_or_default()
+                .into_iter()
+                .map(PathBuf::from)
+                .collect(),
+        };
+        harness::send(&dir, &film, &adapter, &kit, req, |event: Value| {
+            let _ = app.emit(
+                "film-harness",
+                json!({"path":path,"request_id":id,"event":event}),
+            );
+        })
+        .map_err(card)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn harness_state(app: tauri::AppHandle, path: String) -> Result<State, StudioError> {
+    let (_, dir) = paths(&app, &path)?;
+    blocking(move || harness::state(&dir).map_err(card)).await
+}
+#[tauri::command]
+pub async fn harness_rename(
+    app: tauri::AppHandle,
+    path: String,
+    chat: String,
+    name: String,
+) -> Result<(), StudioError> {
+    let (_, dir) = paths(&app, &path)?;
+    blocking(move || harness::rename(&dir, &chat, &name).map_err(card)).await
+}
+#[tauri::command]
+pub async fn harness_stop(
+    app: tauri::AppHandle,
+    path: String,
+    request_id: String,
+) -> Result<(), StudioError> {
+    let (_, dir) = paths(&app, &path)?;
+    blocking(move || harness::stop(&dir, &request_id).map_err(card)).await
+}
+#[tauri::command]
+pub async fn harness_answer(
+    app: tauri::AppHandle,
+    path: String,
+    request_id: String,
+    approval_id: String,
+    allow: bool,
+) -> Result<(), StudioError> {
+    let (_, dir) = paths(&app, &path)?;
+    blocking(move || harness::answer(&dir, &request_id, &approval_id, allow).map_err(card)).await
+}
+#[tauri::command]
+pub async fn harness_files(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<Vec<harness::Candidate>, StudioError> {
+    let (film, _) = paths(&app, &path)?;
+    blocking(move || harness::candidates(&film).map_err(card)).await
+}
+#[tauri::command]
+pub async fn harness_versions(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<Vec<harness::Version>, StudioError> {
+    let (film, _) = paths(&app, &path)?;
+    blocking(move || harness::versions(&film).map_err(card)).await
+}
+#[tauri::command]
+pub async fn harness_restore(
+    app: tauri::AppHandle,
+    path: String,
+    turn_id: String,
+) -> Result<harness::Version, StudioError> {
+    let _permit = ADMISSION.enter(work::EDIT)?;
+    let (film, dir) = paths(&app, &path)?;
+    blocking(move || harness::restore(&dir, &film, &turn_id).map_err(card)).await
+}

@@ -1,0 +1,34 @@
+/* The tool tray by the composer and the asset bin dock (0.3). Compact, plain words, no red. */
+.tray { flex: none; margin: 0 var(--sp-3) var(--sp-2); display: flex; flex-direction: column; gap: var(--sp-1); border-radius: var(--r-card); }
+.tray.drop, .chat.drop, .abin.drop { box-shadow: 0 0 0 2px var(--accent-fill); }
+.trh { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.trt { height: var(--ctl-h-compact); padding: 0 var(--sp-2); border-radius: var(--r-ctl); color: var(--muted); font-size: var(--fs-caption); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.trt:hover { background: var(--fill-hover); color: var(--text); }
+.trt.on { background: var(--step); color: var(--text); font-weight: var(--fw-strong); }
+.trt em { font-style: normal; font-size: 10px; line-height: 14px; min-width: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent-fill); color: var(--on-accent); text-align: center; }
+.trp { flex: 1 1 0; min-width: 0; margin-left: var(--sp-2); font-size: var(--fs-caption); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.trp.drophint { color: var(--accent); display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.trb { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: var(--sp-1) 2px; }
+.trl { font-size: var(--fs-caption); color: var(--faint); margin-right: 2px; }
+.trc { height: 24px; padding: 0 var(--sp-2); border-radius: 12px; background: var(--fill-ctl); box-shadow: inset 0 0 0 1px var(--stroke-ctl); color: var(--text); font-size: var(--fs-caption); white-space: nowrap; }
+.trc:hover:not(:disabled) { background: var(--fill-hover); }
+.trc.on, .trc.on:hover:not(:disabled) { background: var(--accent-fill); color: var(--on-accent); box-shadow: none; }
+.trc:disabled { opacity: .5; }
+.trg { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px var(--sp-2); }
+.tro { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
+.trin { height: 24px; width: 120px; border: 0; border-radius: 12px; padding: 0 var(--sp-2); background: var(--fill-ctl); box-shadow: inset 0 0 0 1px var(--stroke-ctl); color: var(--text); font: inherit; font-size: var(--fs-caption); }
+.trf { grid-column: 1 / -1; font-size: var(--fs-caption); line-height: var(--lh-caption); }
+/* the asset bin */
+.abin { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--sp-2); border-radius: var(--r-ctl); display: flex; flex-direction: column; gap: var(--sp-1); }
+.aempty { font-size: var(--fs-caption); line-height: var(--lh-caption); padding: var(--sp-2); }
+.alist { display: flex; flex-direction: column; gap: 2px; }
+.arow { display: flex; align-items: center; gap: var(--sp-2); padding: 3px var(--sp-1); border-radius: var(--r-ctl); min-width: 0; }
+.arow:hover { background: var(--fill-hover); }
+.arow .ib { flex: none; opacity: .7; }
+.arow:hover .ib { opacity: 1; }
+.athumb { width: 44px; height: 30px; flex: none; border-radius: 4px; background: var(--step); display: flex; align-items: center; justify-content: center; overflow: hidden; color: var(--accent); }
+.athumb img { width: 100%; height: 100%; object-fit: cover; }
+.atext { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.atext b { font-weight: var(--fw-strong); }
+.atext small { color: var(--faint); font-size: var(--fs-caption); }
+.atext .aheard { color: var(--muted); font-style: italic; }

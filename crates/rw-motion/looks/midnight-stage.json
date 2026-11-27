@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "id": "midnight-stage",
+  "name": "Midnight Stage",
+  "palette": { "stage": "#101B32", "ink": "#F1F6FF", "accent": "#59E6CF" },
+  "type": {
+    "title": { "font": { "bundled": "Inter SemiBold" }, "size": 0.083, "color": "$ink" },
+    "body": { "font": { "bundled": "Source Serif 4 Regular" }, "size": 0.047, "color": "$ink" }
+  },
+  "motion": { "ease": "ease_out", "pace": 1.15 },
+  "transition": { "kind": "dissolve", "duration_ms": 240, "ease": "linear" },
+  "grade": { "exposure_ev": 0, "contrast": 1.05, "saturation": 0.95 },
+  "effects": [{ "kind": "glow", "amount": 0.12 }, { "kind": "vignette", "amount": 0.16 }],
+  "music_mood": "measured electronic pulse",
+  "captions": { "style": "body", "background": "$stage" }
+}

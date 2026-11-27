@@ -1,0 +1,99 @@
+{
+  "note": "The pinned inventory of everything Reelwright fetches after install. Facts only; any value not yet established is a TODO(lead) string. The Marketplace manifest schema has no field for byte sizes or how the catalog is trusted, so those live here for review (docs/MARKETPLACE.md, 'What we build because of this' item 1).",
+  "install": {
+    "installerBytesApprox": 2750421,
+    "firstRunDownloadGb": "about 3.1 for the narrator and ffmpeg, plus 0.40 only if Blender is selected later; NVIDIA runtime, transcription model, music and 3D templates are not pinned and not counted",
+    "firstRunNeedsInternet": true,
+    "componentManifestSignature": "none in the first release: rw-components.exe (shipped in the installer) is built with the SHA-256 of components/vendor.windows-x64.json and accepts no other catalog (docs/RELEASE-KEYS.md). Ed25519 verification remains for a build made with a publisher key."
+  },
+  "components": [
+    {
+      "id": "voice-ming-3.0-tts-0.5b",
+      "firstLaunch": true,
+      "purpose": "Narration (the one locked narrator voice, UK_Charlotte)",
+      "version": "revision e5bd8da31ecf1b9276cdbdda821fa891068f1368",
+      "license": "MIT (model card)",
+      "files": [
+        {
+          "name": "model.safetensors",
+          "url": "https://huggingface.co/inclusionAI/Ming-3.0-tts-0.5B/resolve/e5bd8da31ecf1b9276cdbdda821fa891068f1368/model.safetensors",
+          "bytes": 2959055504,
+          "sha256": "45c4d78d8ad6b1d942e3da86ba035fece02de569f7b2ca7e9d121dfaf18d674c"
+        },
+        {
+          "name": "campplus.onnx",
+          "url": "https://huggingface.co/inclusionAI/Ming-3.0-tts-0.5B/resolve/e5bd8da31ecf1b9276cdbdda821fa891068f1368/campplus.onnx",
+          "bytes": 28303423,
+          "sha256": "a6ac6a63997761ae2997373e2ee1c47040854b4b759ea41ec48e4e42df0f4d73"
+        }
+      ],
+      "evidence": "D:/RestockingExplainer-tts/receipts/ming_setup.json (curl from /resolve/<revision>/, sha256 matches the Hugging Face LFS oid); model.safetensors hash re-computed 2026-11-24 and matches. config.json, tokenizer.json and the other small files are listed in that receipt.",
+      "mirrors": "TODO(lead): the DeloresAI Hugging Face org copy and the GitHub Releases mirror (docs/ARCHITECTURE.md D10) are not created yet, so there is no URL or hash to declare",
+      "caveat": "These are the upstream file hashes. If the app's component catalog serves a repackaged (for example bf16) file, its hash replaces these."
+    },
+    {
+      "id": "blender-lts",
+      "firstLaunch": false,
+      "purpose": "Blender 4.5.16 LTS for local headless 3D rendering on Windows x64",
+      "version": "4.5.16",
+      "license": "GPL-3.0-or-later (fetched, not redistributed; docs/ARCHITECTURE.md D5)",
+      "files": [
+        {
+          "name": "blender-4.5.16-windows-x64.zip",
+          "url": "https://download.blender.org/release/Blender4.5/blender-4.5.16-windows-x64.zip",
+          "bytes": 398426797,
+          "sha256": "e258e90a1ebc14798ad65b3426bc5f11f5e0e013541c61cc7c3ee9bbf4ca0ce6"
+        }
+      ],
+      "checksumSource": "https://download.blender.org/release/Blender4.5/blender-4.5.16.sha256",
+      "mirrors": "Official Blender mirrors mirrors.ocf.berkeley.edu and mirror.clarkson.edu serve the same pinned ZIP and checksum list (checked 2026-11-25 by HEAD request only); the primary download.blender.org returned HTTP 403 to scripted clients. No DeloresAI mirror exists. The shipped catalog (components/vendor.windows-x64.json) lists them; re-check the mirror list before the app offers Blender."
+    },
+    {
+      "id": "ffmpeg",
+      "firstLaunch": true,
+      "purpose": "ffmpeg with x264 for local encoding (a separate program, never linked)",
+      "version": "9.1 essentials (Windows x64, Gyan)",
+      "license": "GPL-3.0-or-later (--enable-gpl --enable-version3); source offer required",
+      "files": [
+        {
+          "name": "ffmpeg-9.1-essentials_build.zip",
+          "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+          "bytes": 119467219,
+          "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+        }
+      ],
+      "mirrors": [],
+      "checksumSource": "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip.sha256",
+      "releaseMetadata": "https://api.github.com/repos/GyanD/codexffmpeg/releases/tags/9.1",
+      "source": "https://github.com/FFmpeg/FFmpeg/commit/74e4393595",
+      "evidence": "Gyan is a Windows binary provider listed by ffmpeg.org. The published archive checksum matches the versioned GitHub release digest. This metadata pin does not verify local execution of 9.1."
+    },
+    {
+      "id": "not-yet-pinned",
+      "purpose": "Declared in docs/ARCHITECTURE.md D10 but with no pinned source or hash anywhere in the repo: whisper transcription model (Hugging Face), NVIDIA runtime libraries, music library, 3D templates and people. Each must be added to the manifest as a models or executableDownloads entry before the app fetches it.",
+      "files": []
+    }
+  ],
+  "domains": {
+    "deloresai.com": "Reelwright's own update check (one anonymous GET of /api/v1/catalog/reelwright when the app starts and once a day, unless turned off) and, only after the user approves an update in the browser, the native-update requests and the installer download (app/src-tauri/src/updates.rs; docs/UPDATER.md)",
+    "huggingface.co": "voice model files (model.safetensors, campplus.onnx): tools/release/component-inventory.json lines 18 and 24",
+    "download.blender.org": "Blender 4.5.16 archive and its published checksum (component-inventory.json lines 41 and 46); returns HTTP 403 to non-browser clients",
+    "mirrors.ocf.berkeley.edu": "official Blender mirror, second signed URL in crates/rw-components/fixtures/blender.windows-x64.json line 16; fallback because the primary refuses scripted downloads",
+    "mirror.clarkson.edu": "official Blender mirror, third signed URL in crates/rw-components/fixtures/blender.windows-x64.json line 17",
+    "github.com": "ffmpeg 9.1 archive from GitHub Releases (component-inventory.json line 57)",
+    "release-assets.githubusercontent.com": "GitHub Releases redirect for the ffmpeg archive, measured 2026-11-25 with a HEAD request (github.com 302 -> release-assets.githubusercontent.com 200, 119,467,219 bytes)",
+    "api.openverse.org": "music search: the search words only, when the user or the Director searches for music (crates/rw-core/src/music/openverse.rs API); results are limited to Wikimedia Commons audio",
+    "commons.wikimedia.org": "music license check: the chosen track's Commons page and API, before it is downloaded (crates/rw-core/src/music/openverse.rs COMMONS_API, source_page)",
+    "upload.wikimedia.org": "music download and preview: the chosen Commons recording, after its license is checked; the app plays previews from this host (tauri.conf.json media-src)",
+    "pixabay.com": "visited only by the user's own Claude Code (Claude in Chrome extension) or Codex browser session, in a visible tab, when the user starts Get from Pixabay and confirms (crates/rw-agents/src/session/pixabay.rs; crates/rw-core/src/music/pixabay.rs opens the chosen https://pixabay.com track page in the default browser). Reelwright's own code downloads nothing from it.",
+    "www.googleapis.com": "YouTube Data API v3 channel check and resumable video upload (crates/rw-publish/src/youtube.rs lines 9, 24, 42, 111; oauth.rs line 171)",
+    "oauth2.googleapis.com": "Google OAuth token exchange and refresh (crates/rw-publish/src/oauth.rs lines 139 and 285)",
+    "api.linkedin.com": "LinkedIn userinfo, Videos and Posts APIs (crates/rw-publish/src/linkedin.rs lines 16, 27, 88, 99, 126; oauth.rs line 176)",
+    "www.linkedin.com": "LinkedIn OAuth token exchange (oauth.rs line 140) and pre-signed video part upload under /dms-uploads/ (linkedin.rs line 61)",
+    "api.anthropic.com": "contacted by the user's own Claude Code program, which Reelwright starts to write scripts and run the Director chat (main host; that program's full host list is set by Anthropic)",
+    "chatgpt.com": "contacted by the user's own Codex program, which Reelwright starts to write scripts and run the Director chat, when signed in with ChatGPT (main host; that program's full host list is set by OpenAI)",
+    "auth.openai.com": "sign-in and token refresh by the user's own Codex program (set by OpenAI)",
+    "api.openai.com": "contacted by the user's own Codex program (set by OpenAI)",
+    "us.aws.cdn.hf.co": "Hugging Face download redirect for the narrator model, measured 2026-11-25 with a HEAD request from this PC (huggingface.co 302 -> us.aws.cdn.hf.co 200, 2,959,055,504 bytes); the CDN host is region-dependent"
+  }
+}

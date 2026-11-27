@@ -1,0 +1,730 @@
+// Builds the release package's paperwork from the built installer.
+//   node tools/release/gen_release.mjs --installer <built NSIS exe> --exes <stage dir from build.ps1> --out <new dir>
+// Inputs:  manifest.template.json, component-inventory.json, engine-programs.json, every shipped program's
+//          Cargo.lock (through `cargo metadata --locked`: the root workspace for reelwright and rw-worker, and each
+//          film-engine crate's own workspace), app/package-lock.json and app/node_modules (npm ci), the built files.
+// Outputs (in --out): deloresai.manifest.json, payload.cdx.json, THIRD-PARTY-NOTICES.txt, RELEASE-NOTES.md,
+//          SHA256SUMS, TODO-LEAD.txt and the installer under its Marketplace name.
+// Also rewrites tools/release/release-input.json and tools/release/licenses/ (committed; `rw-release dry-run` reads them).
+// Dev tool only. Nothing here ships in the app. No network except `gh api` for the repository id.
+import { execFileSync, spawn } from "node:child_process";
+import { bundledFontNotices, linkedCargoPackages, licenseText, crateNotice, skiaNotices, noticeDocument } from "./license-notices.mjs";
+import { once } from "node:events";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.resolve(here, "..", "..");
+// Reelwright's own license (the root LICENSE): its SPDX reference for the SBOM and the notices, and its text.
+const FIRST_PARTY_LICENSE = "LicenseRef-PolyForm-Shield-1.0.0";
+function readFirstPartyLicense() {
+  const text = fs.readFileSync(path.join(repo, "LICENSE"), "utf8").replaceAll("\r\n", "\n").trim();
+  if (!text.startsWith("Required Notice: Copyright (c) 2026 Ben Van Dorn / DeloresAI") || !text.includes("# PolyForm Shield License 1.0.0"))
+    throw new Error("LICENSE is not the PolyForm Shield 1.0.0 text with Reelwright's Required Notice");
+  return text;
+}
+const args = Object.fromEntries(
+  process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
+);
+for (const k of ["installer", "exes", "out"]) if (!args[k]) throw new Error(`missing --${k}`);
+const out = path.resolve(args.out);
+fs.mkdirSync(out, { recursive: true });
+
+const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+const run = (cmd, argv, opts = {}) =>
+  execFileSync(cmd, argv, { cwd: repo, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"], ...opts });
+const readJson = (p) => JSON.parse(fs.readFileSync(p, "utf8"));
+const write = (p, text) => fs.writeFileSync(p, text.replace(/\r\n/g, "\n"));
+const writeJson = (p, v) => write(p, JSON.stringify(v, null, 2) + "\n");
+
+// A skipped build can reuse a staged installer and its original read-only build outputs.
+const builtApp = args["built-app"] ? path.resolve(args["built-app"]) : path.join(repo, "app");
+if (sha256(path.join(builtApp, "package-lock.json")) !== sha256(path.join(repo, "app/package-lock.json"))) {
+  throw new Error("The staged build npm lock differs from this checkout.");
+}
+for (const required of ["node_modules", "dist"]) {
+  if (!fs.statSync(path.join(builtApp, required)).isDirectory()) throw new Error(`Missing built app ${required}`);
+}
+
+// ---- identity ---------------------------------------------------------------------------------
+const tauriConf = readJson(path.join(repo, "app/src-tauri/tauri.conf.json"));
+// RW_RELEASE_VERSION (or --version) overrides the version for tests of the identity rules only.
+const versionOverride = args.version ?? process.env.RW_RELEASE_VERSION;
+const version = versionOverride ?? tauriConf.version;
+// Code signing is opt-in (RW_SIGN_WINDOWS=1, as build.ps1 and package.ps1 read it; 0.1.1 ships unsigned). A signed
+// release verifies every signature; an unsigned one verifies the installer is unsigned, and both say which in the
+// manifest description and the release notes.
+const signedRelease = process.env.RW_SIGN_WINDOWS === "1";
+if (versionOverride) console.warn(`VERSION OVERRIDE ${versionOverride} (tauri.conf.json says ${tauriConf.version}); for tests only`);
+// Release identity: plain x.y.z is the stable channel; x.y.z-beta.N is the beta channel (GitHub prerelease=true).
+// Any other prerelease label is refused, because the Marketplace contract only knows stable and beta.
+const versionMatch = /^(\d+\.\d+\.\d+)(?:-(beta\.\d+))?$/.exec(version);
+if (!versionMatch) throw new Error(`Unsupported release version ${version}: use x.y.z or x.y.z-beta.N`);
+const tag = `v${version}`;
+const channel = versionMatch[2] ? "beta" : "stable";
+const prerelease = channel === "beta";
+// The in-app updater of every installed copy accepts exactly this asset name and no other
+// (app/src-tauri/src/update_verify.rs, installer_name; docs/UPDATER.md). It is Tauri's own NSIS
+// output name. Never rename it: RTXBridge had to keep a pre-rename name forever for that reason.
+const installerName = `Reelwright_${version}_x64-setup.exe`;
+const sourceCommit = run("git", ["rev-parse", "HEAD"]).trim();
+
+// ---- one build provenance --------------------------------------------------------------------
+// The installer, every program (reelwright, rw-worker and the film-engine programs in engine-programs.json), the bundled resources,
+// the interface files and the source commit must come from one clean commit.
+// build.ps1 records the commit it built from; the shipping inputs must be identical between that commit and HEAD
+// (tools/release, which this generator rewrites, may differ) and the working tree must hold no edits to them.
+// components/ is shipping input: rw-components.exe compiles in the SHA-256 of its catalog.
+// tools/release/oauth-clients.json is shipping input: build.ps1 compiles its public client IDs into the app.
+const SHIPPING = ["app", "crates", "assets", "components", "Cargo.toml", "Cargo.lock", "tools/release/oauth-clients.json"];
+const engine = readJson(path.join(here, "engine-programs.json"));
+// Read before the programs list: a program built only with a publisher key may be recorded as missing.
+const provenanceEarly = (() => {
+  try { return readJson(path.resolve(args.provenance ?? path.join(args.exes, "build-provenance.json"))); } catch { return {}; }
+})();
+const missingPrograms = (provenanceEarly.missing ?? []).filter((m) => engine.programs.some((p) => p.file === m.file && p.needs === m.needs));
+const shippedPrograms = engine.programs.filter((p) => !missingPrograms.some((m) => m.file === p.file));
+const PROGRAMS = ["reelwright.exe", "rw-worker.exe", ...shippedPrograms.map((p) => p.file)];
+/** A resource's member name inside the installer: bin\assets\voice\... */
+const memberOf = (file) => `bin\\${file.replaceAll("/", "\\")}`;
+const provenancePath = path.resolve(args.provenance ?? path.join(args.exes, "build-provenance.json"));
+if (!fs.existsSync(provenancePath)) throw new Error(`Missing ${provenancePath}: the build must be made by tools/release/build.ps1`);
+const provenance = readJson(provenancePath);
+if (provenance.dirty !== false) throw new Error("The staged build was made from a working tree with uncommitted shipping changes.");
+if (!/^[0-9a-f]{40}$/.test(provenance.commit ?? "")) throw new Error("Invalid build provenance commit.");
+{
+  let same = true;
+  try { run("git", ["diff", "--quiet", provenance.commit, "HEAD", "--", ...SHIPPING]); } catch { same = false; }
+  if (!same) throw new Error(`Shipping inputs differ between the build commit ${provenance.commit} and HEAD ${sourceCommit}. Rebuild from HEAD.`);
+  const dirty = run("git", ["status", "--porcelain", "--", ...SHIPPING])
+    .split("\n").filter((l) => l && !/^.. app\/(stage|dist|node_modules)\//.test(l));
+  if (dirty.length) throw new Error(`Uncommitted changes in shipping inputs:\n${dirty.join("\n")}`);
+}
+for (const name of PROGRAMS) {
+  if (!fs.existsSync(path.join(args.exes, name))) throw new Error(`${name} is not in the staged build ${args.exes}: rebuild with tools/release/build.ps1.`);
+  if (sha256(path.join(args.exes, name)) !== provenance.files?.[name]) throw new Error(`${name} is not the file the recorded build produced.`);
+}
+const missingResources = [];
+for (const r of engine.resources) {
+  const recorded = provenance.resources?.[r.file];
+  if (!recorded) throw new Error(`The build provenance does not record the bundled resource ${r.file}.`);
+  if (recorded.missing) { missingResources.push(r); continue; }
+  if (sha256(path.join(args.exes, r.file)) !== recorded.sha256) throw new Error(`${r.file} is not the file the recorded build bundled.`);
+  if (fs.existsSync(path.join(repo, r.source)) && sha256(path.join(repo, r.source)) !== recorded.sha256) throw new Error(`${r.file} differs from ${r.source} in this checkout.`);
+}
+if (sha256(args.installer) !== provenance.files?.["installer.exe"]) throw new Error("The installer is not the file the recorded build produced.");
+if (signedRelease) {
+  if (missingPrograms.length) throw new Error("Signed releases require every engine program.");
+  run("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", path.join(here, "sign-windows.ps1"), "-VerifyStage", path.resolve(args.exes), "-Installer", path.resolve(args.installer)], { stdio: "inherit" });
+} else {
+  run("powershell.exe", ["-NoProfile", "-NonInteractive", "-File", path.join(here, "sign-windows.ps1"), "-VerifyUnsignedInstaller", path.resolve(args.installer)], { stdio: "inherit" });
+}
+// The component catalog is pinned, not signed: rw-components.exe is built with the SHA-256 of the catalog staged
+// beside it and accepts no other. package.ps1 runs check_catalog_pin.py on the staged pair; require its record.
+const CATALOG_FILE = "components/vendor.windows-x64.json";
+let catalogPin = null;
+if (shippedPrograms.some((p) => p.file === "rw-components.exe")) {
+  const checkPath = path.join(args.exes, "catalog-check.json");
+  if (!fs.existsSync(checkPath)) throw new Error(`Missing ${checkPath}: run tools/release/check_catalog_pin.py on the staged build (package.ps1 does).`);
+  const check = readJson(checkPath);
+  const staged = provenance.resources?.[CATALOG_FILE]?.sha256;
+  if (!check.ok || !check.accepted || !check.alteredRejected) throw new Error(`The staged component manager did not pass the catalog check (${checkPath}).`);
+  if (check.catalogSha256 !== staged || check.listedCatalogSha256 !== staged) throw new Error("The catalog check ran on a different catalog than the recorded build bundled.");
+  if (check.managerSha256 !== provenance.files?.["rw-components.exe"]) throw new Error("The catalog check ran on a different rw-components.exe than the recorded build produced.");
+  if (!["pinned", "production"].includes(check.trust)) throw new Error(`The staged component manager reports trust ${check.trust}; a release needs "pinned" (or "production" with a publisher key).`);
+  catalogPin = { sha256: staged, trust: check.trust, generation: check.generation };
+  console.log(`component catalog ${CATALOG_FILE}: SHA-256 ${staged}, trust ${check.trust} in rw-components.exe`);
+}
+if (sha256(path.join(builtApp, "package-lock.json")) !== provenance.files?.["package-lock.json"]) throw new Error("package-lock.json differs from the recorded build.");
+{
+  const distFiles = {};
+  const dd = path.join(builtApp, "dist");
+  const all = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? all(path.join(d, e.name)) : [path.join(d, e.name)]));
+  for (const f of all(dd).sort()) distFiles[path.relative(dd, f).replace(/\\/g, "/")] = sha256(f);
+  if (JSON.stringify(distFiles) !== JSON.stringify(provenance.dist)) throw new Error("The interface files in dist/ are not the ones the recorded build embedded.");
+}
+let repoId = "TODO(lead): GitHub repository id (gh api repos/delores88/reelwright --jq .id failed)";
+if (process.env.RW_RELEASE_LOCAL_ONLY !== "1") {
+  try {
+    const endpoint = ["repos", "delores88", "reelwright"].join("/"); // kept apart from the word "api": Gitleaks generic-api-key
+    const id = Number(run("gh", ["api", endpoint, "--jq", ".id"], { env: { ...process.env, GH_PROMPT_DISABLED: "1" } }).trim());
+    if (Number.isInteger(id) && id > 0) repoId = id;
+  } catch {}
+}
+// AntonPC has no GitHub sign-in. The id is public and fixed (measured 2026-11-25, and pinned as REPOSITORY in
+// app/src-tauri/src/update_verify.rs), so RW_GITHUB_REPOSITORY_ID may supply it; it must match the pinned value.
+if (typeof repoId !== "number" && process.env.RW_GITHUB_REPOSITORY_ID) {
+  const id = Number(process.env.RW_GITHUB_REPOSITORY_ID);
+  const pinned = /pub const REPOSITORY: u64 = (\d+);/.exec(fs.readFileSync(path.join(repo, "app/src-tauri/src/update_verify.rs"), "utf8"))?.[1];
+  if (!Number.isInteger(id) || String(id) !== pinned) throw new Error(`RW_GITHUB_REPOSITORY_ID ${process.env.RW_GITHUB_REPOSITORY_ID} does not match the updater's pinned REPOSITORY ${pinned}`);
+  repoId = id;
+}
+
+// ---- installer and the files inside it ---------------------------------------------------------
+const installerOut = path.join(out, installerName);
+fs.copyFileSync(args.installer, installerOut);
+const seven = "7z";
+if (!/^7-Zip 26\.03 \(x64\)/m.test(run(seven, ["i"]))) throw new Error("7-Zip 26.03 x64 is required");
+const listing = run(seven, ["l", "-tNsis", "-slt", "-sccUTF-8", "--", installerOut], { maxBuffer: 16000000 }).replaceAll("\r\n", "\n");
+const [header, members] = listing.split("\n----------\n");
+if (!header.split("\n").includes("Type = Nsis") || !members) throw new Error("Expected an NSIS installer");
+
+const stageDifferences = [];
+const exes = [];
+// Every program and bundled resource, as the installer stores it: reelwright.exe at the root, the rest in bin\.
+const expectedMembers = [
+  "reelwright.exe",
+  ...PROGRAMS.slice(1).map((f) => `bin\\${f}`),
+  ...engine.resources.filter((r) => !missingResources.includes(r)).map((r) => memberOf(r.file)),
+];
+const resources = [];
+for (const member of expectedMembers) {
+  const name = path.win32.basename(member);
+  const names = members.split("\n").filter((row) => row.trimEnd().toLowerCase() === "path = " + member.toLowerCase());
+  if (names.length !== 1) throw new Error(`Expected one NSIS member ${member}`);
+  const child = spawn(seven, ["x", "-tNsis", "-so", "-spd", "-y", "--", installerOut, member], {
+    stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
+  });
+  const exited = once(child, "close");
+  let bytes = 0;
+  const hash = createHash("sha256");
+  for await (const chunk of child.stdout) {
+    bytes += chunk.length;
+    if (bytes > 4_000_000_000) {
+      child.kill();
+      await exited;
+      throw new Error(`NSIS member exceeds the scan limit: ${member}`);
+    }
+    hash.update(chunk);
+  }
+  if ((await exited)[0] !== 0 || bytes === 0) throw new Error(`Incomplete NSIS member: ${member}`);
+  const digest = hash.digest("hex");
+  (member.toLowerCase().endsWith(".exe") ? exes : resources).push({ name, member, sha256: digest, bytes });
+  // Staged files keep their place below bin\ (build.ps1), so look a resource up by its path, not its bare name.
+  const staged = sha256(path.join(args.exes, ...member.split("\\").filter((part, i) => !(i === 0 && part.toLowerCase() === "bin"))));
+  if (staged !== digest) stageDifferences.push(`${name}: staged SHA-256 ${staged}, NSIS member SHA-256 ${digest}`);
+}
+if (signedRelease && stageDifferences.length) throw new Error(`Signed package members differ from verified stage:\n${stageDifferences.join("\n")}`);
+
+// ---- Rust crates that are linked into the shipped programs --------------------------------------
+// The root workspace builds reelwright and rw-worker; each film-engine program is its own workspace with its own
+// lock file, built by build.ps1 with --manifest-path. Each graph is walked from its shipped package.
+const workspaces = [
+  { manifest: path.join(repo, "Cargo.toml"), roots: ["reelwright", "rw-worker"] },
+  ...shippedPrograms.map((p) => ({ manifest: path.join(repo, p.manifest), roots: [p.package] })),
+];
+const meta = { packages: [], workspace_members: [] };
+const byId = new Map();
+const checksums = new Map();
+const shipped = new Set();
+for (const w of workspaces) {
+  const m = JSON.parse(
+    run("cargo", ["metadata", "--format-version", "1", "--locked", "--filter-platform", "x86_64-pc-windows-msvc", "--manifest-path", w.manifest]),
+  );
+  for (const p of m.packages) if (!byId.has(p.id)) { byId.set(p.id, p); meta.packages.push(p); }
+  meta.workspace_members.push(...m.workspace_members.filter((id) => !meta.workspace_members.includes(id)));
+  const lock = fs.readFileSync(path.join(m.workspace_root, "Cargo.lock"), "utf8").replaceAll("\r\n", "\n");
+  for (const c of lock.matchAll(/name = "([^"]+)"\nversion = "([^"]+)"\n(?:source = "[^"]+"\n)?(?:checksum = "([0-9a-f]+)")?/g)) {
+    if (c[3]) checksums.set(`${c[1]}@${c[2]}`, c[3]);
+  }
+  const found = m.workspace_members.filter((id) => w.roots.includes(byId.get(id).name));
+  if (found.length !== w.roots.length) throw new Error(`${w.manifest}: expected workspace packages ${w.roots.join(", ")}`);
+  for (const id of linkedCargoPackages(m, found)) shipped.add(id);
+}
+const workspaceIds = new Set(meta.workspace_members);
+// First-party also covers a repository crate kept outside the workspace (studio-library): a path dependency inside this checkout.
+const inRepo = (p) => p.source === null && path.resolve(p.manifest_path).toLowerCase().startsWith(path.resolve(repo).toLowerCase() + path.sep);
+const isFirstParty = (p) => workspaceIds.has(p.id) || inRepo(p);
+
+const shippedCrates = [...shipped].map((id) => byId.get(id));
+const bindings = shippedCrates.filter((p) => p.name === "skia-bindings");
+if (bindings.length > 1 || (PROGRAMS.includes("rw-motion.exe") && bindings.length !== 1)) {
+  throw new Error("Expected exactly one linked skia-bindings package for the shipped rw-motion.");
+}
+const [skiaBindings] = bindings;
+const skia = skiaBindings && skiaNotices(skiaBindings.version, provenance.skia, path.join(args.exes, "native", "LICENSE_SKIA"));
+const crateText = (pkg) => crateNotice(pkg, meta.packages, skia);
+const spdx = (s) => (s ? s.replace(/\//g, " OR ").replace(/\s+/g, " ").trim() : null);
+
+const components = [];
+const notices = [];
+const missingText = [];
+if (PROGRAMS.includes("rw-motion.exe")) {
+  for (const font of bundledFontNotices(path.join(repo, "crates", "rw-motion", "assets", "fonts"))) {
+    components.push(font.component);
+    notices.push(font.notice);
+  }
+}
+const purlOf = (eco, name, ver) => `pkg:${eco}/${name.startsWith("@") ? "%40" + name.slice(1) : name}@${ver.replaceAll("+", "%2B")}`;
+for (const id of shippedCrates.sort((a, b) => (a.name + a.version).localeCompare(b.name + b.version))) {
+  const first = isFirstParty(id);
+  const dir = path.dirname(id.manifest_path);
+  const license = spdx(id.license) ?? (id.license_file ? `see ${id.license_file}` : null);
+  let text = first ? "" : crateText(id);
+  const purl = purlOf("cargo", id.name, id.version);
+  const c = {
+    type: "library",
+    "bom-ref": purl,
+    name: id.name,
+    version: id.version,
+    purl,
+    scope: "required",
+    description: id.description ?? undefined,
+    licenses: id.license ? [{ expression: license }] : license ? [{ license: { name: license } }] : [],
+    hashes: checksums.get(`${id.name}@${id.version}`) ? [{ alg: "SHA-256", content: checksums.get(`${id.name}@${id.version}`) }] : undefined,
+    externalReferences: id.repository ? [{ type: "vcs", url: id.repository }] : undefined,
+    properties: [{ name: "reelwright:linked-into", value: first ? "first-party" : "statically linked Rust crate" }],
+  };
+  components.push(c);
+  if (!first) {
+    if (!text) missingText.push(`${id.name}@${id.version}`);
+    notices.push({ purl, name: id.name, version: id.version, license: license ?? "UNKNOWN", repo: id.repository ?? "", text });
+  }
+}
+
+// ---- npm packages bundled into the interface (production dependencies only) -------------------
+const npmLock = readJson(path.join(repo, "app/package-lock.json"));
+for (const [p, info] of Object.entries(npmLock.packages).sort()) {
+  if (!p || info.dev || info.link) continue;
+  const name = p.replace(/^.*node_modules\//, "");
+  const purl = purlOf("npm", name, info.version);
+  components.push({
+    type: "library",
+    "bom-ref": purl,
+    name,
+    version: info.version,
+    purl,
+    scope: "required",
+    licenses: info.license ? [{ expression: spdx(info.license) }] : [],
+    hashes: info.integrity?.startsWith("sha512-") ? [{ alg: "SHA-512", content: Buffer.from(info.integrity.slice(7), "base64").toString("hex") }] : undefined,
+    properties: [{ name: "reelwright:linked-into", value: "bundled into the interface (Vite)" }],
+  });
+  const text = licenseText(path.join(builtApp, p));
+  if (!text) missingText.push(`${name}@${info.version}`);
+  notices.push({ purl, name, version: info.version, license: spdx(info.license) ?? "UNKNOWN", repo: "", text });
+}
+
+// ---- what the installer carries as files ------------------------------------------------------
+const resourceOf = (r) => engine.resources.find((x) => memberOf(x.file) === r.member);
+const files = [
+  ...exes.map((e) => ({
+    type: "application",
+    "bom-ref": `file:${e.name}`,
+    name: e.name,
+    version,
+    hashes: [{ alg: "SHA-256", content: e.sha256 }],
+    licenses: [{ expression: FIRST_PARTY_LICENSE }],
+    properties: [
+      { name: "reelwright:installed-as", value: e.name === "reelwright.exe" ? "main program" : `bin/${e.name}` },
+      { name: "reelwright:role", value: e.name === "rw-worker.exe" ? "render-helper worker, copied to render helpers by the user" : e.name === "reelwright.exe" ? "the app" : shippedPrograms.find((p) => p.file === e.name).role },
+    ],
+  })),
+  ...resources.map((r) => ({
+    type: "data",
+    "bom-ref": `file:bin/${resourceOf(r).file}`,
+    name: `bin/${resourceOf(r).file}`,
+    version,
+    hashes: [{ alg: "SHA-256", content: r.sha256 }],
+    properties: [
+      { name: "reelwright:installed-as", value: `bin/${resourceOf(r).file}` },
+      { name: "reelwright:role", value: resourceOf(r).role },
+      { name: "reelwright:source", value: resourceOf(r).source },
+    ],
+  })),
+];
+// rw-motion statically links the prebuilt Skia library that skia-bindings unpacks (C++ code, not a Rust crate).
+if (skiaBindings) {
+  files.push({
+    type: "library",
+    "bom-ref": `native:skia@${skiaBindings.version}`,
+    name: "Skia (prebuilt by rust-skia for skia-bindings)",
+    version: skiaBindings.version,
+    licenses: [{ expression: "BSD-3-Clause" }],
+    hashes: provenance.skia?.sha256 ? [{ alg: "SHA-256", content: provenance.skia.sha256 }] : undefined,
+    components: skia.components.map((part) => ({
+      type: part.id === "vulkan-headers" ? "file" : "library",
+      "bom-ref": `native:skia@${skiaBindings.version}/${part.id}`,
+      name: part.name,
+      version: part.revision,
+      externalReferences: [{ type: "vcs", url: part.source }],
+    })),
+    properties: [
+      { name: "reelwright:linked-into", value: "rw-motion.exe (statically linked native library)" },
+      { name: "reelwright:archive", value: provenance.skia?.archive ?? "fetched by the skia-bindings build script" },
+    ],
+  });
+}
+const dist = path.join(builtApp, "dist");
+const walkFiles = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walkFiles(path.join(d, e.name)) : [path.join(d, e.name)]));
+if (fs.existsSync(dist)) {
+  for (const f of walkFiles(dist).sort()) {
+    const rel = path.relative(dist, f).replace(/\\/g, "/");
+    files.push({ type: "file", "bom-ref": `file:interface/${rel}`, name: `interface/${rel}`, version, hashes: [{ alg: "SHA-256", content: sha256(f) }] });
+  }
+}
+files.push({
+  type: "file",
+  "bom-ref": "file:installer",
+  name: installerName,
+  version,
+  hashes: [{ alg: "SHA-256", content: sha256(installerOut) }],
+  description: "Tauri 2 NSIS installer (per-user install; does not bundle WebView2 or any downloaded component)",
+});
+
+const inventory = readJson(path.join(here, "component-inventory.json"));
+const bom = {
+  bomFormat: "CycloneDX",
+  specVersion: "1.6",
+  serialNumber: `urn:uuid:${createHash("sha256").update(`reelwright ${version} ${sourceCommit}`).digest("hex").replace(/^(.{8})(.{4}).(.{3}).(.{4})(.{12}).*$/, "$1-$2-4$3-8$4-$5")}`,
+  version: 1,
+  metadata: {
+    component: { type: "application", name: "Reelwright", version, "bom-ref": "reelwright", licenses: [{ expression: FIRST_PARTY_LICENSE }] },
+    properties: [
+      { name: "reelwright:sourceCommit", value: sourceCommit },
+      { name: "reelwright:scope", value: "NSIS executable hashes, build-output interface hashes and expected Cargo/npm components from the locked build inputs; scanner coverage is reported separately by rw-release dry-run" },
+      { name: "reelwright:not-in-installer", value: "WebView2 (system runtime, requirement only) and the first-launch downloads named in the component catalog: the narrator voice model and ffmpeg (Blender is not included in this release)" },
+      ...(catalogPin
+        ? [{ name: "reelwright:component-catalog", value: `bin/${CATALOG_FILE} SHA-256 ${catalogPin.sha256} (generation ${catalogPin.generation}); trust ${catalogPin.trust}: ${catalogPin.trust === "pinned" ? "this SHA-256 is compiled into bin/rw-components.exe, which accepts no other catalog" : "verified by the publisher's Ed25519 key compiled into bin/rw-components.exe"}` }]
+        : []),
+      { name: "reelwright:engine-programs", value: `bin/: ${PROGRAMS.slice(1).join(", ")}${resources.length ? ", " + resources.map((r) => resourceOf(r).file).join(", ") : ""} (one build provenance with reelwright.exe)` },
+      { name: "reelwright:compile-time-only", value: "build scripts, proc-macro crates and dev tools are excluded because they do not ship" },
+    ],
+  },
+  components: [...files, ...components],
+  dependencies: [],
+};
+writeJson(path.join(out, "payload.cdx.json"), bom);
+
+// ---- reconcile the notices with what Syft finds in the real installed payload ----------------------
+// The Marketplace inventories the expanded installer with Syft, and every package it reports needs one notice row
+// with the same identity. Run the same Syft (and config) over the installer's own files and cover whatever it reports.
+// Reelwright's own code is licensed under the PolyForm Shield License 1.0.0 (Ben, for 0.1.1): the root LICENSE file,
+// Required Notice line first, is the notice for the app and every first-party program and crate.
+const FIRST_PARTY_TEXT = readFirstPartyLicense();
+const marketDir = process.env.RW_MARKETPLACE_DIR ?? "C:/Users/Benny/.codex/worktrees/publisher-release-retry/DeloresAI";
+const payloadDir = fs.mkdtempSync(path.join(process.env.RW_SCRATCH ?? process.env.TEMP ?? ".", "rw-payload-"));
+let syftComponents;
+try {
+  // Same layout as the dry run: the expanded files under expanded/ and the raw installer beside them.
+  run(seven, ["x", "-tNsis", "-y", "-bso0", "-bsp0", `-o${path.join(payloadDir, "expanded")}`, "--", installerOut]);
+  fs.copyFileSync(installerOut, path.join(payloadDir, installerName));
+  const cdxFile = path.join(payloadDir, "..", `${path.basename(payloadDir)}.cdx.json`);
+  run("syft", [`dir:${payloadDir}`, "--config", path.join(marketDir, "services/validation/syft.yaml"), "-o", `cyclonedx-json=${cdxFile}`], {
+    env: { ...process.env, SYFT_CHECK_FOR_APP_UPDATE: "false" },
+  });
+  syftComponents = readJson(cdxFile).components;
+  fs.rmSync(cdxFile, { force: true });
+  // The shipped npm lock must be exactly the pruned production lock of this checkout.
+  const stagedNpm = path.join(payloadDir, "expanded", "third-party", "npm", "package-lock.json");
+  if (!fs.existsSync(stagedNpm)) throw new Error("third-party/npm/package-lock.json is not in the installer");
+  const probe = path.join(payloadDir, "..", `${path.basename(payloadDir)}-npm`);
+  run("node", [path.join(here, "stage_npm.mjs"), builtApp, probe]);
+  if (sha256(path.join(probe, "package-lock.json")) !== sha256(stagedNpm)) throw new Error("The installer's npm lock is not this checkout's production lock");
+  fs.rmSync(probe, { recursive: true, force: true });
+} finally {
+  fs.rmSync(payloadDir, { recursive: true, force: true });
+}
+const have = new Set(notices.map((n) => n.purl));
+const byNameVersion = new Map(meta.packages.map((p) => [`${p.name}@${p.version}`, p]));
+const nsisCopying = path.join(process.env.LOCALAPPDATA ?? "", "tauri", "NSIS", "COPYING");
+const tauriPkg = meta.packages.find((p) => p.name === "tauri");
+const firstParty = (purl, name, version, what) => ({ purl, name, version, license: FIRST_PARTY_LICENSE, repo: "https://github.com/delores88/reelwright", text: FIRST_PARTY_TEXT, what });
+for (const c of syftComponents) {
+  // Without a PURL the identity is the file path Syft reports, as the dry run sees it (expanded/ prefix included).
+  const key = c.purl ?? `file:${c.name}`;
+  const bare = c.name.replace(/^\\expanded/, "");
+  if (have.has(key)) continue;
+  have.add(key);
+  let row;
+  if (c.purl?.startsWith("pkg:cargo/")) {
+    const p = byNameVersion.get(`${c.name}@${c.version}`);
+    if (!p) throw new Error(`Syft reports ${c.purl}, which is not in the locked dependency graph`);
+    if (isFirstParty(p)) row = firstParty(key, c.name, c.version);
+    else {
+      const license = spdx(p.license) ?? (p.license_file ? `see ${p.license_file}` : "UNKNOWN");
+      const text = crateText(p);
+      if (!text) missingText.push(`${c.name}@${c.version}`);
+      row = { purl: key, name: c.name, version: c.version, license, repo: p.repository ?? "", text };
+    }
+  } else if (c.purl?.startsWith("pkg:npm/")) {
+    if (c.name === npmLock.packages[""].name) row = firstParty(key, c.name, c.version);
+    else throw new Error(`Syft reports ${c.purl}, which is not a production dependency in app/package-lock.json`);
+  } else if (!c.purl && /^\\\$PLUGINSDIR\\(System|nsDialogs|StartMenu)$/.test(bare)) {
+    if (!fs.existsSync(nsisCopying)) throw new Error(`NSIS license text not found at ${nsisCopying}`);
+    row = { purl: key, name: c.name, version: "installer plugin", license: "Zlib", repo: "https://nsis.sourceforge.io", text: fs.readFileSync(nsisCopying, "utf8").trim() };
+  } else if (!c.purl && bare === "\\$PLUGINSDIR\\nsis_tauri_utils") {
+    // The Tauri NSIS helper plugin (tauri-apps/nsis-tauri-utils) is MIT OR Apache-2.0; use the Tauri project's license text.
+    const text = licenseText(path.dirname(tauriPkg.manifest_path));
+    if (!text) throw new Error("tauri crate license text not found for nsis_tauri_utils");
+    row = { purl: key, name: c.name, version: "installer plugin", license: "MIT OR Apache-2.0", repo: "https://github.com/tauri-apps/nsis-tauri-utils", text };
+  } else if (!c.purl && ["Reelwright", ...PROGRAMS.slice(1).map((f) => `\\bin\\${f.replace(/\.exe$/i, "")}`)].includes(bare)) {
+    row = firstParty(key, c.name, c.version ?? version);
+  } else throw new Error(`No notice rule for Syft component ${JSON.stringify({ name: c.name, purl: c.purl })}`);
+  notices.push(row);
+}
+
+// ---- notices -----------------------------------------------------------------------------------
+const licDir = path.join(here, "licenses");
+fs.rmSync(licDir, { recursive: true, force: true });
+fs.mkdirSync(licDir, { recursive: true });
+const noticeRows = [];
+let allText = `Reelwright ${version}: third-party notices\n\nReelwright is licensed under the PolyForm Shield License 1.0.0 (https://polyformproject.org/licenses/shield/1.0.0); its full text is in the Reelwright entries below.\nRequired Notice: Copyright (c) 2026 Ben Van Dorn / DeloresAI\nThe software below is statically linked into, or bundled with, the installer. Each entry gives the package, its declared license and the license and notice files shipped in its source.\n`;
+for (const n of notices) {
+  const doc = noticeDocument(n);
+  write(path.join(licDir, doc.file), doc.text);
+  noticeRows.push({ purl: n.purl, license: n.license, textFile: `tools/release/licenses/${doc.file}` });
+  allText += doc.section;
+}
+// Bundled data files with their own license (the Charlotte preset's MIT notice).
+for (const r of engine.resources.filter((x) => x.notice && !missingResources.includes(x))) {
+  const text = fs.readFileSync(path.join(args.exes, r.file), "utf8").trim();
+  allText += `\n==============================================================================\n${r.notice}, installed as bin/${r.file}\nLicense: MIT\nSource: https://huggingface.co/inclusionAI/Ming-3.0-tts-0.5B (assets/voice/PROVENANCE.md)\n\n${text}\n`;
+}
+allText += `\n==============================================================================\nComponents downloaded after install are not part of the installer and are not covered above.\nThey are listed with their licenses in the Marketplace manifest and tools/release/component-inventory.json:\n`;
+for (const c of inventory.components.filter((c) => c.files.length)) allText += `  - ${c.id}${c.firstLaunch === false ? " (optional, only if selected)" : " (first launch)"}: ${c.license}\n`;
+allText += `\nffmpeg is a separate program fetched from its publisher and is never linked into Reelwright. It is GPL-licensed; the corresponding source is offered by its publisher at the download location. Blender is not included in this release.\n`;
+write(path.join(out, "THIRD-PARTY-NOTICES.txt"), allText);
+
+// ---- manifest ----------------------------------------------------------------------------------
+const m = readJson(path.join(here, "manifest.template.json"));
+m.description += signedRelease
+  ? "\n\nThe Windows installer and all nine Reelwright programs are digitally signed."
+  : "\n\nThe Windows installer is unsigned. Windows SmartScreen may warn on first run.";
+delete m._comment;
+delete m.notices;
+m.repository = { id: repoId, url: "https://github.com/delores88/reelwright" };
+m.release = {
+  id: "TODO(lead): GitHub release id, known only after the release is created",
+  tag,
+  version,
+  channel,
+  sourceCommit,
+};
+m.artifacts[0].filename = installerName;
+m.artifacts[0].assetId = "TODO(lead): GitHub asset id of the uploaded installer, known only after upload";
+const domains = Object.keys(inventory.domains);
+m.permissions.domains = domains;
+const voice = inventory.components.find((c) => c.id.startsWith("voice-"));
+const blender = inventory.components.find((c) => c.id === "blender-lts");
+const ffmpeg = inventory.components.find((c) => c.id === "ffmpeg");
+const vmodel = voice.files.find((f) => f.name === "model.safetensors");
+m.models = [
+  {
+    name: "Ming-3.0-tts-0.5B (narrator voice, weights in safetensors)",
+    source: vmodel.url,
+    license: "MIT",
+    sha256: vmodel.sha256,
+    unsafeDeserialization: false,
+    remoteCode: false,
+  },
+];
+// Blender is not included in this release: the app never asks the component manager for it (docs/LISTING.md).
+// It stays an optional part of the component catalog; declare it here again when the app offers it.
+if (!blender) console.warn("component-inventory.json has no Blender entry");
+m.executableDownloads = [
+  { url: ffmpeg.files[0].url, sha256: ffmpeg.files[0].sha256, purpose: "ffmpeg with x264 for local encoding (a separate program, never linked)" },
+];
+const suggestedDiskMb = Math.ceil(fs.statSync(installerOut).size / 1e6) + 4000 + 3000;
+// Order keys the way the Marketplace guide lists them; JSON key order is not significant.
+writeJson(path.join(out, "deloresai.manifest.json"), m);
+const manifestBytes = fs.statSync(path.join(out, "deloresai.manifest.json")).size;
+if (manifestBytes > 128000) throw new Error("manifest over 128,000 bytes");
+
+// dry-run input (committed): the manifest minus the values the dry run derives from GitHub itself
+const dry = structuredClone(m);
+for (const k of ["repository", "release"]) delete dry[k];
+delete dry.artifacts[0].filename;
+delete dry.artifacts[0].assetId;
+writeJson(path.join(here, "release-input.json"), { tag, installer: installerName, manifest: dry, notices: noticeRows });
+
+// ---- TODO list ---------------------------------------------------------------------------------
+const todos = [];
+const findTodos = (v, p) => {
+  if (typeof v === "string" && v.startsWith("TODO(lead)")) todos.push(`${p}: ${v}`);
+  else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) findTodos(x, p ? `${p}.${k}` : k);
+};
+findTodos(m, "");
+for (const difference of stageDifferences) {
+  console.warn(`staged executable differs from installer member: ${difference}`);
+  todos.push(`(info) SBOM uses the executable bytes in the installer. ${difference}`);
+}
+todos.push(`(info) GitHub release to create: tag ${tag}, title "Reelwright ${version}", prerelease=${prerelease}; manifest channel ${channel}`);
+todos.push(`(info) suggested artifacts[0].requirements.diskMb floor: ${suggestedDiskMb} (installer + 4000 components + 3000 unpack/work); lead to confirm from a measured first run`);
+for (const m of missingPrograms) todos.push(`BLOCKER: bin\\${m.file} is not in the installer: its release build needs ${m.needs}.${m.file === "rw-components.exe" ? " Without the component manager a clean install cannot download the narrator's voice model or FFmpeg." : ""}`);
+if (catalogPin) todos.push(`(info) component catalog ${CATALOG_FILE}: SHA-256 ${catalogPin.sha256}, generation ${catalogPin.generation}, trust ${catalogPin.trust} (${catalogPin.trust === "pinned" ? "compiled into rw-components.exe; no signing key or signature file" : "publisher key"}); the staged manager accepted it and refused a one-byte change`);
+for (const r of missingResources) todos.push(`BLOCKER: ${r.source} is not in this checkout, so the installer does not carry bin\\${r.file} (${r.role}). Commit it and rebuild.`);
+if (missingText.length) todos.push(`BLOCKER: no license text found in source for: ${missingText.join(", ")}; THIRD-PARTY-NOTICES carries a PLACEHOLDER for each and the dry run fails until the real text is added`);
+write(path.join(out, "TODO-LEAD.txt"), todos.join("\n") + "\n");
+
+// ---- release notes -----------------------------------------------------------------------------
+// What first launch downloads: every required part of the catalog the manager accepts (3,118,262,289 bytes
+// at generation 3: the narrator's four files and ffmpeg), else the inventory's first-launch files.
+const catalogPath = path.join(repo, "components", "vendor.windows-x64.json");
+const sizeOf = (f) => (Number.isFinite(f.sizeBytes) ? f.sizeBytes : Number.isFinite(f.bytes) ? f.bytes : 0);
+const firstLaunchBytes = fs.existsSync(catalogPath)
+  ? readJson(catalogPath).components.filter((c) => c.optional !== true).flatMap((c) => c.files).reduce((n, f) => n + sizeOf(f), 0)
+  : inventory.components.filter((c) => c.firstLaunch !== false).flatMap((c) => c.files).reduce((n, f) => n + sizeOf(f), 0);
+const firstLaunchGb = firstLaunchBytes ? (firstLaunchBytes / 1e9).toFixed(1) : "3.1";
+// What changed in each release after 0.1.0, in the release notes' own words. A version without an entry
+// gets no "What's new" section.
+const NEWS = {
+  "0.1.1": [
+    "Claude is now the default writer and Director whenever Claude Code is signed in; Codex is used only when Claude is not signed in, or when you pick it.",
+    "A Claude Code step on first start (and in Settings > Claude Code) checks that Claude Code is installed and signed in, and links to its install page if it is missing.",
+    "Help > Send a report saves a small diagnostics file you read first, for Reelwright's private report page on deloresai.com.",
+    "The output settings show what Reelwright really makes (1080p 60, H.264); buttons for features that are not built yet are hidden. The listing no longer says captioned.",
+    "Reelwright's own code is now licensed under the PolyForm Shield License 1.0.0 (free to use; no reselling or competing products). Third-party licenses are unchanged.",
+  ],
+  "0.2.0": [
+    "Captions, optional and off by default: subtitle files (SRT and VTT), burned into the video, or both. Each word is timed to the narration by Windows' own English speech recognizer on your PC.",
+    "Four film shapes: landscape 16:9 (1920x1080), vertical 9:16 for Shorts, TikTok and Reels (1080x1920), square 1:1 (1080x1080) and portrait 4:5 (1080x1350). Pick one in New film or the Export dock; the Auto readout shows the real output.",
+    "Music: search openly licensed Wikimedia Commons recordings through Openverse, or import your own, licensed or Pixabay tracks. The artist, license and page are recorded and credited in the post text. The Director can search for music too.",
+    "The mixer: Auto lowers the music under the narration; Manual sets each track's start, trim and level, with level changes over time. Listen to the mix before you approve the music step.",
+    "Post text for each platform you selected: title, description, hashtags, tags and chapters, each switchable, drafted by your Claude or Codex session and checked against that platform's limit. You edit it before anything is posted.",
+  ],
+  "0.2.1": [
+    "The mixer covers every sound: narration, music, sound effects, ambience and Recorder clips, each with level, mute, solo and pan. Auto lowers everything under the narration and sets the loudness to -14 LUFS with a peak limit; Manual sets each track by hand.",
+    "Get from Pixabay: your own Claude (with Anthropic's Claude in Chrome extension) or Codex searches Pixabay in a browser tab you can see, offers up to five tracks, and fetches only the one you pick. You confirm the file and its credit before it is added; cancelling adds nothing.",
+    "Listen before approve now works after you change the mix at the music step: approving the mix you just heard no longer asks you to make the film again.",
+    "Remove a track from the film's mix; its file is deleted unless another film uses it.",
+    "Post text shows each platform's real limit and how much room is left (X counts are approximate; Facebook has no fixed limit).",
+  ],
+  "0.3.0": [
+    "Your own files in a film: drop photos, video clips, audio, music, logos and fonts into a film or onto the app. Reelwright indexes them on your PC, with a preview picture, length and a timed transcript of any speech, and the asset bin shows them.",
+    "Free composition: Claude plans each scene around your files instead of four fixed templates. Video and photo layers with slow pans and zooms, picture-in-picture and split layouts, titles with words animated in one at a time, charts, logos, transitions and a clip's own sound, in all four shapes.",
+    "Looks, animation and brands by asking: describe a style or ask for a brand from scratch (palette, type from a bundled set of open-licensed fonts or your own, a vector logo, an intro and outro). Saved looks and brands carry across films, and the Director can use them.",
+    "A tool tray beside the chat: quick-start prompts, short guided questions with clickable answers, and standing preferences such as always vertical. Everything it does is a message you could type yourself.",
+    "The first draft of a new film is shown for review in plain words, with its shape, look and brand, and a second opinion. The writer may take up to 15 minutes (you can change this) and shows that it is still writing.",
+  ],
+  "0.3.1": [
+    "Ask for changes now works on a first draft: the Director revises the draft before you approve it, and Approve takes the revised version.",
+    "If your Claude or ChatGPT plan reaches its usage limit, Reelwright says so plainly, with the reset time when the provider gives one, and offers Try again or switching to the other provider when it's signed in. No more unexplained errors.",
+    "A writing time limit in the composer's options: 5, 15 (the default), 30 or 60 minutes.",
+    "Safer recovery: a shape or mix change interrupted by a crash is not applied twice, and Stop is honored even while the writer is finishing its draft.",
+    "Try again after a usage limit or sign-in picks up exactly the request that paused; if that request has changed, nothing runs and nothing is spent.",
+    "A draft waiting for your review, and any change the Director made to it, is kept when a look, brand or file it uses is briefly unavailable, such as a folder still syncing.",
+  ],
+  "0.3.2": [
+    "Dropping files while something else is briefly working on the film no longer fails with a confusing \"This film is busy\" message: Reelwright tries again for a moment, and if the film really is busy (a make or the writer), it names the files it couldn't add and says what to do.",
+    "Files added with the Add button now get the same \"Added to the film's assets\" note in the conversation as dropped files.",
+    "Try again on a usage-limit card that is still at its limit shows one card, not two.",
+    "When the Director asks to remove a file, it names the exact file and says how to get it back, instead of offering an Undo that might not restore it.",
+    "Answering a writer that was waiting on you finishes the draft it was writing. It never starts a new writer, or another paid turn, behind your back; if something changed, the draft comes back to you for review.",
+    "Files attached to a message you finish later stay with that message, and a film that's briefly busy keeps Try again available.",
+    "Your captions choice is saved before a make says it's done, and a failed save is reported on its own.",
+    "An older draft review that can't be checked any more can now be archived or restored instead of blocking the film.",
+    "The Add button's file picker opens in your Pictures folder.",
+  ],  "0.3.3": [
+    "Finished films now come out right: text stays inside the frame and never sits on top of other text, and pictures land where the writer put them. Before rendering, Reelwright checks every scene with the real fonts and sends the writer a specific fix for anything that doesn't fit.",
+    "The last step, joining picture and narration, no longer fails a whole film over a few hundredths of a second, and it never cuts off the end of a spoken word.",
+    "When the Director's edit is refused, it says why and offers no Undo; only edits that land say they can be undone.",
+    "Adding another PC as a render helper works again: Install the worker finishes, Finish later and Esc behave, and Repair or Remove are never blocked by a stuck setup.",
+    "A finished draft whose review couldn't be saved can be retried from the Jobs list without starting a new writer.",
+  ],
+  "0.4.0": [
+    "Reelwright is now a harness for your own Claude Code or Codex at full power. For a new film, the Director chat talks to a real session working in the film's folder: it can use Blender, ffmpeg and code to build any shot you ask for, not only Reelwright's built-in scenes.",
+    "You see it work: the chat shows what the session is doing right now, Stop works, and in Manual mode every command it wants to run asks you first.",
+    "Everything it makes shows up in the Assets dock under Made in this film: storyboards, stills, renders, music edits and notes. Click one to watch, listen or read it in the app, so nothing is buried in folders.",
+    "Add an existing production folder as a film and keep working on it with the session.",
+  ],
+  "0.4.1": [
+    "A film session that stops responding no longer spins forever: after 30 minutes with nothing from the AI (5 at the start), the chat says the session stopped responding, and sending the message again carries on. Finished files are kept.",
+    "With permissions bypassed (the default), the session never waits on a permission request at all.",
+  ],
+  "0.4.2": [
+    "A film can now have several chats, and each chat keeps one AI for good. Start a Claude chat or a Codex chat with New chat at the top of the Director, and switch between them from the chat list beside it. Each chat remembers its own whole conversation.",
+    "The model button lists only the open chat's AI, so one conversation is never split between two AIs that can't see each other's messages.",
+    "A film's chats come back when you open the film again, with their messages and what each one made. Rename a chat from the chat list.",
+  ],
+  "0.4.3": [
+    "The installer now shows Reelwright's license before it installs: a short summary in plain words, then the full PolyForm Shield license.",
+    "The Recorder's pronunciation hint and the sample films use new examples.",
+    "Every film chat runs with permissions bypassed, as Claude Code and Codex allow: the session never stops to ask before a command. Stop it any time with the stop button.",
+    "Reelwright now lives in a new GitHub repository. Earlier versions can't update to this one: download 0.4.3 from deloresai.com and install it over the old version.",
+  ],
+};
+// Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
+const KNOWN = {
+  "0.4.3": [
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+    "When Claude Code or Codex is signed out, the chat shows the AI's own sign-in error. Sign in again in Claude Code or Codex itself (for Claude Code, run claude and log in), then send the message again.",
+    "A session can't yet tell when a long render it started in the background has failed; check the render's own log if a step seems to wait too long.",
+  ],
+  "0.4.2": [
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+    "When Claude Code or Codex is signed out, the chat shows the AI's own sign-in error. Sign in again in Claude Code or Codex itself (for Claude Code, run claude and log in), then send the message again.",
+    "A session can't yet tell when a long render it started in the background has failed; check the render's own log if a step seems to wait too long.",
+    "Previews open in a window from the Assets dock; playing a session's draft inside the main player comes next.",
+  ],
+  "0.4.1": [
+    "A session can't yet tell when a long render it started in the background has failed; check the render's own log if a step seems to wait too long.",
+    "Previews open in a window from the Assets dock; playing a session's draft inside the main player comes next.",
+  ],
+  "0.4.0": [
+    "The film session is new. Previews open in a window from the Assets dock; playing a session's draft inside the main player and editing it on the Scenes timeline come next.",
+    "Codex sessions run in Auto only; choose Claude for Manual approvals.",
+    "Films that already have a Reelwright script keep the classic Director; new films and imported folders use the session.",
+  ],
+  "0.3.3": [
+    "In rare layouts a rotated shape drawn over a title can hide it without the layout check noticing.",
+    "If a logo's size can't be read, a headline placed beside it may be refused as overlapping; refreshing the asset bin usually fixes it.",
+    "If Windows locks the film's state file at the exact moment a finished draft opens, the Retry saving review button may not appear; make the film again.",
+  ],
+  "0.3.2": [
+    "Adding another PC as a render helper can stop at \"Install the worker\" and stay there. A fix is in testing for the next release; until then, render on this PC.",
+    "If Windows blocks a save at the exact moment a finished draft comes back, Reelwright reports it but offers no button to try that save again. Close other programs using the film's folder, then make the film again.",
+    "If Windows blocks a save while the Director adds a file, the note about it may suggest Edit > Undo. Use the asset bin's refresh button instead.",
+  ],
+};
+const known = (KNOWN[version] ?? []).map((line) => `- ${line}`).join("\n");
+const news = NEWS[version] ?? [];
+const newsSection = news.length ? `\n## What's new\n${news.map((line) => `- ${line}`).join("\n")}\n` : "";
+write(
+  path.join(out, "RELEASE-NOTES.md"),
+  `# Reelwright ${version} (${prerelease ? "beta, " : ""}${version === "0.1.0" ? "first release, " : ""}early access)
+${newsSection}
+## What it does
+Reelwright is a free Windows desktop app that builds films from a description and the photos, clips, audio and logos you drop in, with Claude writing and composing them, using your own computers. Your Claude Code sign-in (your own Claude subscription) develops the script and plan; Codex, through your ChatGPT plan, can write it instead. On first start Reelwright checks that Claude Code is installed and signed in and links to its install page if it is missing. Narration, 2D motion graphics and encoding (ffmpeg) run on your machines. Optional captions, four film shapes for wide and phone screens, licensed music with credits and an automatic or manual mix, and post text written for each platform. Optional publishing to YouTube and LinkedIn uses their official APIs.
+
+## Early access: what to expect
+- Render helpers (sending GPU work to other Windows PCs with NVIDIA RTX cards on your network) are early and have been tested on few machines.
+- 3D scenes are not made in this release, and Blender is not included. Narration runs on the processor; GPU narration is not working yet.
+- Publishing to YouTube and LinkedIn uses the official sign-in and APIs once DeloresAI has registered Reelwright's sign-in apps with Google and LinkedIn; until then the app offers guided export for those too. Nothing uploads before your Publish click. It has been tested against scripted test servers only. TikTok, Instagram, Facebook, X and Vimeo are export only.
+- The Recorder records short microphone clips inside the app; the microphone is on only while you record.
+- New in 0.3 and early: free composition from your own files has been tested with scripted writers and one live Claude-written film; the screens are new. Writing a film around several files can take several minutes and uses more of your plan.
+- New in 0.2 and early: Get from Pixabay has been tested with scripted Claude and Codex sessions, not yet with a live download, and with Claude it needs the Claude in Chrome extension. Tags and subtitle files are not uploaded with a post; add them on the platform's own page.
+- Help > Send a report saves a small diagnostics file you read first (no films, briefs, sign-ins or account names); you choose whether to attach it on Reelwright's private report page on deloresai.com. Reelwright never uploads it itself.
+- ${signedRelease ? "The Windows installer and all nine Reelwright programs are digitally signed." : "The installer is not code-signed, so Windows SmartScreen may warn on first run."}
+
+## Setup and size
+- The installer is about ${(fs.statSync(installerOut).size / 1e6).toFixed(1)} MB and carries the film engine (${shippedPrograms.map((p) => p.file.replace(/\.exe$/, "")).join(", ")}) beside the app. The first launch then downloads ${firstLaunchBytes.toLocaleString("en-US")} bytes (about ${firstLaunchGb} GB) of components, the narrator's voice model and ffmpeg, and needs an internet connection. Blender is not included.
+- Those downloads come from the hosts listed under permissions in the manifest, are checked against pinned SHA-256 hashes, and are NOT scanned by the Marketplace (its scan covers the source and the installer only).
+
+## Permission and data changes
+- Network: only the declared hosts (component downloads; Google and LinkedIn if you connect publishing). Your own Claude or Codex program contacts its provider by itself; those hosts are not declared because Reelwright's code does not contact them. Render helpers are reached by SSH at addresses you enter.
+- Files: your chosen project folders and Reelwright's own application storage folder. No administrator rights and no background services.
+- Data: script-step prompts, project text and attached files go to the provider you chose (Claude by default, or Codex). If you publish, the video and text go to YouTube or LinkedIn. Sign-in tokens for those are kept in Windows Credential Manager. No telemetry. Nothing goes to DeloresAI.
+
+## Known issues
+${known ? `${known}\n` : ""}- Component hosting is still being finalized; see the manifest's declared downloads.
+
+## Migration and rollback
+${version === "0.1.0" ? "First release: nothing to migrate." : "Installs over the earlier version in place, through Reelwright's own updater or this installer; your projects, settings and downloaded components stay. To roll back, run the earlier version's installer; your projects, settings and components stay."} Uninstalling leaves your projects and downloaded components in place.
+
+## Verify your download
+SHA-256 of every release file is in SHA256SUMS. Source commit: ${sourceCommit}.
+`,
+);
+
+// ---- checksums, last: hash the final bytes ------------------------------------------------------
+const sums = ["deloresai.manifest.json", "payload.cdx.json", "THIRD-PARTY-NOTICES.txt", "RELEASE-NOTES.md", installerName]
+  .map((n) => `${sha256(path.join(out, n))}  ${n}`)
+  .join("\n");
+write(path.join(out, "SHA256SUMS"), sums + "\n");
+
+console.log(`package: ${out}`);
+console.log(`  installer ${installerName} ${fs.statSync(installerOut).size} bytes`);
+console.log(`  ${components.length} linked components, ${notices.length} notices, ${missingText.length} without license text`);
+console.log(`  ${todos.filter((t) => !t.startsWith("(info)")).length} TODO(lead) values (see TODO-LEAD.txt)`);

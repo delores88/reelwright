@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Reelwright composition draft",
+  "type": "object",
+  "required": ["script", "aspect_ratio", "style", "brand"],
+  "additionalProperties": false,
+  "properties": {
+    "script": {"$ref": "scene-v2.schema.json"},
+    "aspect_ratio": {"enum": ["16:9", "9:16", "1:1", "4:5"]},
+    "style": {"description": "A complete new look, or null to inherit the film's existing look.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/style"}]},
+    "brand": {"description": "A complete new brand, or null to inherit the film's existing brand.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/brand"}]}
+  },
+  "$defs": {
+    "palette": {
+      "type": "object", "minProperties": 1,
+      "propertyNames": {"$ref": "scene-v2.schema.json#/$defs/nonblank"},
+      "additionalProperties": {"type": "string", "pattern": "^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$"}
+    },
+    "font": {
+      "oneOf": [
+        {"type": "object", "required": ["bundled"], "properties": {"bundled": {"enum": ["Inter Regular", "Inter SemiBold", "Source Serif 4 Regular"]}}, "additionalProperties": false},
+        {"type": "object", "required": ["asset"], "properties": {"asset": {"$ref": "scene-v2.schema.json#/$defs/assetId"}}, "additionalProperties": false}
+      ]
+    },
+    "typeStyle": {
+      "type": "object", "required": ["font", "size", "color"], "additionalProperties": false,
+      "properties": {
+        "font": {"$ref": "#/$defs/font"}, "size": {"type": "number", "exclusiveMinimum": 0},
+        "color": {"$ref": "scene-v2.schema.json#/$defs/color"}
+      }
+    },
+    "style": {
+      "type": "object", "required": ["version", "id", "name", "palette", "type", "motion", "transition", "grade", "effects"],
+      "additionalProperties": false,
+      "properties": {
+        "version": {"const": 1},
+        "id": {"$ref": "scene-v2.schema.json#/$defs/id"},
+        "name": {"$ref": "scene-v2.schema.json#/$defs/nonblank"},
+        "palette": {"$ref": "#/$defs/palette"},
+        "type": {"type": "object", "minProperties": 1, "propertyNames": {"$ref": "scene-v2.schema.json#/$defs/nonblank"}, "additionalProperties": {"$ref": "#/$defs/typeStyle"}},
+        "motion": {
+          "type": "object", "required": ["pace", "ease"], "additionalProperties": false,
+          "properties": {"pace": {"type": "number", "exclusiveMinimum": 0}, "ease": {"$ref": "scene-v2.schema.json#/$defs/ease"}}
+        },
+        "transition": {"$ref": "scene-v2.schema.json#/$defs/transition"},
+        "grade": {
+          "type": "object", "required": ["exposure_ev", "contrast", "saturation"], "additionalProperties": false,
+          "properties": {"exposure_ev": {"type": "number"}, "contrast": {"type": "number", "minimum": 0}, "saturation": {"type": "number", "minimum": 0}}
+        },
+        "effects": {"type": "array", "items": {"$ref": "scene-v2.schema.json#/$defs/effect"}},
+        "music_mood": {"type": "string"},
+        "captions": {
+          "type": "object", "required": ["style", "background"], "additionalProperties": false,
+          "properties": {"style": {"$ref": "scene-v2.schema.json#/$defs/nonblank"}, "background": {"$ref": "scene-v2.schema.json#/$defs/color"}}
+        }
+      }
+    },
+    "brand": {
+      "type": "object", "required": ["version", "id", "name", "palette", "type", "logo", "intro", "outro"], "additionalProperties": false,
+      "properties": {
+        "version": {"const": 1},
+        "id": {"$ref": "scene-v2.schema.json#/$defs/id"},
+        "name": {"$ref": "scene-v2.schema.json#/$defs/nonblank"},
+        "palette": {"$ref": "#/$defs/palette"},
+        "type": {
+          "type": "object", "required": ["heading", "body"], "additionalProperties": false,
+          "properties": {"heading": {"$ref": "#/$defs/font"}, "body": {"$ref": "#/$defs/font"}}
+        },
+        "logo": {
+          "type": "object", "required": ["svg"], "additionalProperties": false,
+          "properties": {"svg": {"type": "string", "description": "A self-contained restricted SVG with a viewBox. Use paths or simple shapes and fills."}}
+        },
+        "intro": {"anyOf": [{"type": "null"}, {"$ref": "scene-v2.schema.json#/$defs/scene"}]},
+        "outro": {"anyOf": [{"type": "null"}, {"$ref": "scene-v2.schema.json#/$defs/scene"}]}
+      }
+    }
+  }
+}

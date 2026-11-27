@@ -1,0 +1,556 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Reelwright layered film",
+  "type": "object",
+  "required": ["version", "title", "scenes"],
+  "properties": {
+    "version": {"const": 2},
+    "title": {"$ref": "#/$defs/nonblank"},
+    "scenes": {"type": "array", "items": {"$ref": "#/$defs/scene"}, "minItems": 1}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$"},
+    "assetId": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]+$"},
+    "nonblank": {"type": "string", "pattern": "\\S"},
+    "color": {
+      "oneOf": [
+        {"type": "string", "pattern": "^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"},
+        {"type": "string", "pattern": "^\\$\\S.*$"}
+      ]
+    },
+    "ease": {
+      "oneOf": [
+        {"enum": ["linear", "step", "ease_in", "ease_out", "ease_in_out"]},
+        {
+          "type": "object",
+          "required": ["cubic_bezier"],
+          "properties": {
+            "cubic_bezier": {
+              "type": "array",
+              "prefixItems": [
+                {"type": "number", "minimum": 0, "maximum": 1},
+                {"type": "number"},
+                {"type": "number", "minimum": 0, "maximum": 1},
+                {"type": "number"}
+              ],
+              "minItems": 4,
+              "maxItems": 4
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "transform": {
+      "type": "object",
+      "properties": {
+        "x": {"type": "number"},
+        "y": {"type": "number"},
+        "width": {"type": "number", "exclusiveMinimum": 0},
+        "height": {"type": "number", "exclusiveMinimum": 0},
+        "rotation": {"type": "number"},
+        "anchor_x": {"type": "number", "minimum": 0, "maximum": 1},
+        "anchor_y": {"type": "number", "minimum": 0, "maximum": 1}
+      },
+      "additionalProperties": false
+    },
+    "crop": {
+      "type": "object",
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": {"type": "number", "minimum": 0, "maximum": 1},
+        "y": {"type": "number", "minimum": 0, "maximum": 1},
+        "width": {"type": "number", "minimum": 0, "maximum": 1, "exclusiveMinimum": 0},
+        "height": {"type": "number", "minimum": 0, "maximum": 1, "exclusiveMinimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "localPoint": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}, "minItems": 2, "maxItems": 2},
+    "motionPath": {
+      "type": "object",
+      "required": ["points"],
+      "properties": {
+        "points": {
+          "type": "array",
+          "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "ease": {"$ref": "#/$defs/ease"}
+      },
+      "additionalProperties": false
+    },
+    "mask": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "x", "y", "width", "height"],
+          "properties": {
+            "kind": {"enum": ["rect", "ellipse"]},
+            "x": {"type": "number", "minimum": 0, "maximum": 1},
+            "y": {"type": "number", "minimum": 0, "maximum": 1},
+            "width": {"type": "number", "minimum": 0, "maximum": 1, "exclusiveMinimum": 0},
+            "height": {"type": "number", "minimum": 0, "maximum": 1, "exclusiveMinimum": 0},
+            "invert": {"type": "boolean"}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "points"],
+          "properties": {
+            "kind": {"const": "polygon"},
+            "points": {"type": "array", "items": {"$ref": "#/$defs/localPoint"}, "minItems": 3},
+            "invert": {"type": "boolean"}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "effect": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "amount"],
+          "properties": {
+            "kind": {"enum": ["grain", "glow", "blur", "vignette", "chromatic_aberration", "scanlines", "vhs"]},
+            "amount": {"type": "number", "minimum": 0, "maximum": 1}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "amount", "asset"],
+          "properties": {
+            "kind": {"const": "lut"},
+            "amount": {"type": "number", "minimum": 0, "maximum": 1},
+            "asset": {"$ref": "#/$defs/assetId"}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "keyframe": {
+      "type": "object",
+      "required": ["at_ms", "value"],
+      "properties": {
+        "at_ms": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+        "value": true,
+        "ease": {"$ref": "#/$defs/ease"}
+      },
+      "additionalProperties": false
+    },
+    "track": {
+      "type": "object",
+      "required": ["property", "keys"],
+      "properties": {
+        "property": {"$ref": "#/$defs/nonblank"},
+        "keys": {"type": "array", "items": {"$ref": "#/$defs/keyframe"}, "minItems": 1}
+      },
+      "additionalProperties": false
+    },
+    "textState": {
+      "type": "object",
+      "properties": {
+        "opacity": {"type": "number", "minimum": 0, "maximum": 1},
+        "x": {"type": "number"},
+        "y": {"type": "number"},
+        "scale": {"type": "number", "exclusiveMinimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "textAnimation": {
+      "type": "object",
+      "required": ["unit", "direction", "stagger_ms", "duration_ms", "from", "to"],
+      "properties": {
+        "unit": {"enum": ["word", "character"]},
+        "direction": {"enum": ["in", "out"]},
+        "stagger_ms": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+        "duration_ms": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615},
+        "from": {"$ref": "#/$defs/textState"},
+        "to": {"$ref": "#/$defs/textState"},
+        "ease": {"$ref": "#/$defs/ease"}
+      },
+      "additionalProperties": false
+    },
+    "run": {
+      "type": "object",
+      "required": ["start", "end", "color"],
+      "properties": {
+        "start": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+        "end": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615},
+        "color": {"$ref": "#/$defs/color"}
+      },
+      "additionalProperties": false
+    },
+    "bars": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "bar_chart",
+      "description": "Labeled bars that draw on, with one callout. Timing: the bars grow with the first sentence, the callout picks out its bar with the second, the caption arrives with the third (steps that are absent are skipped).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bars"],
+      "properties": {
+        "bars": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 8,
+          "description": "The bars, left to right. At least one value must be above zero.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "value"],
+            "properties": {
+              "label": {"type": "string", "minLength": 1, "maxLength": 16, "description": "Name under the bar."},
+              "value": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000000000000,
+                "description": "The bar's value. It is printed above the bar with prefix, decimals and unit."
+              }
+            }
+          }
+        },
+        "prefix": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3,
+          "description": "Printed before each value, for example $."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6,
+          "description": "Printed after each value, for example % or a short word with a leading space."
+        },
+        "decimals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2,
+          "description": "Decimal places printed for each value. Default 0."
+        },
+        "callout": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bar", "text"],
+          "description": "A pill label that points at one bar; that bar turns gold and the others dim.",
+          "properties": {
+            "bar": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 7,
+              "description": "Which bar, counting from 0 at the left. Must be less than the number of bars."
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 28,
+              "description": "The label, two to four words."
+            }
+          }
+        },
+        "eyebrow": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Small label in the top-left corner, shown in capitals."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "One-line headline in the top-left corner."
+        },
+        "caption": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 70,
+          "description": "One line at the foot of the frame."
+        }
+      },
+      "examples": [
+        {
+          "eyebrow": "Weekly demand",
+          "title": "Where the units sell",
+          "bars": [
+            {"label": "Store 01", "value": 52},
+            {"label": "Store 02", "value": 31},
+            {"label": "Store 03", "value": 64},
+            {"label": "Store 04", "value": 19},
+            {"label": "Store 05", "value": 34}
+          ],
+          "callout": {"bar": 2, "text": "Highest demand"},
+          "caption": "Store 03 sells twice what Store 02 does"
+        }
+      ]
+    },
+    "stacks": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "units_stack",
+      "description": "Glowing units flow from a source into labeled stacks, and each stack shows its count. One unit on screen is one unit counted, so use it for small whole numbers (for large numbers use bar_chart). Timing: the units flow during the first sentence, the stacks are framed and their counts settle with the second, the caption arrives with the third.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stacks"],
+      "properties": {
+        "stacks": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 6,
+          "description": "The stacks, left to right. The counts of all stacks together may not exceed 300.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "count"],
+            "properties": {
+              "label": {"type": "string", "minLength": 1, "maxLength": 18, "description": "Name under the stack."},
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200,
+                "description": "How many units land in this stack."
+              }
+            }
+          }
+        },
+        "eyebrow": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Small label in the top-left corner, shown in capitals."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "One-line headline in the top-left corner."
+        },
+        "source_label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 14,
+          "description": "Name under the source the units leave from. Default: Inbound."
+        },
+        "caption": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 70,
+          "description": "One line at the foot of the frame."
+        }
+      },
+      "examples": [
+        {
+          "eyebrow": "Inventory flow",
+          "title": "Stock follows demand",
+          "source_label": "Inbound",
+          "stacks": [
+            {"label": "Store 01", "count": 52},
+            {"label": "Store 02", "count": 31},
+            {"label": "Store 03", "count": 64},
+            {"label": "Store 04", "count": 19},
+            {"label": "Store 05", "count": 34}
+          ],
+          "caption": "200 units land where they sell"
+        }
+      ]
+    },
+    "timing": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {"kind": {"const": "narration"}},
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "duration_ms"],
+          "properties": {
+            "kind": {"const": "silent"},
+            "duration_ms": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "duration_ms", "layer_id"],
+          "properties": {
+            "kind": {"const": "live_audio"},
+            "duration_ms": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615},
+            "layer_id": {"$ref": "#/$defs/id"}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "duration_ms", "asset", "in_ms", "out_ms"],
+          "properties": {
+            "kind": {"const": "live_audio"},
+            "duration_ms": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615},
+            "asset": {"$ref": "#/$defs/assetId"},
+            "in_ms": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+            "out_ms": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615},
+            "gain": {"type": "number", "minimum": 0, "maximum": 4},
+            "speed": {"type": "number", "exclusiveMinimum": 0}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "layout": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "base", "inset"],
+          "properties": {"kind": {"const": "pip"}, "base": {"$ref": "#/$defs/id"}, "inset": {"$ref": "#/$defs/id"}},
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "axis", "first", "second", "fraction"],
+          "properties": {
+            "kind": {"const": "split"},
+            "axis": {"enum": ["x", "y"]},
+            "first": {"$ref": "#/$defs/id"},
+            "second": {"$ref": "#/$defs/id"},
+            "fraction": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "transition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "duration_ms"],
+          "properties": {"kind": {"const": "cut"}, "duration_ms": {"const": 0}, "ease": {"$ref": "#/$defs/ease"}},
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "duration_ms"],
+          "properties": {
+            "kind": {"enum": ["dissolve", "wipe_left", "whip"]},
+            "duration_ms": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615},
+            "ease": {"$ref": "#/$defs/ease"}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "layer": {
+      "type": "object",
+      "required": ["id", "kind"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "kind": {"enum": ["video", "photo", "text", "shape", "chart", "logo"]},
+        "transform": {"$ref": "#/$defs/transform"},
+        "opacity": {"type": "number", "minimum": 0, "maximum": 1},
+        "start_ms": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+        "end_ms": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615},
+        "keyframes": {"type": "array", "items": {"$ref": "#/$defs/track"}},
+        "motion_path": {"$ref": "#/$defs/motionPath"},
+        "mask": {"$ref": "#/$defs/mask"},
+        "effects": {"type": "array", "items": {"$ref": "#/$defs/effect"}}
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["asset", "in_ms", "out_ms"],
+          "properties": {
+            "kind": {"const": "video"},
+            "asset": {"$ref": "#/$defs/assetId"},
+            "in_ms": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+            "out_ms": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615},
+            "speed": {"type": "number", "exclusiveMinimum": 0},
+            "audio": {
+              "type": "object",
+              "properties": {"enabled": {"type": "boolean"}, "gain": {"type": "number", "minimum": 0, "maximum": 4}},
+              "additionalProperties": false
+            },
+            "crop": {"$ref": "#/$defs/crop"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["asset"],
+          "properties": {"kind": {"const": "photo"}, "asset": {"$ref": "#/$defs/assetId"}, "crop": {"$ref": "#/$defs/crop"}}
+        },
+        {
+          "type": "object",
+          "required": ["text", "style"],
+          "properties": {
+            "kind": {"const": "text"},
+            "text": {"$ref": "#/$defs/nonblank"},
+            "style": {"$ref": "#/$defs/nonblank"},
+            "color": {"$ref": "#/$defs/color"},
+            "align": {"enum": ["left", "center", "right"]},
+            "text_animation": {"type": "array", "items": {"$ref": "#/$defs/textAnimation"}, "maxItems": 2},
+            "runs": {"type": "array", "items": {"$ref": "#/$defs/run"}}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["shape", "fill"],
+          "properties": {
+            "kind": {"const": "shape"},
+            "shape": {"enum": ["rect", "ellipse"]},
+            "fill": {"$ref": "#/$defs/color"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["shape", "points", "fill"],
+          "properties": {
+            "kind": {"const": "shape"},
+            "shape": {"const": "path"},
+            "points": {"type": "array", "items": {"$ref": "#/$defs/localPoint"}, "minItems": 3},
+            "fill": {"$ref": "#/$defs/color"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["chart", "data"],
+          "properties": {"kind": {"const": "chart"}, "chart": {"const": "bar_chart"}, "data": {"$ref": "#/$defs/bars"}}
+        },
+        {
+          "type": "object",
+          "required": ["chart", "data"],
+          "properties": {"kind": {"const": "chart"}, "chart": {"const": "units_stack"}, "data": {"$ref": "#/$defs/stacks"}}
+        },
+        {
+          "type": "object",
+          "required": ["source"],
+          "properties": {"kind": {"const": "logo"}, "source": {"const": "brand"}}
+        },
+        {
+          "type": "object",
+          "required": ["source", "asset"],
+          "properties": {"kind": {"const": "logo"}, "source": {"const": "asset"}, "asset": {"$ref": "#/$defs/assetId"}}
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "scene": {
+      "type": "object",
+      "required": ["id", "timing", "layers"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "timing": {"$ref": "#/$defs/timing"},
+        "layers": {"type": "array", "items": {"$ref": "#/$defs/layer"}, "minItems": 1},
+        "narration": {"type": "array", "items": {"$ref": "#/$defs/nonblank"}, "minItems": 1},
+        "sentence_ids": {"type": "array", "items": {"$ref": "#/$defs/id"}, "minItems": 1},
+        "transition": {"$ref": "#/$defs/transition"},
+        "layout": {"$ref": "#/$defs/layout"}
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {"timing": {"properties": {"kind": {"const": "narration"}}, "required": ["kind"]}},
+        "required": ["timing"]
+      },
+      "then": {"required": ["narration", "sentence_ids"]},
+      "else": {"properties": {"narration": false, "sentence_ids": false}}
+    }
+  }
+}

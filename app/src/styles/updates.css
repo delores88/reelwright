@@ -1,0 +1,31 @@
+/* Settings > Updates and the status bar's quiet update indicator (state/updates.ts).
+ * Brand tokens only; no red anywhere: a refusal uses the highlight colours. */
+.sset.upd { margin-top: var(--sp-5); padding-top: var(--sp-4); border-top: 1px solid var(--hair); }
+.updrow { display: flex; align-items: center; gap: var(--sp-3); margin: var(--sp-3) 0 var(--sp-2); min-height: 48px; padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3); border-radius: var(--r-card); background: var(--raise); box-shadow: inset 0 0 0 1px var(--hair); color: var(--text); }
+.updrow .grow { min-width: 0; line-height: var(--lh-body); }
+.updrow > svg { color: var(--accent); flex: none; }
+.updrow.warn { background: var(--hl-soft); color: var(--hl-text); }
+.updrow.warn > svg { color: var(--hl-text); }
+.updcode { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-2); border-radius: var(--r-card); background: var(--raise); box-shadow: inset 0 0 0 1px var(--hair); }
+.updcode small { display: block; font-size: var(--fs-caption); line-height: var(--lh-caption); margin-bottom: 2px; }
+.updcode code { font: var(--fw-strong) var(--fs-body-lg)/var(--lh-body-lg) var(--font-mono); letter-spacing: 0.08em; color: var(--text); user-select: text; }
+.updprog { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-2); font-size: var(--fs-caption); }
+.updprog .bar { flex: 1; height: 5px; }
+.updconfirm { padding: var(--sp-3) var(--sp-4); margin-bottom: var(--sp-2); border-radius: var(--r-card); background: var(--accent-soft); }
+.updconfirm p { margin-bottom: var(--sp-2); line-height: var(--lh-body); }
+.updconfirm .row { display: flex; gap: var(--sp-2); align-items: center; margin-top: var(--sp-3); }
+/* Setup from an update that may still be running: no work starts until it has ended. */
+.updguard { padding: var(--sp-3) var(--sp-4); margin-bottom: var(--sp-2); border-radius: var(--r-card); background: var(--hl-soft); color: var(--hl-text); }
+.updguard p { line-height: var(--lh-body); }
+.updguard .row { display: flex; gap: var(--sp-2); align-items: center; margin-top: var(--sp-3); }
+.updguard .row .tbn { min-width: var(--ctl-min-w); flex: none; justify-content: center; background: var(--fill-ctl); box-shadow: inset 0 0 0 1px var(--stroke-ctl), inset 0 -1px 0 var(--stroke-ctl-b); color: var(--text); }
+.updauto { display: flex; align-items: flex-start; gap: var(--sp-3); margin-top: var(--sp-3); cursor: default; }
+.updauto input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.updauto .swt { margin-top: 1px; }
+.updauto input:focus-visible + span, .updauto:focus-within .swt { box-shadow: 0 0 0 2px var(--accent-soft); }
+.updauto b { display: block; font-weight: var(--fw-strong); color: var(--text); }
+.updauto small { display: block; font-size: var(--fs-caption); line-height: var(--lh-caption); margin-top: 2px; }
+.sb .sbupd { color: var(--accent); font-weight: 600; cursor: default; }
+.sb .sbupd:hover { color: var(--text); }
+.updconfirm .row .tbn, .updconfirm .row .pbn { min-width: var(--ctl-min-w); flex: none; justify-content: center; }
+.updconfirm .row .tbn { background: var(--fill-ctl); box-shadow: inset 0 0 0 1px var(--stroke-ctl), inset 0 -1px 0 var(--stroke-ctl-b); color: var(--text); }

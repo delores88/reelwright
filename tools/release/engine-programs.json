@@ -1,0 +1,19 @@
+{
+  "note": "The film engine that ships inside the installer, in <install>\\bin\\ beside rw-worker.exe (Tauri bundle resource ../stage/bin/ -> bin/). build.ps1 builds each program from this checkout with cargo auditable, stages it with the resources below, and records every file's SHA-256 in build-provenance.json; gen_release.mjs checks each against the expanded installer and covers the programs' crates in the SBOM and notices. rw_studio::tools finds them under bin\\ by default. A program with 'needs' is built only when that variable is set; otherwise the package says what is missing. None needs one now: the component manager's release build pins the SHA-256 of components/vendor.windows-x64.json and accepts no other catalog, so no publisher key or signature file is involved (docs/RELEASE-KEYS.md); package.ps1 proves it with check_catalog_pin.py. One list, read by build.ps1, provenance.mjs and gen_release.mjs.",
+  "programs": [
+    { "file": "rw.exe", "manifest": "crates/rw-core/Cargo.toml", "bin": "rw", "package": "rw-core", "role": "the film engine (rw film make)" },
+    { "file": "rw-agents.exe", "manifest": "crates/rw-agents/Cargo.toml", "bin": "rw-agents", "package": "rw-agents", "role": "the script writer and Director sessions" },
+    { "file": "rw-agent-mcp.exe", "manifest": "crates/rw-agents/mcp-sdk/Cargo.toml", "bin": "rw-agent-mcp", "package": "rw-agent-mcp", "role": "the sessions' engine tool server (found beside rw-agents.exe)" },
+    { "file": "rw-voice.exe", "manifest": "crates/rw-voice/Cargo.toml", "bin": "rw-voice", "package": "rw-voice", "role": "the narrator (CPU build)" },
+    { "file": "rw-motion.exe", "manifest": "crates/rw-motion/Cargo.toml", "bin": "rw-motion", "package": "rw-motion", "role": "the motion renderer (links the prebuilt Skia library)" },
+    { "file": "rw-pronounce.exe", "manifest": "crates/rw-pronounce/Cargo.toml", "bin": "rw-pronounce", "package": "rw-pronounce", "role": "the pronunciation ranker (Voice review ranks spellings against the user's clip; brand-kit dictionary)" },
+    { "file": "rw-components.exe", "manifest": "crates/rw-components/Cargo.toml", "bin": "rw-components", "package": "rw-components", "role": "the first-launch component manager (accepts only the catalog it was built with; download, verify, locate)" }
+  ],
+  "resources": [
+    { "file": "assets/fonts/Inter-OFL.txt", "source": "crates/rw-motion/assets/fonts/Inter-OFL.txt", "role": "the SIL Open Font License and copyright notice for Inter Regular and SemiBold", "required": true },
+    { "file": "assets/fonts/SourceSerif4-OFL.txt", "source": "crates/rw-motion/assets/fonts/SourceSerif4-OFL.txt", "role": "the SIL Open Font License and copyright notice for Source Serif 4 Regular", "required": true },
+    { "file": "assets/voice/charlotte.preset.json", "source": "assets/voice/charlotte.preset.json", "role": "the narrator's voice preset (UK_Charlotte speaker embedding, 5,642 bytes, verified by the engine)", "required": true },
+    { "file": "assets/voice/MING-LICENSE.txt", "source": "assets/voice/MING-LICENSE.txt", "role": "the MIT notice the preset is distributed under (assets/voice/PROVENANCE.md)", "required": true, "notice": "Charlotte narrator preset (derived from inclusionAI/Ming-3.0-tts-0.5B at e5bd8da)" },
+    { "file": "components/vendor.windows-x64.json", "source": "components/vendor.windows-x64.json", "role": "the first-launch component catalog; rw-components.exe is built with its SHA-256 and accepts no other", "required": true }
+  ]
+}

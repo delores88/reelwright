@@ -1,0 +1,24 @@
+[package]
+name = "rw-record"
+version = "0.0.1"
+edition = "2024"
+publish = false
+license = "LicenseRef-PolyForm-Shield-1.0.0"
+description = "Native Reelwright snippet recording and local clip routing"
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+cpal = "=0.18.2"
+fs2 = "0.4"
+hound = "3.5"
+rw-pronounce = { path = "../rw-pronounce" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

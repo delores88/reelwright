@@ -1,0 +1,157 @@
+use super::*;
+
+fn arguments(turn: &Turn) -> Vec<OsString> {
+    // Keep the provider's actual deny/ask rules and permission mode in both
+    // modes. Native ask rules are evaluated before any allow rule, even for ls.
+    let mut args = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--permission-prompts",
+        "host",
+        "--permission-prompt-tool",
+        "stdio",
+        "--tools",
+        "Bash,PowerShell,Read,Edit,Write,Glob,Grep",
+        "--disable-slash-commands",
+        "--no-chrome",
+        "--strict-mcp-config",
+        "--mcp-config",
+        r#"{"mcpServers":{}}"#,
+        "--append-system-prompt",
+        GUIDE,
+    ]
+    .map(OsString::from)
+    .to_vec();
+    if turn.bypass {
+        // The user chose to bypass all permissions, as Claude Code itself allows: no approval prompts,
+        // and no permission requests routed to the host at all, so the session never waits on one.
+        args.retain(|a| a != "--permission-prompts" && a != "host" && a != "--permission-prompt-tool" && a != "stdio");
+        args.extend(["--permission-mode", "bypassPermissions"].map(Into::into));
+    }
+    if turn.manual {
+        args.extend(
+            [
+                "--settings",
+                r#"{"permissions":{"ask":["Bash","PowerShell"]}}"#,
+            ]
+            .map(Into::into),
+        );
+    }
+    for (key, val) in [
+        ("--resume", &turn.resume),
+        ("--model", &turn.model),
+        ("--effort", &turn.effort),
+    ] {
+        if let Some(v) = val {
+            args.extend([OsString::from(key), v.into()]);
+        }
+    }
+    args
+}
+
+fn request(turn: &mut Turn, s: &Session, frame: &Value) -> Result<()> {
+    let id = frame["request_id"]
+        .as_str()
+        .context("Missing Claude permission request ID.")?;
+    let r = &frame["request"];
+    let tool = r["tool_name"].as_str().unwrap_or("");
+    let response = if r["subtype"] != "can_use_tool" {
+        json!({"subtype":"error","request_id":id,"error":"Unsupported film session control."})
+    } else {
+        let command = match tool {
+            "Bash" | "PowerShell" => r["input"]["command"].as_str().map(str::to_owned),
+            "Read" | "Edit" | "Write" | "Glob" | "Grep" => {
+                Some(serde_json::to_string(&r["input"])?)
+            }
+            _ => None,
+        };
+        let allow = if let Some(c) = command {
+            turn.decide(tool, &c)?
+        } else {
+            false
+        };
+        let decision = if allow {
+            json!({"behavior":"allow","updatedInput":r["input"]})
+        } else {
+            json!({"behavior":"deny","message":"The action was declined."})
+        };
+        json!({"subtype":"success","request_id":id,"response":decision})
+    };
+    s.message(json!({"type":"control_response","response":response}))
+}
+
+pub(super) fn run(turn: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
+    let probe = turn.spawn(exe, &["--restricted", "auth", "status"].map(Into::into))?;
+    super::super::check_claude_status(probe, &mut || turn.check())?;
+    let mut s = turn.spawn(exe, &arguments(turn))?;
+    s.message(json!({"type":"user","message":{"role":"user","content":prompt}}))?;
+    let mut id = None;
+    let mut last_text = None;
+    let mut limit = None;
+    loop {
+        let e = turn.frame(&s)?;
+        if let Some(current) = ProviderLimit::claude(&e) {
+            if e["type"] == "assistant" {
+                limit = Some(current);
+                continue;
+            }
+            return Err(current.fallback(limit).into());
+        }
+        match e["type"].as_str() {
+            Some("system") if e["subtype"] == "init" => {
+                let session_id = e["session_id"]
+                    .as_str()
+                    .context("Missing Claude conversation ID.")?;
+                ensure!(id.is_none(), "Unexpected second Claude session.");
+                turn.started(session_id)?;
+                id = Some(session_id.to_string());
+            }
+            Some("control_request") => request(turn, &s, &e)?,
+            Some("assistant") => {
+                for block in e["message"]["content"].as_array().into_iter().flatten() {
+                    match block["type"].as_str() {
+                        Some("text") => {
+                            if let Some(t) = block["text"].as_str().filter(|s| !s.is_empty()) {
+                                turn.emit("message", json!({"text":t}))?;
+                                last_text = Some(t.to_owned());
+                            }
+                        }
+                        Some("tool_use") => {
+                            let tool = block["name"].as_str().unwrap_or("Tool");
+                            turn.emit("activity",json!({"tool":tool,"action":block["input"]["command"].as_str().unwrap_or(tool)}))?;
+                        }
+                        _ => (),
+                    }
+                }
+            }
+            Some("result") => {
+                if e["is_error"] == true || e["subtype"] != "success" {
+                    if let Some(limit) = limit {
+                        return Err(limit.into());
+                    }
+                    bail!("Claude could not complete this film turn.");
+                }
+                let id = id.context("Claude did not identify this conversation.")?;
+                ensure!(
+                    e["session_id"] == id,
+                    "Claude completed a different conversation."
+                );
+                if let Some(t) = e["result"]
+                    .as_str()
+                    .filter(|t| !t.is_empty() && Some(*t) != last_text.as_deref())
+                {
+                    turn.emit("message", json!({"text":t}))?;
+                }
+                // One Studio process owns exactly one turn. Close the inbound
+                // stream and verify the provider exited before reporting success.
+                s.finish(Ok(()), &mut || turn.check())?;
+                return Ok(id);
+            }
+            _ => (),
+        }
+    }
+}

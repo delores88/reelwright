@@ -1,0 +1,303 @@
+use crate::{Platform, identifier};
+use anyhow::{Result, bail, ensure};
+use sha2::{Digest, Sha256};
+use windows_sys::Win32::Security::Credentials::*;
+use zeroize::Zeroizing;
+
+/// Deliberately implements neither Display, Debug, Serialize nor Clone.
+pub(crate) struct Secret(pub(crate) Zeroizing<String>);
+impl Secret {
+    pub fn from_native_oauth(value: String) -> Result<Self> {
+        let value = Zeroizing::new(value);
+        ensure!(
+            !value.is_empty() && !value.chars().any(char::is_control),
+            "invalid secret"
+        );
+        Ok(Self(value))
+    }
+}
+pub(crate) trait Vault: Send {
+    fn get(&self, key: &str) -> Result<Option<Secret>>;
+    fn youtube_client_secret(&self, _client_id: &str) -> Result<Option<Secret>> {
+        Ok(None)
+    }
+    fn put(&self, key: &str, value: &Secret) -> Result<()>;
+    fn remove(&self, key: &str) -> Result<()>;
+}
+
+pub(crate) fn grant_key(platform: Platform, account: &str, kind: &str) -> Result<String> {
+    ensure!(
+        identifier(account) && matches!(kind, "access" | "refresh"),
+        "invalid grant key"
+    );
+    let data = serde_json::to_vec(&(platform, account, kind))?;
+    Ok(format!("grant-{}", hex::encode(Sha256::digest(data))))
+}
+pub(crate) struct WindowsVault;
+fn target(key: &str) -> Result<Vec<u16>> {
+    ensure!(identifier(key), "invalid vault key");
+    Ok(format!("DeloresAI/Reelwright/Publishing/v1/{key}")
+        .encode_utf16()
+        .chain([0])
+        .collect())
+}
+/// Windows owns the credential allocation until CredFree.
+struct Entry(*mut CREDENTIALW);
+impl Drop for Entry {
+    fn drop(&mut self) {
+        unsafe { CredFree(self.0.cast()) }
+    }
+}
+impl Entry {
+    fn read(name: &[u16]) -> Result<Option<Self>> {
+        let mut ptr = std::ptr::null_mut();
+        if unsafe { CredReadW(name.as_ptr(), CRED_TYPE_GENERIC, 0, &mut ptr) } == 0 {
+            if std::io::Error::last_os_error().raw_os_error() == Some(1168) {
+                return Ok(None);
+            }
+            bail!("native credential read unavailable");
+        }
+        Ok(Some(Self(ptr)))
+    }
+
+    fn blob_len(&self) -> Result<usize> {
+        let c = unsafe { &*self.0 };
+        ensure!(
+            c.Type == CRED_TYPE_GENERIC
+                && c.CredentialBlobSize > 0
+                && c.CredentialBlobSize <= CRED_MAX_CREDENTIAL_BLOB_SIZE
+                && !c.CredentialBlob.is_null(),
+            "invalid stored credential"
+        );
+        Ok(c.CredentialBlobSize as usize)
+    }
+
+    fn blob(&self) -> Result<&[u8]> {
+        let len = self.blob_len()?;
+        Ok(unsafe { std::slice::from_raw_parts((*self.0).CredentialBlob, len) })
+    }
+
+    fn registered_for(&self, client_id: &str) -> bool {
+        let user = unsafe { (*self.0).UserName };
+        // CredReadW supplies a NUL-terminated username. Stop at the first mismatch,
+        // including an early NUL, before advancing to the next code unit.
+        !user.is_null()
+            && client_id
+                .encode_utf16()
+                .chain([0])
+                .enumerate()
+                .all(|(i, ch)| unsafe { *user.add(i) == ch })
+    }
+}
+
+fn youtube_credential() -> Result<Option<Entry>> {
+    let name: Vec<u16> = "Reelwright/build/youtube-client-secret"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    Entry::read(&name)
+}
+
+fn stored_registration_present(entry: Option<&Entry>, client_id: &str) -> Result<bool> {
+    let Some(entry) = entry.filter(|entry| entry.registered_for(client_id)) else {
+        return Ok(false);
+    };
+    ensure!(
+        entry.blob_len()? % 2 == 0,
+        "invalid desktop client registration"
+    );
+    Ok(true)
+}
+
+/// Whether the native host has a desktop registration for this exact public
+/// YouTube client ID. Checks registration metadata only and returns false if
+/// unavailable. Account grants and platform approval are separate.
+pub fn youtube_registration_present(public_client_id: &str) -> bool {
+    registration_present_with(
+        public_client_id,
+        |id| stored_registration_present(youtube_credential()?.as_ref(), id),
+        embedded_youtube_registration,
+    )
+}
+
+fn registration_present_with<'a>(
+    client_id: &str,
+    stored: impl FnOnce(&str) -> Result<bool>,
+    embedded: impl FnOnce() -> Result<Option<&'a [u8]>>,
+) -> bool {
+    if !crate::oauth::valid_public_client_id(client_id) {
+        return false;
+    }
+    match stored(client_id) {
+        Ok(true) => true,
+        Err(_) => false,
+        Ok(false) => embedded().ok().flatten().is_some_and(|bytes| {
+            desktop_registration_fields(bytes).is_ok_and(|(id, _)| id == client_id.as_bytes())
+        }),
+    }
+}
+
+/// Read the private build's optional neutral-language RCDATA from this executable.
+fn embedded_youtube_registration() -> Result<Option<&'static [u8]>> {
+    use windows_sys::Win32::System::LibraryLoader::{
+        FindResourceExW, GetModuleHandleW, LoadResource, LockResource, SizeofResource,
+    };
+    let module = unsafe { GetModuleHandleW(std::ptr::null()) };
+    ensure!(!module.is_null(), "native executable unavailable");
+    let resource =
+        unsafe { FindResourceExW(module, 10usize as *const u16, 31051usize as *const u16, 0) };
+    if resource.is_null() {
+        if matches!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(1812..=1815)
+        ) {
+            return Ok(None);
+        }
+        bail!("native desktop registration unavailable");
+    }
+    let size = unsafe { SizeofResource(module, resource) } as usize;
+    ensure!(
+        (1..=775).contains(&size),
+        "invalid embedded desktop registration"
+    );
+    let handle = unsafe { LoadResource(module, resource) };
+    ensure!(!handle.is_null(), "native desktop registration unavailable");
+    let data = unsafe { LockResource(handle) };
+    ensure!(!data.is_null(), "native desktop registration unavailable");
+    // Windows keeps resource bytes mapped while the executable is loaded.
+    let bytes = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size) };
+    Ok(Some(bytes))
+}
+
+fn desktop_registration_fields(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
+    let invalid = || anyhow::anyhow!("invalid embedded desktop registration");
+    let payload = bytes.strip_prefix(b"RWYT1\0").ok_or_else(invalid)?;
+    let separator = payload
+        .iter()
+        .take(257)
+        .position(|&b| b == 0)
+        .ok_or_else(invalid)?;
+    ensure!(
+        (1..=256).contains(&separator),
+        "invalid embedded desktop registration"
+    );
+    let value = &payload[separator + 1..];
+    ensure!(
+        (1..=512).contains(&value.len()),
+        "invalid embedded desktop registration"
+    );
+    Ok((&payload[..separator], value))
+}
+
+fn decode_desktop_registration(bytes: &[u8], client_id: &str) -> Result<Option<Secret>> {
+    let (id, value) = desktop_registration_fields(bytes)?;
+    ensure!(
+        value.iter().all(u8::is_ascii_graphic),
+        "invalid embedded desktop registration"
+    );
+    if id != client_id.as_bytes() {
+        return Ok(None);
+    }
+    let value = std::str::from_utf8(value)?;
+    Ok(Some(Secret::from_native_oauth(value.into())?))
+}
+
+impl Vault for WindowsVault {
+    fn get(&self, key: &str) -> Result<Option<Secret>> {
+        let Some(entry) = Entry::read(&target(key)?)? else {
+            return Ok(None);
+        };
+        let text = std::str::from_utf8(entry.blob()?)
+            .map_err(|_| anyhow::anyhow!("invalid stored credential"))?;
+        Ok(Some(Secret::from_native_oauth(text.into())?))
+    }
+
+    fn youtube_client_secret(&self, client_id: &str) -> Result<Option<Secret>> {
+        let Some(entry) = youtube_credential()?.filter(|entry| entry.registered_for(client_id))
+        else {
+            return match embedded_youtube_registration()? {
+                Some(bytes) => decode_desktop_registration(bytes, client_id),
+                None => Ok(None),
+            };
+        };
+        // Windows Credential Manager stores a manually entered password as UTF-16LE.
+        let bytes = entry.blob()?;
+        ensure!(bytes.len() % 2 == 0, "invalid desktop client registration");
+        let wide = Zeroizing::new(
+            bytes
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect::<Vec<_>>(),
+        );
+        let text = String::from_utf16(&wide)
+            .map_err(|_| anyhow::anyhow!("invalid desktop client registration"))?;
+        Ok(Some(Secret::from_native_oauth(text)?))
+    }
+    fn put(&self, key: &str, value: &Secret) -> Result<()> {
+        let mut name = target(key)?;
+        let data = value.0.as_bytes();
+        ensure!(
+            data.len() <= CRED_MAX_CREDENTIAL_BLOB_SIZE as usize,
+            "secret too large for Credential Manager"
+        );
+        let cred = CREDENTIALW {
+            Type: CRED_TYPE_GENERIC,
+            TargetName: name.as_mut_ptr(),
+            CredentialBlobSize: data.len() as u32,
+            CredentialBlob: data.as_ptr().cast_mut(),
+            Persist: CRED_PERSIST_LOCAL_MACHINE,
+            ..Default::default()
+        };
+        ensure!(
+            unsafe { CredWriteW(&cred, 0) } != 0,
+            "native credential storage unavailable"
+        );
+        Ok(())
+    }
+    fn remove(&self, key: &str) -> Result<()> {
+        let name = target(key)?;
+        ensure!(
+            unsafe { CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) } != 0
+                || std::io::Error::last_os_error().raw_os_error() == Some(1168),
+            "native credential removal unavailable"
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod registration_tests {
+    use super::*;
+
+    #[test]
+    fn embedded_registration_is_bound_to_the_client_and_rejects_malformed_data() {
+        let example = b"RWYT1\0fixture\0test-only";
+        assert_eq!(
+            decode_desktop_registration(example, "fixture")
+                .unwrap()
+                .unwrap()
+                .0
+                .as_str(),
+            "test-only"
+        );
+        assert!(
+            decode_desktop_registration(example, "other")
+                .unwrap()
+                .is_none()
+        );
+        for invalid in [
+            b"bad-header\0fixture\0test-only".as_slice(),
+            b"RWYT1\0fixture",
+            b"RWYT1\0\0test-only",
+            b"RWYT1\0fixture\0",
+            b"RWYT1\0fixture\0test-only\0",
+            b"RWYT1\0fixture\0test\nonly",
+        ] {
+            assert!(decode_desktop_registration(invalid, "fixture").is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "registration_presence_tests.rs"]
+mod registration_presence_tests;

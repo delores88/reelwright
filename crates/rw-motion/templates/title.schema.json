@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "title",
+  "description": "An eyebrow line and a title that build in. Use it to open a film or a chapter. Timing: the title builds as the first sentence starts; the rule and the subtitle arrive with the second sentence (or later in the first, if there is only one).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "title"
+  ],
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 70,
+      "description": "The headline. About 2 to 8 words; it wraps to two lines and shrinks to fit."
+    },
+    "eyebrow": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "description": "Small label above the title, shown in capitals."
+    },
+    "accent": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 70,
+      "description": "A word or phrase that appears in the title; it is drawn in the accent colour. Must match words of the title (case and punctuation are ignored)."
+    },
+    "subtitle": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 90,
+      "description": "One short line under the title."
+    }
+  },
+  "examples": [
+    {
+      "eyebrow": "Inventory flow",
+      "title": "Stock follows demand",
+      "accent": "demand",
+      "subtitle": "How 200 units find the right shelves"
+    }
+  ]
+}

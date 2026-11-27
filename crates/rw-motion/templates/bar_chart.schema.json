@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "bar_chart",
+  "description": "Labeled bars that draw on, with one callout. Timing: the bars grow with the first sentence, the callout picks out its bar with the second, the caption arrives with the third (steps that are absent are skipped).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "bars"
+  ],
+  "properties": {
+    "bars": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 8,
+      "description": "The bars, left to right. At least one value must be above zero.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "value"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16,
+            "description": "Name under the bar."
+          },
+          "value": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000000000,
+            "description": "The bar's value. It is printed above the bar with prefix, decimals and unit."
+          }
+        }
+      }
+    },
+    "prefix": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 3,
+      "description": "Printed before each value, for example $."
+    },
+    "unit": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 6,
+      "description": "Printed after each value, for example % or a short word with a leading space."
+    },
+    "decimals": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2,
+      "description": "Decimal places printed for each value. Default 0."
+    },
+    "callout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bar",
+        "text"
+      ],
+      "description": "A pill label that points at one bar; that bar turns gold and the others dim.",
+      "properties": {
+        "bar": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7,
+          "description": "Which bar, counting from 0 at the left. Must be less than the number of bars."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 28,
+          "description": "The label, two to four words."
+        }
+      }
+    },
+    "eyebrow": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "description": "Small label in the top-left corner, shown in capitals."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48,
+      "description": "One-line headline in the top-left corner."
+    },
+    "caption": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 70,
+      "description": "One line at the foot of the frame."
+    }
+  },
+  "examples": [
+    {
+      "eyebrow": "Weekly demand",
+      "title": "Where the units sell",
+      "bars": [
+        {
+          "label": "Store 01",
+          "value": 52
+        },
+        {
+          "label": "Store 02",
+          "value": 31
+        },
+        {
+          "label": "Store 03",
+          "value": 64
+        },
+        {
+          "label": "Store 04",
+          "value": 19
+        },
+        {
+          "label": "Store 05",
+          "value": 34
+        }
+      ],
+      "callout": {
+        "bar": 2,
+        "text": "Highest demand"
+      },
+      "caption": "Store 03 sells twice what Store 02 does"
+    }
+  ]
+}

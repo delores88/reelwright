@@ -1,0 +1,471 @@
+{
+  "attachment_film": {
+    "gate": {
+      "approved_once": false,
+      "brief_changed": false,
+      "policy": "stop",
+      "provider": "codex",
+      "script_done": true,
+      "state": "review",
+      "tokens": 7240
+    },
+    "handoff": {
+      "attachments": [
+        {
+          "bytes": 77,
+          "id": "cc96b5fb3ab899e1907058ba24aabd235284bb4420fbc644cf7d08f765bc6d57",
+          "media_type": "text/plain",
+          "name": "store-note.txt",
+          "path": "attachments/cc96b5fb3ab899e1907058ba24aabd235284bb4420fbc644cf7d08f765bc6d57.txt"
+        }
+      ],
+      "effort": "medium",
+      "files_read": [
+        "brief.md",
+        "attachments/cc96b5fb3ab899e1907058ba24aabd235284bb4420fbc644cf7d08f765bc6d57.txt"
+      ],
+      "model": "gpt-6.2-sol",
+      "options": {
+        "behavior": "ask_before_large_changes",
+        "effort": "medium",
+        "model": "gpt-6.2-sol"
+      }
+    },
+    "make": {
+      "answer": null,
+      "answer_routed_at_seconds": null,
+      "attachments": [
+        "store-note.txt"
+      ],
+      "effort": "medium",
+      "engine_seconds": {
+        "script": 11.531
+      },
+      "error": null,
+      "log": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\Welcome Aboard\\.reelwright\\logs\\make-1795589566012.jsonl",
+      "model": "gpt-6.2-sol",
+      "progress_texts": [
+        "Writing the script with Codex",
+        "Script ready for your review"
+      ],
+      "question": null,
+      "resumed_at_seconds": null,
+      "sign_in": null,
+      "sign_in_reason": null,
+      "state": "awaiting_review",
+      "tokens": 7240,
+      "wall_seconds": 12.018
+    },
+    "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\Welcome Aboard",
+    "rw_core_state_script": {
+      "settings": {
+        "script_review": {
+          "pinned": true,
+          "source": "user",
+          "value": "stop"
+        }
+      },
+      "status": "awaiting_review"
+    },
+    "script": {
+      "scenes": [
+        {
+          "id": "s01",
+          "narration": [
+            "Welcome to the team at Harbor Lantern Hardware!"
+          ],
+          "params": {
+            "title": "Harbor Lantern Hardware"
+          }
+        }
+      ],
+      "title": "Harbor Lantern Hardware"
+    },
+    "script_uses_the_note": true,
+    "session_record": {
+      "attachments": [
+        {
+          "bytes": 77,
+          "id": "cc96b5fb3ab899e1907058ba24aabd235284bb4420fbc644cf7d08f765bc6d57",
+          "media_type": "text/plain",
+          "name": "store-note.txt",
+          "path": "attachments/cc96b5fb3ab899e1907058ba24aabd235284bb4420fbc644cf7d08f765bc6d57.txt"
+        }
+      ],
+      "effort": "medium",
+      "model": "gpt-6.2-sol",
+      "options": {
+        "behavior": "ask_before_large_changes",
+        "effort": "medium",
+        "model": "gpt-6.2-sol"
+      },
+      "status": "done"
+    }
+  },
+  "composer_choice": {
+    "behavior": "ask",
+    "catalog": "Codex CLI model catalog",
+    "effort": "medium",
+    "model": "gpt-6.2-sol",
+    "provider": "codex"
+  },
+  "director": {
+    "error": null,
+    "events": [
+      {
+        "event": "director_started",
+        "provider": "codex",
+        "request_id": "e2e-17944",
+        "stage": "director"
+      }
+    ],
+    "history_turns": 1,
+    "reply_names_the_store": true,
+    "seconds": 7.4509732,
+    "turn": {
+      "attachments": [
+        {
+          "bytes": 77,
+          "id": "cc96b5fb3ab899e1907058ba24aabd235284bb4420fbc644cf7d08f765bc6d57",
+          "media_type": "text/plain",
+          "name": "store-note.txt",
+          "path": "attachments/cc96b5fb3ab899e1907058ba24aabd235284bb4420fbc644cf7d08f765bc6d57.txt"
+        }
+      ],
+      "effort": "low",
+      "error": null,
+      "model": "gpt-6.2-sol",
+      "options": {
+        "behavior": "ask_before_large_changes",
+        "effort": "low",
+        "model": "gpt-6.2-sol"
+      },
+      "provider": "codex",
+      "questions": [],
+      "reply": "Harbor Lantern Hardware opened in 1987.",
+      "request_id": "e2e-17944",
+      "sign_in_reason": null,
+      "started_ms": 1795589578032,
+      "status": "done",
+      "text": "In one short sentence: what is the store's name in the attached note, and what year did it open?",
+      "tokens": 5038
+    },
+    "usage": {
+      "providers": [
+        {
+          "completed_turns": 1,
+          "provider": "codex",
+          "reported_tokens": 5038,
+          "turns_without_usage": 0
+        }
+      ],
+      "unit": "provider_reported_tokens"
+    }
+  },
+  "engine": {
+    "agent_mcp": "C:\\Users\\you\\worktrees\\reelwright-backend\\core-contract-evidence\\film-protocol-1-b89a992d46ea9361\\rw-agent-mcp.exe",
+    "agent_mcp_sha256_16": "8b7231c49b9955c9",
+    "agents": "C:\\Users\\you\\worktrees\\reelwright-backend\\core-contract-evidence\\film-protocol-1-b89a992d46ea9361\\rw-agents.exe",
+    "agents_sha256_16": "ba16f9c639940c9a",
+    "codex": "C:\\Users\\you\\AppData\\Local\\OpenAI\\Codex\\bin\\b6c7fc9497179c98\\codex.exe",
+    "codex_sha256_16": "9cbcc600be53a3aa",
+    "motion": "C:\\Users\\you\\worktrees\\reelwright-backend\\core-contract-evidence\\film-protocol-1-b89a992d46ea9361\\rw-motion.exe",
+    "motion_sha256_16": "bbb4b4a33789ad73",
+    "rw": "C:\\Users\\you\\worktrees\\reelwright-backend\\core-contract-evidence\\film-protocol-1-b89a992d46ea9361\\rw.exe",
+    "rw_sha256_16": "bfe2a20b42a3e8c1",
+    "voice": "C:\\Users\\you\\worktrees\\reelwright-backend\\core-contract-evidence\\film-protocol-1-b89a992d46ea9361\\rw-voice.exe",
+    "voice_sha256_16": "2f851862786a5ad8"
+  },
+  "library": {
+    "recycle": {
+      "error": null,
+      "film": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\Scratch to delete 17944",
+      "folder_gone": true,
+      "in_recycle_bin": true,
+      "ok": true,
+      "scan_lists_it": false
+    },
+    "rename": {
+      "from": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\The Weekly Figure",
+      "new_folder_exists": true,
+      "old_folder_gone": true,
+      "recents": [],
+      "scan_lists_it": true,
+      "search_renamed": [
+        "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\The Weekly Figure (renamed)"
+      ],
+      "to": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\The Weekly Figure (renamed)"
+    },
+    "seconds": 1.4060741
+  },
+  "made_film": {
+    "approve": {
+      "Err": "The script is not waiting for review: It changed after it stopped for review, or it was already approved."
+    },
+    "approve_stale_refused": false,
+    "audio": {
+      "dictionary": [],
+      "dictionary_path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\.brand-kit\\pronunciation.json",
+      "film": {
+        "bytes": 1236664,
+        "modified_ms": 1795589604320,
+        "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\The Weekly Figure (renamed)\\out\\film.mp4"
+      },
+      "lines": [
+        {
+          "end": 2.84,
+          "id": "s01-n001",
+          "n": 1,
+          "scene": "s01",
+          "start": 0.0,
+          "takes": [
+            {
+              "bytes": 432068,
+              "level_db": -25.4,
+              "modified_ms": 1795589601051,
+              "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\The Weekly Figure (renamed)\\voice\\takes\\take-1120ff6c88ce03d5.wav",
+              "peaks": [
+                1,
+                2,
+                2,
+                63,
+                97,
+                92,
+                44,
+                80,
+                39,
+                84,
+                74,
+                76,
+                62,
+                84,
+                100,
+                69,
+                75,
+                53,
+                41,
+                49,
+                43,
+                56,
+                47,
+                50,
+                58,
+                56,
+                64,
+                54,
+                79,
+                75,
+                46,
+                59,
+                44,
+                60,
+                43,
+                27,
+                22,
+                26,
+                39,
+                56,
+                54,
+                6,
+                6,
+                9,
+                4,
+                0,
+                0,
+                0
+              ],
+              "picked": true,
+              "seconds": 3.0,
+              "seed": 7,
+              "speech_seconds": 2.8
+            }
+          ],
+          "text": "Last week's revenue was nine thousand dollars.",
+          "words": 7,
+          "wpm": 150.0
+        }
+      ],
+      "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\The Weekly Figure (renamed)",
+      "target_wpm": 156.0,
+      "title": "The Weekly Figure",
+      "voiced": true,
+      "wpm": 150.0
+    },
+    "board": {
+      "estimated": false,
+      "gate": {
+        "approved_once": true,
+        "brief_changed": false,
+        "policy": "stop",
+        "provider": "codex",
+        "script_done": true,
+        "state": "approved",
+        "tokens": 21981
+      },
+      "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\The Weekly Figure (renamed)",
+      "rendered": 1,
+      "scenes": [
+        {
+          "estimated": false,
+          "id": "s01",
+          "name": "Last week's revenue was $9,000.",
+          "narration": [
+            "Last week's revenue was nine thousand dollars."
+          ],
+          "on_screen": [
+            "Source: Finance report",
+            "$9,000",
+            "Last week's revenue was $9,000."
+          ],
+          "poster": {
+            "bytes": 10661,
+            "modified_ms": 1795589604606,
+            "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\The Weekly Figure (renamed)\\.reelwright\\posters\\s01.jpg"
+          },
+          "render": {
+            "bytes": 1164238,
+            "modified_ms": 1795589603882,
+            "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\The Weekly Figure (renamed)\\render\\s01.mp4"
+          },
+          "seconds": 3.64,
+          "start": 0.0,
+          "template": "statement",
+          "voice": {
+            "bytes": 524228,
+            "modified_ms": 1795589601064,
+            "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\The Weekly Figure (renamed)\\voice\\scenes\\s01.wav"
+          }
+        }
+      ],
+      "seconds": 3.64,
+      "title": "The Weekly Figure",
+      "voiced": 1
+    },
+    "make": {
+      "answer": null,
+      "answer_routed_at_seconds": null,
+      "attachments": [],
+      "effort": null,
+      "engine_seconds": {
+        "join": 0.235,
+        "render": 2.75,
+        "script": 0.006,
+        "voice": 14.265
+      },
+      "error": null,
+      "log": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\The Weekly Figure (renamed)\\.reelwright\\logs\\make-1795589586985.jsonl",
+      "model": null,
+      "progress_texts": [
+        "Loading the narrator",
+        "Voicing line 1 of 1",
+        "Voiced every line",
+        "Rendering 1 scene",
+        "Rendering scene 1 of 1 · frame 52 of 218",
+        "Rendering scene 1 of 1 · frame 103 of 218",
+        "Rendering scene 1 of 1 · frame 142 of 218",
+        "Rendering scene 1 of 1 · frame 174 of 218",
+        "Rendering scene 1 of 1 · frame 207 of 218",
+        "Rendered 218 of 218 frames",
+        "Joining the scenes and the narration",
+        "Made the film · rendered 1 scene"
+      ],
+      "question": null,
+      "resumed_at_seconds": null,
+      "sign_in": null,
+      "sign_in_reason": null,
+      "state": "done",
+      "tokens": 21981,
+      "wall_seconds": 17.521
+    },
+    "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\The Weekly Figure (renamed)",
+    "reviewed_script_sha256": "9b78f91ab3d9250d92363693c70e01dec2b1e62dc4b8beeac06ce553efca0e21"
+  },
+  "question_film": {
+    "answer_routed": true,
+    "asked": true,
+    "make": {
+      "answer": {
+        "answer": "$9,000 (finance report)",
+        "result": {
+          "ok": true,
+          "provider": "codex",
+          "question_id": "1795589549562234100-q1",
+          "stage": "script",
+          "status": "answer_routed"
+        }
+      },
+      "answer_routed_at_seconds": 9.5439329,
+      "attachments": [],
+      "effort": null,
+      "engine_seconds": {
+        "script": 16.446
+      },
+      "error": null,
+      "log": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\The Weekly Figure\\.reelwright\\logs\\make-1795589549478.jsonl",
+      "model": null,
+      "progress_texts": [
+        "Writing the script with Codex",
+        "The writer asks: Which figure should I use for last week's revenue in The Weekly Figure?",
+        "Writing the script with Codex",
+        "Script ready for your review"
+      ],
+      "question": {
+        "allow_text": true,
+        "event": "NeedsAnswer",
+        "options": [
+          "$9,000 (finance report)",
+          "$12,000 (sales report)"
+        ],
+        "provider": "codex",
+        "question": "Which figure should I use for last week's revenue in The Weekly Figure?",
+        "question_id": "1795589549562234100-q1",
+        "scene_id": null,
+        "source": "ask_user",
+        "stage": "script",
+        "status": "awaiting_user"
+      },
+      "resumed_at_seconds": 9.7163033,
+      "sign_in": null,
+      "sign_in_reason": null,
+      "state": "awaiting_review",
+      "tokens": 21981,
+      "wall_seconds": 16.54
+    },
+    "path": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\426afe2ee4018ba0\\58ede86f-6388-4dde-975e-f7adf3c51fb0\\scratchpad\\lib3\\Reelwright\\UI slice 3\\The Weekly Figure",
+    "script": {
+      "scenes": [
+        {
+          "id": "s01",
+          "narration": [
+            "Last week's revenue was nine thousand dollars."
+          ],
+          "params": {
+            "caption": "Source: Finance report",
+            "highlight": "$9,000",
+            "text": "Last week's revenue was $9,000."
+          }
+        }
+      ],
+      "title": "The Weekly Figure"
+    },
+    "session_record": {
+      "questions": [
+        {
+          "allow_text": true,
+          "answer": "$9,000 (finance report)",
+          "options": [
+            "$9,000 (finance report)",
+            "$12,000 (sales report)"
+          ],
+          "question_id": "1795589549562234100-q1",
+          "scene_id": null,
+          "source": "ask_user",
+          "text": "Which figure should I use for last week's revenue in The Weekly Figure?"
+        }
+      ],
+      "status": "done"
+    },
+    "stopped_for_review_after_answer": true
+  },
+  "total_seconds": 63.7522625
+}

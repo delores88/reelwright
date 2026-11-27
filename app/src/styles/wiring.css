@@ -1,0 +1,66 @@
+/* The ui-wiring pass: the second opinion beside Script review, YouTube's guided export in Accounts,
+   the worker versions on the Needs repair card, and the window's own maximize button. Sizes from
+   tokens.css only; no red: "blocking" uses the highlight, as every warning in the app does. */
+
+/* ---- Script review with the second opinion beside it ---- */
+.rv .rvb { flex: 1 1 0; min-height: 0; display: flex; }
+.rv .rvb > .doc { flex: 1 1 0; min-width: 0; }
+.opn { flex: none; width: 340px; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4) var(--sp-4); margin-right: var(--sp-2); background: var(--surf); border-radius: var(--r-card) var(--r-card) 0 0; }
+.opn > * { flex-shrink: 0; }
+.opn .oph { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--ctl-h); }
+.opn .oph b { font-weight: var(--fw-strong); }
+.opn .oph > .i, .opn .oph > svg { color: var(--accent); }
+.opn .verdict { font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: var(--fw-strong); padding: 2px var(--sp-2); border-radius: var(--r-ctl); }
+.opn .verdict[data-verdict="ready"] { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.opn .verdict[data-verdict="revise"] { color: var(--hl-text); background: var(--hl-soft); box-shadow: inset 0 0 0 1px var(--hl-line); }
+.opn .verdict.stale { color: var(--faint); background: var(--step); box-shadow: none; }
+.opn .oprun { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); background: var(--raise); border-radius: var(--r-card); box-shadow: var(--elev-card); }
+.opn .oprun > .i, .opn .oprun > svg { color: var(--accent); }
+.opn .oprun small { display: block; font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.opn .opmsg, .opn .opst { display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-card); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.opn .opmsg { background: var(--hl-soft); color: var(--hl-text); }
+.opn .opst { background: var(--step); color: var(--text); }
+.opn .opmsg > .i, .opn .opmsg > svg, .opn .opst > .i, .opn .opst > svg { flex: none; margin-top: 1px; }
+.opn .opnone p { color: var(--muted); }
+.opn .opnone p + p { margin-top: var(--sp-2); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.opn .opsum { font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.opn .opl { display: flex; flex-direction: column; gap: var(--sp-2); }
+.opf { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-3); background: var(--raise); border-radius: var(--r-card); box-shadow: var(--elev-card); }
+.opf[data-severity="blocking"] { box-shadow: inset 3px 0 0 var(--hl-line), var(--elev-card); }
+.opf.done { opacity: .85; }
+.opf .opfh { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.opf .sev { font-weight: var(--fw-strong); padding: 0 var(--sp-1); border-radius: var(--r-ctl); }
+.opf .sev[data-severity="blocking"] { color: var(--hl-text); background: var(--hl-soft); }
+.opf .sev[data-severity="suggestion"] { color: var(--muted); background: var(--step); }
+.opf .opfh .lnk { color: var(--accent); }
+.opf .opi { font-size: var(--fs-body); line-height: var(--lh-body); user-select: text; }
+.opf .ops { display: flex; flex-direction: column; gap: 2px; padding: var(--sp-2); background: var(--step); border-radius: var(--r-ctl); font-size: var(--fs-body); line-height: var(--lh-body); user-select: text; }
+.opf .ops small { font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.opf .opa { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); font-size: var(--fs-caption); }
+.opn .opfoot { display: flex; align-items: center; gap: var(--sp-2); margin-top: auto; padding-top: var(--sp-2); }
+/* the line a finding points at, marked until another finding is chosen (nothing fades) */
+.docin .sct .ln.fnd, .docin .sct.fnd { background: var(--hl-soft); box-shadow: -3px 0 0 var(--hl-soft), 3px 0 0 var(--hl-soft); border-radius: var(--r-ctl); }
+/* a narrow review area: the findings go under the script instead of beside it */
+@container (max-width: 760px) {
+  .rv .rvb { flex-direction: column; overflow: auto; }
+  .rv .rvb > .doc { flex: none; overflow: visible; }
+  .opn { width: auto; margin: 0 var(--sp-2); border-radius: 0; overflow: visible; }
+}
+
+/* ---- the composer's model menu and Review settings: the second opinion switch ---- */
+.stp .chk.live { cursor: default; color: var(--text); }
+.stp .chk.live small { display: block; color: var(--faint); }
+.stp .chk.na { color: var(--faint); }
+
+/* ---- Accounts: a platform whose direct posting waits for its approval ---- */
+.accr[data-awaiting] .acca .faint { white-space: nowrap; }
+.accr[data-awaiting] .accn small { color: var(--muted); }
+
+/* ---- Machines: the worker versions on a Needs repair card, and a busy helper ---- */
+.mx .repair-versions { display: grid; grid-template-columns: max-content 1fr; column-gap: var(--sp-3); row-gap: 2px; font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--muted); margin: var(--sp-1) 0; }
+.mx .repair-versions b { color: var(--text); font-weight: var(--fw-strong); font-family: var(--font-mono); }
+.mx .repair-busy { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-caption); color: var(--hl-text); background: var(--hl-soft); border-radius: var(--r-ctl); padding: var(--sp-1) var(--sp-2); }
+
+/* ---- the window's own maximize button: hover and press told by the host (snap layouts, src-tauri/src/window.rs) ---- */
+.wc button.hov { background: var(--fill-hover); }
+.wc button.prs { background: var(--fill-press); }

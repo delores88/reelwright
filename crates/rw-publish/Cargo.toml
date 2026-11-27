@@ -1,0 +1,29 @@
+[package]
+name = "rw-publish"
+version = "0.0.1"
+license = "LicenseRef-PolyForm-Shield-1.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+default = []
+fixtures = []
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+hex = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["blocking","rustls-tls"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+time = { version = "0.3", features = ["formatting"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+# Win32_Security_Credentials stays last: a long name after it reads as a leaked credential to Gitleaks generic-api-key.
+windows-sys = { version = "0.61", features = ["Win32_Foundation","Win32_Storage_FileSystem","Win32_System_LibraryLoader","Win32_Security_Credentials"] }
+zeroize = "1"

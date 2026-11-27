@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "generation": 2,
+  "minimumAppVersion": "0.0.1",
+  "components": [
+    {
+      "id": "blender",
+      "version": "4.5.16",
+      "purpose": "Headless local 3D shot rendering",
+      "license": "GPL-3.0-or-later (Blender application; bundled third-party licenses apply)",
+      "notices": "See the Blender distribution's license directory and third-party notices.",
+      "files": [
+        {
+          "urls": [
+            "https://download.blender.org/release/Blender4.5/blender-4.5.16-windows-x64.zip",
+            "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.5/blender-4.5.16-windows-x64.zip",
+            "https://mirror.clarkson.edu/blender/release/Blender4.5/blender-4.5.16-windows-x64.zip"
+          ],
+          "redirectHosts": [],
+          "sizeBytes": 398426797,
+          "sha256": "e258e90a1ebc14798ad65b3426bc5f11f5e0e013541c61cc7c3ee9bbf4ca0ce6",
+          "unpack": {
+            "kind": "zip"
+          },
+          "installedBytes": null,
+          "unpackedSizeBytes": 3221225472
+        }
+      ]
+    }
+  ]
+}
