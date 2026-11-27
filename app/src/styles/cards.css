@@ -79,3 +79,17 @@
 .nvrow.nfilms .n { color: var(--faint); }
 .nvrow.nfilm { padding-left: 34px; color: var(--muted); }
 .nvrow.nfilm.on { color: var(--accent); }
+
+/* A session film's clips (Scenes dock) and the chat-set note (Mixer, Look), 0.5. */
+.sclips { display: flex; flex-direction: column; gap: 2px; padding: 4px; overflow: auto; }
+.sclip { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; font: inherit; font-size: var(--fs-caption); color: var(--text); text-align: left; cursor: default; }
+.sclip:hover { background: var(--fill-hover); }
+.sclip.on { background: var(--accent-soft); color: var(--accent); }
+.sclip .sc-ic { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 6px; background: var(--fill-ctl); color: var(--muted); }
+.sclip.on .sc-ic { background: var(--accent-fill); color: #fff; }
+.sclip .sc-t { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.sclip .sc-m { color: var(--faint); font-size: 11px; }
+.sclip > .i:last-child { color: var(--faint); flex: none; }
+.sc-empty, .snote { padding: var(--sp-3); color: var(--muted); font-size: var(--fs-caption); line-height: 1.5; }
+.snote { display: flex; gap: 8px; align-items: flex-start; }
+.snote > .i { color: var(--accent); flex: none; margin-top: 2px; }

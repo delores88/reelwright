@@ -20,7 +20,8 @@ import { finishText, jobFor, lastJobFor } from "../state/jobs";
 import { isPreview, pending } from "../engine";
 import { frameArt } from "../ui/art";
 import { I, IB } from "../ui/icons";
-import { attachVideo, playing, refreshSource, shuttle, source, speed, toggle } from "./player-state";
+import { attachVideo, playing, refreshSource, sessionClip, shuttle, source, speed, toggle } from "./player-state";
+import { autoClip } from "./SessionClips";
 
 const pad = (n: number, of: number) => (of >= 10 ? String(n).padStart(2, "0") : String(n));
 
@@ -65,6 +66,8 @@ export function Stage() {
   const sample = () => listingArt() || (isPreview() && film.scenes.length > 0 && !source() && !film.media);
   // A new or changed film (opened, or a job finished) picks its best source again.
   createEffect(on(() => [film.path, film.media], () => refreshSource()));
+  // A film session's film shows its newest video when it opens and when a message makes a new one.
+  autoClip();
   return (
     <div class="stage">
       <Show
@@ -106,7 +109,7 @@ export function Stage() {
       <Show when={source() && !jobFor(film.path)}>
         {(_) => (
           <div class="ov srcov" title={source()!.kind === "film" ? "The finished film, out\\film.mp4" : "This scene's render; the film is not joined yet, so there is no sound"}>
-            {source()!.kind === "film" ? "Film · 60 fps" : `Scene render · no sound`}
+            {source()!.kind === "film" ? "Film · 60 fps" : source()!.kind === "session" ? `Made in this film · ${sessionClip()?.title ?? ""}` : `Scene render · no sound`}
             <Show when={playing() && speed() !== 1}>
               <b> · {speed() > 0 ? `${speed()}×` : `◀ ${-speed()}×`}</b>
             </Show>
