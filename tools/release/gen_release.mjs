@@ -663,9 +663,17 @@ const NEWS = {
     "When a message finishes, its steps fold into one line, for example Ran 12 commands · edited 3 files; click it to see every step.",
     "Commands in a reply fold to one line with Copy; open one to see all of it. Code blocks are calm and readable in light and dark, in place of the dark editor look.",
   ],
+  "0.4.7": [
+    "File > Manage chats shows one tidy row per chat, with Open, Rename and Archive side by side.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
+  "0.4.7": [
+    "Steps show while a message runs and stay folded under it until Reelwright closes; reopening a film shows each message's reply, not its steps.",
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+    "Links in a reply copy their address when clicked; paste it into your browser.",
+  ],
   "0.4.6": [
     "Steps show while a message runs and stay folded under it until Reelwright closes; reopening a film shows each message's reply, not its steps.",
     "One message runs at a time: a message in another chat waits until the running one finishes.",
