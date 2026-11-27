@@ -658,9 +658,19 @@ const NEWS = {
     "Questions and decisions are blue cards with an icon, and their choices are clean numbered rows.",
     "Long words, paths and commands wrap in the chat instead of running off the edge.",
   ],
+  "0.4.6": [
+    "The film session's work shows the way Claude Code shows it: one line per step (Bash, Edit, Read…), the running step shimmering, each line opening to the whole command.",
+    "When a message finishes, its steps fold into one line, for example Ran 12 commands · edited 3 files; click it to see every step.",
+    "Commands in a reply fold to one line with Copy; open one to see all of it. Code blocks are calm and readable in light and dark, in place of the dark editor look.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
+  "0.4.6": [
+    "Steps show while a message runs and stay folded under it until Reelwright closes; reopening a film shows each message's reply, not its steps.",
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+    "Links in a reply copy their address when clicked; paste it into your browser.",
+  ],
   "0.4.5": [
     "One message runs at a time: a message in another chat waits until the running one finishes.",
     "Links in a reply copy their address when clicked; paste it into your browser.",

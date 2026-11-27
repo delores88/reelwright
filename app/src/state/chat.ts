@@ -533,7 +533,10 @@ export async function loadThread(key: string, force = false) {
     }
     setChat("threads", key, (t) => (force ? parts : [...parts, ...(t ?? [])]));
     if (isPreview() && new URLSearchParams(location.search).get("cmdcard") === "1") previewCommandCard(key);
-    if (isPreview() && new URLSearchParams(location.search).get("md") === "1") previewMarkdown(key);
+    if (isPreview() && new URLSearchParams(location.search).get("md") === "1") {
+      previewMarkdown(key);
+      previewRunning(key);
+    }
     if (isPreview() && previewChats() && key !== "library" && key !== "none" && !chat.chats[key]) {
       const now = Date.now();
       setChat("chats", key, [
@@ -776,9 +779,14 @@ export function allowAllCommands(key: string, part: ChatPart) {
 function harnessEvent(key: string, rid: string, e: Record<string, unknown>) {
   const kind = String(e.event ?? "");
   if (kind === "activity") {
-    const action = String(e.action ?? "").replace(/\s+/g, " ").slice(0, 160);
-    const what = `${String(e.tool ?? "")}${action ? ` · ${action}` : ""}`;
-    setChat("threads", key, (t) => (t ?? []).map((p) => (p.rid === rid && p.kind === "acts" && p.acts?.some((a) => a.run) ? { ...p, acts: [{ text: `**Working** · ${what}`, run: true }] } : p)));
+    const tool = String(e.tool ?? "");
+    const cmd = String(e.action ?? "").slice(0, 8000);
+    setChat("threads", key, (t) => {
+      const list = t ?? [];
+      const last = [...list].reverse().find((p) => p.rid === rid && p.kind === "tool");
+      if (last?.running && last.who === tool && last.text === cmd) return list;
+      return [...list.map((p) => (p.rid === rid && p.kind === "tool" && p.running ? { ...p, running: false } : p)), { kind: "tool", rid, who: tool, text: cmd, running: true } as ChatPart];
+    });
   } else if (kind === "approval_request") {
     const approval = String(e.request_id ?? "");
     const part: ChatPart = {
@@ -805,6 +813,17 @@ const previewChats = () => new URLSearchParams(location.search).get("chats") ===
 /** Browser preview only (?md=1): a reply with headings, a table, code, math, a task list and file chips. */
 export function previewMarkdown(key: string) {
   addParts(key, { kind: "user", text: "Plan the bakery film and show me the render settings." });
+  addParts(key, {
+    kind: "tools",
+    rid: "md",
+    steps: [
+      { tool: "Read", cmd: "brief.md" },
+      { tool: "Bash", cmd: "ffprobe -v error -show_entries format=duration music/bakery-edit.wav" },
+      { tool: "Edit", cmd: "stage/projects/bakery/film.js" },
+      { tool: "Bash", cmd: "node tools/render.mjs --project bakery --frames 1-120 --out out/draft.mp4" },
+      { tool: "Bash", cmd: "ffmpeg -y -i out/draft.mp4 -vf fps=1,scale=320:-1,tile=6x2 out/contact.jpg" },
+    ],
+  });
   addParts(key, {
     kind: "reply",
     rid: "md",
@@ -842,6 +861,13 @@ export function previewMarkdown(key: string) {
       "The draft is `out/draft.mp4` and the storyboard is `review/board.png`. Docs: https://example.com/guide",
     ].join("\n"),
   });
+}
+/** Browser preview only (?md=1): the next message, still running: two steps done, one running now. */
+export function previewRunning(key: string) {
+  addParts(key, { kind: "user", text: "Render the vertical cut too." });
+  addParts(key, { kind: "tool", rid: "run", who: "Bash", text: "node tools/render.mjs --project bakery --shape 9x16 --frames 1-120", running: false });
+  addParts(key, { kind: "tool", rid: "run", who: "Edit", text: "stage/projects/bakery/film-vertical.js", running: false });
+  addParts(key, { kind: "tool", rid: "run", who: "Bash", text: "ffmpeg -y -framerate 60 -i frames/v_%04d.png -c:v libx264 -crf 16 -pix_fmt yuv420p out/vertical.mp4", running: true });
 }
 /** Browser preview only (?cmdcard=1): a sample command card, to look at and check its design. */
 export function previewCommandCard(key: string) {
@@ -922,7 +948,13 @@ async function runTurn(key: string, m: SentMessage, via: "claude" | "codex", lab
   }
   // The running line gives way to the outcome; questions asked meanwhile stay where they are, and the
   // ones still unanswered are retired now that the message has ended.
-  setChat("threads", key, (t) => [...(t ?? []).filter((p) => !(p.rid === rid && p.kind === "acts" && p.acts?.some((a) => a.run))), ...parts]);
+  setChat("threads", key, (t) => {
+    const list = t ?? [];
+    // The message's steps fold into one line ("Ran 12 commands · edited 3 files"), opened with a click.
+    const steps = list.filter((p) => p.rid === rid && p.kind === "tool").map((p) => ({ tool: p.who ?? "", cmd: p.text ?? "" }));
+    const kept = list.filter((p) => !(p.rid === rid && ((p.kind === "acts" && p.acts?.some((a) => a.run)) || p.kind === "tool")));
+    return [...kept, ...(steps.length ? [{ kind: "tools" as const, rid, steps }] : []), ...parts];
+  });
   if (turn?.status !== "awaiting_user") retireQuestions(key, rid);
   // Only this turn's own hold on Stop and the mode switch ends here.
   if (chat.request?.rid === rid) setChat({ working: false, request: null });

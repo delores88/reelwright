@@ -857,7 +857,11 @@ export interface SentMessage {
   behavior: string;
 }
 export interface ChatPart {
-  kind: "user" | "reply" | "acts" | "question" | "cards" | "strip" | "ready" | "signin" | "limit" | "legacy_review";
+  kind: "user" | "reply" | "acts" | "question" | "cards" | "strip" | "ready" | "signin" | "limit" | "legacy_review" | "tool" | "tools";
+  /** A film-session step (kind "tool"): running now, or done. */
+  running?: boolean;
+  /** A finished message's steps (kind "tools"): each tool and what it ran. */
+  steps?: { tool: string; cmd: string }[];
   text?: string;
   meta?: string;
   files?: { icon: string; name: string; meta: string }[];

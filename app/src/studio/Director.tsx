@@ -620,6 +620,12 @@ function Part(props: { p: ChatPart; thread: string }) {
           </Show>
         </div>
       </Match>
+      <Match when={props.p.kind === "tool"}>
+        <ToolStep tool={props.p.who ?? ""} cmd={props.p.text ?? ""} running={!!props.p.running} />
+      </Match>
+      <Match when={props.p.kind === "tools"}>
+        <ToolSteps steps={props.p.steps ?? []} />
+      </Match>
       <Match when={props.p.kind === "acts"}>
         <div class="acts">
           <For each={props.p.acts}>
@@ -743,6 +749,69 @@ export function Chat(props: { thread: string }) {
       <Show when={unsavedReview()} keyed>{job => <SaveReviewCard job={job} />}</Show>
       <Show when={recorder.clip}>
         <ClipCard onSend={sendClip} />
+      </Show>
+    </div>
+  );
+}
+
+/** A session step's tool, in plain words. */
+const TOOL: Record<string, string> = { Bash: "Bash", commandExecution: "Command", PowerShell: "PowerShell", Read: "Read", Write: "Write", Edit: "Edit", MultiEdit: "Edit", fileChange: "Edit", Grep: "Search", Glob: "Find", LS: "List", WebFetch: "Fetch", WebSearch: "Search the web", TodoWrite: "Plan", Task: "Agent", mcpToolCall: "Tool" };
+const toolName = (t: string) => TOOL[t] ?? (t || "Step");
+const isCommand = (t: string) => /^(Bash|commandExecution|PowerShell)$/.test(t);
+const isEdit = (t: string) => /^(Write|Edit|MultiEdit|fileChange|NotebookEdit)$/.test(t);
+const isRead = (t: string) => /^(Read|Grep|Glob|LS)$/.test(t);
+/** One line of a step: its first line, spaces squeezed. */
+const firstLine = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** One step, like Claude Code shows it: a summary line that shimmers while it runs; click for the whole of it. */
+function ToolStep(props: { tool: string; cmd: string; running: boolean }) {
+  const [open, setOpen] = createSignal(false);
+  return (
+    <div class="tstep" classList={{ run: props.running, open: open() }}>
+      <button type="button" class="tsl" onClick={() => setOpen((o) => !o)} aria-expanded={open()}>
+        <span class="tdot" />
+        <b>{toolName(props.tool)}</b>
+        <span class="targ">{firstLine(props.cmd)}</span>
+        <I n={open() ? "cd" : "cr"} s="xs" />
+      </button>
+      <Show when={open()}>
+        <div class="tbody">
+          <Markdown text={`\`\`\`${isCommand(props.tool) ? "command" : "text"}\n${props.cmd}\n\`\`\``} />
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+/** A finished message's steps, folded into one line. */
+function ToolSteps(props: { steps: { tool: string; cmd: string }[] }) {
+  const [open, setOpen] = createSignal(false);
+  const summary = () => {
+    const n = (f: (t: string) => boolean) => props.steps.filter((s) => f(s.tool)).length;
+    const runs = n(isCommand);
+    const edits = n(isEdit);
+    const reads = n(isRead);
+    const other = props.steps.length - runs - edits - reads;
+    const parts = [
+      runs && `Ran ${runs} command${runs === 1 ? "" : "s"}`,
+      edits && `edited ${edits} file${edits === 1 ? "" : "s"}`,
+      reads && `read ${reads}`,
+      other && `${other} other step${other === 1 ? "" : "s"}`,
+    ].filter(Boolean) as string[];
+    const s = parts.join(" · ");
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  };
+  return (
+    <div class="tsteps">
+      <button type="button" class="tsl sum" onClick={() => setOpen((o) => !o)} aria-expanded={open()}>
+        <I n="check" s="xs" />
+        <span class="targ">{summary()}</span>
+        <I n={open() ? "cd" : "cr"} s="xs" />
+      </button>
+      <Show when={open()}>
+        <div class="tlist">
+          <For each={props.steps}>{(s) => <ToolStep tool={s.tool} cmd={s.cmd} running={false} />}</For>
+        </div>
       </Show>
     </div>
   );

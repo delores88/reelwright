@@ -201,7 +201,7 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "help.report": { label: "Send a report...", icon: "brief", run: () => setReportOpen(true) },
-  "help.about": { label: "About Reelwright", icon: "help", run: () => tell("Reelwright 0.4.5 · DeloresAI · early access") },
+  "help.about": { label: "About Reelwright", icon: "help", run: () => tell("Reelwright 0.4.6 · DeloresAI · early access") },
   // Docks
   "docks.lock": { label: "Lock docks", run: () => setUi("locked", (l) => !l), checked: () => ui.locked },
   "docks.reset": { label: "Reset docks", run: resetDocks },

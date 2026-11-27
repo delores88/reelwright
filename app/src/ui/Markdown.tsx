@@ -160,9 +160,19 @@ export function renderMarkdown(text: string): string {
     const lines = (pre.textContent ?? "").replace(/\n$/, "").split("\n").length;
     const lang = pre.getAttribute("data-lang") || "text";
     const shell = /^(bash|sh|shell|console|powershell|ps1|pwsh|cmd|bat)$/.test(lang);
+    if (shell) {
+      // A command folds to one line, like a step in Claude Code: "$ ffmpeg -i …"; click to see all of it.
+      const first = (pre.textContent ?? "").split("\n")[0].trim();
+      const det = document.createElement("details");
+      det.className = "cmd";
+      det.innerHTML = `<summary><span class="tdot"></span><b>Command</b><span class="targ">${esc(first)}${lines > 1 ? ` <i>+${lines - 1} more line${lines > 2 ? "s" : ""}</i>` : ""}</span><button type="button" class="copy" data-copy="code">Copy</button></summary>`;
+      pre.replaceWith(det);
+      det.append(pre);
+      continue;
+    }
     const wrap = document.createElement("div");
     wrap.className = `cb${lines > 12 ? " fold" : ""}`;
-    wrap.innerHTML = `<div class="cbh"><span class="lang">${shell ? "Command" : esc(lang)}</span><span class="grow"></span><button type="button" class="copy" data-copy="code">Copy</button></div>`;
+    wrap.innerHTML = `<div class="cbh"><span class="lang">${esc(lang)}</span><span class="grow"></span><button type="button" class="copy" data-copy="code">Copy</button></div>`;
     pre.replaceWith(wrap);
     wrap.append(pre);
     if (lines > 12) {
@@ -206,7 +216,7 @@ function onClick(e: MouseEvent) {
   if (copy) {
     e.preventDefault();
     let text = "";
-    if (copy.dataset.copy === "code") text = copy.closest(".cb")?.querySelector("pre")?.textContent ?? "";
+    if (copy.dataset.copy === "code") text = (copy.closest(".cb") ?? copy.closest(".cmd"))?.querySelector("pre")?.textContent ?? "";
     else if (copy.dataset.copy === "table")
       text = Array.from(copy.closest(".tw")?.querySelectorAll("tr") ?? [])
         .map((tr) => Array.from(tr.children).map((td) => (td.textContent ?? "").trim()).join("\t"))
