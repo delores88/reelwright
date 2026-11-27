@@ -69,6 +69,8 @@ interface ChatState {
   chats: Record<string, FilmChat[]>;
   /** The chat open in each film ("" is the film's first chat). */
   current: Record<string, string>;
+  /** Chats archived in each film: hidden from the tabs, kept with the film, back with Unarchive. */
+  archived: Record<string, string[]>;
 }
 /** The first draft an Ask for changes request is about: its film and the revision shown. */
 export interface DraftTarget {
@@ -82,7 +84,7 @@ export interface DraftTarget {
   review?: boolean;
 }
 
-export const [chat, setChat] = createStore<ChatState>({ threads: {}, draft: "", files: [], working: false, request: null, model: "auto", effort: "high", behavior: "ask", writeMinutes: 15, ask: null, chats: {}, current: {} });
+export const [chat, setChat] = createStore<ChatState>({ threads: {}, draft: "", files: [], working: false, request: null, model: "auto", effort: "high", behavior: "ask", writeMinutes: 15, ask: null, chats: {}, current: {}, archived: {} });
 /** The composer's Writing time limit choices, in minutes (the default is 15). */
 export const WRITE_MINUTES = [5, 15, 30, 60] as const;
 export const [providers, setProviders] = createSignal<Provider[]>([]);
@@ -201,11 +203,57 @@ function withFresh(key: string, saved: FilmChat[]): FilmChat[] {
   fresh.set(key, left);
   return [...left, ...saved];
 }
+const archiveKey = (key: string) => `rw.chats.archived.${key}`;
+/** The film's chats that are not archived, most recent first. */
+export function visibleChats(key: string): FilmChat[] {
+  const hidden = chat.archived[key] ?? [];
+  return (chat.chats[key] ?? []).filter((c) => !hidden.includes(c.id));
+}
+export function archivedChats(key: string): FilmChat[] {
+  const hidden = chat.archived[key] ?? [];
+  return (chat.chats[key] ?? []).filter((c) => hidden.includes(c.id));
+}
+function loadArchived(key: string) {
+  try {
+    setChat("archived", key, JSON.parse(localStorage.getItem(archiveKey(key)) ?? "[]") as string[]);
+  } catch {
+    setChat("archived", key, []);
+  }
+}
+/** Archive a chat (or bring it back). Archiving the open chat opens the next one. */
+export async function archiveChat(key: string, id: string, on: boolean) {
+  const next = on ? [...new Set([...(chat.archived[key] ?? []), id])] : (chat.archived[key] ?? []).filter((x) => x !== id);
+  setChat("archived", key, next);
+  try {
+    localStorage.setItem(archiveKey(key), JSON.stringify(next));
+  } catch {
+    // not kept this time
+  }
+  if (on && currentChat(key) === id) {
+    const other = visibleChats(key)[0];
+    if (other) await openChat(key, other.id);
+    else {
+      setChat("current", key, "");
+      setChat("threads", key, []);
+    }
+  } else if (!on) await openChat(key, id);
+}
+/** Open a film in one of its chats (the Library's chat list): the film opens on that chat. */
+export function pickChat(key: string, id: string) {
+  setChat("current", key, id);
+  setChat("threads", key, undefined as unknown as ChatPart[]);
+  try {
+    localStorage.setItem(`rw.chat.${key}`, id);
+  } catch {
+    // not kept this time
+  }
+}
 /** Read a film's chats again (after a message, or a rename). */
 export async function refreshChats(key: string): Promise<HarnessState | null> {
   if (!inTauri() || key === "library" || key === "none") return null;
   try {
     const st = await studio.harnessState(key);
+    if (!chat.archived[key]) loadArchived(key);
     setChat("chats", key, withFresh(key, st.chats));
     return st;
   } catch {
@@ -484,6 +532,16 @@ export async function loadThread(key: string, force = false) {
     }
     setChat("threads", key, (t) => (force ? parts : [...parts, ...(t ?? [])]));
     if (isPreview() && new URLSearchParams(location.search).get("cmdcard") === "1") previewCommandCard(key);
+    if (isPreview() && new URLSearchParams(location.search).get("md") === "1") previewMarkdown(key);
+    if (isPreview() && previewChats() && key !== "library" && key !== "none" && !chat.chats[key]) {
+      const now = Date.now();
+      setChat("chats", key, [
+        { id: "", provider: "claude", title: "Plan the bakery film", turns: 6, last_ms: now - 4 * 60000 },
+        { id: "c2", provider: "codex", title: "Color grade the morning shots", turns: 3, last_ms: now - 3 * 3600000 },
+        { id: "c3", provider: "claude", title: "Music edit on the beat", turns: 2, last_ms: now - 26 * 3600000 },
+      ]);
+      setChat("current", key, "");
+    }
     void loadUsage(key);
   } catch {
     setChat("threads", key, (t) => t ?? []);
@@ -684,6 +742,7 @@ const admit = (rid: string) => {
  * working in the film's folder. What it makes shows in the Assets dock and plays in the app.
  */
 export function isHarness(key: string): boolean {
+  if (isPreview() && previewChats()) return key !== "library" && key !== "none";
   if (!inTauri()) return false;
   try {
     if (localStorage.getItem(`rw.harness.${key}`) === "1") return true;
@@ -739,6 +798,40 @@ function harnessEvent(key: string, rid: string, e: Record<string, unknown>) {
     }
     addParts(key, part);
   }
+}
+/** Browser preview only (?chats=1): the film has three chats, so the chat tabs show. */
+const previewChats = () => new URLSearchParams(location.search).get("chats") === "1";
+/** Browser preview only (?md=1): a reply with headings, a table, code, math, a task list and file chips. */
+export function previewMarkdown(key: string) {
+  addParts(key, { kind: "user", text: "Plan the bakery film and show me the render settings." });
+  addParts(key, {
+    kind: "reply",
+    rid: "md",
+    text: [
+      "## Plan",
+      "Three scenes, **about 45 s** in all. The cut sits on the beat at $t_n = 0.5\\,n$ seconds.",
+      "",
+      "| Scene | Length | Shot |",
+      "|---|---|---|",
+      "| Open | 6 s | Racks at dawn |",
+      "| The order | 10 s | Loaves on the counter |",
+      "| Close | 8 s | Logo |",
+      "",
+      "- [x] Script written",
+      "- [ ] Music edit",
+      "",
+      "> Every loaf counts.",
+      "",
+      "Render with:",
+      "```powershell",
+      "ffmpeg -i out/draft.mp4 -c:v libx264 -crf 18 out/final.mp4  # 1080p60",
+      "```",
+      "",
+      "$$\\text{bitrate} = \\frac{\\text{size}}{\\text{duration}}$$",
+      "",
+      "The draft is `out/draft.mp4` and the storyboard is `review/board.png`. Docs: https://example.com/guide",
+    ].join("\n"),
+  });
 }
 /** Browser preview only (?cmdcard=1): a sample command card, to look at and check its design. */
 export function previewCommandCard(key: string) {

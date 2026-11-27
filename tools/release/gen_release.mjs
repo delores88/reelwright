@@ -644,9 +644,20 @@ const NEWS = {
     "Every film chat runs with permissions bypassed, as Claude Code and Codex allow: the session never stops to ask before a command. Stop it any time with the stop button.",
     "Reelwright now lives in a new GitHub repository. Earlier versions can't update to this one: download 0.4.3 from deloresai.com and install it over the old version.",
   ],
+  "0.4.4": [
+    "Replies in the chat are drawn properly, the way Claude and ChatGPT draw them: headings, lists, task lists, tables, quotes, links, code with syntax colors and a Copy button, and equations.",
+    "File names in a reply are chips: click one to watch, look at or read the file in Reelwright.",
+    "Each film's chats are tabs across the top of the Director, each marked Claude or Codex. Click to switch, + for a new chat, right-click to rename or archive.",
+    "The Library's Details panel lists the selected film's chats; double-click one to open the film straight into that chat.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
+  "0.4.4": [
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+    "Links in a reply copy their address when clicked; paste it into your browser.",
+    "A session can't yet tell when a long render it started in the background has failed; check the render's own log if a step seems to wait too long.",
+  ],
   "0.4.3": [
     "One message runs at a time: a message in another chat waits until the running one finishes.",
     "When Claude Code or Codex is signed out, the chat shows the AI's own sign-in error. Sign in again in Claude Code or Codex itself (for Claude Code, run claude and log in), then send the message again.",

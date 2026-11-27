@@ -4,7 +4,7 @@
 // or a typed answer, and the composer at the bottom.
 import { createEffect, createSignal, For, Match, on, onMount, Show, Switch } from "solid-js";
 import { studio, type ChatPart, type EditTarget, type JobView, type StageId } from "../engine";
-import { aiName, allowAllCommands, answerQuestion, chat, currentChat, isHarness, loadThread, markAnswered, newChat, openChat, providers, refreshChats, resend, sayWhatRemains, send, setChat } from "../state/chat";
+import { aiName, allowAllCommands, answerQuestion, archiveChat, archivedChats, chat, currentChat, isHarness, visibleChats, loadThread, markAnswered, newChat, openChat, providers, refreshChats, resend, sayWhatRemains, send, setChat } from "../state/chat";
 import { film } from "../state/film";
 import { setDock, setUi, ui, isOpen } from "../state/ui";
 import { cancelWriter, playFilm, resumeWriter, setPrompt, switchWriter, tell } from "../shell/actions";
@@ -13,6 +13,7 @@ import { applyJob, jobFor, unsavedReviewFor } from "../state/jobs";
 import { setOnboardingOpen } from "../state/onboarding";
 import { menuAt, rich, type MenuItem } from "../shell/overlay";
 import { I, IB } from "../ui/icons";
+import Markdown from "../ui/Markdown";
 import { templateName, thumb } from "../ui/art";
 import Composer from "./Composer";
 import Tray from "./Tray";
@@ -585,7 +586,7 @@ function Part(props: { p: ChatPart; thread: string }) {
       </Match>
       <Match when={props.p.kind === "reply"}>
         <div class="rp">
-          {rich(props.p.text ?? "")}
+          <Markdown text={props.p.text ?? ""} />
           <Show when={props.p.meta}>
             <div class="rmeta">{props.p.meta}</div>
           </Show>
@@ -763,9 +764,36 @@ function newChatMenu(key: string): MenuItem[] {
   }));
 }
 
+/** Rename one of the film's chats. */
+function renameChat(key: string, c: { id: string; title: string; provider: string }) {
+  setPrompt({
+    title: "Rename chat",
+    label: `This chat uses ${aiName(c.provider)}`,
+    value: c.title,
+    ok: "Rename",
+    run: async (name) => {
+      try {
+        await studio.harnessRename(key, c.id, name);
+        await refreshChats(key);
+        return null;
+      } catch (e) {
+        return (e as { title?: string }).title ?? "The chat could not be renamed.";
+      }
+    },
+  });
+}
+
+/** A chat tab's right-click menu. */
+function tabMenu(key: string, c: { id: string; title: string; provider: string; turns: number }): MenuItem[] {
+  return [
+    { label: "Rename", icon: "edit", disabled: !c.turns, run: () => renameChat(key, c) },
+    { label: "Archive", detail: "Hidden from the tabs and kept with the film; Unarchive from the chat list", icon: "folder", run: () => void archiveChat(key, c.id, true) },
+  ];
+}
+
 /** This film's chats, most recent first: open one, rename the open one, or start another. */
 function chatsMenu(key: string): MenuItem[] {
-  const list = chat.chats[key] ?? [];
+  const list = visibleChats(key);
   const cur = currentChat(key);
   const running = chat.request?.film === key ? chat.request.rid : null;
   const items: MenuItem[] = [{ head: "This film's chats" }];
@@ -782,25 +810,11 @@ function chatsMenu(key: string): MenuItem[] {
     label: "Rename this chat",
     icon: "edit",
     disabled: !open,
-    run: () =>
-      open &&
-      setPrompt({
-        title: "Rename chat",
-        label: `This chat uses ${aiName(open.provider)}`,
-        value: open.title,
-        ok: "Rename",
-        run: async (name) => {
-          try {
-            await studio.harnessRename(key, open.id, name);
-            await refreshChats(key);
-            return null;
-          } catch (e) {
-            return (e as { title?: string }).title ?? "The chat could not be renamed.";
-          }
-        },
-      }),
+    run: () => open && renameChat(key, open),
   });
   items.push(...newChatMenu(key));
+  const old = archivedChats(key);
+  if (old.length) items.push({ sep: true }, { label: "Archived chats", hint: `${old.length}`, icon: "folder", sub: () => old.map((c) => ({ label: c.title || "Chat", detail: `${aiName(c.provider)} · Unarchive`, run: () => void archiveChat(key, c.id, false) })) });
   if (running) items.push({ label: "A message is still running; new messages wait for it", disabled: true });
   return items;
 }
@@ -848,6 +862,35 @@ export default function DirectorDock(props: { width: number }) {
         />
         <IB n="x" title="Close the Director (Ctrl+Alt+D)" onClick={() => setDock("director", false)} disabled={ui.locked} />
       </div>
+      <Show when={sessions() && !tabbed()}>
+        <div class="chtabs">
+          <div class="chscroll" role="tablist" aria-label="This film's chats">
+          <For each={visibleChats(thread())}>
+            {(c) => (
+              <button
+                type="button"
+                role="tab"
+                class="chtab"
+                classList={{ on: c.id === currentChat(thread()) }}
+                aria-selected={c.id === currentChat(thread())}
+                title={`${c.title || "Chat"} · ${aiName(c.provider)}${c.turns ? ` · ${ago(c.last_ms)}` : ""} (right-click to rename or archive)`}
+                onClick={() => void openChat(thread(), c.id)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  menuAt(e.currentTarget as Element, () => tabMenu(thread(), c), { width: 260, owner: "director" });
+                }}
+              >
+                <span class="ai" data-ai={c.provider}>{aiName(c.provider)}</span>
+                <span class="ell">{c.title || "Chat"}</span>
+              </button>
+            )}
+          </For>
+          </div>
+          <button type="button" class="chtab add" title="New chat: Claude or Codex, one AI per chat" onClick={(e) => menuAt(e.currentTarget as Element, () => newChatMenu(thread()), { width: 300, owner: "director" })}>
+            <I n="plus" s="xs" />
+          </button>
+        </div>
+      </Show>
       <Switch fallback={<><Chat thread={thread()} /><Tray thread={thread()} width={props.width} /><Composer thread={thread()} width={props.width} /></>}>
         <Match when={tabbed() && ui.directorTab === "notes"}>
           <NotesPanel />

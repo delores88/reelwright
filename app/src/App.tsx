@@ -6,6 +6,7 @@ import { createEffect, For, Match, on, onCleanup, onMount, Show, Switch } from "
 import { COMMANDS, runShortcut } from "./shell/commands";
 import { openOverlay } from "./shell/overlay";
 import { OverlayHost } from "./shell/overlay";
+import { PreviewHost } from "./studio/Preview";
 import { refreshJobs } from "./shell/actions";
 import StatusBar from "./shell/StatusBar";
 import TitleBar from "./shell/TitleBar";
@@ -163,6 +164,7 @@ export default function App() {
       </div>
       <StatusBar />
       <OverlayHost />
+      <PreviewHost />
       <Dialogs />
       <AccountsHost />
       <Show when={hardware.open}>

@@ -1,7 +1,7 @@
 {
   "name": "reelwright-app",
   "private": true,
-  "version": "0.4.3",
+  "version": "0.4.4",
   "type": "module",
   "license": "LicenseRef-PolyForm-Shield-1.0.0",
   "description": "Reelwright's interface: SolidJS + TypeScript, built by Vite. Node is a build tool only; nothing here runs at runtime outside the app's own webview.",
@@ -12,6 +12,10 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
+    "highlight.js": "11.12.0",
+    "katex": "0.19.1",
+    "markdown-it": "15.0.3",
+    "markdown-it-task-lists": "2.1.1",
     "solid-js": "^1.9.0"
   },
   "devDependencies": {

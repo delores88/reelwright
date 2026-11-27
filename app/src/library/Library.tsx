@@ -4,7 +4,7 @@
 // Settings) by library_scan; selection works like a desktop list (click,
 // ctrl-click, shift-click), with a right-click menu. The file operations are
 // rw_studio's Library operations; Delete asks first, then uses the Recycle Bin.
-import { createSignal, For, Match, onMount, Show, Switch, untrack } from "solid-js";
+import { createResource, createSignal, For, Match, onMount, Show, Switch, untrack } from "solid-js";
 import type { LibFilm } from "../engine";
 import { studio } from "../engine";
 import { ago, colorOf, gb, lib, projectOf, scan, search, select, selectedFilms, setLib, statusOf, visible, type Scope, type SortKey } from "../state/library";
@@ -16,6 +16,7 @@ import Gutter from "../shell/Gutter";
 import { SideDirector } from "../studio/Studio";
 import { seedOf, thumb } from "../ui/art";
 import { I, IB } from "../ui/icons";
+import { aiName, chat, pickChat } from "../state/chat";
 
 const len = (f: LibFilm) => (f.seconds != null ? mmss(f.seconds) : "");
 const stClass = (f: LibFilm) => {
@@ -413,6 +414,22 @@ function Empty() {
 function Details() {
   const sel = () => selectedFilms();
   const one = () => (sel().length === 1 ? sel()[0] : null);
+  // The film's chats (0.4.4): each opens the film straight into that chat.
+  const [chats] = createResource(
+    () => one()?.path,
+    async (p) => {
+      try {
+        const hidden = chat.archived[p] ?? JSON.parse(localStorage.getItem(`rw.chats.archived.${p}`) ?? "[]");
+        return (await studio.harnessState(p)).chats.filter((c) => !hidden.includes(c.id));
+      } catch {
+        return [];
+      }
+    },
+  );
+  const openInChat = async (path: string, id: string) => {
+    pickChat(path, id);
+    await openFromLibrary();
+  };
   const d = () => lib.details;
   const Cut = (p: { name: string; meta: string; cur?: boolean; off?: boolean }) => (
     <div class="dr" classList={{ cur: p.cur, off: p.off }}>
@@ -513,6 +530,21 @@ function Details() {
                       <I n={/pron/i.test(r.name) ? "mic2" : /sound/i.test(r.name) ? "sound" : "note"} s="xs" />
                       <span class="ell">{r.name.replace(/^[\d-]+ /, "")}</span>
                       <span class="m">{gb(r.bytes)}</span>
+                    </div>
+                  )}
+                </For>
+                <div class="sec">
+                  Chats<span>{chats()?.length ?? 0}</span>
+                </div>
+                <For each={chats() ?? []} fallback={<div class="dr off"><span class="faint">No chats yet</span></div>}>
+                  {(c) => (
+                    <div class="dr" title="Double-click to open the film in this chat" onDblClick={() => void openInChat(f().path, c.id)}>
+                      <button type="button" class="pl" title="Open the film in this chat" onClick={() => void openInChat(f().path, c.id)}>
+                        <I n="newchat" s="xs" />
+                      </button>
+                      <span class="aib" data-ai={c.provider}>{aiName(c.provider)}</span>
+                      <span class="ell">{c.title || "Chat"}</span>
+                      <span class="m">{ago(c.last_ms)}</span>
                     </div>
                   )}
                 </For>

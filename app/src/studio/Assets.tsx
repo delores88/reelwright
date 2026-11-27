@@ -5,14 +5,14 @@
 // composer. The writer and the Director read the assets themselves; this is
 // only a view and a way in.
 import { createEffect, createSignal, For, on, Show } from "solid-js";
-import { mediaUrl, studio, type HarnessArtifact } from "../engine";
+import { mediaUrl, type HarnessArtifact } from "../engine";
 import { addDropped, addPicked, ASSET_ICON, askAbout, bins, heard, loadAssets, loadMade, made, metaOf, nameOf, removeAsset } from "../state/assets";
 import { sizeText } from "../state/chat";
-import { Modal } from "../shell/dialogs";
 import { film } from "../state/film";
 import { setConfirm } from "../shell/actions";
 import { I, IB } from "../ui/icons";
 import { DockFrame } from "./Docks";
+import { previewFile } from "./Preview";
 
 export function AssetsDock(props: { width: number }) {
   const [over, setOver] = createSignal(false);
@@ -20,16 +20,7 @@ export function AssetsDock(props: { width: number }) {
   // The app's own bookkeeping files are not things the session made for the user.
   const OWN = new Set(["asset-index.json", "film.json", "state.json", "script.json", "timeline.json", "brief.md"]);
   const madeList = () => (film.path ? (made[film.path] ?? []).filter((a) => !OWN.has(a.path)) : []);
-  const [preview, setPreview] = createSignal<{ title: string; kind: string; url?: string; text?: string } | null>(null);
-  const open = async (a: HarnessArtifact) => {
-    if (!film.path) return;
-    try {
-      if (a.kind === "video" || a.kind === "image" || a.kind === "audio") setPreview({ title: a.title || a.path, kind: a.kind, url: mediaUrl(await studio.harnessMedia(film.path, a.path)) });
-      else setPreview({ title: a.title || a.path, kind: "text", text: (await studio.harnessText(film.path, a.path)).text });
-    } catch {
-      setPreview({ title: a.title || a.path, kind: "text", text: "This file can't be previewed here. Use the folder button to open it." });
-    }
-  };
+  const open = (a: HarnessArtifact) => void previewFile(a.path, a.title || a.path, a.kind === "video" || a.kind === "image" || a.kind === "audio" ? a.kind : "text");
   const bin = () => (film.path ? bins[film.path] : undefined);
   const list = () => bin()?.index?.assets ?? [];
   const sub = () => (list().length ? `${list().length} file${list().length === 1 ? "" : "s"}` : "");
@@ -116,24 +107,6 @@ export function AssetsDock(props: { width: number }) {
             )}
           </For>
         </div>
-      </Show>
-      <Show when={preview()} keyed>
-        {(p) => (
-          <Modal title={p.title} width={880} onClose={() => setPreview(null)} foot={<span class="grow" />}>
-            <Show when={p.kind === "video"}>
-              <video src={p.url} controls autoplay style={{ width: "100%", "max-height": "70vh", background: "#000" }} />
-            </Show>
-            <Show when={p.kind === "image"}>
-              <img src={p.url} alt={p.title} style={{ width: "100%", "max-height": "70vh", "object-fit": "contain" }} />
-            </Show>
-            <Show when={p.kind === "audio"}>
-              <audio src={p.url} controls autoplay style={{ width: "100%" }} />
-            </Show>
-            <Show when={p.kind === "text"}>
-              <pre style={{ "white-space": "pre-wrap", "max-height": "60vh", overflow: "auto", "font-size": "12px" }}>{p.text}</pre>
-            </Show>
-          </Modal>
-        )}
       </Show>
       <div class="tb2">
         <IB n="plus" title="Add files to the film's assets" onClick={() => void addPicked(film.path)} disabled={!film.path} />
