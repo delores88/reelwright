@@ -677,9 +677,22 @@ const NEWS = {
     "The Scenes dock lists what the chat made, newest first (videos, pictures, sound). Click a video to play it in the player; video file names in a reply play there too.",
     "For films made by their chats, the Mixer and Look docks say that the chat sets the mix and the look, and how to ask for a change, in place of empty controls.",
   ],
+  "0.5.1": [
+    "Use a film's chats from your phone. For a Claude chat, right-click its tab (or use its menu in the side panel) and choose Continue on your phone: it opens in the Claude app under Code, and the work still runs on this PC with the film's folder and tools.",
+    "Codex chats show in the ChatGPT app when your phone is paired with the Codex app on this PC, named after the chat.",
+    "What a chat does on your phone shows in the chat here: Reelwright reads each AI's own history of the chat. A phone badge marks a chat that's on the phone; Take back on this PC (or just sending a message here) brings it back.",
+    "File > Use chats on your phone explains both.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
+  "0.5.1": [
+    "Steps show while a message runs and stay folded under it until Reelwright closes; reopening a film shows each message's reply, not its steps.",
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+    "Clips play one at a time in the player; arranging several on a timeline comes next.",
+    "Before a Claude chat can go to the phone, Claude Code asks once whether to trust your Library folder. Reelwright opens Claude Code for you to answer; it never answers for you.",
+    "Keep Reelwright open while a Claude chat is on the phone: closing it ends phone access for that chat. Send from one place at a time.",
+  ],
   "0.5.0": [
     "Steps show while a message runs and stay folded under it until Reelwright closes; reopening a film shows each message's reply, not its steps.",
     "One message runs at a time: a message in another chat waits until the running one finishes.",
