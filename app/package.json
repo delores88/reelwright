@@ -1,7 +1,7 @@
 {
   "name": "reelwright-app",
   "private": true,
-  "version": "0.4.7",
+  "version": "0.4.8",
   "type": "module",
   "license": "LicenseRef-PolyForm-Shield-1.0.0",
   "description": "Reelwright's interface: SolidJS + TypeScript, built by Vite. Node is a build tool only; nothing here runs at runtime outside the app's own webview.",

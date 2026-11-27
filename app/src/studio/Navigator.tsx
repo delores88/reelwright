@@ -7,7 +7,7 @@ import { createStore } from "solid-js/store";
 import { studio, type FilmChat, type LibFilm } from "../engine";
 import { lib, scan } from "../state/library";
 import { film } from "../state/film";
-import { aiName, archiveChat, chat, currentChat, newChat, openChat, pickChat, refreshChats } from "../state/chat";
+import { aiName, archiveChat, chat, currentChat, loadArchived, newChat, openChat, pickChat, refreshChats } from "../state/chat";
 import { openLibFilm, setPrompt, tell } from "../shell/actions";
 import { menuAt } from "../shell/overlay";
 import { Modal } from "../shell/dialogs";
@@ -37,6 +37,7 @@ export function toggleNav() {
 const [other, setOther] = createStore<Record<string, FilmChat[]>>({});
 async function loadChats(path: string) {
   if (film.path === path) return void refreshChats(path);
+  if (!chat.archived[path]) loadArchived(path);
   try {
     setOther(path, (await studio.harnessState(path)).chats);
   } catch {
@@ -68,70 +69,125 @@ function toggle(k: string, on?: boolean) {
   setOpen(s);
 }
 
-function FilmNode(props: { f: LibFilm }) {
-  const here = () => film.path === props.f.path;
-  const expanded = () => isOpenNode(props.f.path);
+const agoText = (ms: number) => {
+  const m = Math.max(0, (Date.now() - ms) / 60000);
+  if (m < 2) return "just now";
+  if (m < 60) return `${Math.round(m)} min ago`;
+  if (m < 1440) return `${Math.round(m / 60)} h ago`;
+  if (m < 2880) return "yesterday";
+  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+};
+
+/** Start a chat with one AI in a film (opening the film first). */
+async function startChat(f: LibFilm, p: "claude" | "codex") {
+  if (film.path !== f.path) await openLibFilm(f);
+  newChat(f.path, p);
+}
+
+/** A chat's menu in the panel: open, rename, archive, open its film. */
+function chatMenu(f: LibFilm, c: FilmChat) {
+  return [
+    { label: "Open", icon: "newchat", run: () => void openFilmChat(f, c.id) },
+    {
+      label: "Rename",
+      icon: "edit",
+      disabled: !c.turns,
+      run: () =>
+        setPrompt({
+          title: "Rename chat",
+          label: `This chat uses ${aiName(c.provider)} · ${f.name}`,
+          value: c.title,
+          ok: "Rename",
+          run: async (name: string) => {
+            try {
+              await studio.harnessRename(f.path, c.id, name);
+              await loadChats(f.path);
+              return null;
+            } catch (e) {
+              return (e as { title?: string }).title ?? "The chat could not be renamed.";
+            }
+          },
+        }),
+    },
+    { label: "Archive", detail: "Hidden here and in the tabs; kept with the film", icon: "folder", run: () => void archiveChat(f.path, c.id, true).then(() => tell("Archived. File > Manage chats brings it back.")) },
+    { sep: true },
+    { label: `Open the film ${f.name}`, icon: "studio", run: () => void openFilmChat(f) },
+  ];
+}
+
+/** A project in the panel: its chats (from all its films), newest first, then its films, folded. */
+function ProjectNode(props: { id: string | null; name: string; color: string | null; films: LibFilm[] }) {
+  const key = `p:${props.id ?? ""}`;
+  const expanded = () => isOpenNode(key);
+  createEffect(() => {
+    if (expanded()) for (const f of props.films) if (film.path !== f.path && !other[f.path]) void loadChats(f.path);
+  });
+  const rows = () =>
+    props.films
+      .flatMap((f) => chatsOf(f.path).map((c) => ({ f, c })))
+      .sort((x, y) => y.c.last_ms - x.c.last_ms);
+  const [showFilms, setShowFilms] = createSignal(false);
+  const newIn = (e: MouseEvent) =>
+    menuAt(e.currentTarget as Element, () =>
+      (["claude", "codex"] as const).map((p) =>
+        props.films.length > 1
+          ? { label: `New ${aiName(p)} chat`, icon: "newchat", sub: () => props.films.map((f) => ({ label: `in ${f.name}`, run: () => void startChat(f, p) })) }
+          : { label: `New ${aiName(p)} chat`, icon: "newchat", run: () => void startChat(props.films[0], p) },
+      ),
+    );
   return (
     <>
-      <div class="nvrow film" classList={{ on: here() && !chatsOf(props.f.path).length }} title={props.f.path}>
-        <button
-          type="button"
-          class="nvtw"
-          aria-label={expanded() ? "Hide chats" : "Show chats"}
-          onClick={() => {
-            toggle(props.f.path);
-            if (expanded()) void loadChats(props.f.path);
-          }}
-        >
+      <div class="nvrow proj">
+        <button type="button" class="nvpl" onClick={() => toggle(key)}>
           <I n={expanded() ? "cd" : "cr"} s="xs" />
+          <i class="sw" style={{ background: props.color ? `var(--${props.color})` : "var(--faint)" }} />
+          <span class="ell">{props.name}</span>
         </button>
-        <button
-          type="button"
-          class="nvlab"
-          classList={{ cur: here() }}
-          onClick={() => {
-            toggle(props.f.path, true);
-            void loadChats(props.f.path);
-            void openFilmChat(props.f);
-          }}
-        >
-          <I n="studio" s="xs" />
-          <span class="ell">{props.f.name}</span>
+        <button type="button" class="nvadd" title={`New chat in ${props.name}`} aria-label={`New chat in ${props.name}`} onClick={newIn}>
+          <I n="plus" s="xs" />
         </button>
       </div>
       <Show when={expanded()}>
-        <For each={chatsOf(props.f.path)} fallback={<div class="nvrow nchat none">No chats yet</div>}>
-          {(c) => (
-            <button
-              type="button"
+        <For each={rows()} fallback={<div class="nvrow nchat none">No chats yet. + starts one.</div>}>
+          {(r) => (
+            <div
               class="nvrow nchat"
-              classList={{ on: here() && currentChat(props.f.path) === c.id }}
-              title={`${c.title || "Chat"} · ${aiName(c.provider)}`}
-              onClick={() => void openFilmChat(props.f, c.id)}
+              classList={{ on: film.path === r.f.path && currentChat(r.f.path) === r.c.id }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                menuAt(e.currentTarget as Element, () => chatMenu(r.f, r.c), { width: 260 });
+              }}
             >
-              <span class="ai" data-ai={c.provider}>{aiName(c.provider)}</span>
-              <span class="ell">{c.title || "Chat"}</span>
-            </button>
+              <button type="button" class="nvc" title={`${r.c.title || "Chat"} · ${aiName(r.c.provider)} · ${r.f.name}`} onClick={() => void openFilmChat(r.f, r.c.id)}>
+                <span class="ai" data-ai={r.c.provider}>{aiName(r.c.provider)}</span>
+                <span class="nvt">
+                  <span class="ell">{r.c.title || "Chat"}</span>
+                  <span class="nvs ell">
+                    {r.f.name} · {agoText(r.c.last_ms)}
+                  </span>
+                </span>
+              </button>
+              <button type="button" class="nvmore" title="Rename, archive or open" aria-label="Chat actions" onClick={(e) => menuAt(e.currentTarget as Element, () => chatMenu(r.f, r.c), { width: 260 })}>
+                <I n="more" s="xs" />
+              </button>
+            </div>
           )}
         </For>
-        <button
-          type="button"
-          class="nvrow nchat add"
-          onClick={(e) =>
-            menuAt(e.currentTarget as Element, () =>
-              (["claude", "codex"] as const).map((p) => ({
-                label: `New ${aiName(p)} chat`,
-                icon: "newchat",
-                run: async () => {
-                  if (film.path !== props.f.path) await openLibFilm(props.f);
-                  newChat(props.f.path, p);
-                },
-              })),
-            )
-          }
-        >
-          <I n="plus" s="xs" /> New chat
+        <button type="button" class="nvrow nfilms" onClick={() => setShowFilms((x) => !x)}>
+          <I n={showFilms() ? "cd" : "cr"} s="xs" />
+          <span class="ell">Films</span>
+          <span class="n">{props.films.length}</span>
         </button>
+        <Show when={showFilms()}>
+          <For each={props.films}>
+            {(f) => (
+              <button type="button" class="nvrow nfilm" classList={{ on: film.path === f.path }} title={f.path} onClick={() => void openFilmChat(f)}>
+                <I n="studio" s="xs" />
+                <span class="ell">{f.name}</span>
+              </button>
+            )}
+          </For>
+        </Show>
       </Show>
     </>
   );
@@ -175,15 +231,7 @@ export default function Navigator() {
           <For each={[...projects().map((p) => ({ id: p.id as string | null, name: p.name, color: p.color })), { id: null, name: "Not in a project", color: null }]}>
             {(p) => (
               <Show when={filmsIn(p.id).length}>
-                <button type="button" class="nvrow proj" onClick={() => toggle(`p:${p.id ?? ""}`)}>
-                  <I n={isOpenNode(`p:${p.id ?? ""}`) ? "cd" : "cr"} s="xs" />
-                  <i class="sw" style={{ background: p.color ? `var(--${p.color})` : "var(--faint)" }} />
-                  <span class="ell">{p.name}</span>
-                  <span class="n">{filmsIn(p.id).length}</span>
-                </button>
-                <Show when={isOpenNode(`p:${p.id ?? ""}`)}>
-                  <For each={filmsIn(p.id)}>{(f) => <FilmNode f={f} />}</For>
-                </Show>
+                <ProjectNode id={p.id} name={p.name} color={p.color} films={filmsIn(p.id)} />
               </Show>
             )}
           </For>

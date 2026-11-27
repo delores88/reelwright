@@ -61,3 +61,21 @@
 .cmgr tr.off td { color: var(--faint); }
 .qcard .qh .qi { margin-left: 0; }
 .qcard .qh > span:not(.qi):last-child { margin-left: auto; font-weight: 400; }
+
+/* The panel (0.4.8): chats sit under their project; films fold below them. */
+.nvrow.proj { padding: 0; gap: 0; }
+.nvrow.proj .nvpl { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 28px; padding: 0 6px; border: 0; background: none; font: inherit; font-weight: var(--fw-strong); color: inherit; text-align: left; }
+.nvrow.proj .nvadd, .nvrow.nchat .nvmore { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border: 0; border-radius: 6px; background: none; color: var(--muted); opacity: 0; }
+.nvrow.proj:hover .nvadd, .nvrow.nchat:hover .nvmore, .nvrow.nchat.on .nvmore { opacity: 1; }
+.nvrow.proj .nvadd:hover, .nvrow.nchat .nvmore:hover { background: var(--fill-hover); color: var(--text); }
+.nvrow.nchat { padding: 0 2px 0 16px; min-height: 38px; }
+.nvrow.nchat .nvc { display: flex; align-items: flex-start; gap: 8px; flex: 1; min-width: 0; padding: 4px 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; }
+.nvrow.nchat .ai { margin-top: 2px; }
+.nvrow.nchat .nvt { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.nvrow.nchat .nvt > .ell { color: var(--text); }
+.nvrow.nchat.on .nvt > .ell { color: var(--accent); font-weight: var(--fw-strong); }
+.nvrow.nchat .nvs { font-size: 11px; color: var(--faint); }
+.nvrow.nfilms { padding-left: 16px; color: var(--muted); margin-top: 2px; }
+.nvrow.nfilms .n { color: var(--faint); }
+.nvrow.nfilm { padding-left: 34px; color: var(--muted); }
+.nvrow.nfilm.on { color: var(--accent); }

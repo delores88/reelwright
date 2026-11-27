@@ -213,7 +213,7 @@ export function archivedChats(key: string): FilmChat[] {
   const hidden = chat.archived[key] ?? [];
   return (chat.chats[key] ?? []).filter((c) => hidden.includes(c.id));
 }
-function loadArchived(key: string) {
+export function loadArchived(key: string) {
   try {
     setChat("archived", key, JSON.parse(localStorage.getItem(archiveKey(key)) ?? "[]") as string[]);
   } catch {
