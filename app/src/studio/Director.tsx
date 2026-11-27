@@ -961,7 +961,7 @@ export default function DirectorDock(props: { width: number }) {
                 <span class="ai" data-ai={c.provider}>{aiName(c.provider)}</span>
                 <span class="ell">{c.title || "Chat"}</span>
                 <Show when={onPhone(thread(), c.id)}>
-                  <span class="phb" title="On your phone now. Right-click to take it back.">
+                  <span class="phb" title="Live on your phone. Right-click for its link.">
                     <I n="phone" s="xs" />
                   </span>
                 </Show>

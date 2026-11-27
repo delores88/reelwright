@@ -8,7 +8,7 @@ mod scene_schema;
 pub mod scene_v2;
 pub mod session;
 pub use session::harness;
-pub use windows_job::OwnedProcess;
+pub use windows_job::{OwnedProcess, OwnedPty};
 // Use the motion engine's actual parameter schemas and cross-field checks without
 // linking the GPU renderer into the provider process.
 #[allow(dead_code)]

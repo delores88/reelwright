@@ -1,11 +1,12 @@
-// Phone access (0.5.1): use a film's chats from your phone through each AI's own remote access.
-// Claude: "Continue on your phone" runs Claude Code's Remote Control for the chat, so it shows in the
-// Claude app (Code) and on claude.ai/code. Codex: Reelwright's Codex chats are Codex threads on this
-// PC, so a phone paired with the Codex app here lists them, named "Reelwright · <chat>". Either way,
-// what the chat did on the phone joins the chat here (the backend reads the AI's own history).
+// Phone access (0.5.2): use a film's chats from your phone through each AI's own remote access.
+// Claude: every Claude chat runs live with Claude Code's Remote Control once it has a message, so it's
+// in the Claude app (Code) and on claude.ai/code while Reelwright is open, even while it's working.
+// "Continue on your phone" brings an older chat live. Codex: Reelwright's Codex chats are Codex
+// threads on this PC, so a phone paired with the Codex app here lists them, named "Reelwright · <chat>".
+// Either way, what the chat did on the phone joins the chat here (the backend reads the AI's own history).
 import { createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import { studio } from "../engine";
-import { chat, fromPhone, hooks, loadPhone, loadThread, toPhone } from "../state/chat";
+import { chat, fromPhone, hooks, loadPhone, loadThread, phoneLinks, toPhone } from "../state/chat";
 import { Modal } from "../shell/dialogs";
 import { tell } from "../shell/actions";
 import type { MenuItem } from "../shell/overlay";
@@ -37,13 +38,13 @@ export async function sendToPhone(key: string, c: { id: string; title: string })
   else setShown({ kind: "error", text: r.why });
 }
 
-/** Take a chat back from the phone. */
+/** Take a chat off the phone. */
 export async function takeBack(key: string, id: string) {
   try {
     const n = await fromPhone(key, id);
-    tell(n ? `Back on this PC, with ${n} message${n === 1 ? "" : "s"} from your phone.` : "Back on this PC.");
+    tell(n ? `Off your phone. ${n} message${n === 1 ? "" : "s"} from your phone are in the chat.` : "Off your phone.");
   } catch (e) {
-    tell((e as { detail?: string }).detail ?? "The chat could not be taken back.");
+    tell((e as { detail?: string }).detail ?? "The chat could not be taken off the phone.");
   }
 }
 
@@ -61,12 +62,18 @@ hooks.harnessDone = (key: string) => {
 export function phoneItems(key: string, c: { id: string; title: string; provider: string; turns: number }): MenuItem[] {
   if (c.provider === "codex")
     return [{ label: "Use on your phone…", detail: "Codex chats show in the ChatGPT app when it's paired with Codex on this PC", icon: "phone", run: () => setShown({ kind: "how" }) }];
-  if (onPhone(key, c.id))
-    return [{ label: "Take back on this PC", detail: "The phone's messages are in the chat", icon: "laptop", run: () => void takeBack(key, c.id) }];
+  if (onPhone(key, c.id)) {
+    const link = phoneLinks[key]?.[c.id] ?? null;
+    return [
+      { label: "Live on your phone", detail: "In the Claude app under Code while Reelwright is open, even while it works", icon: "phone", disabled: true },
+      { label: "Copy its phone link", detail: link ?? "The link appears once Claude has connected", icon: "copy", disabled: !link, run: () => link && void navigator.clipboard.writeText(link).then(() => tell("Copied the link.")) },
+      { label: "Take off your phone", detail: "Its live session closes; what it did stays in the chat", icon: "laptop", run: () => void takeBack(key, c.id) },
+    ];
+  }
   return [
     {
       label: "Continue on your phone",
-      detail: c.turns ? "Open it in the Claude app; keep Reelwright open here" : "Send it a message first",
+      detail: c.turns ? "Brings it live in the Claude app; keep Reelwright open here" : "Send it a message first",
       icon: "phone",
       disabled: !c.turns,
       run: () => void sendToPhone(key, c),
@@ -112,7 +119,7 @@ export function PhoneHost() {
               <Show when={s.kind === "trust"}>
                 <button
                   type="button"
-                  class="btn"
+                  class="tbn big"
                   onClick={() => {
                     if (s.kind !== "trust") return;
                     void studio.phoneTrust(s.key).catch(() => tell("Claude Code could not be opened."));
@@ -122,7 +129,7 @@ export function PhoneHost() {
                 </button>
                 <button
                   type="button"
-                  class="btn pri"
+                  class="pbn big"
                   onClick={() => {
                     if (s.kind !== "trust") return;
                     close();
@@ -133,7 +140,7 @@ export function PhoneHost() {
                 </button>
               </Show>
               <Show when={s.kind !== "trust"}>
-                <button type="button" class="btn pri" onClick={close}>
+                <button type="button" class="pbn big" onClick={close}>
                   OK
                 </button>
               </Show>
@@ -149,7 +156,7 @@ export function PhoneHost() {
                     <p>
                       <b>{v().title}</b> is on your phone now, as <b>Reelwright · {v().title}</b>.
                     </p>
-                    <Steps items={["On your phone, open the Claude app and tap Code.", "Pick the chat (it has a computer icon with a green dot).", "Keep Reelwright open on this PC: the work runs here, with this film's tools."]} />
+                    <Steps items={["On your phone, open the Claude app and tap Code.", "Pick the chat (it has a computer icon with a green dot).", "Keep Reelwright open on this PC: the work runs here, with this film's tools, and you can watch it work from the phone."]} />
                     <Show when={v().link}>
                       {(l) => (
                         <p class="pmuted">
@@ -157,7 +164,7 @@ export function PhoneHost() {
                         </p>
                       )}
                     </Show>
-                    <p class="pmuted">What you do there shows in this chat. Take it back from the chat's menu, or just send a message here.</p>
+                    <p class="pmuted">It's one chat: what you send from either place shows in both. Send from one place at a time.</p>
                   </div>
                 )}
               </Match>
@@ -170,7 +177,7 @@ export function PhoneHost() {
               <Match when={s.kind === "how"}>
                 <div>
                   <p>
-                    <b>Claude chats.</b> Right-click the chat's tab (or use its ⋯ in the side panel) and choose Continue on your phone. It shows in the Claude app under Code.
+                    <b>Claude chats.</b> Each one is live on your phone from its first message: open the Claude app, tap Code, and pick "Reelwright · " and the chat's name. You can watch it work and send it messages there. For an older chat, right-click its tab and choose Continue on your phone.
                   </p>
                   <p>
                     <b>Codex chats.</b> They're Codex conversations on this PC, so Codex's own phone access lists them as "Reelwright · " and the chat's name.

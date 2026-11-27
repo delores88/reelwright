@@ -1,53 +1,33 @@
-//! Phone access (0.5.1): a film's chats can be used from the user's phone through each AI's own
-//! remote access, and what the chat did there joins the chat in Reelwright.
+//! Phone access. Claude chats run live (crate::live, 0.5.2): each is an interactive Claude Code
+//! session with Remote Control on, so it's in the Claude app (Code) and on claude.ai/code while
+//! Reelwright is open, including while a message is running. "Continue on your phone" brings an
+//! older chat live without sending anything. Codex chats are Codex threads on this PC, so a phone
+//! paired with the Codex app lists them, named after the chat.
 //!
-//! - Claude: Reelwright runs Claude Code's Remote Control (`claude remote-control --session-id
-//!   <the chat's session>`) in the film's folder while the chat is on the phone. The chat shows in
-//!   the Claude app (Code) and on claude.ai/code. Closing Reelwright ends it.
-//! - Codex: Reelwright's Codex chats are ordinary Codex threads on this PC, so a phone paired with
-//!   the Codex app on this PC (Codex's own Remote access) lists them, named after the chat.
-//!
-//! Either way, `sync` reads the AI's own transcript of each chat and keeps the messages sent from
-//! outside Reelwright as the chat's turns. Reelwright never touches either program's sign-in,
-//! pairing or folder trust.
+//! `sync` reads the AI's own transcript of each chat and keeps the messages sent from outside
+//! Reelwright as the chat's turns. Reelwright never touches either program's sign-in, pairing or
+//! folder trust.
 use crate::{
     harness::{self, Outside},
-    library,
+    library, live,
 };
-use anyhow::{Context, Result, bail, ensure};
-use rw_agents::OwnedProcess;
-use serde::Serialize;
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
     ffi::OsString,
     fs::{self, File},
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::Command,
     sync::{LazyLock, Mutex},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime},
 };
 
-/// Remote Control runs in its own kill-on-close job, so closing Reelwright ends phone access too.
-struct Live {
-    child: OwnedProcess,
-    since_ms: u64,
-}
-static PHONE: LazyLock<Mutex<HashMap<(PathBuf, String), Live>>> = LazyLock::new(Mutex::default);
 /// Transcripts already read, by path and change time, so a refresh reads only what changed.
 static SEEN: LazyLock<Mutex<HashMap<PathBuf, SystemTime>>> = LazyLock::new(Mutex::default);
 static CODEX_PATHS: LazyLock<Mutex<HashMap<String, PathBuf>>> = LazyLock::new(Mutex::default);
 
-#[derive(Serialize)]
-pub struct PhoneChat {
-    pub chat: String,
-    pub since_ms: u64,
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
 
 fn home() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
@@ -123,6 +103,8 @@ fn ours(text: &str) -> bool {
         || t.starts_with("Caveat:")
         || t.starts_with("[Request interrupted")
         || t.starts_with("# AGENTS.md")
+        // A long message typed into a live session can be kept as a paste marker.
+        || t.starts_with("[Pasted text")
 }
 
 fn texts(content: &Value, kinds: &[&str]) -> String {
@@ -208,71 +190,24 @@ pub fn sync(dir: &Path, film: &Path) -> usize {
     added
 }
 
-/// Hand a film's Claude chat to the phone (Claude Code's Remote Control).
+/// Bring a film's Claude chat live on the phone without sending anything. Returns its link.
 /// `tools_env` is the film's tool kit (ffmpeg, Blender), the same the app's own turns get.
-pub fn start(dir: &Path, film: &Path, chat: &str, title: &str, tools_env: &BTreeMap<String, String>) -> Result<()> {
-    let key = (dir.to_path_buf(), chat.to_owned());
-    if let Some(l) = PHONE.lock().unwrap().get_mut(&key)
-        && matches!(l.child.try_wait(), Ok(None))
-    {
-        return Ok(());
-    }
-    ensure!(!harness::is_running(dir), "A message is running in this film. It goes to the phone when it finishes.");
+pub fn start(dir: &Path, film: &Path, chat: &str, title: &str, tools_env: &BTreeMap<String, String>) -> Result<Option<String>> {
     let (provider, session) = harness::session_of(dir, chat).context("This chat has no Claude session yet. Send it a message first.")?;
     ensure!(provider == "claude", "Codex chats are on your phone already when it's paired with the Codex app on this PC.");
-    let exe = rw_agents::film::provider_executable("claude")?;
-    let name = format!("Reelwright · {}", title.chars().filter(|c| !c.is_control()).take(60).collect::<String>());
-    fs::create_dir_all(dir)?;
-    let log = dir.join("phone.log");
-    let out = File::create(&log)?;
-    let at = folder(film);
     let mut env = rw_agents::harness::environment();
     env.extend(tools_env.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))));
-    let args: Vec<OsString> = ["remote-control", "--session-id", &session, "--name", &name, "--permission-mode", "bypassPermissions"]
-        .into_iter()
-        .map(Into::into)
-        .collect();
-    let mut child = OwnedProcess::spawn(&exe, &args, &at, &env).context("Claude Code could not be started")?;
-    for stream in [child.stdout.take(), child.stderr.take()].into_iter().flatten() {
-        let mut to = out.try_clone()?;
-        let mut from = stream;
-        std::thread::spawn(move || {
-            let _ = std::io::copy(&mut from, &mut to);
-        });
-    }
-    std::thread::sleep(Duration::from_secs(5));
-    if let Some(code) = child.try_wait()? {
-        let mut said = String::new();
-        let _ = File::open(&log).and_then(|mut f| f.read_to_string(&mut said));
-        let low = said.to_lowercase();
-        if low.contains("not trusted") || low.contains("trust dialog") {
-            bail!("trust: Claude Code hasn't been told to trust this film's folder yet.");
-        }
-        bail!("Claude's Remote Control stopped (code {code}): {}", said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no detail"));
-    }
-    PHONE.lock().unwrap().insert(key, Live { child, since_ms: now_ms() });
-    Ok(())
+    live::go_live(&live::Start { dir, film, chat, title, resume: Some(&session), model: None, effort: None, env })
 }
 
-/// What Remote Control printed for the chat (its link to the session), when it is on the phone.
-pub fn link(dir: &Path) -> Option<String> {
-    let mut said = String::new();
-    File::open(dir.join("phone.log")).ok()?.read_to_string(&mut said).ok()?;
-    said.split_whitespace().find(|w| w.starts_with("https://")).map(|w| w.trim_end_matches(['.', ',', ')']).to_owned())
+/// The film's chats that are live on the phone now.
+pub fn list(dir: &Path) -> Vec<live::LiveChat> {
+    live::list(dir)
 }
 
-/// The film's chats that are on the phone now.
-pub fn list(dir: &Path) -> Vec<PhoneChat> {
-    let mut all = PHONE.lock().unwrap();
-    all.retain(|_, l| matches!(l.child.try_wait(), Ok(None)));
-    all.iter().filter(|((d, _), _)| d == dir).map(|((_, c), l)| PhoneChat { chat: c.clone(), since_ms: l.since_ms }).collect()
-}
-
-/// Take a chat back: stop Remote Control and bring the phone's messages into the chat. Returns how many.
+/// Take a chat off the phone (its live session closes) and keep what it did there. Returns how many phone messages are new.
 pub fn stop(dir: &Path, film: &Path, chat: &str) -> Result<usize> {
-    let live = PHONE.lock().unwrap().remove(&(dir.to_path_buf(), chat.to_owned()));
-    if let Some(mut live) = live {
-        let _ = live.child.terminate();
+    if live::close(dir, chat) {
         std::thread::sleep(Duration::from_millis(300));
     }
     Ok(sync(dir, film))

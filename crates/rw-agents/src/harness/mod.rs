@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const GUIDE: &str = "You are directing this film in its project folder. Read the brief and assets there. Use work/ for scratch, work/previews/ for previews, and out/ for finished artwork and video. Use the installed creative tools available on PATH or in RW_FFMPEG_EXE, RW_BLENDER_EXE and RW_EXE. Keep film work in this folder. Report actual outputs and any tool failures.";
+pub const GUIDE: &str = "You are directing this film in its project folder. Read the brief and assets there. Use work/ for scratch, work/previews/ for previews, and out/ for finished artwork and video. Use the installed creative tools available on PATH or in RW_FFMPEG_EXE, RW_BLENDER_EXE and RW_EXE. Keep film work in this folder. Report actual outputs and any tool failures.";
 
 /// Shared by Studio and the nested CLI supervisor. Copy only named OS, sign-in
 /// directory and local-tool settings. Never enumerate ambient credential values.

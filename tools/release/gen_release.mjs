@@ -683,9 +683,21 @@ const NEWS = {
     "What a chat does on your phone shows in the chat here: Reelwright reads each AI's own history of the chat. A phone badge marks a chat that's on the phone; Take back on this PC (or just sending a message here) brings it back.",
     "File > Use chats on your phone explains both.",
   ],
+  "0.5.2": [
+    "Claude chats are live on your phone: from its first message, each Claude chat runs with Claude Code's Remote Control, so you can watch it work and send it messages from the Claude app (Code) while Reelwright is open on your PC. It's one chat: what you send from either place shows in both.",
+    "Right-click a chat's tab for its phone link, or to take it off your phone. Continue on your phone brings an older chat live without sending anything.",
+    "The phone dialog's buttons look like buttons.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
+  "0.5.2": [
+    "Steps show while a message runs and stay folded under it until Reelwright closes; reopening a film shows each message's reply, not its steps.",
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+    "Clips play one at a time in the player; arranging several on a timeline comes next.",
+    "Before Claude chats can be live on your phone, Claude Code asks once whether to trust your Library folder. Reelwright opens Claude Code for you to answer; it never answers for you.",
+    "Keep Reelwright open: closing it closes the chats' live sessions. Up to six Claude chats stay live at once; the one idle longest closes first.",
+  ],
   "0.5.1": [
     "Steps show while a message runs and stay folded under it until Reelwright closes; reopening a film shows each message's reply, not its steps.",
     "One message runs at a time: a message in another chat waits until the running one finishes.",

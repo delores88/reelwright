@@ -206,6 +206,174 @@ impl OwnedProcess {
         Ok(())
     }
 }
+/// A provider process on its own pseudo-console (an invisible terminal), in a kill-on-close job.
+/// Used to run Claude Code interactively with Remote Control on, so a film chat is live on the
+/// user's phone (0.5.2). Write keystrokes to `input`; `output` carries the terminal's screen bytes
+/// and must be drained continuously.
+pub struct OwnedPty {
+    process: Handle,
+    job: Handle,
+    console: windows_sys::Win32::System::Console::HPCON,
+    pub input: Option<File>,
+    pub output: Option<File>,
+}
+// Plain owned kernel handles; moving them between threads is sound.
+unsafe impl Send for OwnedPty {}
+impl OwnedPty {
+    pub fn spawn(
+        exe: &Path,
+        args: &[OsString],
+        cwd: &Path,
+        env: &BTreeMap<OsString, OsString>,
+        cols: i16,
+        rows: i16,
+    ) -> Result<Self> {
+        use windows_sys::Win32::System::Console::{COORD, CreatePseudoConsole};
+        unsafe {
+            let job = Handle(CreateJobObjectW(null(), null()));
+            if job.0.is_null() {
+                return Err(std::io::Error::last_os_error()).context("create owned terminal job");
+            }
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if SetInformationJobObject(
+                job.0,
+                JobObjectExtendedLimitInformation,
+                (&limits as *const _) as *const c_void,
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            ) == 0
+            {
+                return Err(std::io::Error::last_os_error()).context("set terminal containment");
+            }
+            let (in_read, in_write) = pipe()?;
+            let (out_read, out_write) = pipe()?;
+            let mut console = 0;
+            let hr = CreatePseudoConsole(COORD { X: cols, Y: rows }, in_read.0, out_write.0, 0, &mut console);
+            if hr != 0 {
+                bail!("create pseudo-console (HRESULT {hr:#x})");
+            }
+            // The pseudo-console holds its own copies of its ends.
+            drop(in_read);
+            drop(out_write);
+            let mut attribute_size = 0;
+            InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut attribute_size);
+            let mut attribute_storage = vec![0usize; attribute_size.div_ceil(size_of::<usize>())];
+            let attributes = attribute_storage.as_mut_ptr().cast();
+            if InitializeProcThreadAttributeList(attributes, 1, 0, &mut attribute_size) == 0 {
+                close_pty(console);
+                return Err(std::io::Error::last_os_error()).context("initialize terminal attributes");
+            }
+            struct Attributes(LPPROC_THREAD_ATTRIBUTE_LIST);
+            impl Drop for Attributes {
+                fn drop(&mut self) {
+                    unsafe {
+                        DeleteProcThreadAttributeList(self.0);
+                    }
+                }
+            }
+            let attributes = Attributes(attributes);
+            if UpdateProcThreadAttribute(
+                attributes.0,
+                0,
+                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
+                console as *const c_void,
+                size_of::<windows_sys::Win32::System::Console::HPCON>(),
+                null_mut(),
+                null(),
+            ) == 0
+            {
+                close_pty(console);
+                return Err(std::io::Error::last_os_error()).context("attach pseudo-console");
+            }
+            let mut startup: STARTUPINFOEXW = zeroed();
+            startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+            // No inherited standard handles: the child talks only to its pseudo-console.
+            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            startup.lpAttributeList = attributes.0;
+            let application = wide(exe.as_os_str());
+            let directory = wide(cwd.as_os_str());
+            let mut command = command_line(exe.as_os_str(), args)?;
+            let mut environment: Vec<u16> = Vec::new();
+            let mut env_sorted: Vec<_> = env.iter().collect();
+            env_sorted.sort_by_key(|(key, _)| key.to_string_lossy().to_ascii_uppercase());
+            for (key, value) in env_sorted {
+                environment.extend(key.encode_wide());
+                environment.push(b'=' as u16);
+                environment.extend(value.encode_wide());
+                environment.push(0);
+            }
+            environment.push(0);
+            let mut info: PROCESS_INFORMATION = zeroed();
+            let created = CreateProcessW(
+                application.as_ptr(),
+                command.as_mut_ptr(),
+                null(),
+                null(),
+                0,
+                CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                environment.as_ptr().cast(),
+                directory.as_ptr(),
+                &startup.StartupInfo,
+                &mut info,
+            );
+            if created == 0 {
+                let e = std::io::Error::last_os_error();
+                close_pty(console);
+                return Err(e).context("launch provider executable on its terminal");
+            }
+            let process = Handle(info.hProcess);
+            let main_thread = Handle(info.hThread);
+            if AssignProcessToJobObject(job.0, process.0) == 0 {
+                let error = std::io::Error::last_os_error();
+                TerminateProcess(process.0, 1);
+                close_pty(console);
+                return Err(error).context("contain suspended terminal process; launch refused");
+            }
+            if ResumeThread(main_thread.0) == u32::MAX {
+                close_pty(console);
+                return Err(std::io::Error::last_os_error()).context("resume terminal process");
+            }
+            Ok(Self { process, job, console, input: Some(in_write.file()), output: Some(out_read.file()) })
+        }
+    }
+    pub fn try_wait(&mut self) -> Result<Option<i32>> {
+        unsafe {
+            match WaitForSingleObject(self.process.0, 0) {
+                WAIT_TIMEOUT => Ok(None),
+                WAIT_OBJECT_0 => {
+                    let mut code = 0;
+                    if GetExitCodeProcess(self.process.0, &mut code) == 0 {
+                        return Err(std::io::Error::last_os_error()).context("read terminal process result");
+                    }
+                    Ok(Some(code as i32))
+                }
+                _ => Err(std::io::Error::last_os_error()).context("wait for terminal process"),
+            }
+        }
+    }
+    pub fn terminate(&mut self) -> Result<()> {
+        unsafe {
+            if TerminateJobObject(self.job.0, 1) == 0 {
+                return Err(std::io::Error::last_os_error()).context("stop terminal job");
+            }
+        }
+        Ok(())
+    }
+}
+impl Drop for OwnedPty {
+    fn drop(&mut self) {
+        unsafe {
+            TerminateJobObject(self.job.0, 1);
+            close_pty(self.console);
+        }
+    }
+}
+unsafe fn close_pty(console: windows_sys::Win32::System::Console::HPCON) {
+    if console != 0 {
+        unsafe { windows_sys::Win32::System::Console::ClosePseudoConsole(console) };
+    }
+}
+
 fn pipe() -> Result<(Handle, Handle)> {
     unsafe {
         let mut attrs = SECURITY_ATTRIBUTES {

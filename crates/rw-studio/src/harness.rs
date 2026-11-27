@@ -655,8 +655,8 @@ pub fn send(
         let turns: Vec<Turn> = records.iter().map(|r| r.turn.clone()).chain(std::iter::once(turn.clone())).collect();
         chats(dir, &turns).into_iter().find(|c| c.id == req.chat).map(|c| c.title).filter(|t| !t.trim().is_empty())
     };
-    if let Some(title) = title {
-        args.extend(["--title".into(), title.into()]);
+    if let Some(title) = &title {
+        args.extend(["--title".into(), title.clone().into()]);
     }
     let mut env = rw_agents::harness::environment();
     env.extend(kit.env.iter().map(|(k, v)| (k.into(), v.into())));
@@ -668,28 +668,44 @@ pub fn send(
     save(dir, &records)?;
     let index = records.len() - 1;
     let mut protocol = Protocol {
-        session: resume,
+        session: resume.clone(),
         completed: false,
         failure: None,
     };
-    let result = perform(
-        &live,
-        exe,
-        &args,
-        &ordinary,
-        &env,
-        prompt,
-        &mut protocol,
-        &req.provider,
-        |e| {
-            if e["event"] == "session_started" {
-                records[index].session = e["session_id"].as_str().map(String::from);
-                save(dir, &records)?;
-            }
-            emit(e.clone());
+    let mut on_event = |e: &Value| -> Result<()> {
+        if e["event"] == "session_started" {
+            records[index].session = e["session_id"].as_str().map(String::from);
+            save(dir, &records)?;
+        }
+        emit(e.clone());
+        Ok(())
+    };
+    // Claude chats run live (0.5.2): an interactive Claude Code session with Remote Control on, so
+    // the chat is on the user's phone while it works. RW_LIVE_CLAUDE=0 uses the one-shot runner.
+    let live_claude = req.provider == "claude" && req.mode == "bypass" && std::env::var_os("RW_LIVE_CLAUDE").is_none_or(|v| v != "0");
+    let result = if live_claude {
+        let start = crate::live::Start {
+            dir,
+            film,
+            chat: &req.chat,
+            title: title.as_deref().unwrap_or("Film chat"),
+            resume: resume.as_deref(),
+            model: req.model.as_deref(),
+            effort: req.effort.as_deref(),
+            env: env.clone(),
+        };
+        let stopped = || live.lock().unwrap().stopped;
+        crate::live::turn(&start, &prompt, &stopped, &mut |e| {
+            protocol.event(&live, &e)?;
+            on_event(&e)
+        })
+        .and_then(|()| {
+            ensure!(protocol.failure.is_some() || protocol.completed, "The film session ended without finishing its reply.");
             Ok(())
-        },
-    );
+        })
+    } else {
+        perform(&live, exe, &args, &ordinary, &env, prompt, &mut protocol, &req.provider, &mut on_event)
+    };
     let mut l = live.lock().unwrap();
     // On protocol errors dispose of the adapter and descendants before reading outputs.
     if let Some(mut child) = l.child.take() {

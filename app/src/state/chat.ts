@@ -251,11 +251,15 @@ export function pickChat(key: string, id: string) {
     // not kept this time
   }
 }
-/** Which of the film's chats are on the phone now. */
+/** Phone links of live chats, by film and chat. */
+export const phoneLinks: Record<string, Record<string, string | null>> = {};
+/** Which of the film's chats are live on the phone now. */
 export async function loadPhone(key: string) {
   if ((!inTauri() && !isPreview()) || key === "library" || key === "none") return;
   try {
-    setChat("phone", key, (await studio.phoneList(key)).map((p) => p.chat));
+    const list = await studio.phoneList(key);
+    phoneLinks[key] = Object.fromEntries(list.map((p) => [p.chat, p.link ?? null]));
+    setChat("phone", key, list.map((p) => p.chat));
   } catch {
     // none
   }
@@ -270,7 +274,7 @@ export async function toPhone(key: string, id: string, title: string): Promise<{
     return { ok: false, why: (e as { detail?: string; title?: string }).detail ?? (e as { title?: string }).title ?? "It could not go to the phone." };
   }
 }
-/** Take a chat back from the phone: its phone messages join the chat. */
+/** Take a chat off the phone (its live session closes); what it did there stays in the chat. */
 export async function fromPhone(key: string, id: string): Promise<number> {
   const n = await studio.phoneStop(key, id);
   await loadPhone(key);
@@ -946,7 +950,6 @@ async function runTurn(key: string, m: SentMessage, via: "claude" | "codex", lab
       // Every film chat bypasses permissions (Ben, 0.4.3: "All chats should be set to bypass permissions"),
       // as Claude Code and Codex allow: the session never stops to ask before a command.
       const cid = currentChat(key);
-      if ((chat.phone[key] ?? []).includes(cid)) await fromPhone(key, cid);
       const h = await studio.harnessSend(key, rid, cid, via, m.text, m.model, m.model ? m.effort : null, m.behavior, m.attach, "bypass");
       try {
         localStorage.setItem(`rw.harness.${key}`, "1");

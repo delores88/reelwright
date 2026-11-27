@@ -101,8 +101,7 @@ pub async fn harness_phone_start(app: tauri::AppHandle, path: String, chat: Stri
     let places = places(&app);
     blocking(move || {
         let kit = finishing::toolkit(&places, &film);
-        rw_studio::phone::start(&dir, &film, &chat, &title, &kit.env).map_err(card)?;
-        Ok(rw_studio::phone::link(&dir))
+        rw_studio::phone::start(&dir, &film, &chat, &title, &kit.env).map_err(card)
     })
     .await
 }
@@ -112,7 +111,7 @@ pub async fn harness_phone_stop(app: tauri::AppHandle, path: String, chat: Strin
     blocking(move || rw_studio::phone::stop(&dir, &film, &chat).map_err(card)).await
 }
 #[tauri::command]
-pub async fn harness_phone_list(app: tauri::AppHandle, path: String) -> Result<Vec<rw_studio::phone::PhoneChat>, StudioError> {
+pub async fn harness_phone_list(app: tauri::AppHandle, path: String) -> Result<Vec<rw_studio::live::LiveChat>, StudioError> {
     let (_, dir) = paths(&app, &path)?;
     blocking(move || Ok(rw_studio::phone::list(&dir))).await
 }
