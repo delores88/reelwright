@@ -1,6 +1,6 @@
 {
-  "tag": "v0.4.3",
-  "installer": "Reelwright_0.4.3_x64-setup.exe",
+  "tag": "v0.4.4",
+  "installer": "Reelwright_0.4.4_x64-setup.exe",
   "manifest": {
     "schemaVersion": 1,
     "appId": "reelwright",
@@ -2399,9 +2399,59 @@
       "textFile": "tools/release/licenses/_tauri-apps_api@2.12.5.txt"
     },
     {
+      "purl": "pkg:npm/argparse@3.0.4",
+      "license": "PSF-2.0",
+      "textFile": "tools/release/licenses/argparse@3.0.4.txt"
+    },
+    {
+      "purl": "pkg:npm/commander@15.1.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/commander@15.1.0.txt"
+    },
+    {
       "purl": "pkg:npm/csstype@3.2.4",
       "license": "MIT",
       "textFile": "tools/release/licenses/csstype@3.2.4.txt"
+    },
+    {
+      "purl": "pkg:npm/highlight.js@11.12.0",
+      "license": "BSD-3-Clause",
+      "textFile": "tools/release/licenses/highlight.js@11.12.0.txt"
+    },
+    {
+      "purl": "pkg:npm/katex@0.19.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/katex@0.19.1.txt"
+    },
+    {
+      "purl": "pkg:npm/linkify-it@6.1.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/linkify-it@6.1.0.txt"
+    },
+    {
+      "purl": "pkg:npm/markdown-it@15.0.3",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/markdown-it@15.0.3.txt"
+    },
+    {
+      "purl": "pkg:npm/markdown-it-task-lists@2.1.1",
+      "license": "ISC",
+      "textFile": "tools/release/licenses/markdown-it-task-lists@2.1.1.txt"
+    },
+    {
+      "purl": "pkg:npm/entities@8.1.0",
+      "license": "BSD-2-Clause",
+      "textFile": "tools/release/licenses/entities@8.1.0.txt"
+    },
+    {
+      "purl": "pkg:npm/mdurl@2.1.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/mdurl@2.1.0.txt"
+    },
+    {
+      "purl": "pkg:npm/punycode.js@2.3.1",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/punycode.js@2.3.1.txt"
     },
     {
       "purl": "pkg:npm/seroval@1.6.12",
@@ -2419,9 +2469,14 @@
       "textFile": "tools/release/licenses/solid-js@1.9.20.txt"
     },
     {
+      "purl": "pkg:npm/uc.micro@3.0.0",
+      "license": "MIT",
+      "textFile": "tools/release/licenses/uc.micro@3.0.0.txt"
+    },
+    {
       "purl": "file:Reelwright",
       "license": "LicenseRef-PolyForm-Shield-1.0.0",
-      "textFile": "tools/release/licenses/Reelwright@0.4.3.txt"
+      "textFile": "tools/release/licenses/Reelwright@0.4.4.txt"
     },
     {
       "purl": "file:\\expanded\\$PLUGINSDIR\\StartMenu",
@@ -2524,9 +2579,9 @@
       "textFile": "tools/release/licenses/reelwright@0.0.1.txt"
     },
     {
-      "purl": "pkg:npm/reelwright-app@0.4.3",
+      "purl": "pkg:npm/reelwright-app@0.4.4",
       "license": "LicenseRef-PolyForm-Shield-1.0.0",
-      "textFile": "tools/release/licenses/reelwright-app@0.4.3.txt"
+      "textFile": "tools/release/licenses/reelwright-app@0.4.4.txt"
     },
     {
       "purl": "pkg:cargo/rustversion@1.0.23",
