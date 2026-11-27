@@ -829,6 +829,23 @@ export function installPreview() {
           (w.__reportActs ??= []).push(cmd);
           return null;
         }
+        case "harness_state": {
+          // Preview only (?chats=1): each sample film has a few chats, so the chat pages have something to show.
+          if (q.get("chats") !== "1") throw { title: "No film session in the preview" };
+          const film = String(args.path);
+          const name = film.split(/[\\/]/).pop() ?? "";
+          const h = 3600000;
+          const now = Date.now();
+          const sets: Record<string, [string, "claude" | "codex", string, number, number][]> = {
+            "Shelf Reset Basics": [["", "claude", "Plan the bakery film", 6, 0.07], ["c2", "codex", "Color grade the morning shots", 3, 3], ["c3", "claude", "Music edit on the beat", 2, 26]],
+            "Budget Walkthrough": [["", "claude", "Script the budget walkthrough", 9, 5], ["c2", "claude", "Tighten scene 4", 2, 30]],
+            "Front Desk Tour": [["", "codex", "Shot list for the front desk", 4, 50]],
+            "Week in Review": [["", "claude", "Weekly recap, vertical", 5, 72]],
+            "One Order, Every Loaf": [["", "claude", "Short from the main film", 3, 96], ["c2", "codex", "Captions in Spanish", 2, 98]],
+          };
+          const chats = (sets[name] ?? []).map(([id, provider, title, turns, ago]) => ({ id, provider, title, turns, last_ms: now - ago * h }));
+          return { turns: [], active: null, chats };
+        }
         case "director_history": {
           // The sample conversations are drawn as chat parts (the mockups' moments); turns sent in the preview come back as turns.
           const film = String(args.path);

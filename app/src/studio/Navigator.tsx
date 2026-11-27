@@ -250,6 +250,7 @@ export function ChatsManager() {
                     <td>{r.c.turns}</td>
                     <td>{when(r.c.last_ms)}</td>
                     <td class="acts">
+                      <div class="cacts">
                       <button
                         type="button"
                         class="tbn"
@@ -295,6 +296,7 @@ export function ChatsManager() {
                       >
                         {r.archived ? "Unarchive" : "Archive"}
                       </button>
+                      </div>
                     </td>
                   </tr>
                 )}

@@ -53,9 +53,11 @@
 .cmgr table { width: 100%; border-collapse: collapse; font-size: var(--fs-caption); table-layout: fixed; }
 .cmgr th { position: sticky; top: 0; background: var(--raise); text-align: left; font-weight: var(--fw-strong); color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--stroke-ctl); }
 .cmgr td { padding: 6px 8px; border-bottom: 1px solid var(--stroke-ctl); vertical-align: middle; }
-.cmgr th:nth-child(1) { width: 34%; } .cmgr th:nth-child(2) { width: 9%; } .cmgr th:nth-child(3) { width: 20%; } .cmgr th:nth-child(4) { width: 8%; } .cmgr th:nth-child(5) { width: 13%; }
+.cmgr th:nth-child(1) { width: 26%; } .cmgr th:nth-child(2) { width: 8%; } .cmgr th:nth-child(3) { width: 17%; } .cmgr th:nth-child(4) { width: 9%; } .cmgr th:nth-child(5) { width: 15%; } .cmgr th:nth-child(6) { width: 25%; }
 .cmgr td.ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmgr td.acts { display: flex; gap: 4px; justify-content: flex-end; }
+.cmgr td.acts { white-space: nowrap; text-align: right; }
+.cmgr .cacts { display: flex; flex-direction: row; gap: 4px; justify-content: flex-end; align-items: center; }
+.cmgr .cacts .tbn { flex: none; width: auto; margin: 0; }
 .cmgr tr.off td { color: var(--faint); }
 .qcard .qh .qi { margin-left: 0; }
 .qcard .qh > span:not(.qi):last-child { margin-left: auto; font-weight: 400; }
