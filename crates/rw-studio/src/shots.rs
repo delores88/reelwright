@@ -242,3 +242,41 @@ mod tests {
         assert!(undo(f, "shots/title-card.blend").is_err());
     }
 }
+
+#[cfg(test)]
+mod real {
+    /// RW_BLENDER=<blender.exe, or a python with bpy> RW_FFMPEG=<ffmpeg> RW_SHOT=<a .blend>
+    /// cargo test -p rw-studio real_shot -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_shot() {
+        let blender = std::path::PathBuf::from(std::env::var("RW_BLENDER").unwrap());
+        let ffmpeg = std::path::PathBuf::from(std::env::var("RW_FFMPEG").unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        std::fs::create_dir_all(film.join("shots")).unwrap();
+        std::fs::copy(std::env::var("RW_SHOT").unwrap(), film.join("shots/title-card.blend")).unwrap();
+        let shot = "shots/title-card.blend";
+        let info = super::inspect(&blender, film, shot).unwrap();
+        println!("objects: {:?}", info["objects"].as_array().unwrap().iter().map(|o| o["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>());
+        let edits = serde_json::json!([
+            {"object": "Title", "op": "text", "value": "From Reelwright"},
+            {"object": "Title", "op": "key", "prop": "position", "frame": 40, "value": [0, 0, 2]},
+            {"object": "Title", "op": "easing", "prop": "position", "frame": 40, "value": "ease_in_out"}
+        ]);
+        println!("apply: {}", super::apply(&blender, film, shot, &edits).unwrap());
+        let after = super::inspect(&blender, film, shot).unwrap();
+        let title = after["objects"].as_array().unwrap().iter().find(|o| o["name"] == "Title").unwrap();
+        println!("text: {} keys: {}", title["text"], title["keys"]["position"]);
+        assert_eq!(title["text"], "From Reelwright");
+        let mut last = 0;
+        let preview = super::render(&blender, &ffmpeg, film, shot, true, |p| last = p).unwrap();
+        println!("preview {preview} progress {last} bytes {}", std::fs::metadata(film.join(&preview)).unwrap().len());
+        let l = super::list(film);
+        println!("list: {:?}", l);
+        assert_eq!(l[0].versions, 1);
+        assert_eq!(super::undo(film, shot).unwrap(), 0);
+        let back = super::inspect(&blender, film, shot).unwrap();
+        assert_eq!(back["objects"].as_array().unwrap().iter().find(|o| o["name"] == "Title").unwrap()["text"], "Edited in Reelwright");
+    }
+}
