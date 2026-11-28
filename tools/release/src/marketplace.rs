@@ -25,14 +25,21 @@ pub fn trusted_checkout(dir: &Path) -> Result<String> {
     )?;
     Ok(CONTRACT_COMMIT.into())
 }
-fn api(endpoint: &str) -> Result<Value> {
+fn api_with(endpoint: &str, options: &[&str]) -> Result<Value> {
     ensure!(
         env::var_os("RW_RELEASE_LOCAL_ONLY").as_deref() != Some(std::ffi::OsStr::new("1")),
         "live GitHub metadata disabled for this local-only run"
     );
     Ok(serde_json::from_slice(&run(Command::new("gh")
         .env("GH_PROMPT_DISABLED", "1")
-        .args(["api", endpoint]))?)?)
+        .arg("api").args(options).arg(endpoint))?)?)
+}
+fn api(endpoint: &str) -> Result<Value> {
+    api_with(endpoint, &[])
+}
+fn entries(endpoint: &str) -> Result<Vec<Value>> {
+    let pages: Vec<Vec<Value>> = serde_json::from_value(api_with(endpoint, &["--paginate", "--slurp"])?)?;
+    Ok(pages.into_iter().flatten().collect())
 }
 fn resolve_tag(tag: &str) -> Result<String> {
     let reference = api(&format!("repos/{REPO}/git/ref/tags/{tag}"))?;
@@ -90,8 +97,12 @@ pub fn identity(
         "GitHub release, tag and NSIS asset",
         (|| {
             safe_name(tag)?;
-            let release = api(&format!("repos/{REPO}/releases/tags/{tag}"))
-                .context(format!("no accessible release for {tag}"))?;
+            // The by-tag REST endpoint only returns published releases. The list
+            // includes drafts when the authenticated user has repository push access.
+            let releases = entries(&format!("repos/{REPO}/releases?per_page=100"))?;
+            let mut matching = releases.iter().filter(|release| release["tag_name"] == tag);
+            let release = matching.next().with_context(|| format!("no accessible release for {tag}"))?;
+            ensure!(matching.next().is_none(), "multiple releases match {tag}");
             ensure!(
                 release["tag_name"] == tag && release["prerelease"] == prerelease,
                 "release tag or channel mismatch"
@@ -108,17 +119,8 @@ pub fn identity(
             // The release object may paginate its assets separately.
             let rid = m["release"]["id"].as_u64().unwrap();
             let endpoint = format!("repos/{REPO}/releases/{rid}/assets?per_page=100");
-            let pages: Value = serde_json::from_slice(&run(Command::new("gh")
-                .env("GH_PROMPT_DISABLED", "1")
-                .args(["api", "--paginate", "--slurp", &endpoint]))?)?;
-            let mut matches = Vec::new();
-            for page in pages.as_array().context("asset pages")? {
-                for asset in page.as_array().context("asset page")? {
-                    if asset["name"] == filename {
-                        matches.push(asset);
-                    }
-                }
-            }
+            let assets = entries(&endpoint)?;
+            let matches: Vec<_> = assets.iter().filter(|asset| asset["name"] == filename).collect();
             ensure!(
                 matches.len() == 1,
                 "expected exactly one named installer asset"

@@ -150,11 +150,42 @@ const NOT_COVERED: [&str; 2] = [
     "The Marketplace and this dry run scan neither first-launch downloads (narrator and ffmpeg) nor the optional Blender download.",
 ];
 
+/// Assemble the publication files from the verified installer, the package's
+/// distribution notices/SBOM/notes, and the manifest with the real GitHub IDs.
+fn final_assets(out: &Path, installer: &Path, expected: &str, notes: &Path) -> Result<()> {
+    ensure!(notes.file_name().and_then(|n| n.to_str()) == Some("RELEASE-NOTES.md"), "expected the package's RELEASE-NOTES.md");
+    let package = notes.parent().context("release notes folder missing")?;
+    let original = fs::read_to_string(package.join("SHA256SUMS")).context("read the original package checksums")?;
+    let staging = tempfile::tempdir_in(out)?;
+    let mut sums = String::new();
+    for (name, source) in [
+        ("deloresai.manifest.json", out.join("deloresai.manifest.json")),
+        ("payload.cdx.json", package.join("payload.cdx.json")),
+        ("THIRD-PARTY-NOTICES.txt", package.join("THIRD-PARTY-NOTICES.txt")),
+        ("RELEASE-NOTES.md", notes.to_owned()),
+        (expected, installer.to_owned()),
+    ] {
+        let dest = staging.path().join(name);
+        fs::copy(&source, &dest).with_context(|| format!("copy release file {name}"))?;
+        let row = format!("{}  {name}", hash_file(&dest)?);
+        if name != "deloresai.manifest.json" {
+            let mut matching = original.lines().filter(|line| line.split_once("  ").is_some_and(|(_, file)| file == name));
+            ensure!(matching.next() == Some(row.as_str()) && matching.next().is_none(),
+                "{name} differs from the original package checksums");
+        }
+        sums.push_str(&row);
+        sums.push('\n');
+    }
+    fs::write(staging.path().join("SHA256SUMS"), sums)?;
+    fs::rename(staging.path(), out.join("release"))?;
+    Ok(())
+}
+
 fn dry_run() -> Result<bool> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     ensure!(
-        (4..=5).contains(&args.len()) && args[0] == "dry-run",
-        "usage: rw-release dry-run REPO MARKETPLACE_CHECKOUT NEW_OUTPUT_DIR [LOCAL_NSIS_INSTALLER]"
+        (4..=6).contains(&args.len()) && args[0] == "dry-run",
+        "usage: rw-release dry-run REPO MARKETPLACE_CHECKOUT NEW_OUTPUT_DIR [LOCAL_NSIS_INSTALLER [PACKAGE_RELEASE-NOTES.md]]"
     );
     let repo = PathBuf::from(&args[1]).canonicalize()?;
     let market = PathBuf::from(&args[2]).canonicalize()?;
@@ -235,7 +266,7 @@ fn dry_run() -> Result<bool> {
     ] {
         sums.push_str(&format!("{}  {name}\n", hash_file(&out.join(name))?));
     }
-    if let (Some(path), Some(hash)) = (installer, installer_hash) {
+    if let (Some(path), Some(hash)) = (&installer, installer_hash) {
         let name = safe_name(
             path.file_name()
                 .and_then(|s| s.to_str())
@@ -250,6 +281,10 @@ fn dry_run() -> Result<bool> {
         &out.join("dry-run.json"),
         &json!({"sourceCommit":head,"scope":"local backend release preflight","passed":passed,"checks":checks.0,"notCovered":NOT_COVERED}),
     )?;
+    if passed && let Some(notes) = args.get(5) {
+        final_assets(&out, installer.as_deref().context("missing installer")?, expected, Path::new(notes))?;
+        println!("Final GitHub release files: {}", out.join("release").display());
+    }
     Ok(passed)
 }
 
