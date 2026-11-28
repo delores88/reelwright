@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const GUIDE: &str = "You are directing this film in its project folder. Read the brief and assets there. Use work/ for scratch, work/previews/ for previews, and out/ for finished artwork and video. Use the installed creative tools available on PATH or in RW_FFMPEG_EXE, RW_BLENDER_EXE and RW_EXE. Keep film work in this folder. Report actual outputs and any tool failures.";
+pub const GUIDE: &str = "You are directing this film in its project folder. Read the brief and assets there. Use work/ for scratch, work/previews/ for previews, and out/ for finished artwork and video. Use the installed creative tools available on PATH or in RW_FFMPEG_EXE, RW_BLENDER_EXE and RW_EXE. Keep film work in this folder. Report actual outputs and any tool failures. When Blender is available (RW_BLENDER_EXE), build animated shots in Blender and save each as a scene in shots/<shot>.blend, with plainly named objects (Title, Logo, Name title, Camera) and keyframed motion, then render it to out/<shot>.mp4: the user edits those scenes' text, colors and moves in Reelwright's Timeline.";
 
 /// Shared by Studio and the nested CLI supervisor. Copy only named OS, sign-in
 /// directory and local-tool settings. Never enumerate ambient credential values.
