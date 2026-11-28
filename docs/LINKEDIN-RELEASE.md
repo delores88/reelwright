@@ -5,7 +5,7 @@
 **Goal:** a new Reelwright version in which a user connects their **personal** LinkedIn account and posts an approved film with its text to their own feed, from the app.
 
 ## Source and entry points
-- **Repo:** `github.com/delores88/reelwright` (public, PolyForm Shield 1.0.0). Local checkout `C:\Users\Benny\OneDrive\Desktop\Reelwright`, branch `main`. The latest release is 0.5.7 (tag `v0.5.7`, commit `6408031`); Marketplace admission of 0.5.7 is still pending on stale ClamAV signatures, so 0.5.6 is the version currently offered. Work on your own branch (`codex/linkedin-058`) in your own worktree.
+- **Repo:** `github.com/delores88/reelwright` (public, PolyForm Shield 1.0.0). Branch `main`. The latest release is 0.5.7 (tag `v0.5.7`, commit `6408031`); Marketplace admission of 0.5.7 is still pending on stale ClamAV signatures, so 0.5.6 is the version currently offered. Work on your own branch (`codex/linkedin-058`) in your own worktree.
 - **LinkedIn code (already written):**
   - `crates/rw-publish/src/oauth.rs`: native PKCE sign-in at `https://www.linkedin.com/oauth/native-pkce/authorization`, scopes `openid profile w_member_social`, token exchange at `/oauth/v2/accessToken`, account check at `/v2/userinfo`.
   - `crates/rw-publish/src/linkedin.rs`: Videos API `initializeUpload`, part uploads with ETags, `finalizeUpload`, a processing check, then one `POST /rest/posts` as `urn:li:person:{id}` (visibility PUBLIC or CONNECTIONS). Header `LinkedIn-Version: 202611`.
@@ -19,10 +19,10 @@
 YouTube connect and upload; LinkedIn guided export; the whole LinkedIn API path in code, covered by fake-transport tests in `crates/rw-publish/src/tests.rs`. Nothing has ever run against the real LinkedIn API, because no LinkedIn app exists.
 
 ## What blocks it (outside the code)
-1. **A LinkedIn app and its client id.** LinkedIn's Create app form requires a LinkedIn **Page**; a member profile cannot own an app, and no DeloresAI Page exists. *Owner decision (Ben): create a public DeloresAI Page, or use another Page he controls.* The marketing publisher chat owns the Developer Portal steps and will send the public client id.
+1. **A LinkedIn app and its client id.** LinkedIn's Create app form requires a LinkedIn **Page**; a member profile cannot own an app, and no DeloresAI Page exists. *Owner decision: create a public DeloresAI Page, or use another Page the owner controls.* The marketing publisher chat owns the Developer Portal steps and will send the public client id.
 2. **Products on that app:** "Sign In with LinkedIn using OpenID Connect" (`openid profile`) and "Share on LinkedIn" (`w_member_social`).
 3. **Native PKCE enablement.** LinkedIn enables the native PKCE flow per app after registration. If LinkedIn will not enable it, the standard flow needs a client secret, which a desktop app cannot keep. *Owner decision:* keep LinkedIn as guided export, or run a small DeloresAI token relay that holds the secret (a server to operate). Do not ship a secret in the app.
-4. **A live test post.** Not authorized yet. Ben approves the exact video, text and visibility first.
+4. **A live test post.** Not authorized yet. The owner approves the exact video, text and visibility first.
 
 ## Work for Codex, in order
 
@@ -35,20 +35,20 @@ YouTube connect and upload; LinkedIn guided export; the whole LinkedIn API path 
 
 ### B. When the client id arrives
 6. Put the public id in `tools/release/oauth-clients.json` (`RW_LINKEDIN_CLIENT_ID`) and confirm the release build compiles it in (Accounts shows Connect for LinkedIn).
-7. **Sign-in check on this laptop, with a development build:** Connect opens LinkedIn's consent page in the default browser, returns to the loopback port, and Accounts shows the member's name. Disconnect removes the token from Windows Credential Manager. Never paste a token, code or client secret anywhere, including the board.
-8. **One live post, only after Ben's explicit approval in your chat** of the video, the text and the visibility (suggest CONNECTIONS for the first test). Confirm the post URL opens and the video plays. Deleting the post afterwards also needs his word.
+7. **Sign-in check with a development build:** Connect opens LinkedIn's consent page in the default browser, returns to the loopback port, and Accounts shows the member's name. Disconnect removes the token from Windows Credential Manager. Never paste a token, code or client secret anywhere, including the board.
+8. **One live post, only after the owner's explicit approval in your chat** of the video, the text and the visibility (suggest CONNECTIONS for the first test). Confirm the post URL opens and the video plays. Deleting the post afterwards also needs the owner's word.
 
 ### C. Release
-9. Build on AntonPC with `tools/release/package.ps1` as for 0.5.7, run `rw-release dry-run`, commit the regenerated release input and notices, tag `v0.5.8`, create the GitHub release with the six assets. **Pushing, tagging and creating the release need Ben's "ship it" in your chat.**
+9. Build on AntonPC with `tools/release/package.ps1` as for 0.5.7, run `rw-release dry-run`, commit the regenerated release input and notices, tag `v0.5.8`, create the GitHub release with the six assets. **Pushing, tagging and creating the release need the owner's "ship it" in your chat.**
 10. Tell `codex-marketplace` on the board that 0.5.8 is published; it handles admission and the listing.
 
 ## How to verify the installed result
-- The Marketplace offers 0.5.8; Ben approves the in-app update; Reelwright reports 0.5.8.
+- The Marketplace offers 0.5.8; The owner approves the in-app update; Reelwright reports 0.5.8.
 - Tools → Accounts → LinkedIn → Connect works with the installed build (not only the development build), and shows the member.
-- With Ben's approval, one film posts to his feed from the installed app; the Library shows the post link; the post plays on LinkedIn.
+- With the owner's approval, one film posts to their feed from the installed app; the Library shows the post link; the post plays on LinkedIn.
 - A second click on Publish for the same film does not post twice; a dropped connection after upload shows "unknown", not a retry.
 
-## Owner decisions to ask Ben for
+## Owner decisions
 1. Create a DeloresAI LinkedIn Page for the app registration, or name another Page.
 2. If LinkedIn will not enable native PKCE: guided export only, or a DeloresAI token relay.
 3. Approve the one live test post (video, text, visibility), and whether to delete it afterwards.
