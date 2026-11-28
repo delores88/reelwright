@@ -118,14 +118,6 @@ enum Encoding {
     Linkedin,
 }
 
-fn linkedin_duration(seconds: f64) -> anyhow::Result<()> {
-    ensure!(
-        (3.0..=1800.0).contains(&seconds),
-        "LinkedIn accepts videos from 3 seconds to 30 minutes. This video is {seconds:.3} seconds."
-    );
-    Ok(())
-}
-
 /// FFmpeg receives a private copy of the selected open file, including for MP4s
 /// with their index at the end. It cannot reopen a renamed or replaced project file.
 fn render(
@@ -184,15 +176,18 @@ fn render(
             .ok()
             .filter(|s| *s > 0.0)
             .unwrap_or(probe.seconds);
-        linkedin_duration(seconds)?;
+        rw_publish::check_linkedin_duration(seconds)?;
         if !probe.audio {
             cmd.args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-shortest"]);
             cmd.args(["-t", &seconds.to_string()]);
             audio = "1:a:0";
         }
-        // Bound the bitrate for longer films, leaving room for AAC and the container.
-        let max_kbps = ((480_000_000.0 * 8.0 / seconds / 1000.0 - 192.0) as u32).min(12_000);
-        cmd.args(["-maxrate:v", &format!("{max_kbps}k"), "-bufsize:v", &format!("{}k", 2 * max_kbps)]);
+        // Budget for AAC and the container. VBV filler keeps even still, silent cuts
+        // above the desktop composer's minimum video bitrate.
+        let target_kbps = ((480_000_000.0 * 8.0 / seconds / 1000.0 - 192.0) as u32).min(6_000);
+        let rate = format!("{target_kbps}k");
+        cmd.args(["-b:v", &rate, "-minrate:v", &rate, "-maxrate:v", &rate,
+            "-bufsize:v", &format!("{}k", 2 * target_kbps), "-x264-params", "filler=1"]);
         cmd.args(["-ac", "2", "-ar", "48000", "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1"]);
     }
     cmd.args(["-map", video]);
@@ -224,6 +219,9 @@ fn render(
             "1",
         ]);
     } else {
+        if encoding != Encoding::Linkedin {
+            cmd.args(["-crf", "18"]);
+        }
         cmd.args([
             "-map",
             audio,
@@ -231,8 +229,6 @@ fn render(
             "libx264",
             "-pix_fmt",
             "yuv420p",
-            "-crf",
-            "18",
             "-c:a",
             "aac",
             "-b:a",
@@ -312,8 +308,13 @@ fn finish(
         render(&mut input, &src_ext, &prepared, encoding, shape, ffmpeg)?;
         if linkedin {
             // Check the complete encoded file, including its precise MP4 presentation duration.
-            linkedin_duration(rw_core::join::mp4_seconds(prepared.as_file_mut())?)?;
-            rw_publish::check_linkedin_size(prepared.as_file().metadata()?.len())?;
+            let seconds = rw_core::join::mp4_seconds(prepared.as_file_mut())?;
+            let bytes = prepared.as_file().metadata()?.len();
+            rw_publish::check_linkedin_duration(seconds)?;
+            rw_publish::check_linkedin_size(bytes)?;
+            let kbps = bytes as f64 * 8.0 / seconds / 1000.0;
+            ensure!((192.0..=30_000.0).contains(&kbps),
+                "LinkedIn desktop posts accept bitrates from 192 kb/s to 30 Mb/s. This export is {kbps:.1} kb/s.");
         }
     }
     prepared.as_file().sync_all()?;

@@ -2,6 +2,7 @@
 // from them (File, Edit, View, Docks, Film, Machines, Tools, Help). A
 // shortcut works whether or not its menu is open, and every menu row shows
 // its shortcut (BRIEF: "keyboard accelerators on everything, shown in the menus").
+import { version } from "../../src-tauri/tauri.conf.json";
 import { navOpen, openChatsManager, toggleNav } from "../studio/Navigator";
 import { film } from "../state/film";
 import { DOCK_NAMES, isOpen, resetDocks, setUi, toggleDock, ui, type DockId } from "../state/ui";
@@ -206,7 +207,7 @@ export const COMMANDS: Record<string, Command> = {
     },
   },
   "help.report": { label: "Send a report...", icon: "brief", run: () => setReportOpen(true) },
-  "help.about": { label: "About Reelwright", icon: "help", run: () => tell("Reelwright 0.5.0 · DeloresAI · early access") },
+  "help.about": { label: "About Reelwright", icon: "help", run: () => tell(`Reelwright ${version} · DeloresAI · early access`) },
   // Docks
   "docks.lock": { label: "Lock docks", run: () => setUi("locked", (l) => !l), checked: () => ui.locked },
   "docks.reset": { label: "Reset docks", run: resetDocks },

@@ -67,11 +67,20 @@ pub(crate) fn identifier(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
 }
 
-/// The Videos API accepts MP4 uploads from 75 KB through 500 MB (decimal).
+/// Use the desktop member composer's duration limit for both LinkedIn workflows.
+pub fn check_linkedin_duration(seconds: f64) -> Result<()> {
+    ensure!(
+        (3.0..=900.0).contains(&seconds),
+        "LinkedIn desktop posts accept videos from 3 seconds to 15 minutes. This video is {seconds:.3} seconds."
+    );
+    Ok(())
+}
+
+/// Reelwright's shared export profile caps desktop and API variants at 500 MB (decimal).
 pub fn check_linkedin_size(bytes: u64) -> Result<()> {
     ensure!(
         (75_000..=500_000_000).contains(&bytes),
-        "LinkedIn accepts files from 75 KB to 500 MB. The prepared video is {bytes} bytes."
+        "Reelwright prepares LinkedIn videos from 75 KB to 500 MB. The prepared video is {bytes} bytes."
     );
     Ok(())
 }

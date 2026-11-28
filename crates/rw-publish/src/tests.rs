@@ -346,7 +346,11 @@ fn linkedin_refuses_undersized_or_replaced_variants_before_dispatch() -> Result<
     draft.video = format!("linkedin-{}.mp4", hex::encode(Sha256::digest(small)));
     fs::write(f.film.join("out").join(&draft.video), small)?;
     let reason = f.host.review(&f.film, draft, &f.account).err().unwrap();
-    assert!(reason.to_string().contains("75 KB to 500 MB"), "{reason}");
+    assert!(reason.to_string().contains("Reelwright prepares LinkedIn videos from 75 KB to 500 MB"), "{reason}");
+    assert!(check_linkedin_duration(2.999).is_err());
+    assert!(check_linkedin_duration(3.0).is_ok());
+    assert!(check_linkedin_duration(900.0).is_ok());
+    assert!(check_linkedin_duration(900.001).is_err());
     assert!(f.wire.calls.lock().unwrap().is_empty());
     Ok(())
 }
