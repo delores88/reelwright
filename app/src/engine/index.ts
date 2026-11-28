@@ -397,7 +397,7 @@ export interface HarnessArtifact {
 }
 
 export function mediaUrl(m: MediaRef): string {
-  if (!inTauri()) return `/@fs/${m.path.replace(/\\/g, "/")}?v=${m.modified_ms}`;
+  if (!inTauri()) return m.path.startsWith("/") ? m.path : `/@fs/${m.path.replace(/\\/g, "/")}?v=${m.modified_ms}`;
   return `${convertFileSrc(m.path, "rwmedia")}?v=${m.modified_ms}`;
 }
 
@@ -800,6 +800,9 @@ export const studio = {
   shotApply: (path: string, shot: string, edits: ShotEdit[]) => call<unknown>("shot_apply", { path, shot, edits }),
   shotUndo: (path: string, shot: string) => call<number>("shot_undo", { path, shot }),
   shotRender: (path: string, shot: string, quick: boolean) => call<string>("shot_render", { path, shot, quick }),
+  /** A request to the shot's live Blender viewer (frame, boxes, path, move, edits, inspect, save). */
+  shotLive: (path: string, shot: string, req: Record<string, unknown>) => call<Record<string, unknown>>("shot_live", { path, shot, req }),
+  shotLiveClose: (path: string, shot: string) => call<unknown>("shot_live_close", { path, shot }),
   onShotProgress: (handler: (pct: number) => void): Promise<UnlistenFn> => listen<{ pct: number }>("shot-progress", (m) => handler(m.payload.pct)),
   harnessText: (path: string, file: string) => call<{ text: string; truncated: boolean }>("harness_text", { path, relative: file }),
   // The Director (rw_studio::director)

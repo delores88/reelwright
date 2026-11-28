@@ -844,6 +844,26 @@ export function installPreview() {
               { name: "Camera", type: "camera", hidden: false, text: null, color: null, opacity: null, attrs: { "data.lens": 35, "data.dof.use_dof": true, "data.dof.aperture_fstop": 2.8, "data.dof.focus_distance": 10 }, props: { position: [0, -10, 0], rotation: [90, 0, 0], scale: [1, 1, 1] }, keys: { position: [{ frame: 1, value: [0, -10, 0], easing: "ease_in_out" }, { frame: 120, value: [0, -8, 0.3], easing: "ease_in_out" }], rotation: [], scale: [] } },
             ],
           };
+        // Preview only (?live=1): the live Blender viewer, from frames, outlines and paths that
+        // Blender really rendered for a test shot (public/live, captured with blender/live.py).
+        case "shot_live": {
+          const req = (args as { req: { cmd: string; frame?: number; object?: string } }).req;
+          const d = await fetch("/live/live.json").then((r) => r.json());
+          const have = Object.keys(d.frames).map(Number);
+          const n = have.reduce((b, f) => (Math.abs(f - (req.frame ?? 1)) < Math.abs(b - (req.frame ?? 1)) ? f : b), have[0]);
+          if (req.cmd === "frame") return { file: `work/.live/frame-${n}.jpg` };
+          if (req.cmd === "boxes") return { boxes: d.frames[n] };
+          if (req.cmd === "path") return { points: d.path[req.object ?? ""] ?? [] };
+          if (req.cmd === "inspect") return d.inspect;
+          return {};
+        }
+        case "shot_live_close":
+          return null;
+        case "harness_media": {
+          const file = (args as { file: string }).file;
+          if (file.startsWith("work/.live/")) return { path: `/live/${file.split("/").pop()}`, modified_ms: 1 };
+          throw { title: "Not in the preview" };
+        }
         case "harness_levels":
           return Array.from({ length: 600 }, (_, i) => Math.round(55 + 30 * Math.abs(Math.sin(i / 9)) * (0.6 + 0.4 * Math.sin(i / 53))));
         case "harness_phone_list":

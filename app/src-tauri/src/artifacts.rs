@@ -203,3 +203,23 @@ pub async fn shot_render(app: tauri::AppHandle, path: String, shot: String, quic
     })
     .await
 }
+
+/// A request to a shot's live Blender viewer: frame, boxes, path, move, edits, inspect, save (0.5.4).
+#[tauri::command]
+pub async fn shot_live(app: tauri::AppHandle, path: String, shot: String, req: serde_json::Value) -> Result<serde_json::Value, StudioError> {
+    let film = intake::film_dir(&library_root(&app)?, &path)?;
+    let blender = blender_for(&app, &film)?;
+    let kit = rw_studio::finishing::toolkit(&crate::studio::places(&app), &film);
+    blocking(move || rw_studio::shotlive::request(&blender, &film, &shot, &kit.env, req).map_err(shot_error)).await
+}
+
+/// Close a shot's live viewer.
+#[tauri::command]
+pub async fn shot_live_close(app: tauri::AppHandle, path: String, shot: String) -> Result<(), StudioError> {
+    let film = intake::film_dir(&library_root(&app)?, &path)?;
+    blocking(move || {
+        rw_studio::shotlive::close(&film, &shot);
+        Ok(())
+    })
+    .await
+}

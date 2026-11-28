@@ -162,6 +162,8 @@ def main():
                 res = path(req)
             elif cmd == "move":
                 res = move(req)
+            elif cmd == "inspect":
+                res = shots.inspect()
             elif cmd == "edits":
                 res = shots.apply(req.get("edits", []), save=False)
             elif cmd == "save":

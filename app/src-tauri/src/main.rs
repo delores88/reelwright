@@ -715,6 +715,8 @@ fn main() {
             artifacts::shot_apply,
             artifacts::shot_undo,
             artifacts::shot_render,
+            artifacts::shot_live,
+            artifacts::shot_live_close,
             this_computer,
             list_helpers,
             helper_preview,

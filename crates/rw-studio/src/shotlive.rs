@@ -1,0 +1,130 @@
+//! The live Blender viewer (0.5.4, docs/EDITABLE-SHOTS.md "Interactive editing"): Blender stays open
+//! on a shot (blender/live.py) so the Studio can render frames on demand, outline layers, drag them
+//! and change them in memory, then save. One process per shot, in a kill-on-close job; frames are
+//! written to the film's work/.live folder for the viewer.
+use anyhow::{Context, Result, bail, ensure};
+use rw_agents::OwnedProcess;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ffi::OsString,
+    fs::{self, File},
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    sync::{Arc, LazyLock, Mutex},
+};
+
+const LIVE: &str = include_str!("../blender/live.py");
+const BRIDGE: &str = include_str!("../blender/shots.py");
+
+struct Viewer {
+    child: OwnedProcess,
+    input: File,
+    output: BufReader<File>,
+    _dir: tempfile::TempDir,
+    seq: u64,
+}
+static OPEN: LazyLock<Mutex<HashMap<(PathBuf, String), Arc<Mutex<Viewer>>>>> = LazyLock::new(Mutex::default);
+
+fn ask(v: &mut Viewer, req: &Value) -> Result<Value> {
+    writeln!(v.input, "{req}")?;
+    v.input.flush()?;
+    reply(v)
+}
+
+/// The next answer from the viewer (Blender's own messages are skipped).
+fn reply(v: &mut Viewer) -> Result<Value> {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        ensure!(v.output.read_line(&mut line)? > 0, "Blender closed the live viewer.");
+        if let Some(j) = line.trim_end().strip_prefix("@@") {
+            let r: Value = serde_json::from_str(j)?;
+            if let Some(e) = r["error"].as_str() {
+                bail!("Blender: {e}");
+            }
+            return Ok(r);
+        }
+    }
+}
+
+fn open(blender: &Path, film: &Path, shot: &str, tools_env: &BTreeMap<String, String>) -> Result<Arc<Mutex<Viewer>>> {
+    let key = (film.to_path_buf(), shot.to_owned());
+    if let Some(v) = OPEN.lock().unwrap().get(&key).cloned() {
+        if matches!(v.lock().unwrap().child.try_wait(), Ok(None)) {
+            return Ok(v);
+        }
+    }
+    let blend = film.join(shot);
+    ensure!(blend.is_file() && shot.starts_with("shots/") && shot.ends_with(".blend"), "That isn't one of this film's shots.");
+    let dir = tempfile::tempdir()?;
+    fs::write(dir.path().join("live.py"), LIVE)?;
+    fs::write(dir.path().join("shots.py"), BRIDGE)?;
+    let script = dir.path().join("live.py");
+    let python = blender.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("python"));
+    let args: Vec<OsString> = if python {
+        vec![script.into(), blend.clone().into()]
+    } else {
+        vec!["-b".into(), blend.clone().into(), "--python".into(), script.into()]
+    };
+    let mut env = rw_agents::harness::environment();
+    env.extend(tools_env.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))));
+    let mut child = OwnedProcess::spawn(blender, &args, film, &env).context("Blender could not be started")?;
+    let input = child.stdin.take().context("no Blender input")?;
+    let output = BufReader::new(child.stdout.take().context("no Blender output")?);
+    if let Some(mut err) = child.stderr.take() {
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut err, &mut std::io::sink());
+        });
+    }
+    let mut v = Viewer { child, input, output, _dir: dir, seq: 0 };
+    // Blender says "ready" once the shot is open.
+    reply(&mut v).context("Blender didn't open the shot")?;
+    let v = Arc::new(Mutex::new(v));
+    OPEN.lock().unwrap().insert(key, Arc::clone(&v));
+    Ok(v)
+}
+
+/// Send a request to the shot's live viewer (opening it if needed). For "frame", the frame is
+/// written into the film's work/.live folder and its path (relative to the film) is returned.
+pub fn request(blender: &Path, film: &Path, shot: &str, tools_env: &BTreeMap<String, String>, mut req: Value) -> Result<Value> {
+    let cmd = req["cmd"].as_str().unwrap_or("").to_owned();
+    ensure!(["frame", "boxes", "path", "move", "edits", "inspect", "save"].contains(&cmd.as_str()), "That isn't a viewer request.");
+    let v = open(blender, film, shot, tools_env)?;
+    let mut g = v.lock().unwrap();
+    if cmd == "frame" {
+        let dir = film.join("work").join(".live");
+        fs::create_dir_all(&dir)?;
+        g.seq += 1;
+        let name = format!("frame-{}.jpg", g.seq);
+        // Keep only the last few frames.
+        for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.strip_prefix("frame-").and_then(|x| x.strip_suffix(".jpg")).and_then(|x| x.parse::<u64>().ok()).is_some_and(|k| k + 4 < g.seq) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+        req["out"] = json!(dir.join(&name).to_string_lossy().replace('\\', "/"));
+        ask(&mut g, &req)?;
+        return Ok(json!({ "file": format!("work/.live/{name}") }));
+    }
+    if cmd == "save" {
+        // Keep the scene as it was, as any edit does.
+        let blend = film.join(shot);
+        let stem = blend.file_stem().and_then(|s| s.to_str()).unwrap_or("shot").to_owned();
+        let versions = film.join("shots").join(".versions");
+        fs::create_dir_all(&versions)?;
+        let n = (1..).find(|n| !versions.join(format!("{stem}-{n}.blend")).exists()).unwrap();
+        fs::copy(&blend, versions.join(format!("{stem}-{n}.blend")))?;
+    }
+    ask(&mut g, &req)
+}
+
+/// Close a shot's live viewer (unsaved changes are dropped).
+pub fn close(film: &Path, shot: &str) {
+    if let Some(v) = OPEN.lock().unwrap().remove(&(film.to_path_buf(), shot.to_owned())) {
+        let mut g = v.lock().unwrap();
+        let _ = writeln!(g.input, "{}", json!({"cmd": "quit"}));
+        let _ = g.child.terminate();
+    }
+}

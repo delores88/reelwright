@@ -38,6 +38,7 @@ pub mod hardware;
 pub mod harness;
 pub mod finish;
 pub mod live;
+pub mod shotlive;
 pub mod shots;
 pub mod phone;
 pub mod publish;

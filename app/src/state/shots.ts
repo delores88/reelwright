@@ -17,7 +17,83 @@ export const [shots, setShots] = createStore<{
   busy: string | null;
   pct: number;
   error: string | null;
-}>({ film: null, list: [], shot: null, info: null, sel: null, open: {}, busy: null, pct: 0, error: null });
+  /** The editor's live Blender viewer is on: edits stay in memory until Save. */
+  live: boolean;
+  dirty: boolean;
+  /** The latest live frame (a film file) and the layers' outlines in it (0..1, y down). */
+  frame: string | null;
+  boxes: { name: string; x0: number; y0: number; x1: number; y1: number; cx: number; cy: number }[];
+  path: number[][];
+}>({ film: null, list: [], shot: null, info: null, sel: null, open: {}, busy: null, pct: 0, error: null, live: false, dirty: false, frame: null, boxes: [], path: [] });
+
+/** Ask the shot's live viewer something. */
+export async function live(req: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (!film.path || !shots.shot) throw new Error("No shot open.");
+  return studio.shotLive(film.path, shots.shot, req);
+}
+let busyLive = false;
+let wanted: { width: number } | null = null;
+/** Render the frame at the playhead in the live viewer (the latest request wins). */
+export async function liveFrame(width = 960) {
+  if (!shots.live) return;
+  wanted = { width };
+  if (busyLive) return;
+  busyLive = true;
+  try {
+    while (wanted) {
+      const w = wanted;
+      wanted = null;
+      const f = frameNow();
+      if (!shots.frame) setShots("busy", "Opening the shot in Blender (the first frame takes a little longer)…");
+      const r = (await live({ cmd: "frame", frame: f, width: w.width })) as { file: string };
+      const b = (await live({ cmd: "boxes", frame: f })) as { boxes: typeof shots.boxes };
+      setShots({ frame: r.file, boxes: b.boxes, busy: null, error: null });
+    }
+  } catch (e) {
+    setShots({ busy: null, error: err(e, "The live viewer stopped.") });
+  } finally {
+    busyLive = false;
+  }
+}
+/** Read the shot's layers again from the live viewer, and the selected layer's motion path. */
+export async function liveRead() {
+  const info = (await live({ cmd: "inspect" })) as unknown as ShotInfo;
+  setShots({ info });
+  if (shots.sel) {
+    const p = (await live({ cmd: "path", object: shots.sel })) as { points: number[][] };
+    setShots("path", p.points);
+  } else setShots("path", []);
+}
+/** Turn the live viewer on for the open shot. */
+export async function startLive() {
+  if (!shots.shot) return;
+  setShots({ live: true, frame: null, boxes: [], path: [], dirty: false });
+  try {
+    await liveFrame();
+    await liveRead();
+  } catch (e) {
+    setShots({ live: false, error: err(e, "The live viewer could not start.") });
+  }
+}
+/** Save the live scene (the previous version is kept) and turn the viewer off when asked. */
+export async function saveLive(stop = false) {
+  if (!shots.live) return;
+  if (shots.dirty) {
+    setShots("busy", "Saving the shot…");
+    try {
+      await live({ cmd: "save" });
+      setShots({ dirty: false, busy: null });
+      await loadShots();
+    } catch (e) {
+      setShots({ busy: null, error: err(e, "The shot could not be saved.") });
+      return;
+    }
+  }
+  if (stop && film.path && shots.shot) {
+    await studio.shotLiveClose(film.path, shots.shot).catch(() => {});
+    setShots({ live: false, frame: null, boxes: [], path: [] });
+  }
+}
 
 const err = (e: unknown, fallback: string) => {
   const x = e as { title?: string; detail?: string; fix?: string };
@@ -80,7 +156,7 @@ let preview: number | undefined;
 export function edit(...e: ShotEdit[]) {
   queue.push(...e);
   window.clearTimeout(timer);
-  timer = window.setTimeout(() => void flush(), 450);
+  timer = window.setTimeout(() => void flush(), shots.live ? 120 : 450);
 }
 
 async function flush() {
@@ -89,6 +165,18 @@ async function flush() {
   if (!f || !shot || !queue.length) return;
   const batch = queue;
   queue = [];
+  if (shots.live) {
+    // In the editor, edits change the open scene at once; Save writes it.
+    try {
+      await live({ cmd: "edits", edits: batch });
+      setShots("dirty", true);
+      await liveRead();
+      await liveFrame();
+    } catch (e) {
+      setShots({ error: err(e, "The change could not be made.") });
+    }
+    return;
+  }
   setShots({ busy: "Changing the shot…", error: null });
   try {
     await studio.shotApply(f, shot, batch);
@@ -104,6 +192,7 @@ async function flush() {
 
 /** Render the shot: a quick preview (plays in the player at the same moment), or the final version. */
 export async function render(quick: boolean) {
+  if (shots.live && shots.dirty) await saveLive();
   const f = film.path;
   const shot = shots.shot;
   if (!f || !shot || (shots.busy && shots.busy.startsWith("Render"))) return;
