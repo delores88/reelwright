@@ -68,16 +68,30 @@ export async function liveRead() {
 export async function startLive() {
   if (!shots.shot) return;
   setShots({ live: true, frame: null, boxes: [], path: [], dirty: false });
-  // At its first frame a shot is usually still coming in (a title half off screen), so the editor
-  // opens 40% of the way in, where the shot is composed, unless the playhead is already somewhere.
-  const i = shots.info;
-  if (i && film.playhead < 0.05) seek((0.4 * (i.end - i.start)) / i.fps);
+  composedSeek();
   try {
     await liveFrame();
     await liveRead();
   } catch (e) {
     setShots({ live: false, error: err(e, "The live viewer could not start.") });
   }
+}
+/** At its first frame a shot is usually still coming in (a title half off screen), so the editor
+ * opens 40% of the way in, where the shot is composed, unless the playhead is already somewhere.
+ * A seek is held to the loaded video's length, so until the shot's video is in the player (its
+ * length arrives after it loads) the seek waits for it. */
+let wantComposed = false;
+function composedSeek() {
+  const i = shots.info;
+  if (!shots.live || !i || film.playhead >= 0.05) {
+    wantComposed = false;
+    return;
+  }
+  const t = (0.4 * (i.end - i.start)) / i.fps;
+  const length = (i.end - i.start + 1) / i.fps;
+  // The player has another video, or none yet: wait for the shot's own.
+  wantComposed = Math.abs(film.total - length) > 0.25;
+  if (!wantComposed) seek(t);
 }
 /** Save the live scene (the previous version is kept) and turn the viewer off when asked. */
 export async function saveLive(stop = false) {
@@ -142,6 +156,7 @@ export async function openShot(path: string) {
     setShots({ info, sel: info.objects.find((o) => o.type === "font")?.name ?? info.objects[0]?.name ?? null, busy: null });
     if (shots.sel) setShots("open", shots.sel, true);
     await play(shotVideo(shots.list.find((s) => s.path === path)));
+    if (shots.live && shots.shot === path) composedSeek();
   } catch (e) {
     setShots({ busy: null, error: err(e, "The shot could not be read.") });
   }
@@ -241,5 +256,6 @@ export async function undoShot() {
 
 createRoot(() => {
   createEffect(on(() => film.path, () => void loadShots()));
+  createEffect(on(() => film.total, () => wantComposed && composedSeek(), { defer: true }));
   if (inTauri()) void studio.onShotProgress((p) => shots.busy?.startsWith("Render") && setShots("pct", p));
 });
