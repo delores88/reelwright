@@ -68,6 +68,10 @@ export async function liveRead() {
 export async function startLive() {
   if (!shots.shot) return;
   setShots({ live: true, frame: null, boxes: [], path: [], dirty: false });
+  // At its first frame a shot is usually still coming in (a title half off screen), so the editor
+  // opens 40% of the way in, where the shot is composed, unless the playhead is already somewhere.
+  const i = shots.info;
+  if (i && film.playhead < 0.05) seek((0.4 * (i.end - i.start)) / i.fps);
   try {
     await liveFrame();
     await liveRead();
@@ -213,11 +217,22 @@ export async function undoShot() {
   const f = film.path;
   const shot = shots.shot;
   if (!f || !shot) return;
+  // Edits not yet sent are dropped: Undo puts back the saved scene before the last change.
+  queue = [];
+  window.clearTimeout(timer);
+  const wasLive = shots.live;
   try {
+    // The live viewer holds the scene in Blender's memory: close it, so it reopens from the
+    // scene Undo put back instead of showing (and later saving) the undone change.
+    if (wasLive) {
+      await studio.shotLiveClose(f, shot).catch(() => {});
+      setShots({ live: false, dirty: false, frame: null, boxes: [], path: [] });
+    }
     await studio.shotUndo(f, shot);
     const info = await studio.shotInspect(f, shot);
     setShots({ info });
     await loadShots();
+    if (wasLive) await startLive();
     void render(true);
   } catch (e) {
     setShots({ error: err(e, "There's nothing to undo.") });

@@ -223,7 +223,14 @@ export function TimelineDock() {
       <div class="tlh">
         <select value={shots.shot ?? ""} onChange={(e) => e.currentTarget.value && void openShot(e.currentTarget.value)} aria-label="Shot">
           <option value="">{shots.list.length ? "Choose a shot…" : "No editable shots in this film"}</option>
-          <For each={shots.list}>{(s) => <option value={s.path}>{s.name}</option>}</For>
+          <For each={shots.list}>
+            {(s) => (
+              // selected per option: the list is replaced after every save, and a select keeps no value for new options.
+              <option value={s.path} selected={s.path === shots.shot}>
+                {s.name}
+              </option>
+            )}
+          </For>
         </select>
         <Show when={shots.shot}>
           <span class="faint tltc">{tc(frameNow())}</span>
