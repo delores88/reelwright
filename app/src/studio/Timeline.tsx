@@ -205,12 +205,15 @@ export function TimelineDock() {
     window.addEventListener("mousemove", go);
     window.addEventListener("mouseup", up);
   };
+  const [rw, setRw] = createSignal(600);
   const ticks = () => {
     const i = info();
     if (!i) return [];
     const fps = Math.round(i.fps);
     const sec = span() / fps;
-    const step = [0.5, 1, 2, 5, 10].find((s) => sec / s <= 10) ?? 20;
+    // A label every 70 px or more, on a round number of seconds.
+    const most = Math.max(2, Math.floor(rw() / 70));
+    const step = [0.5, 1, 2, 5, 10, 15, 30, 60].find((s) => sec / s <= most) ?? 120;
     const out: number[] = [];
     for (let s = 0; s * fps <= span() + 0.001; s += step) out.push(i.start + Math.round(s * fps));
     return out;
@@ -295,8 +298,15 @@ export function TimelineDock() {
             </For>
           </div>
           <div class="tltrk">
-            <div class="tlruler" ref={ruler} onMouseDown={scrub}>
-              <For each={ticks()}>{(f) => <span style={{ left: pct(f) }}>{tc(f).replace(/^0:/, "")}</span>}</For>
+            <div
+              class="tlruler"
+              ref={(el) => {
+                ruler = el;
+                new ResizeObserver(() => setRw(el.clientWidth)).observe(el);
+              }}
+              onMouseDown={scrub}
+            >
+              <For each={ticks()}>{(f) => <span style={{ left: pct(f) }}>{`${+((f - (info()?.start ?? 1)) / (info()?.fps || 24)).toFixed(1)}s`}</span>}</For>
             </div>
             <For each={info()!.objects}>
               {(o) => (

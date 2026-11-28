@@ -489,7 +489,7 @@ export const ROW_PARTS: Record<string, (w: number) => JSX.Element> = {
   scenes: (w) => <ScenesDock width={w} />,
   contents: (w) => <ContentsDock width={w} />,
   effects: (w) => (
-    <DockFrame id="effects" sub="Layers and keyframes of the film's Blender shots" width={w} row>
+    <DockFrame id="effects" sub="Layers and keyframes of the film's Blender shots" width={w} row grow>
       <TimelineDock />
     </DockFrame>
   ),
