@@ -692,8 +692,10 @@ const NEWS = {
   "0.5.3": [
     "Manual mode tweaks what the AI made. For a film made by its chats, the Look dock (exposure, contrast, saturation, warmth) and the Audio mixer (a channel strip with a level meter, volume, mute, fades and a loudness target) work on the clip in the player and preview live.",
     "Trim with In and Out (the I and O keys, or the Trim buttons). Save as a new version renders your trim, look and sound beside the original, which stays untouched.",
-    "While a clip plays, the time strip shows its waveform and a time ruler.",
-    "The side panel opens on the current project: its chats, its films, and what the open film made (finals first), one click from the player. Other projects keep their films folded.",
+    "Layers: add a name title (like an interview's lower third), a title, text, or a logo or watermark over the clip. Place it, size it, time it from the playhead, and have it slide or fade in and out. What the player shows is what Save renders.",
+    "While a clip plays, the time strip shows its waveform as columns, a time ruler, and a bar for each layer.",
+    "The project panel shows one project at a time (switch at the top): its films, each with its chats and, for the open film, what it made, one click from the player.",
+    "Delete a chat for good from its menu (with a confirmation).",
     "Cards that need you are blue, not yellow.",
     "Move to project keeps a film's Claude chats.",
     "Fixed: in Bypass Permissions mode, a Claude chat's message failed with \"Claude Code didn't start within a minute\" (0.5.2).",
