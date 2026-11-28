@@ -495,6 +495,18 @@ m.description += signedRelease
 delete m._comment;
 delete m.notices;
 m.repository = { id: repoId, url: "https://github.com/delores88/reelwright" };
+// Reelwright's own license, PolyForm Shield 1.0.0 (the root LICENSE). The source is public, so the
+// Marketplace requires the license declared, and for a LicenseRef- identifier the actual terms: the
+// LICENSE text itself (line endings normalized, outer whitespace trimmed) with the SHA-256 of its UTF-8.
+const licenseTerms = fs.readFileSync(path.join(here, "..", "..", "LICENSE"), "utf8").replace(/\r\n/g, "\n").trim();
+if (!licenseTerms.includes("# PolyForm Shield License 1.0.0")) throw new Error("LICENSE is not the PolyForm Shield License 1.0.0");
+m.license = "LicenseRef-PolyForm-Shield-1.0.0";
+m.licenseDetails = {
+  name: "PolyForm Shield License 1.0.0",
+  url: "https://polyformproject.org/licenses/shield/1.0.0",
+  text: licenseTerms,
+  sha256: createHash("sha256").update(licenseTerms, "utf8").digest("hex"),
+};
 m.release = {
   id: "TODO(lead): GitHub release id, known only after the release is created",
   tag,
@@ -720,9 +732,20 @@ const NEWS = {
     "A test render on a helper without Blender offers to find or install it, then runs the test.",
     "Fixed: the test render now runs inside Blender itself (blender.exe). It used to need a Python with Blender's bpy module, so pointing it at a normal Blender install failed.",
   ],
+  "0.5.7": [
+    "Reelwright's license is now declared on its Marketplace listing: the PolyForm Shield License 1.0.0, with its full terms. You may use, change and share Reelwright for free, including at work, but not to offer a product that competes with it, which includes reselling it.",
+    "The source is public: https://github.com/delores88/reelwright. Outside pull requests aren't accepted; to report a problem, use Help > Send a report.",
+    "The app itself is unchanged from 0.5.6.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
+  "0.5.7": [
+    "Editable animation needs Blender (free, blender.org). Shots made before this version were rendered straight to video and can't be edited; ask the chat to rebuild one as a Blender shot.",
+    "Text, color, glow and camera settings are fixed values for now; Transform properties take keyframes.",
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+    "Keep Reelwright open while a Claude chat is live on your phone: closing it ends the chats' live sessions.",
+  ],
   "0.5.6": [
     "Editable animation needs Blender (free, blender.org). Shots made before this version were rendered straight to video and can't be edited; ask the chat to rebuild one as a Blender shot.",
     "Text, color, glow and camera settings are fixed values for now; Transform properties take keyframes.",
