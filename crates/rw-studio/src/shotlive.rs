@@ -128,3 +128,34 @@ pub fn close(film: &Path, shot: &str) {
         let _ = g.child.terminate();
     }
 }
+
+#[cfg(test)]
+mod real {
+    /// RW_BLENDER=<blender.exe> RW_SHOT=<a .blend with Title and Logo> cargo test -p rw-studio real_live_viewer -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_live_viewer() {
+        let blender = std::path::PathBuf::from(std::env::var("RW_BLENDER").unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        std::fs::create_dir_all(film.join("shots")).unwrap();
+        std::fs::copy(std::env::var("RW_SHOT").unwrap(), film.join("shots/title-card.blend")).unwrap();
+        let shot = "shots/title-card.blend";
+        let env = std::collections::BTreeMap::new();
+        let t = std::time::Instant::now();
+        let f = super::request(&blender, film, shot, &env, serde_json::json!({"cmd": "frame", "frame": 48, "width": 960})).unwrap();
+        println!("first frame {:?} in {:?}", f, t.elapsed());
+        let t = std::time::Instant::now();
+        let f2 = super::request(&blender, film, shot, &env, serde_json::json!({"cmd": "frame", "frame": 24, "width": 960})).unwrap();
+        println!("next frame {:?} in {:?} ({} bytes)", f2, t.elapsed(), std::fs::metadata(film.join(f2["file"].as_str().unwrap())).unwrap().len());
+        let b = super::request(&blender, film, shot, &env, serde_json::json!({"cmd": "boxes", "frame": 24})).unwrap();
+        println!("boxes {}", b);
+        let m = super::request(&blender, film, shot, &env, serde_json::json!({"cmd": "move", "object": "Logo", "frame": 24, "to": [0.8, 0.2]})).unwrap();
+        println!("move {}", m);
+        let i = super::request(&blender, film, shot, &env, serde_json::json!({"cmd": "inspect"})).unwrap();
+        println!("layers {:?}", i["objects"].as_array().unwrap().iter().map(|o| o["name"].as_str().unwrap()).collect::<Vec<_>>());
+        let s = super::request(&blender, film, shot, &env, serde_json::json!({"cmd": "save"})).unwrap();
+        println!("save {} versions {:?}", s, std::fs::read_dir(film.join("shots/.versions")).unwrap().count());
+        super::close(film, shot);
+    }
+}

@@ -422,14 +422,20 @@ pub(crate) fn creative_parts(places: &Places) -> BTreeMap<String, PathBuf> {
     let installed = find_part(&blender, places, &json, &active).0
         .or_else(|| on_path("blender.exe"))
         .or_else(|| {
-            let vendor = PathBuf::from(std::env::var_os("ProgramFiles")?).join("Blender Foundation");
-            if !vendor.is_absolute() { return None; }
-            std::fs::read_dir(vendor).ok()?.flatten().filter_map(|entry| {
-                let name = entry.file_name().into_string().ok()?;
-                let version = name.strip_prefix("Blender ")?.split('.')
-                    .map(str::parse::<u32>).collect::<Result<Vec<_>, _>>().ok()?;
-                let exe = entry.path().join("blender.exe");
-                exe.is_file().then_some((version, exe))
+            // Blender's installer puts it in Program Files, or in the user's own Programs folder
+            // when installed for one user; the newest version wins.
+            let vendors = [
+                std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("Blender Foundation")),
+                std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Programs").join("Blender Foundation")),
+            ];
+            vendors.into_iter().flatten().filter(|v| v.is_absolute()).flat_map(|vendor| {
+                std::fs::read_dir(vendor).into_iter().flatten().flatten().filter_map(|entry| {
+                    let name = entry.file_name().into_string().ok()?;
+                    let version = name.strip_prefix("Blender ")?.split('.')
+                        .map(str::parse::<u32>).collect::<Result<Vec<_>, _>>().ok()?;
+                    let exe = entry.path().join("blender.exe");
+                    exe.is_file().then_some((version, exe))
+                })
             }).max().map(|(_, exe)| exe)
         });
     if let Some(exe) = installed { parts.insert("blender".to_owned(), exe); }
