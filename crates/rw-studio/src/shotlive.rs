@@ -55,7 +55,8 @@ fn open(blender: &Path, film: &Path, shot: &str, tools_env: &BTreeMap<String, St
             return Ok(v);
         }
     }
-    let blend = film.join(shot);
+    // Plain paths only: Blender reads the app's \\?\ form ("//") as "next to the scene".
+    let blend = PathBuf::from(crate::library::display(&film.join(shot)));
     ensure!(blend.is_file() && shot.starts_with("shots/") && shot.ends_with(".blend"), "That isn't one of this film's shots.");
     let dir = tempfile::tempdir()?;
     fs::write(dir.path().join("live.py"), LIVE)?;
@@ -104,7 +105,7 @@ pub fn request(blender: &Path, film: &Path, shot: &str, tools_env: &BTreeMap<Str
                 let _ = fs::remove_file(e.path());
             }
         }
-        req["out"] = json!(dir.join(&name).to_string_lossy().replace('\\', "/"));
+        req["out"] = json!(crate::library::display(&dir.join(&name)).replace('\\', "/"));
         ask(&mut g, &req)?;
         return Ok(json!({ "file": format!("work/.live/{name}") }));
     }
@@ -137,7 +138,9 @@ mod real {
     fn real_live_viewer() {
         let blender = std::path::PathBuf::from(std::env::var("RW_BLENDER").unwrap());
         let dir = tempfile::tempdir().unwrap();
-        let film = dir.path();
+        // The app keeps film folders in the \\?\ form; Blender must get plain paths.
+        let verbatim = std::path::PathBuf::from(format!(r"\\?\{}", dir.path().display()));
+        let film = verbatim.as_path();
         std::fs::create_dir_all(film.join("shots")).unwrap();
         std::fs::copy(std::env::var("RW_SHOT").unwrap(), film.join("shots/title-card.blend")).unwrap();
         let shot = "shots/title-card.blend";

@@ -707,9 +707,23 @@ const NEWS = {
     "The Timeline: layers with their properties and keyframe diamonds you drag to retime, with easing on right-click (Linear, Ease in, Ease out, Easy ease, Smooth, Hold). Save keeps the previous version; Undo puts it back; Render makes the final.",
     "Reelwright finds Blender installed for one user as well as for everyone.",
   ],
+  "0.5.5": [
+    "0.5.5 replaces 0.5.4, which wasn't released: its animation editor couldn't show Blender's picture of a shot inside the installed app.",
+    "Editable animation. Animated shots that a chat builds in Blender stay live scenes in the film (shots/), so you can change them after they're made.",
+    "The animation and effects editor (View > Animation and effects editor): Blender's own picture of the shot, live. Click a layer to select it, drag it to move it, pull its corners to scale it and its top handle to rotate it, and see its motion path with its keyframes.",
+    "Effect Controls: Position, Scale, Rotation and Opacity with stopwatches and keyframes; text, size, tracking, extrude and bevel; color and glow; the camera's focal length and depth of field; motion blur.",
+    "The Timeline: layers with their properties and keyframe diamonds you drag to retime, with easing on right-click (Linear, Ease in, Ease out, Easy ease, Smooth, Hold). Save keeps the previous version; Undo puts it back; Render makes the final.",
+    "Reelwright finds Blender installed for one user as well as for everyone.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
+  "0.5.5": [
+    "Editable animation needs Blender (free, blender.org). Shots made before this version were rendered straight to video and can't be edited; ask the chat to rebuild one as a Blender shot.",
+    "Text, color, glow and camera settings are fixed values for now; Transform properties take keyframes.",
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+    "Keep Reelwright open while a Claude chat is live on your phone: closing it ends the chats' live sessions.",
+  ],
   "0.5.4": [
     "Editable animation needs Blender (free, blender.org). Shots made before this version were rendered straight to video and can't be edited; ask the chat to rebuild one as a Blender shot.",
     "Text, color, glow and camera settings are fixed values for now; Transform properties take keyframes.",

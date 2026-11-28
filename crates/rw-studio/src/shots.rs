@@ -49,7 +49,8 @@ fn scene(film: &Path, shot: &str) -> Result<PathBuf> {
         r.components().count() == 2 && r.starts_with("shots") && r.extension().is_some_and(|e| e.eq_ignore_ascii_case("blend")),
         "That isn't one of this film's shots."
     );
-    let p = film.join(r);
+    // Plain paths only: Blender reads the app's \\?\ form ("//") as "next to the scene".
+    let p = PathBuf::from(crate::library::display(&film.join(r)));
     ensure!(p.is_file(), "The shot {shot} is missing.");
     Ok(p)
 }
@@ -253,7 +254,9 @@ mod real {
         let blender = std::path::PathBuf::from(std::env::var("RW_BLENDER").unwrap());
         let ffmpeg = std::path::PathBuf::from(std::env::var("RW_FFMPEG").unwrap());
         let dir = tempfile::tempdir().unwrap();
-        let film = dir.path();
+        // The app keeps film folders in the \\?\ form; Blender must get plain paths.
+        let verbatim = std::path::PathBuf::from(format!(r"\\?\{}", dir.path().display()));
+        let film = verbatim.as_path();
         std::fs::create_dir_all(film.join("shots")).unwrap();
         std::fs::copy(std::env::var("RW_SHOT").unwrap(), film.join("shots/title-card.blend")).unwrap();
         let shot = "shots/title-card.blend";
@@ -277,6 +280,7 @@ mod real {
         assert_eq!(l[0].versions, 1);
         assert_eq!(super::undo(film, shot).unwrap(), 0);
         let back = super::inspect(&blender, film, shot).unwrap();
-        assert_eq!(back["objects"].as_array().unwrap().iter().find(|o| o["name"] == "Title").unwrap()["text"], "Edited in Reelwright");
+        let title_of = |v: &serde_json::Value| v["objects"].as_array().unwrap().iter().find(|o| o["name"] == "Title").unwrap()["text"].clone();
+        assert_eq!(title_of(&back), title_of(&info));
     }
 }
