@@ -171,13 +171,30 @@ fn tail(screen: &Arc<Mutex<String>>, chars: usize) -> String {
     s.chars().skip(n.saturating_sub(chars)).collect()
 }
 
+/// The terminal's text in lower case with no spaces: the terminal draws spaces as cursor moves,
+/// so words often reach us run together ("bypasspermissionson").
+fn squash(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect()
+}
+
+/// Claude Code is showing its prompt and status line: it takes input now.
+fn ready(screen: &str) -> bool {
+    let q = squash(screen);
+    screen.contains('❯') || ["bypasspermissionson", "accepteditson", "remote-controlisactive", "rcactive", "shift+tabtocycle"].iter().any(|w| q.contains(w))
+}
+
+/// Claude Code is working on a message (its status line offers Esc to interrupt).
+fn busy(screen: &str) -> bool {
+    squash(screen).contains("esctointerrupt")
+}
+
 /// Claude Code is showing a question that only the user can answer.
 fn asking(screen: &str) -> Option<String> {
-    let low = screen.to_lowercase();
-    if low.contains("trust the files in this folder") || low.contains("do you trust") || low.contains("workspace not trusted") {
+    let low = squash(screen);
+    if low.contains("trustthefilesinthisfolder") || low.contains("doyoutrust") || low.contains("workspacenottrusted") {
         return Some("trust: Claude Code hasn't been told to trust this film's folder yet.".into());
     }
-    if low.contains("enter to confirm") {
+    if low.contains("entertoconfirm") {
         let lines: Vec<&str> = screen.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
         let q = lines.iter().rev().take(6).rev().cloned().collect::<Vec<_>>().join(" ");
         return Some(format!("Claude Code is asking a question on this PC before it continues: {}", q.chars().take(300).collect::<String>()));
@@ -338,9 +355,7 @@ fn open(s: &Start) -> Result<Shared> {
             }
             bail!("Claude Code closed as it started: {last}");
         }
-        // Its status line (or prompt) is up: it takes input now.
-        let ready = t.contains('❯') || t.contains("accept edits on") || t.contains("rc active") || t.contains("remote-control is active");
-        if ready && start.elapsed() > Duration::from_secs(2) {
+        if ready(&t) && start.elapsed() > Duration::from_secs(2) {
             break;
         }
         if start.elapsed() > Duration::from_secs(60) {
@@ -419,7 +434,7 @@ pub fn turn(s: &Start, prompt: &str, stopped: &dyn Fn() -> bool, event: &mut dyn
     let mut c = shared.lock().unwrap();
     c.last_used = Instant::now();
     ensure!(
-        !tail(&c.screen, 600).contains("esc to interrupt"),
+        !busy(&tail(&c.screen, 600)),
         "Claude is still working on a message sent from your phone. Send this when it finishes."
     );
     let path = transcript(&c.folder, &c.session);
@@ -498,7 +513,7 @@ pub fn turn(s: &Start, prompt: &str, stopped: &dyn Fn() -> bool, event: &mut dyn
         if interrupted {
             // Claude Code ends an interrupted message without an end_turn line once it's idle again.
             let t = tail(&c.screen, 600);
-            if !t.contains("esc to interrupt") && quiet.elapsed() > Duration::from_secs(2) {
+            if !busy(&t) && quiet.elapsed() > Duration::from_secs(2) {
                 return Err(anyhow!("The turn was stopped."));
             }
             ensure!(quiet.elapsed() < Duration::from_secs(20), "The turn was stopped.");
@@ -528,6 +543,12 @@ mod tests {
         assert!(asking("Do you trust the files in this folder?").unwrap().starts_with("trust:"));
         assert!(asking("❯ No, exit  Yes, I accept  Enter to confirm").is_some());
         assert!(asking("❯ Try \"refactor\"").is_none());
+        // What Claude Code's status line looks like once its spaces are cursor moves.
+        assert!(ready("──── ⏵⏵bypasspermissionson(shift+tabtocycle)·/rc/remote-controlisactive"));
+        assert!(ready("⏵⏵ accept edits on (shift+tab to cycle)"));
+        assert!(!ready("Starting…"));
+        assert!(busy("✻Transmogrifying… · esctointerrupt") && busy("esc to interrupt"));
+        assert!(asking("❯No,exitYes,IacceptEntertoconfirm·Esctocancel").is_some());
         assert_eq!(action("Bash", &json!({"command":"ffmpeg  -i a.mp4\n  out.mp4"})), "ffmpeg -i a.mp4 out.mp4");
     }
 }

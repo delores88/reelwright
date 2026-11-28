@@ -696,6 +696,7 @@ const NEWS = {
     "The side panel opens on the current project: its chats, its films, and what the open film made (finals first), one click from the player. Other projects keep their films folded.",
     "Cards that need you are blue, not yellow.",
     "Move to project keeps a film's Claude chats.",
+    "Fixed: in Bypass Permissions mode, a Claude chat's message failed with \"Claude Code didn't start within a minute\" (0.5.2).",
   ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
