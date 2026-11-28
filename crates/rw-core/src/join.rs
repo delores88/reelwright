@@ -636,13 +636,23 @@ fn track_duration(f: &mut File, header: Atom) -> Result<u64> {
     }
 }
 
+fn movie_header(f: &mut File) -> Result<(Vec<Atom>, u32, u64)> {
+    let len = f.metadata()?.len();
+    let moov = one(&children(f, 0, len)?, b"moov")?;
+    let movie = children(f, moov.data, moov.end)?;
+    let (scale, ticks) = media_time(f, one(&movie, b"mvhd")?)?;
+    Ok((movie, scale, ticks))
+}
+
+/// Duration on the presentation clock of a finished MP4, including edit lists.
+pub fn mp4_seconds(f: &mut File) -> Result<f64> {
+    let (_, scale, ticks) = movie_header(f)?;
+    Ok(ticks as f64 / f64::from(scale))
+}
+
 fn durations(path: &Path) -> Result<(Option<f64>, f64)> {
     let mut f = File::open(path)?;
-    let len = f.metadata()?.len();
-    let moov = one(&children(&mut f, 0, len)?, b"moov")?;
-    let movie = children(&mut f, moov.data, moov.end)?;
-    let mvhd = one(&movie, b"mvhd")?;
-    let (scale, _) = media_time(&mut f, mvhd)?;
+    let (movie, scale, _) = movie_header(&mut f)?;
     let (mut video, mut audio) = (None, None);
     for track in movie.iter().filter(|a| &a.kind == b"trak") {
         let boxes = children(&mut f, track.data, track.end)?;

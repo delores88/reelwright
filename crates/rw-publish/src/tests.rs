@@ -116,7 +116,13 @@ impl Fixture {
         fs::create_dir_all(film.join("out"))?;
         let mut video = b"\0\0\0\x18ftypisom".to_vec();
         video.extend((0..900).map(|v| (v % 251) as u8));
-        fs::write(film.join("out/film.mp4"), &video)?;
+        let video_name = if platform == Platform::Linkedin {
+            video.resize(75_000, 0);
+            format!("linkedin-{}.mp4", hex::encode(Sha256::digest(&video)))
+        } else {
+            "film.mp4".into()
+        };
+        fs::write(film.join("out").join(&video_name), &video)?;
         let state = tmp.path().join("host");
         let vault = FakeVault::default();
         let wire = Wire::default();
@@ -161,7 +167,7 @@ impl Fixture {
         let draft = Draft {
             platform,
             account: account.id.clone(),
-            video: "film.mp4".into(),
+            video: video_name,
             title: "Lamp".into(),
             caption: "A local film.".into(),
             visibility,
@@ -325,11 +331,37 @@ fn youtube_click_recovery_and_receipt() -> Result<()> {
     );
     Ok(())
 }
-fn linkedin_flow(lost: bool) -> Result<()> {
+#[test]
+fn linkedin_refuses_undersized_or_replaced_variants_before_dispatch() -> Result<()> {
+    let f = Fixture::new(Platform::Linkedin)?;
+    let path = f.film.join("out").join(&f.draft.video);
+    let mut replacement = f.video.clone();
+    replacement[20] ^= 1;
+    fs::write(&path, &replacement)?;
+    let reason = f.host.review(&f.film, f.draft.clone(), &f.account).err().unwrap();
+    assert!(reason.to_string().contains("has changed"), "{reason}");
+
+    let small = &replacement[..74_999];
+    let mut draft = f.draft.clone();
+    draft.video = format!("linkedin-{}.mp4", hex::encode(Sha256::digest(small)));
+    fs::write(f.film.join("out").join(&draft.video), small)?;
+    let reason = f.host.review(&f.film, draft, &f.account).err().unwrap();
+    assert!(reason.to_string().contains("75 KB to 500 MB"), "{reason}");
+    assert!(f.wire.calls.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[derive(PartialEq)]
+enum LinkedInResult {
+    Published,
+    LostPostReply,
+    ProcessingFailed,
+}
+fn linkedin_flow(result: LinkedInResult) -> Result<()> {
     let mut f = Fixture::new(Platform::Linkedin)?;
+    f.draft.caption = r"Cut (2): @[crew] | {#film} <demo> \ *_~".into();
     let ticket = f.host.review(&f.film, f.draft.clone(), &f.account)?;
     let video = "urn:li:video:local";
-    let video_key = "/rest/videos/urn%3Ali%3Avideo%3Alocal";
     let owner = "urn:li:person:fixture_owner";
     f.identity();
     f.wire.step(Method::POST,"/rest/videos",true,200,&[],json!({"value":{"video":video,"uploadToken":"","uploadInstructions":[
@@ -346,17 +378,23 @@ fn linkedin_flow(lost: bool) -> Result<()> {
         .step(Method::POST, "/rest/videos", true, 200, &[], json!({}));
     f.wire.step(
         Method::GET,
-        video_key,
+        "/rest/videos",
         true,
         200,
         &[],
-        json!({"id":video,"owner":owner,"status":"PROCESSING"}),
+        json!({"results":{(video):{"id":video,"owner":owner,"status":"PROCESSING"}},"statuses":{},"errors":{}}),
     );
     assert_eq!(
         f.host.on_publish_click(&ticket, &f.account)?["status"],
         "processing"
     );
     assert_eq!(f.wire.calls.lock().unwrap()[2].2, f.video[..64]);
+    {
+        let calls = f.wire.calls.lock().unwrap();
+        let (url, h, _) = calls.last().unwrap();
+        assert_eq!(url, "https://api.linkedin.com/rest/videos?ids=List(urn%3Ali%3Avideo%3Alocal)");
+        assert_eq!(h["x-restli-method"], "BATCH_GET");
+    }
     f.reopen()?;
     let calls_before = f.wire.calls.lock().unwrap().len();
     let (original_draft, original_receipt): (String, String) = f.host.db.query_row(
@@ -386,20 +424,41 @@ fn linkedin_flow(lost: bool) -> Result<()> {
     )?;
     let mut replacement = f.video.clone();
     replacement[20] ^= 1;
-    fs::write(f.film.join("out/film.mp4"), replacement)?;
+    fs::write(f.film.join("out").join(&f.draft.video), replacement)?;
     assert!(f.host.recover(&ticket.id, &f.account).is_err());
-    fs::write(f.film.join("out/film.mp4"), &f.video)?;
+    fs::write(f.film.join("out").join(&f.draft.video), &f.video)?;
     assert_eq!(f.wire.calls.lock().unwrap().len(), calls_before);
+    if result == LinkedInResult::Published {
+        let available = json!({"id":video,"owner":owner,"status":"AVAILABLE"});
+        for batch in [
+            json!({"results":{},"statuses":{},"errors":{}}),
+            json!({"results":{(video):available},"statuses":{(video):403},"errors":{}}),
+            json!({"results":{(video):available},"errors":{(video):{"status":404}}}),
+            json!({"results":{(video):{"id":video,"owner":"urn:li:person:other","status":"PROCESSING_FAILED"}}}),
+        ] {
+            f.identity();
+            f.wire.step(Method::GET, "/rest/videos", true, 200, &[], batch);
+            assert!(f.host.recover(&ticket.id, &f.account).is_err());
+            assert_eq!(f.host.history(&f.account)?[0]["status"], "linkedin_processing");
+        }
+    }
     f.identity();
+    let status = if result == LinkedInResult::ProcessingFailed { "PROCESSING_FAILED" } else { "AVAILABLE" };
     f.wire.step(
         Method::GET,
-        video_key,
+        "/rest/videos",
         true,
         200,
         &[],
-        json!({"id":video,"owner":owner,"status":"AVAILABLE"}),
+        json!({"results":{(video):{"id":video,"owner":owner,"status":status}},"statuses":{(video):200},"errors":{}}),
     );
-    if lost {
+    if result == LinkedInResult::ProcessingFailed {
+        let error = f.host.recover(&ticket.id, &f.account).unwrap_err();
+        assert!(error.to_string().contains("LinkedIn could not process this video"));
+        f.reopen()?;
+        assert_eq!(f.host.history(&f.account)?[0]["status"], "closed_absent");
+        assert!(!f.film.join("publishing/receipts").exists());
+    } else if result == LinkedInResult::LostPostReply {
         f.wire
             .queue
             .lock()
@@ -447,6 +506,10 @@ fn linkedin_flow(lost: bool) -> Result<()> {
         assert_eq!(receipt["post_id"], "urn:li:share:123");
         let calls = f.wire.calls.lock().unwrap();
         let post: Value = serde_json::from_slice(&calls.last().unwrap().2)?;
+        assert_eq!(
+            post["commentary"],
+            r"Cut \(2\): \@\[crew\] \| \{\#film\} \<demo\> \\ \*\_\~"
+        );
         assert_eq!(post["visibility"], "CONNECTIONS");
         assert_eq!(post["author"], owner);
         println!(
@@ -458,9 +521,40 @@ fn linkedin_flow(lost: bool) -> Result<()> {
 }
 #[test]
 fn linkedin_member_and_unknown_delivery() -> Result<()> {
-    linkedin_flow(false)?;
-    linkedin_flow(true)
+    linkedin_flow(LinkedInResult::Published)?;
+    linkedin_flow(LinkedInResult::LostPostReply)?;
+    linkedin_flow(LinkedInResult::ProcessingFailed)
 }
+#[test]
+fn linkedin_native_grant_uses_returned_lifetime_and_requires_reconnect_before_upload() -> Result<()> {
+    let f = Fixture::new(Platform::Linkedin)?;
+    let auth = oauth::Authorization::begin(Platform::Linkedin, "fixture-client", 37111)?;
+    let state = auth.authorization_url().query_pairs()
+        .find(|(key, _)| key == "state").unwrap().1.into_owned();
+    let mut callback = Url::parse("http://127.0.0.1:37111/")?;
+    callback.query_pairs_mut().append_pair("state", &state).append_pair("code", &Uuid::new_v4().to_string());
+    // The native PKCE response only promises these two fields.
+    f.wire.step(
+        Method::POST, "/oauth/v2/accessToken", false, 200, &[],
+        json!({"access_token": "dummy-test-bearer", "expires_in": 600}),
+    );
+    f.identity();
+    let before = now();
+    let member = f.host.finish_connect(auth, &callback, true)?;
+    assert!((before + 600..=now() + 600).contains(&member.grant_expires_unix));
+    assert!(f.host.refresh_grant(&member).is_err());
+    assert_eq!(member.api_availability(member.grant_expires_unix - 901), "available");
+    for remaining in [900, 1, 0, -1] {
+        assert_eq!(member.api_availability(member.grant_expires_unix - remaining), "reconnect_required");
+    }
+    let ticket = f.host.review(&f.film, f.draft.clone(), &member)?;
+    let refused = f.host.on_publish_click(&ticket, &member).unwrap_err();
+    assert!(refused.to_string().contains("Reconnect LinkedIn"));
+    assert!(f.host.history(&member)?.is_empty());
+    assert_eq!(f.wire.calls.lock().unwrap().len(), 2);
+    Ok(())
+}
+
 #[test]
 fn google_exchange_diagnostics_do_not_echo_provider_data() -> Result<()> {
     for (response, expected) in [

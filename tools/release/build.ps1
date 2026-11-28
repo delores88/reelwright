@@ -30,6 +30,24 @@ if (Test-Path Env:RW_YOUTUBE_CLIENT_SECRET) {
   throw 'Remove RW_YOUTUBE_CLIENT_SECRET from the process environment before building. The private build uses Windows Credential Manager.'
 }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$oauth = Get-Content -LiteralPath "$PSScriptRoot\oauth-clients.json" -Raw | ConvertFrom-Json
+# Release builds take LinkedIn's public ID only from an explicitly selected build-host file.
+Remove-Item Env:RW_LINKEDIN_CLIENT_ID -ErrorAction SilentlyContinue
+$linkedinClient = $null
+if ($env:RW_LINKEDIN_CLIENT_ID_FILE) {
+  $inputFile = Get-Item -LiteralPath $env:RW_LINKEDIN_CLIENT_ID_FILE
+  if ($inputFile -isnot [IO.FileInfo] -or $inputFile.Length -gt 256 -or
+      $inputFile.FullName.StartsWith($repo + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Use a small file outside the checkout containing only the approved LinkedIn public client ID.'
+  }
+  $linkedinClient = [IO.File]::ReadAllText($inputFile.FullName).Trim()
+  if ($linkedinClient -cnotmatch '\A[A-Za-z0-9]{1,128}\z') { throw 'Invalid LinkedIn public client ID file.' }
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    $digest = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($linkedinClient))).Replace('-', '')
+  } finally { $sha.Dispose() }
+  if ($digest -ine $oauth.linkedinClientIdSha256) { throw 'The LinkedIn public client ID does not match the approved release registration.' }
+}
 $shared = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'DeloresStudio\target')).TrimEnd('\')
 if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $env:LOCALAPPDATA 'DeloresStudio\release-target' }
 $target = [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR).TrimEnd('\')
@@ -114,12 +132,10 @@ foreach ($r in $engine.resources) {
   else { $missingResources += $r.source; Write-Warning "NOT BUNDLED: $($r.source) is not in this checkout ($($r.role)); the installer will not carry bin\$($r.file)" }
 }
 
-# Public OAuth client IDs (not secrets) for Accounts -> Connect; an empty value leaves that platform on guided export.
-$oauth = Get-Content "$repo\tools\release\oauth-clients.json" -Raw | ConvertFrom-Json
-foreach ($name in 'RW_YOUTUBE_CLIENT_ID', 'RW_LINKEDIN_CLIENT_ID') {
-  $value = [string]$oauth.$name
-  if ($value) { Set-Item "env:$name" $value } else { Remove-Item "env:$name" -ErrorAction SilentlyContinue }
-}
+# Compile the registration into the desktop host. Without the build-host file LinkedIn stays on guided export.
+if ($oauth.RW_YOUTUBE_CLIENT_ID) { $env:RW_YOUTUBE_CLIENT_ID = $oauth.RW_YOUTUBE_CLIENT_ID }
+else { Remove-Item Env:RW_YOUTUBE_CLIENT_ID -ErrorAction SilentlyContinue }
+if ($linkedinClient) { $env:RW_LINKEDIN_CLIENT_ID = $linkedinClient }
 
 Push-Location "$repo\app"
 try {

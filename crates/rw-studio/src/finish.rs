@@ -155,7 +155,18 @@ fn parse_probe(text: &str) -> Probe {
 }
 
 pub fn probe(ffmpeg: &Path, input: &Path) -> Result<Probe> {
-    let out = command(ffmpeg).arg("-hide_banner").arg("-i").arg(input).stdin(Stdio::null()).output().context("ffmpeg could not be started")?;
+    probe_input(command(ffmpeg), input)
+}
+
+/// Probe the same local MP4 demuxer used by the publishing encode.
+pub(crate) fn probe_publish_mp4(ffmpeg: &Path, input: &Path) -> Result<Probe> {
+    let mut cmd = command(ffmpeg);
+    cmd.args(["-protocol_whitelist", "file", "-f", "mov"]);
+    probe_input(cmd, input)
+}
+
+fn probe_input(mut cmd: Command, input: &Path) -> Result<Probe> {
+    let out = cmd.arg("-hide_banner").arg("-i").arg(input).stdin(Stdio::null()).output().context("ffmpeg could not be started")?;
     let p = parse_probe(&String::from_utf8_lossy(&out.stderr));
     ensure!(p.seconds > 0.0, "ffmpeg could not read that video.");
     Ok(p)

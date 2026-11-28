@@ -31,6 +31,7 @@ use transport::{Http, Transport};
 #[path = "../../rw-components/src/disk.rs"]
 mod disk;
 mod linkedin;
+pub use linkedin::linkedin_post_url;
 pub mod oauth;
 mod youtube;
 
@@ -153,6 +154,11 @@ impl Host {
         );
         draft.validate()?;
         let media = Media::open(project, &draft.video)?;
+        if draft.platform == Platform::Linkedin {
+            check_linkedin_size(media.bytes)?;
+            ensure!(draft.video == format!("linkedin-{}.mp4", media.sha256),
+                "prepare the LinkedIn version of this film before review");
+        }
         // Keep the validated directory chain pinned during normalization.
         let project = media.root.path().canonicalize()?;
         let card = json!({"destination":account,"request":draft,"media_sha256":media.sha256,"bytes":media.bytes,
@@ -175,9 +181,9 @@ impl Host {
         self.check_fixture_project(&ticket.project)?;
         let _lock = self.lock(current)?;
         self.check_connection(current)?;
+        current.require_upload_access(now())?;
         ensure!(
-            current.api_availability(now()) == "available"
-                && ticket.account_terms == self.approved_terms(current)?,
+            ticket.account_terms == self.approved_terms(current)?,
             "account, grant, price or API availability changed; review again"
         );
         let mut media = Media::open(&ticket.project, &ticket.draft.video)?;
@@ -243,6 +249,7 @@ impl Host {
                     approved_at,
                     &video,
                     &token,
+                    current,
                 );
             }
             _ => unreachable!(),
@@ -314,9 +321,20 @@ impl Host {
         approved: i64,
         video: &str,
         token: &Secret,
+        account: &Account,
     ) -> Result<Value> {
-        if !linkedin::ready(self.http.as_ref(), token, video, d)? {
-            return Ok(json!({"status":"processing","intent_id":id,"platform":"linkedin"}));
+        // A long transfer can outlast the original preflight. Keep the approved
+        // video in linkedin_processing until the member reconnects.
+        account.require_upload_access(now())?;
+        match linkedin::status(self.http.as_ref(), token, video, d)? {
+            linkedin::VideoStatus::Pending => {
+                return Ok(json!({"status":"processing","intent_id":id,"platform":"linkedin"}));
+            }
+            linkedin::VideoStatus::ProcessingFailed => {
+                self.transition(id, &["linkedin_processing"], "closed_absent", None)?;
+                anyhow::bail!("LinkedIn could not process this video.");
+            }
+            linkedin::VideoStatus::Available => {}
         }
         self.transition(id, &["linkedin_processing"], "unknown", None)?;
         let post = linkedin::post(self.http.as_ref(), token, video, d)?;

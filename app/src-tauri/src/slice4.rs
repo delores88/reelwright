@@ -219,7 +219,7 @@ pub fn choices(rows: Vec<PlatformRow>, youtube_registered: bool) -> Vec<Platform
                 row.registered = false;
                 row.note = match row.platform {
                     publish::Platform::Youtube => YOUTUBE_WAITS,
-                    publish::Platform::Linkedin => "Direct posting opens once LinkedIn approves Reelwright. Until then, Reelwright prepares the video and text and opens LinkedIn's posting page.",
+                    publish::Platform::Linkedin => "LinkedIn uses guided export. Prepare the video and text here, then upload them on LinkedIn's posting page.",
                     _ => "Direct posting is not available in this copy of Reelwright. Reelwright prepares the video and text and opens the platform's own page.",
                 };
             }
@@ -285,7 +285,20 @@ pub async fn publish_disconnect(publishing: tauri::State<'_, Publishing>, platfo
 pub async fn publish_review(app: tauri::AppHandle, publishing: tauri::State<'_, Publishing>, path: String, request: Request) -> StudioResult<Card> {
     let root = library_root(&app)?;
     let desk = Arc::clone(&publishing.desk);
-    blocking(move || desk.review(&intake::film_dir(&root, &path)?, &request)).await
+    if request.platform != publish::Platform::Linkedin {
+        return blocking(move || desk.review(&intake::film_dir(&root, &path)?, &request)).await;
+    }
+    let places = places(&app);
+    admitted(work::EXPORT, move || {
+        let film = intake::film_dir(&root, &path)?;
+        desk.review(&film, &prepare_linkedin_request(&film, &places, request)?)
+    }).await
+}
+
+fn prepare_linkedin_request(film: &std::path::Path, places: &rw_studio::tools::Places, mut request: Request) -> StudioResult<Request> {
+    let ffmpeg = rw_studio::tools::find(places, "ffmpeg").ok();
+    request.video = rw_studio::finishing::prepare_linkedin(film, &request.video, ffmpeg.as_deref())?.video;
+    Ok(request)
 }
 
 /// The user's Publish click on the card `review_id`.
@@ -334,7 +347,14 @@ pub async fn publish_pending(publishing: tauri::State<'_, Publishing>) -> Studio
 #[tauri::command]
 pub async fn publish_export(app: tauri::AppHandle, path: String, request: Request) -> StudioResult<Export> {
     let root = library_root(&app)?;
-    admitted(work::EXPORT, move || publish::export(&intake::film_dir(&root, &path)?, &request)).await
+    let places = places(&app);
+    admitted(work::EXPORT, move || {
+        let film = intake::film_dir(&root, &path)?;
+        let request = if request.platform == publish::Platform::Linkedin {
+            prepare_linkedin_request(&film, &places, request)?
+        } else { request };
+        publish::export(&film, &request)
+    }).await
 }
 
 /// What a destination requires (no network).
@@ -382,7 +402,7 @@ mod tests {
         // LinkedIn has no client in this release: the same, in its own words.
         let linkedin = serde_json::to_value(&public[1]).unwrap();
         assert_eq!((linkedin["route"].as_str(), linkedin["awaiting"].as_bool()), (Some("manual"), Some(true)));
-        assert!(linkedin["note"].as_str().unwrap().starts_with("Direct posting opens once LinkedIn approves Reelwright."));
+        assert!(linkedin["note"].as_str().unwrap().starts_with("LinkedIn uses guided export."));
         // Export-only platforms are as they were.
         let tiktok = serde_json::to_value(&public[2]).unwrap();
         assert_eq!((tiktok["route"].as_str(), tiktok["awaiting"].as_bool()), (Some("manual"), Some(false)));

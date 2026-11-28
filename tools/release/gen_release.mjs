@@ -77,8 +77,8 @@ const sourceCommit = run("git", ["rev-parse", "HEAD"]).trim();
 // build.ps1 records the commit it built from; the shipping inputs must be identical between that commit and HEAD
 // (tools/release, which this generator rewrites, may differ) and the working tree must hold no edits to them.
 // components/ is shipping input: rw-components.exe compiles in the SHA-256 of its catalog.
-// tools/release/oauth-clients.json is shipping input: build.ps1 compiles its public client IDs into the app.
-const SHIPPING = ["app", "crates", "assets", "components", "Cargo.toml", "Cargo.lock", "tools/release/oauth-clients.json"];
+// These inputs select and verify the OAuth registration compiled into the desktop host.
+const SHIPPING = ["app", "crates", "assets", "components", "Cargo.toml", "Cargo.lock", "tools/release/oauth-clients.json", "tools/release/build.ps1", "tools/release/provenance.mjs"];
 const engine = readJson(path.join(here, "engine-programs.json"));
 // Read before the programs list: a program built only with a publisher key may be recorded as missing.
 const provenanceEarly = (() => {
@@ -92,6 +92,7 @@ const memberOf = (file) => `bin\\${file.replaceAll("/", "\\")}`;
 const provenancePath = path.resolve(args.provenance ?? path.join(args.exes, "build-provenance.json"));
 if (!fs.existsSync(provenancePath)) throw new Error(`Missing ${provenancePath}: the build must be made by tools/release/build.ps1`);
 const provenance = readJson(provenancePath);
+if (typeof provenance.linkedinClientConfigured !== "boolean") throw new Error("Missing LinkedIn registration state in build provenance. Rebuild the desktop host.");
 if (provenance.dirty !== false) throw new Error("The staged build was made from a working tree with uncommitted shipping changes.");
 if (!/^[0-9a-f]{40}$/.test(provenance.commit ?? "")) throw new Error("Invalid build provenance commit.");
 {
@@ -549,7 +550,7 @@ const dry = structuredClone(m);
 for (const k of ["repository", "release"]) delete dry[k];
 delete dry.artifacts[0].filename;
 delete dry.artifacts[0].assetId;
-writeJson(path.join(here, "release-input.json"), { tag, installer: installerName, manifest: dry, notices: noticeRows });
+writeJson(path.join(here, "release-input.json"), { tag, installer: installerName, linkedinClientConfigured: provenance.linkedinClientConfigured, manifest: dry, notices: noticeRows });
 
 // ---- TODO list ---------------------------------------------------------------------------------
 const todos = [];
@@ -737,6 +738,11 @@ const NEWS = {
     "The source is public: https://github.com/delores88/reelwright. Outside pull requests aren't accepted; to report a problem, use Help > Send a report.",
     "The app itself is unchanged from 0.5.6.",
   ],
+  "0.5.8": [
+    "Guided export for LinkedIn prepares an H.264 MP4 with AAC audio and copies the caption alongside it. Your original film stays in place.",
+    "Reelwright checks the prepared file against LinkedIn’s video length and size limits. Open LinkedIn’s posting page to upload the file, choose your audience and publish.",
+    "LinkedIn rejected the OpenID permission needed for Reelwright’s desktop sign-in. This release uses guided export for LinkedIn.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
@@ -850,7 +856,7 @@ const KNOWN = {
     "If Windows blocks a save while the Director adds a file, the note about it may suggest Edit > Undo. Use the asset bin's refresh button instead.",
   ],
 };
-const known = (KNOWN[version] ?? []).map((line) => `- ${line}`).join("\n");
+const known = (KNOWN[version === "0.5.8" ? "0.5.7" : version] ?? []).map((line) => `- ${line}`).join("\n");
 const news = NEWS[version] ?? [];
 const newsSection = news.length ? `\n## What's new\n${news.map((line) => `- ${line}`).join("\n")}\n` : "";
 write(
@@ -858,12 +864,12 @@ write(
   `# Reelwright ${version} (${prerelease ? "beta, " : ""}${version === "0.1.0" ? "first release, " : ""}early access)
 ${newsSection}
 ## What it does
-Reelwright is a free Windows desktop app that builds films from a description and the photos, clips, audio and logos you drop in, with Claude writing and composing them, using your own computers. Your Claude Code sign-in (your own Claude subscription) develops the script and plan; Codex, through your ChatGPT plan, can write it instead. On first start Reelwright checks that Claude Code is installed and signed in and links to its install page if it is missing. Narration, 2D motion graphics and encoding (ffmpeg) run on your machines. Optional captions, four film shapes for wide and phone screens, licensed music with credits and an automatic or manual mix, and post text written for each platform. Optional publishing to YouTube and LinkedIn uses their official APIs.
+Reelwright is a free Windows desktop app that builds films from a description and the photos, clips, audio and logos you drop in, with Claude writing and composing them, using your own computers. Your Claude Code sign-in (your own Claude subscription) develops the script and plan; Codex, through your ChatGPT plan, can write it instead. On first start Reelwright checks that Claude Code is installed and signed in and links to its install page if it is missing. Narration, 2D motion graphics and encoding (ffmpeg) run on your machines. Optional captions, four film shapes for wide and phone screens, licensed music with credits and an automatic or manual mix, and post text written for each platform. You can prepare videos and post text for YouTube and LinkedIn.
 
 ## Early access: what to expect
 - Render helpers (sending GPU work to other Windows PCs with NVIDIA RTX cards on your network) are early and have been tested on few machines.
 - 3D scenes are not made in this release, and Blender is not included. Narration runs on the processor; GPU narration is not working yet.
-- Publishing to YouTube and LinkedIn uses the official sign-in and APIs once DeloresAI has registered Reelwright's sign-in apps with Google and LinkedIn; until then the app offers guided export for those too. Nothing uploads before your Publish click. It has been tested against scripted test servers only. TikTok, Instagram, Facebook, X and Vimeo are export only.
+- Direct publishing requires an enabled provider sign-in. If Tools > Accounts offers guided export, Reelwright prepares files for you to post on the site. LinkedIn in this release uses guided export. You start the upload on LinkedIn’s posting page. TikTok, Instagram, Facebook, X and Vimeo are export only.
 - The Recorder records short microphone clips inside the app; the microphone is on only while you record.
 - New in 0.3 and early: free composition from your own files has been tested with scripted writers and one live Claude-written film; the screens are new. Writing a film around several files can take several minutes and uses more of your plan.
 - New in 0.2 and early: Get from Pixabay has been tested with scripted Claude and Codex sessions, not yet with a live download, and with Claude it needs the Claude in Chrome extension. Tags and subtitle files are not uploaded with a post; add them on the platform's own page.
@@ -877,7 +883,7 @@ Reelwright is a free Windows desktop app that builds films from a description an
 ## Permission and data changes
 - Network: only the declared hosts (component downloads; Google and LinkedIn if you connect publishing). Your own Claude or Codex program contacts its provider by itself; those hosts are not declared because Reelwright's code does not contact them. Render helpers are reached by SSH at addresses you enter.
 - Files: your chosen project folders and Reelwright's own application storage folder. No administrator rights and no background services.
-- Data: script-step prompts, project text and attached files go to the provider you chose (Claude by default, or Codex). If you publish, the video and text go to YouTube or LinkedIn. Sign-in tokens for those are kept in Windows Credential Manager. No telemetry. Nothing goes to DeloresAI.
+- Data: script-step prompts, project text and attached files go to the provider you chose (Claude by default, or Codex). You choose when to upload the exported video and text to LinkedIn in your browser. Direct YouTube publishing sends the reviewed video and text to Google. Sign-in tokens for those are kept in Windows Credential Manager. No telemetry. Nothing goes to DeloresAI.
 
 ## Known issues
 ${known ? `${known}\n` : ""}- Component hosting is still being finalized; see the manifest's declared downloads.

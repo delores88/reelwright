@@ -1,19 +1,15 @@
 <!--
-Page text for deloresai.com (Reelwright's privacy notice), updated for 0.3.0 (your own files in a film, free composition, prompt-made looks and brands, the tool tray) on main.
-Live: 0.1.1, 0.2.0 and 0.2.1 at https://deloresai.com/guides/reelwright-privacy/<version>/.
-This 0.3.0 text goes at https://deloresai.com/guides/reelwright-privacy/0.3.0/ (the 0.3.0 manifest's privacy.policyUrl and Google's OAuth consent screen then name it).
-Each statement was checked against the code at the time of writing; the sources are listed at the end, after the page.
-Fill in before publishing: the contact line (an email address DeloresAI monitors), if one should appear besides the Marketplace page.
+Reelwright 0.5.8 privacy notice source. The Marketplace manifest currently links to the published 0.3.0 notice. Publish this revision and verify its public URL before updating the release manifest.
 -->
 
 # Reelwright privacy notice
 
-**Applies to:** Reelwright for Windows, 0.3.0 and later, from DeloresAI (Ben Van Dorn).
+**Applies to:** Reelwright for Windows, 0.5.8, from DeloresAI (Ben Van Dorn).
 **Last updated:** November 2026.
 
 Reelwright is a free Windows app that turns a written brief into a narrated film. It is built to work on your own computer. This notice says what stays on your PC, what leaves it, where it goes and how to delete it.
 
-**In short:** Reelwright has no DeloresAI account of its own and no servers that receive your films. It sends no analytics, crash reports or usage data. Your film's text goes only to the AI program you sign in to yourself (Claude Code, or Codex), and only when you start a step that needs it. Publishing and reports happen only when you click for them.
+**In short:** Reelwright has no DeloresAI account of its own and no servers that receive your films. It sends no analytics, crash reports or usage data. When you start a step that needs your film’s text, Reelwright sends it to the AI program you signed in to (Claude Code or Codex). When you choose to publish directly, the service you select also receives the video and post text you approve. Publishing and reports happen only when you click for them.
 
 ## 1. What runs on your computer
 
@@ -64,11 +60,13 @@ On first launch, Reelwright downloads the narrator's voice model (from Hugging F
 You can publish a finished film from Reelwright.
 
 - **Nothing is posted before you click Publish.** You review the destination, the video and its text on a review card first. An AI session cannot press Publish.
-- **YouTube (Google)** and **LinkedIn**: you sign in on Google's or LinkedIn's own page in your browser. Reelwright then keeps the sign-in tokens in **Windows Credential Manager** on your PC, under your Windows account. It reads your account's identity to show and check the destination (for YouTube, your channel's ID and title; for LinkedIn, your member ID and name), and keeps a local record of each publish and its receipt (in `%LOCALAPPDATA%\Reelwright\Publishing`, and a receipt in the film's `publishing\receipts` folder). When you publish, the video file, its title and description and your choices (such as visibility) go to that service through its official API.
+- **Account sign-in.** When you choose Connect in Tools > Accounts, your browser opens the service’s consent page. Reelwright keeps the resulting access token in Windows Credential Manager under your Windows account. For direct YouTube publishing, it reads your channel ID and title to show which account will receive the post. Publishing records stay in `%LOCALAPPDATA%\Reelwright\Publishing`. The film folder also keeps a receipt under `publishing\receipts`.
+- **LinkedIn personal feed.** Reelwright 0.5.8 prepares a compatible MP4 and caption on your PC. If you open LinkedIn’s posting page, your browser visits LinkedIn. When you select the file and submit the post there, LinkedIn receives the video, the text you enter and your audience choice under your own member account. Guided export uses no LinkedIn account grant in Reelwright.
+- **YouTube publishing.** When direct posting is available, YouTube receives the reviewed video, title, description and the choices on its review card.
 - **YouTube permissions:** `youtube.upload` (to upload the video you publish) and `youtube.readonly` (to read which channel you signed in to). Reelwright uses Google user data only to show your channel and to upload the videos you choose to publish. It keeps that data on your PC, does not send it to DeloresAI, does not sell it, does not use it for advertising, and does not use it to develop or train AI models. Reelwright's use and transfer to any other app of information received from Google APIs will adhere to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
-- **Until Google approves Reelwright** for direct posting (and for LinkedIn in this release), Reelwright prepares the video and text and opens the site's own upload page, where you post it yourself.
+- **Until Google approves Reelwright** for direct YouTube posting, Reelwright prepares the video and text and opens the site's own upload page, where you post it yourself.
 - **TikTok, Instagram, Facebook, X and Vimeo** are export only: Reelwright copies the video and its text into the film's `publishing\manual` folder and opens the site's upload page. It sends nothing to those services and uses no browser automation, passwords or cookies for publishing. The only browser use is the Pixabay session you start yourself, in section 2.
-- **Disconnect** an account in Reelwright to delete its tokens and record from this PC. To revoke Reelwright's access at the service too, remove it at Google ([myaccount.google.com/permissions](https://myaccount.google.com/permissions)) or in LinkedIn's settings (Data privacy, Permitted services).
+- **Disconnect.** Open Tools > Accounts and choose Disconnect for the account. Reelwright removes the account and its sign-in credentials from this PC. Earlier posts stay on the service, and local publish receipts stay with the film. To revoke Reelwright’s access at LinkedIn too, open Settings & Privacy > Data privacy > Permitted services and remove Reelwright. For YouTube, use Google Account permissions. [LinkedIn’s instructions](https://www.linkedin.com/help/linkedin/answer/a519947) · [Google Account permissions](https://myaccount.google.com/permissions)
 
 ## 6. Render helpers (optional)
 

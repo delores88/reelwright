@@ -111,13 +111,28 @@ fn mp4_header(file: &mut File) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Encoding {
+    Mp4,
+    Png,
+    Linkedin,
+}
+
+fn linkedin_duration(seconds: f64) -> anyhow::Result<()> {
+    ensure!(
+        (3.0..=1800.0).contains(&seconds),
+        "LinkedIn accepts videos from 3 seconds to 30 minutes. This video is {seconds:.3} seconds."
+    );
+    Ok(())
+}
+
 /// FFmpeg receives a private copy of the selected open file, including for MP4s
 /// with their index at the end. It cannot reopen a renamed or replaced project file.
 fn render(
     input: &mut File,
     ext: &str,
     target: &NamedTempFile,
-    as_png: bool,
+    encoding: Encoding,
     shape: Option<FilmFormat>,
     ffmpeg: Option<&Path>,
 ) -> anyhow::Result<()> {
@@ -158,22 +173,46 @@ fn render(
         demux,
         "-i",
     ])
-    .arg(staged.path())
-    .args(["-map", "0:v:0"]);
+    .arg(staged.path());
+    let mut audio = "0:a:0?";
+    let mut video = "0:v:0";
+    if encoding == Encoding::Linkedin {
+        video = "0:V:0"; // Exclude cover art from the upload.
+        let probe = crate::finish::probe_publish_mp4(exe, staged.path())?;
+        // A fragmented input may omit the movie duration. FFmpeg can still determine it.
+        let seconds = rw_core::join::mp4_seconds(staged.as_file_mut())
+            .ok()
+            .filter(|s| *s > 0.0)
+            .unwrap_or(probe.seconds);
+        linkedin_duration(seconds)?;
+        if !probe.audio {
+            cmd.args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-shortest"]);
+            cmd.args(["-t", &seconds.to_string()]);
+            audio = "1:a:0";
+        }
+        // Bound the bitrate for longer films, leaving room for AAC and the container.
+        let max_kbps = ((480_000_000.0 * 8.0 / seconds / 1000.0 - 192.0) as u32).min(12_000);
+        cmd.args(["-maxrate:v", &format!("{max_kbps}k"), "-bufsize:v", &format!("{}k", 2 * max_kbps)]);
+        cmd.args(["-ac", "2", "-ar", "48000", "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1"]);
+    }
+    cmd.args(["-map", video]);
     let mut filters = Vec::new();
-    if still(ext) && !as_png {
+    if still(ext) && encoding != Encoding::Png {
         filters.push("fps=30,tpad=stop_mode=clone:stop_duration=3".to_owned());
         cmd.args(["-t", "3"]);
     }
-    if let Some(f) = shape {
+    if encoding == Encoding::Linkedin {
+        // Keep the film's shape. Letterbox wider-than-16:9 and taller-than-9:16 cuts.
+        filters.push("fps=30,scale=w='if(gte(dar,1),1920,1080)':h='if(gte(dar,1),1080,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=w='max(iw,1080)':h='max(ih,1080)':x=(ow-iw)/2:y=(oh-ih)/2,setsar=1".into());
+    } else if let Some(f) = shape {
         filters.push(format!("scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1", w=f.width,h=f.height));
-    } else if !as_png {
+    } else if encoding != Encoding::Png {
         filters.push("pad=ceil(iw/2)*2:ceil(ih/2)*2".to_owned());
     }
     if !filters.is_empty() {
         cmd.args(["-vf", &filters.join(",")]);
     }
-    if as_png {
+    if encoding == Encoding::Png {
         cmd.args([
             "-frames:v",
             "1",
@@ -187,7 +226,7 @@ fn render(
     } else {
         cmd.args([
             "-map",
-            "0:a:0?",
+            audio,
             "-c:v",
             "libx264",
             "-pix_fmt",
@@ -232,6 +271,7 @@ fn finish(
     destination: Option<&Path>,
     shape: Option<&str>,
     ffmpeg: Option<&Path>,
+    linkedin: bool,
 ) -> anyhow::Result<Finished> {
     let shape = format(shape)?;
     let mut input = rw_core::creative_files::open_output(film, relative)?;
@@ -249,7 +289,7 @@ fn finish(
     };
     let src_ext = extension(Path::new(relative));
     let target_ext = destination.map(extension).unwrap_or_else(|| "mp4".into());
-    let unchanged = shape.is_none() && target_ext == src_ext;
+    let unchanged = !linkedin && shape.is_none() && target_ext == src_ext;
     let mut prepared = temporary(dir.path(), ".part")?;
     if unchanged {
         if destination.is_none() {
@@ -262,7 +302,19 @@ fn finish(
             target_ext == "mp4" || png,
             "Choose MP4 for a video, PNG for a still, or the original file extension."
         );
-        render(&mut input, &src_ext, &prepared, png, shape, ffmpeg)?;
+        let encoding = if linkedin {
+            Encoding::Linkedin
+        } else if png {
+            Encoding::Png
+        } else {
+            Encoding::Mp4
+        };
+        render(&mut input, &src_ext, &prepared, encoding, shape, ffmpeg)?;
+        if linkedin {
+            // Check the complete encoded file, including its precise MP4 presentation duration.
+            linkedin_duration(rw_core::join::mp4_seconds(prepared.as_file_mut())?)?;
+            rw_publish::check_linkedin_size(prepared.as_file().metadata()?.len())?;
+        }
     }
     prepared.as_file().sync_all()?;
     let (bytes, sha256) = describe(prepared.as_file_mut())?;
@@ -283,7 +335,8 @@ fn finish(
         }
         target
     } else {
-        let target = out_dir.path().join(format!("publish-{sha256}.mp4"));
+        let prefix = if linkedin { "linkedin" } else { "publish" };
+        let target = out_dir.path().join(format!("{prefix}-{sha256}.mp4"));
         if let Err(e) = prepared.persist_noclobber(&target) {
             if e.error.kind() != io::ErrorKind::AlreadyExists {
                 return Err(e.error.into());
@@ -311,7 +364,7 @@ pub fn export(
     shape: Option<&str>,
     ffmpeg: Option<&Path>,
 ) -> Result<Finished> {
-    finish(film, relative, Some(target), shape, ffmpeg).map_err(failed)
+    finish(film, relative, Some(target), shape, ffmpeg, false).map_err(failed)
 }
 
 pub fn prepare_publish(
@@ -320,7 +373,16 @@ pub fn prepare_publish(
     shape: Option<&str>,
     ffmpeg: Option<&Path>,
 ) -> Result<Finished> {
-    finish(film, relative, None, shape, ffmpeg).map_err(failed)
+    finish(film, relative, None, shape, ffmpeg, false).map_err(failed)
+}
+
+/// Prepare the selected master for either LinkedIn workflow, before the card or export.
+pub fn prepare_linkedin(film: &Path, video: &str, ffmpeg: Option<&Path>) -> Result<Finished> {
+    let path = Path::new(video);
+    if path.file_name() != Some(OsStr::new(video)) || extension(path) != "mp4" {
+        return Err(StudioError::refused("Choose an MP4 film in the out folder."));
+    }
+    finish(film, &format!("out/{video}"), None, None, ffmpeg, true).map_err(failed)
 }
 
 #[cfg(test)]

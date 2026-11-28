@@ -696,28 +696,32 @@ export function AccountsDialog() {
                   <small class="faint">{r.note}</small>
                 </div>
                 <div class="acca">
+                  <For each={mine()}>
+                    {(a) => (
+                      <div class="acc1">
+                        <span class="dot" classList={{ ok: a.availability === "available", wait: a.availability !== "available" }} />
+                        <span>
+                          <b>{a.display}</b> <span class="faint">· {a.health}</span>
+                          <Show when={a.platform === "linkedin"}>
+                            <br />
+                            <small class="faint">Sign-in expiry {new Date(a.expires_unix * 1000).toLocaleString()}</small>
+                          </Show>
+                        </span>
+                        <button type="button" class="tbn pl" onClick={() => void disconnect(a).then(() => setTick((n) => n + 1))}>
+                          Disconnect
+                        </button>
+                      </div>
+                    )}
+                  </For>
                   <Show
                     when={r.route === "api"}
                     fallback={<span class="faint">{r.awaiting ? "Guided export for now" : "Export only"}</span>}
                   >
-                    <For each={mine()}>
-                      {(a) => (
-                        <div class="acc1">
-                          <span class="dot" classList={{ ok: a.availability === "available", wait: a.availability !== "available" }} />
-                          <span>
-                            <b>{a.display}</b> <span class="faint">· {a.health}</span>
-                          </span>
-                          <button type="button" class="tbn pl" onClick={() => void disconnect(a).then(() => setTick((n) => n + 1))}>
-                            Disconnect
-                          </button>
-                        </div>
-                      )}
-                    </For>
                     <Show
                       when={pub.connecting === r.platform}
                       fallback={
                         <button type="button" class="tbn ol" data-action="connect" disabled={!!pub.connecting} onClick={() => void connect(r.platform)}>
-                          {mine().length ? "Connect another" : `Connect ${r.name}`}
+                          {mine().length && r.platform === "linkedin" ? "Reconnect LinkedIn" : mine().length ? "Connect another" : `Connect ${r.name}`}
                         </button>
                       }
                     >

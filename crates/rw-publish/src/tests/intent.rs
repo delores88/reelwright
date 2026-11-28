@@ -107,12 +107,13 @@ fn original_account_terms_survive_phase_changes_and_ordinary_refresh() -> Result
     f.identity();
     f.wire.step(
         Method::GET,
-        "/rest/videos/urn%3Ali%3Avideo%3Alocal",
+        "/rest/videos",
         true,
         200,
         &[],
-        json!({
-        "id":"urn:li:video:local","owner":"urn:li:person:fixture_owner","status":"PROCESSING"}),
+        json!({"results":{"urn:li:video:local":{
+            "id":"urn:li:video:local","owner":"urn:li:person:fixture_owner","status":"PROCESSING"
+        }}}),
     );
     assert_eq!(
         f.host.recover(ticket.id(), &f.account)?["status"],

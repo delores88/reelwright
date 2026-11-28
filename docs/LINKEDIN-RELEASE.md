@@ -12,7 +12,7 @@
   - `crates/rw-publish/src/lib.rs`, `types.rs`, `vault.rs`: the publish intent state machine, duplicate and "unknown" handling, tokens in Windows Credential Manager.
   - `crates/rw-studio/src/publish.rs`: the client id is compiled in from `RW_LINKEDIN_CLIENT_ID` (`client_id()`, around line 45); with no id the LinkedIn row falls back to guided export and Accounts offers no Connect.
   - Interface: `app/src/studio/Publish.tsx` and the Accounts screen.
-- **Release pipeline:** `tools/release/` (read `docs/MARKETPLACE.md`, "The package pipeline"). `tools/release/oauth-clients.json` holds the public client ids compiled into release builds; `RW_LINKEDIN_CLIENT_ID` is empty today. Releases 0.5.4 to 0.5.7 were built on AntonPC with `package.ps1` (no build guard there), then committed as "Release 0.5.x: regenerated release input and notices". Version comes from `app/src-tauri/tauri.conf.json`.
+- **Release pipeline:** `tools/release/` (read `docs/MARKETPLACE.md`, "The package pipeline"). `tools/release/oauth-clients.json` pins the approved public LinkedIn registration by SHA-256. A release build receives the ID only through an explicit build-host file. Version comes from `app/src-tauri/tauri.conf.json`.
 - **Listing text:** `docs/LISTING.md` says today that LinkedIn is guided export only (line 71) and describes the API route (line 91). It must change in the same release.
 
 ## What already works
@@ -34,7 +34,7 @@ YouTube connect and upload; LinkedIn guided export; the whole LinkedIn API path 
 5. **Tests:** run the existing `rw-publish` and `rw-studio` tests; add a fake-transport test only for any new route or rule. No other tests.
 
 ### B. When the client id arrives
-6. Put the public id in `tools/release/oauth-clients.json` (`RW_LINKEDIN_CLIENT_ID`) and confirm the release build compiles it in (Accounts shows Connect for LinkedIn).
+6. For a supported registration, supply the pinned public ID through `RW_LINKEDIN_CLIENT_ID_FILE` on the build host and confirm Accounts shows Connect for LinkedIn. For 0.5.8 the native PKCE flow declined OpenID, so package with this input unset and confirm guided export.
 7. **Sign-in check with a development build:** Connect opens LinkedIn's consent page in the default browser, returns to the loopback port, and Accounts shows the member's name. Disconnect removes the token from Windows Credential Manager. Never paste a token, code or client secret anywhere, including the board.
 8. **One live post, only after the owner's explicit approval in your chat** of the video, the text and the visibility (suggest CONNECTIONS for the first test). Confirm the post URL opens and the video plays. Deleting the post afterwards also needs the owner's word.
 

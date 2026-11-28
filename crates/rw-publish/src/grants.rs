@@ -95,7 +95,8 @@ impl Host {
         let key = account_key(account)?;
         let prior = self.grant(account)?;
         let retained = match (&prior, refresh) {
-            (Some(old), None) if old.client.as_deref() == Some(client) => {
+            (Some(old), None)
+                if account.platform != crate::Platform::Linkedin && old.client.as_deref() == Some(client) => {
                 self.vault.get(&slot(account, &old.revision, "refresh")?)?
             }
             _ => None,

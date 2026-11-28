@@ -105,12 +105,18 @@ impl Media {
         let mut digest = Sha256::new();
         io::copy(&mut file, &mut digest)?;
         file.rewind()?;
+        let sha256 = hex::encode(digest.finalize());
+        // A prepared LinkedIn variant can be reopened later by a review or guided export.
+        if let Some(expected) = name.strip_prefix("linkedin-").and_then(|s| s.strip_suffix(".mp4"))
+            && expected.len() == 64 && expected.bytes().all(|c| c.is_ascii_hexdigit()) {
+            ensure!(expected == sha256, "the prepared LinkedIn video has changed; prepare it again");
+        }
         Ok(Self {
             root,
             _out: out,
             file,
             bytes,
-            sha256: hex::encode(digest.finalize()),
+            sha256,
         })
     }
 }

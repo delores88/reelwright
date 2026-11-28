@@ -122,9 +122,19 @@ impl Authorization {
 struct Received {
     access_token: String,
     expires_in: i64,
-    token_type: String,
+    token_type: Option<String>,
     scope: Option<String>,
     refresh_token: Option<String>,
+}
+impl Received {
+    fn is_bearer(&self, platform: Platform) -> bool {
+        // LinkedIn's native PKCE response documents access_token and expires_in.
+        // If the provider does send a token type, it must be Bearer.
+        match self.token_type.as_deref() {
+            Some(kind) => kind.eq_ignore_ascii_case("bearer"),
+            None => platform == Platform::Linkedin,
+        }
+    }
 }
 
 /// Translate only known provider errors. Response bodies can contain authorization
@@ -191,6 +201,7 @@ impl Host {
             self.add_google_client_secret(&mut form, &auth.public_client_id)?;
         }
         let form = form.finish();
+        let requested_at = now();
         let r = self.http.send(
             Method::POST,
             &Url::parse(endpoint)?,
@@ -210,7 +221,7 @@ impl Host {
         let grant: Received =
             serde_json::from_slice(&bytes).context("invalid official OAuth grant")?;
         ensure!(
-            grant.token_type.eq_ignore_ascii_case("bearer") && grant.expires_in > 0,
+            grant.is_bearer(auth.platform) && grant.expires_in > 0,
             "unsupported or expired grant"
         );
         let token = Secret::from_native_oauth(grant.access_token)?;
@@ -275,16 +286,17 @@ impl Host {
             kind,
             application_approved,
             scopes,
-            grant_expires_unix: now()
+            grant_expires_unix: requested_at
                 .checked_add(grant.expires_in)
                 .context("invalid grant expiry")?,
             price_usd_micros: None,
         };
         let _lock = self.lock(&account)?;
-        let refresh = grant
-            .refresh_token
-            .map(Secret::from_native_oauth)
-            .transpose()?;
+        let refresh = if auth.platform == Platform::Youtube {
+            grant.refresh_token.map(Secret::from_native_oauth).transpose()?
+        } else {
+            None
+        };
         self.replace_grant(&account, &auth.public_client_id, &token, refresh.as_ref())?;
         Ok(account)
     }
@@ -318,7 +330,7 @@ impl Host {
         let bytes = Zeroizing::new(r.body);
         let grant: Received = serde_json::from_slice(&bytes).context("invalid renewal response")?;
         ensure!(
-            grant.token_type.eq_ignore_ascii_case("bearer") && grant.expires_in > 0,
+            grant.is_bearer(Platform::Youtube) && grant.expires_in > 0,
             "invalid renewed grant"
         );
         let token = Secret::from_native_oauth(grant.access_token)?;

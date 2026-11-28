@@ -104,8 +104,10 @@ fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 fn account_view(a: &Account) -> AccountView {
-    let availability = a.api_availability(now());
-    let days = (a.grant_expires_unix - now()) / 86_400;
+    let now = now();
+    let availability = a.api_availability(now);
+    let remaining = a.grant_expires_unix.saturating_sub(now);
+    let days = remaining / 86_400;
     AccountView {
         platform: a.platform,
         id: a.id.clone(),
@@ -113,6 +115,11 @@ fn account_view(a: &Account) -> AccountView {
         kind: serde_json::to_value(a.kind).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(),
         availability,
         health: match availability {
+            "reconnect_required" if remaining <= 0 => "Sign-in expired. Reconnect before posting.".into(),
+            "reconnect_required" => "Sign-in expires soon. Reconnect before posting.".into(),
+            "available" if a.platform == Platform::Linkedin && remaining <= 7 * 86_400 =>
+                "Sign-in expires within a week. Reconnect soon.".into(),
+            "available" if a.platform == Platform::Linkedin => "Signed in".into(),
             "available" if days >= 1 => format!("Signed in · renews in {days} days"),
             "available" => "Signed in".into(),
             "sign_in_required" => "Needs you: sign in again".into(),
@@ -325,6 +332,7 @@ impl Desk {
             let (id, card) = b.review(&film, draft, &account).map_err(|e| StudioError::new("publish", "This card cannot be made", plain(&e), "Fix what it says, then review again. Nothing was sent."))?;
             let route = match account.api_availability(now()) {
                 "available" => format!("Uploads through {}'s official API as {}, after you press Publish.", name(request.platform), account.display),
+                "reconnect_required" => "Reconnect LinkedIn in Tools > Accounts, then review again.".into(),
                 other => format!("Cannot upload yet: {}.", other.replace('_', " ")),
             };
             Ok(Card {
@@ -571,6 +579,8 @@ fn settle(b: &dyn Backend, intent: &str, account: &Account, error: &anyhow::Erro
         "" => ("not_sent", format!("Nothing was sent: {}", plain(error))),
         "closed_absent" => ("not_posted", format!("Nothing was posted: {}", plain(error))),
         "published" | "closed_present" => ("published", "Posted.".to_owned()),
+        "linkedin_processing" if account.api_availability(now()) == "reconnect_required" =>
+            ("processing", format!("The video is uploaded. {} Use Check again to continue.", plain(error))),
         _ => (
             "unknown",
             format!("The upload stopped before the platform confirmed it ({}). It may or may not be posted. Look at the destination and say what you see; nothing more is sent until you do.", plain(error).trim_end_matches('.')),

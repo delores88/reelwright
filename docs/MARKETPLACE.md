@@ -64,6 +64,10 @@
 powershell -File tools/release/package.ps1 [-Out <new folder>] [-SkipBuild] [-DryRun]
 ```
 
+For 0.5.8, leave `RW_LINKEDIN_CLIENT_ID_FILE` unset. The public installer offers LinkedIn guided export because LinkedIn declined OpenID permission on the native PKCE flow. A fresh release build clears any inherited `RW_LINKEDIN_CLIENT_ID`.
+
+For a future supported registration, set `RW_LINKEDIN_CLIENT_ID_FILE` to an absolute path to a text file outside the source checkout on the build host, then run the same package command. The file contains only the public client ID. The build checks its SHA-256 against the approved registration in `tools/release/oauth-clients.json` before compiling, and checks the staged desktop executable for that ID. The generated release input records only the boolean `linkedinClientConfigured`. A `-SkipBuild` run uses the registration recorded for the staged executable. Changing registration requires a fresh build.
+
 It runs the secret-pattern scan, builds `rw-worker` and the Tauri NSIS installer under the build guard, proves the staged component manager accepts exactly the staged catalog (`check_catalog_pin.py`), then generates the release folder: the installer under its one Marketplace name (`Reelwright_<version>_x64-setup.exe`, Tauri's own name and the only one the in-app updater accepts), `deloresai.manifest.json`, `payload.cdx.json` (CycloneDX payload SBOM), `THIRD-PARTY-NOTICES.txt`, `RELEASE-NOTES.md`, `SHA256SUMS` and `TODO-LEAD.txt` (every value nobody has established). It uploads and publishes nothing. It also rewrites `tools/release/release-input.json` and `tools/release/licenses/`, which `rw-release dry-run` reads from the committed tree, so commit them.
 
 | File | Role |

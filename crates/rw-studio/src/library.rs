@@ -129,6 +129,8 @@ pub struct Film {
     /// The film waits on the user (a review stop or a question), as the index reads it.
     #[serde(default)]
     pub needs_you: bool,
+    /// Personal feed links from this film's confirmed LinkedIn publication receipts.
+    pub linkedin_posts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -230,6 +232,10 @@ pub(crate) fn scan_index(root: &Path, created: bool, index: &mut studio_library:
                 edited_ms: f.edited_ms,
                 archived: f.archived,
                 needs_you: f.needs_you,
+                linkedin_posts: f.published.iter()
+                    .filter(|r| r["platform"] == "linkedin")
+                    .filter_map(|r| rw_publish::linkedin_post_url(r["post_id"].as_str()?))
+                    .collect(),
             });
         }
     }
@@ -463,7 +469,7 @@ fn read_film(dir: &Path, id: String, selection_id: String, project: Option<Strin
             edited_ms = edited_ms.max(modified_ms(&entry.path()));
         }
     }
-    Film { id, selection_id, name: file_name(dir), project, path: display(dir), status, seconds, scenes, edited_ms, archived: false, needs_you: false }
+    Film { id, selection_id, name: file_name(dir), project, path: display(dir), status, seconds, scenes, edited_ms, archived: false, needs_you: false, linkedin_posts: Vec::new() }
 }
 
 /// The films a Library search finds (name and project name), as the folders

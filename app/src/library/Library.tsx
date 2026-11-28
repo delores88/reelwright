@@ -7,6 +7,7 @@
 import { createResource, createSignal, For, Match, onMount, Show, Switch, untrack } from "solid-js";
 import type { LibFilm } from "../engine";
 import { studio } from "../engine";
+import { s4 } from "../engine/slice4";
 import { ago, colorOf, gb, lib, projectOf, scan, search, select, selectedFilms, setLib, statusOf, visible, type Scope, type SortKey } from "../state/library";
 import { isCollapsed, isOpen, setDock, setUi, toggleCollapsed, ui } from "../state/ui";
 import { mmss } from "../state/film";
@@ -501,6 +502,20 @@ function Details() {
                     {len(f()) ? `${len(f())} · ` : ""}edited {ago(f().edited_ms).toLowerCase()}
                   </span>
                 </div>
+                <Show when={f().linkedin_posts?.length}>
+                  <div class="sec">Posted to LinkedIn</div>
+                  <For each={f().linkedin_posts}>
+                    {(url) => (
+                      <div class="dr">
+                        <I n="globe" s="xs" />
+                        <a href={url} class="ell" title={url} onClick={(event) => {
+                          event.preventDefault();
+                          void s4.open(url).catch(() => tell("The LinkedIn post could not be opened."));
+                        }}>{url}</a>
+                      </div>
+                    )}
+                  </For>
+                </Show>
                 <div class="sec">Cuts</div>
                 <For each={d()?.cuts ?? []} fallback={<div class="dr off"><span class="faint">No cuts yet</span></div>}>
                   {(c, i) => <Cut name={c.name === "film" ? "Draft" : c.name} meta={ago(c.modified_ms)} cur={i() === 0} />}

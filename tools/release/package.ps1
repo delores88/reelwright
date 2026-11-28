@@ -7,6 +7,8 @@
 # Signing is opt-in (RW_SIGN_WINDOWS=1; 0.1.1 ships unsigned). For a signed release, sign in with az login on the
 # build machine and set RW_SIGNING_PROFILE_EKU to the approved reelwright-release profile's properties.enhancedKeyUsage.
 # Run this script after updating the version in app/src-tauri/tauri.conf.json.
+# Optional: RW_LINKEDIN_CLIENT_ID_FILE names the build host's public LinkedIn registration file.
+# -SkipBuild uses the registration already embedded in and recorded for the staged host.
 # build.ps1 uses sign-windows.ps1 and the checked-in azure-signing.json metadata.
 param(
   [string]$Out = '',

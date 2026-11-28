@@ -2,6 +2,8 @@ use super::*;
 
 const CONTRACT_COMMIT: &str = "79dc5df00c79c0c1e5e47c079bdbd5099ee4db47";
 const REPO: &str = "delores88/reelwright";
+// The repository ID pinned by the installed updater. A replacement at the same URL must fail.
+const REPO_ID: u64 = 1_474_699_701;
 
 pub fn trusted_checkout(dir: &Path) -> Result<String> {
     ensure!(
@@ -68,16 +70,13 @@ pub fn identity(
             let remote = api(&format!("repos/{REPO}"))?;
             ensure!(
                 remote["full_name"] == REPO
-                    && remote["private"] == true
+                    && remote["private"] == false
+                    && remote["id"].as_u64() == Some(REPO_ID)
                     && remote["html_url"] == url,
                 "unexpected repository"
             );
-            let id = remote["id"]
-                .as_u64()
-                .filter(|id| *id > 0)
-                .context("repository ID")?;
-            m["repository"]["id"] = id.into();
-            Ok(format!("{REPO}, private, id {id}"))
+            m["repository"]["id"] = REPO_ID.into();
+            Ok(format!("{REPO}, public, id {REPO_ID}"))
         })(),
     );
     let tag = config["tag"].as_str().unwrap_or("");

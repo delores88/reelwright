@@ -353,9 +353,9 @@ impl Host {
             "delivery unresolved; inspect the official destination"
         );
         self.check_connection(account)?;
+        account.require_upload_access(now())?;
         ensure!(
-            account.api_availability(now()) == "available"
-                && seal.terms == self.approved_terms(account)?,
+            seal.terms == self.approved_terms(account)?,
             "account or approved grant terms changed; review destination"
         );
         let token = self.token(account)?;
@@ -375,6 +375,7 @@ impl Host {
                     row.approved,
                     video,
                     &token,
+                    account,
                 )
             }
             ("processing", Platform::Youtube) => {

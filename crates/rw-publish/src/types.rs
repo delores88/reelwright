@@ -66,6 +66,15 @@ pub(crate) fn identifier(value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
 }
+
+/// The Videos API accepts MP4 uploads from 75 KB through 500 MB (decimal).
+pub fn check_linkedin_size(bytes: u64) -> Result<()> {
+    ensure!(
+        (75_000..=500_000_000).contains(&bytes),
+        "LinkedIn accepts files from 75 KB to 500 MB. The prepared video is {bytes} bytes."
+    );
+    Ok(())
+}
 impl Draft {
     pub fn validate(&self) -> Result<()> {
         ensure!(identifier(&self.account), "invalid account identifier");
@@ -136,9 +145,28 @@ pub enum AccountKind {
 }
 
 impl Account {
+    pub(crate) fn require_upload_access(&self, now: i64) -> Result<()> {
+        let availability = self.api_availability(now);
+        ensure!(
+            availability != "reconnect_required",
+            "Reconnect LinkedIn in Tools > Accounts before posting"
+        );
+        ensure!(
+            availability == "available",
+            "account, grant, price or API availability changed; review again"
+        );
+        Ok(())
+    }
+
     pub fn api_availability(&self, now: i64) -> &'static str {
         if !self.application_approved {
             return "application_access_required";
+        }
+        // Reserve time to upload and finalize the video while the grant is valid.
+        if self.platform == Platform::Linkedin
+            && self.grant_expires_unix <= now.saturating_add(15 * 60)
+        {
+            return "reconnect_required";
         }
         if self.grant_expires_unix <= now {
             return "sign_in_required";
