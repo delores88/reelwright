@@ -1,4 +1,4 @@
-reelwright-app 0.5.4
+Reelwright 0.5.5
 License: LicenseRef-PolyForm-Shield-1.0.0
 Source: https://github.com/delores88/reelwright
 
