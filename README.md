@@ -1,10 +1,33 @@
 # Reelwright
 
-A free DeloresAI desktop app: describe the film you need, and a production team of Claude and Codex sessions builds it at broadcast quality on your own machines — narrated, captioned, real 3D, checked — then cuts and publishes every version you need.
+A free Windows video studio you direct by chat. You describe the film, and your own Claude Code or Codex does the work on your PC: the script, motion graphics, 3D in Blender, the edit and the render. You watch it work, preview every piece before you commit to a render, and change anything by asking.
 
-- Stack: Rust core, Tauri 2 shell, SolidJS interface. No Electron, no Python. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-- Experience: [docs/UX.md](docs/UX.md).
-- Plan: [docs/ROADMAP.md](docs/ROADMAP.md). Current phase: M0 spikes in `spikes/`.
-- Coordination with CodaClauda and the DeloresAI Marketplace: [docs/COORDINATION.md](docs/COORDINATION.md).
+**Download:** [deloresai.com/apps/reelwright](https://deloresai.com/apps/reelwright) (Windows 10 or 11, 64-bit). Early access.
 
-Build output goes outside OneDrive: create a local `.cargo/config.toml` with `[build] target-dir = "<a folder outside OneDrive>"` (it is gitignored).
+## What you need
+
+- Windows 10 or 11 (64-bit).
+- Claude Code or Codex, signed in with the plan you already have. No API key and no extra subscription. On first start Reelwright checks for Claude Code and links you to it if it's missing.
+- On first launch, Reelwright downloads its film engine's parts (the narrator's voice model and FFmpeg), about 3 GB.
+- Optional: Blender 4 or newer for editable 3D shots, an NVIDIA RTX graphics card for faster renders (without one it renders on the processor), and other Windows PCs on your network as render helpers.
+
+## Getting started
+
+1. Download and run the installer. It isn't code-signed yet, so Windows may ask first: choose **More info**, then **Run anyway**.
+2. Open Reelwright. It finds the Claude Code or Codex on your PC and uses the sign-in you already have.
+3. Make a new film, drop in your screen recordings, photos, logo and music, and describe what you want in the chat.
+4. Preview it, change it by asking or by hand (look, sound, titles and the Blender animation itself), then render it in every shape you need: 16:9, vertical, square and 4:5.
+
+You can also pick up a chat from your phone while your PC does the rendering.
+
+## Source and license
+
+This repository is the full source of Reelwright, under the [PolyForm Shield License 1.0.0](LICENSE). You may use it, change it and share it for free, including at work. You may not use it to offer a product that competes with Reelwright, and that includes reselling it. Third-party components keep their own licenses: each release lists them in its notices, and [PROVENANCE.md](PROVENANCE.md) covers code reused from other DeloresAI projects.
+
+Pull requests aren't accepted; see [CONTRIBUTING.md](CONTRIBUTING.md). To report a problem, use **Help > Send a report** in the app.
+
+## Building from source
+
+Windows x64 with Rust (2024 edition), Node.js and the Tauri CLI. [tools/release/build.ps1](tools/release/build.ps1) builds the film-engine programs and the installer, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the pieces fit together.
+
+Copyright (c) 2026 Ben Van Dorn / DeloresAI.

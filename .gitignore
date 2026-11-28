@@ -14,3 +14,7 @@ spikes/**/out/
 brand/final/sting/frames/
 brand/final/_work/
 dist-release/
+
+# Python caches
+__pycache__/
+*.pyc

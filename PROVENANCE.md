@@ -6,7 +6,7 @@ Reelwright's first-party code is licensed under the PolyForm Shield License 1.0.
 
 **Source:** RTX Bridge (formerly DGXBridge), repository `delores88/nvidialink`, MIT, copyright Ben Van Dorn / DeloresAI. It is Ben's own app, reused at his direction on 2026-11-24 (`docs/ARCHITECTURE.md` D15).
 
-**Commit:** `dbc1e2ca769ef75f443ca3c72d7ff56de48e3667`, the released 0.6.4 source. It was read from the worktree at `C:/Users/Benny/.codex/worktrees/dgxbridge-multidevice/NVIDIALink`, read-only. Nothing in that worktree was changed.
+**Commit:** `dbc1e2ca769ef75f443ca3c72d7ff56de48e3667`, the released 0.6.4 source. It was read from a local NVIDIALink worktree, read-only. Nothing in that worktree was changed.
 
 The first pass of this work read the Desktop checkout, which sits at `5df7750` (0.4.0). Every piece below was then checked against `dbc1e2c`: the classification code, `parse_ssh_g`, `run_process` and their tests are byte-for-byte the same in both commits (compared with `diff`), and the trust flow, generated profile, file copy and Add a device wizard were redone from `dbc1e2c`, where they first exist.
 

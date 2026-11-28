@@ -30,7 +30,7 @@ FINAL = os.path.dirname(HERE)
 WORK = os.path.join(FINAL, "_work")
 OUT = os.path.join(FINAL, "sting")
 FRAMES = os.path.join(OUT, "frames")
-FFMPEG = "D:/RestockingExplainer-tts/bin/ffmpeg.exe"
+FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
 
 FPS, DUR = 60, 2.8
 W, H = 1920, 1080

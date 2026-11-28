@@ -15,7 +15,7 @@
 # them first), to sign the installer and all nine programs. Without it the build is unsigned, the installer is
 # checked to be unsigned, and the manifest and release notes say so.
 #
-# CARGO_TARGET_DIR: never the shared developer target (C:\Users\Benny\AppData\Local\DeloresStudio\target): the
+# CARGO_TARGET_DIR: never the shared developer target (%LOCALAPPDATA%\DeloresStudio\target): the
 # developer engine paths in rw_studio::tools read release programs from there, so a release build would replace
 # the programs other work is running. The default is a separate release target folder.
 #
