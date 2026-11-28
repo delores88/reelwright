@@ -831,6 +831,18 @@ export function installPreview() {
         }
         // Preview only (?phone=1): the third sample chat is on the phone.
         // Preview only (?clip=1): a made clip's sound levels, for the Mixer's meter and the waveform.
+        // Preview only (?clip=1): a Blender shot to edit in the Timeline.
+        case "shots_list":
+          return q.get("clip") === "1" ? [{ path: "shots/title-card.blend", name: "title card", modified_ms: Date.now(), render: null, preview: "out/reelwright-launch-16x9.mp4", versions: 1 }] : [];
+        case "shot_inspect":
+          return {
+            fps: 24, start: 1, end: 120, width: 1920, height: 1080, engine: "BLENDER_EEVEE_NEXT",
+            objects: [
+              { name: "Title", type: "font", hidden: false, text: "Launch day", color: "#39ecff", opacity: 1, props: { position: [0, 0, 0.4], rotation: [90, 0, 0], scale: [1, 1, 1] }, keys: { position: [{ frame: 1, value: [-3, 0, 0.4], easing: "ease_out" }, { frame: 24, value: [0, 0, 0.4], easing: "ease_in_out" }, { frame: 96, value: [0, 0, 1.2], easing: "linear" }], rotation: [], scale: [{ frame: 1, value: [0.6, 0.6, 0.6], easing: "smooth" }, { frame: 30, value: [1, 1, 1], easing: "smooth" }], opacity: [{ frame: 1, value: 0, easing: "linear" }, { frame: 12, value: 1, easing: "hold" }] } },
+              { name: "Logo", type: "mesh", hidden: false, text: null, color: "#2b8bff", opacity: 0.85, props: { position: [3, 0, -1.5], rotation: [0, 0, 0], scale: [0.5, 0.5, 0.5] }, keys: { position: [], rotation: [{ frame: 1, value: [0, 0, 0], easing: "linear" }, { frame: 120, value: [0, 0, 360], easing: "linear" }], scale: [], opacity: [] } },
+              { name: "Camera", type: "camera", hidden: false, text: null, color: null, opacity: null, props: { position: [0, -10, 0], rotation: [90, 0, 0], scale: [1, 1, 1] }, keys: { position: [{ frame: 1, value: [0, -10, 0], easing: "ease_in_out" }, { frame: 120, value: [0, -8, 0.3], easing: "ease_in_out" }], rotation: [], scale: [] } },
+            ],
+          };
         case "harness_levels":
           return Array.from({ length: 600 }, (_, i) => Math.round(55 + 30 * Math.abs(Math.sin(i / 9)) * (0.6 + 0.4 * Math.sin(i / 53))));
         case "harness_phone_list":

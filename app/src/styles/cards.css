@@ -223,3 +223,58 @@
 .lypos { display: grid; grid-template-columns: repeat(3, 16px); gap: 3px; }
 .lypos button { width: 16px; height: 10px; padding: 0; border: 0; border-radius: 2px; background: var(--step2); cursor: default; }
 .lypos button.on { background: var(--accent-fill); }
+
+/* Timeline (0.5.4): After Effects-style layers, properties and keyframes for the film's Blender shots. */
+.tl { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px 8px; min-height: 0; overflow: hidden; font-size: var(--fs-caption); }
+.tlh { display: flex; align-items: center; gap: 6px; }
+.tlh select { max-width: 240px; height: var(--ctl-h-compact); border-radius: var(--r-ctl); border: 1px solid var(--stroke-ctl); background: var(--raise); color: var(--text); font: inherit; padding: 0 6px; }
+.tltc { font-family: var(--font-mono); font-size: 11px; color: var(--accent); }
+.pbn.sm { height: var(--ctl-h-compact); padding: 0 12px; font-size: var(--fs-caption); }
+.tlstat { display: flex; align-items: center; gap: 6px; color: var(--accent); }
+.tlstat.err { color: var(--muted); }
+.tlg { display: grid; grid-template-columns: 340px 1fr; flex: 1; min-height: 0; overflow: auto; border-radius: var(--r-card); box-shadow: inset 0 0 0 1px var(--hair); background: var(--step); }
+.tlcol { border-right: 1px solid var(--hair); min-width: 0; }
+.tlrh, .tlruler { height: 22px; border-bottom: 1px solid var(--hair); position: sticky; top: 0; z-index: 3; background: var(--step); }
+.tlrh { display: flex; align-items: center; padding-left: 8px; color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+.tll, .tlbarrow { height: 26px; border-bottom: 1px solid var(--hair); }
+.tll { display: flex; align-items: center; gap: 4px; padding: 0 6px 0 2px; color: var(--text); }
+.tll.sel, .tlbarrow.sel { background: var(--accent-soft); }
+.tll.off { opacity: .55; }
+.tltw, .tleye { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; background: none; color: var(--muted); cursor: default; }
+.tlp, .tlk { height: 24px; }
+.tlp { display: flex; align-items: center; gap: 6px; padding-left: 26px; color: var(--muted); }
+.tlgrp, .tlk.grp { height: 20px; }
+.tlgrp { display: flex; align-items: center; padding-left: 30px; font-size: 11px; color: var(--faint); }
+.tlsw { display: grid; place-items: center; width: 18px; height: 18px; flex: none; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--faint); cursor: default; }
+.tlsw.on { color: var(--accent); }
+.tlsw.sp { visibility: hidden; }
+.tlpn { width: 82px; flex: none; color: var(--text); }
+.tlvals { display: flex; gap: 4px; flex: 1; min-width: 0; }
+.tln { display: inline-flex; align-items: baseline; gap: 1px; cursor: ew-resize; }
+.tln input { width: 46px; padding: 0 2px; border: 0; border-radius: 3px; background: none; color: var(--accent); font: inherit; font-variant-numeric: tabular-nums; cursor: ew-resize; }
+.tln input:focus { background: var(--raise); cursor: text; outline: 1px solid var(--accent); }
+.tln i { font-style: normal; color: var(--faint); }
+.tlnav { display: flex; align-items: center; gap: 1px; flex: none; padding-right: 4px; }
+.tlnav button { display: grid; place-items: center; width: 16px; height: 18px; padding: 0; border: 0; background: none; color: var(--muted); cursor: default; }
+.tlnav button:disabled { opacity: .3; }
+.tlnav .kd { width: 9px; height: 9px; margin: 0 3px; transform: rotate(45deg); border: 1px solid var(--muted); border-radius: 1px; }
+.tlnav .kd.on { background: var(--accent); border-color: var(--accent); }
+.tltext { flex: 1; min-width: 0; height: 20px; margin-right: 6px; border-radius: 3px; border: 1px solid var(--stroke-ctl); background: var(--raise); color: var(--text); font: inherit; padding: 0 6px; }
+.tlcolor { width: 26px; height: 18px; padding: 0; border: 0; background: none; }
+.tltrk { position: relative; min-width: 0; }
+.tlruler { position: relative; cursor: ew-resize; font-size: 10px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.tlruler span { position: absolute; top: 4px; transform: translateX(-50%); padding-top: 4px; white-space: nowrap; }
+.tlruler span::before { content: ""; position: absolute; left: 50%; top: -4px; width: 1px; height: 5px; background: var(--faint); }
+.tlruler span:first-child { transform: none; }
+.tlbarrow { position: relative; }
+.tlbar { position: absolute; left: 0; right: 0; top: 6px; height: 14px; border-radius: 3px; background: var(--rw-chart-4); opacity: .45; }
+.tlbar.off { opacity: .15; }
+.tlbarrow .dim { position: absolute; top: 9px; width: 8px; height: 8px; margin-left: -4px; transform: rotate(45deg); background: var(--text); opacity: .7; }
+.tlk { position: relative; }
+.dia { position: absolute; top: 7px; width: 10px; height: 10px; margin-left: -5px; padding: 0; border: 0; transform: rotate(45deg); border-radius: 1px; background: var(--muted); cursor: default; }
+.dia[data-ease="linear"] { border-radius: 0; }
+.dia[data-ease="hold"] { border-radius: 0 0 5px 0; }
+.dia[data-ease^="ease"] { border-radius: 5px 1px 5px 1px; }
+.dia.now, .dia:hover { background: var(--accent); }
+.tlcti { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -.5px; background: var(--accent); pointer-events: none; }
+.tlcti::before { content: ""; position: absolute; top: 0; left: -5px; width: 11px; height: 8px; border-radius: 0 0 3px 3px; background: var(--accent); }

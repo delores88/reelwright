@@ -139,3 +139,67 @@ pub async fn harness_finish(app: tauri::AppHandle, path: String, file: String, e
     })
     .await
 }
+
+
+/// The film's Blender, or why there is none (editable shots need it).
+fn blender_for(app: &tauri::AppHandle, film: &std::path::Path) -> Result<std::path::PathBuf, StudioError> {
+    let kit = rw_studio::finishing::toolkit(&crate::studio::places(app), film);
+    kit.tools.get("blender").map(std::path::PathBuf::from).filter(|p| p.is_file()).ok_or_else(|| {
+        StudioError::new(
+            "blender",
+            "Editable shots need Blender",
+            "Blender isn't installed on this PC, or Reelwright can't find it.".to_string(),
+            "Install Blender (free) from blender.org, then open the film again.",
+        )
+    })
+}
+fn shot_error(e: anyhow::Error) -> StudioError {
+    StudioError::new("shot", "The shot could not be changed", e.to_string(), "Check the shot and try again.")
+}
+
+/// The film's editable shots (shots/*.blend), newest first (0.5.4).
+#[tauri::command]
+pub async fn shots_list(app: tauri::AppHandle, path: String) -> Result<Vec<rw_studio::shots::ShotFile>, StudioError> {
+    let film = intake::film_dir(&library_root(&app)?, &path)?;
+    blocking(move || Ok(rw_studio::shots::list(&film))).await
+}
+
+/// A shot's objects, properties and keyframes.
+#[tauri::command]
+pub async fn shot_inspect(app: tauri::AppHandle, path: String, shot: String) -> Result<serde_json::Value, StudioError> {
+    let film = intake::film_dir(&library_root(&app)?, &path)?;
+    let blender = blender_for(&app, &film)?;
+    blocking(move || rw_studio::shots::inspect(&blender, &film, &shot).map_err(shot_error)).await
+}
+
+/// Apply Effect Controls edits to a shot (the scene before is kept for Undo).
+#[tauri::command]
+pub async fn shot_apply(app: tauri::AppHandle, path: String, shot: String, edits: serde_json::Value) -> Result<serde_json::Value, StudioError> {
+    let film = intake::film_dir(&library_root(&app)?, &path)?;
+    let blender = blender_for(&app, &film)?;
+    blocking(move || rw_studio::shots::apply(&blender, &film, &shot, &edits).map_err(shot_error)).await
+}
+
+/// Put a shot back as it was before its last edit.
+#[tauri::command]
+pub async fn shot_undo(app: tauri::AppHandle, path: String, shot: String) -> Result<usize, StudioError> {
+    let film = intake::film_dir(&library_root(&app)?, &path)?;
+    blocking(move || rw_studio::shots::undo(&film, &shot).map_err(shot_error)).await
+}
+
+/// Render a shot: a quick preview, or the final render as a new version. Progress as "shot-progress".
+#[tauri::command]
+pub async fn shot_render(app: tauri::AppHandle, path: String, shot: String, quick: bool) -> Result<String, StudioError> {
+    use tauri::Emitter;
+    let film = intake::film_dir(&library_root(&app)?, &path)?;
+    let blender = blender_for(&app, &film)?;
+    let ffmpeg = ffmpeg_for(&app, &film)?;
+    let emitter = app.clone();
+    blocking(move || {
+        rw_studio::shots::render(&blender, &ffmpeg, &film, &shot, quick, |pct| {
+            let _ = emitter.emit("shot-progress", serde_json::json!({ "path": path, "shot": shot, "pct": pct }));
+        })
+        .map_err(shot_error)
+    })
+    .await
+}

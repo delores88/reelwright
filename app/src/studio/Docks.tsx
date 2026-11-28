@@ -4,6 +4,7 @@
 // the arrow) and drags to rearrange the row, unless docks are locked.
 import { clips, SessionClips } from "./SessionClips";
 import { SessionLayers, SessionLook, SessionMixer } from "./Finish";
+import { TimelineDock } from "./Timeline";
 import { createEffect, createSignal, For, type JSX, on, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { chat, isHarness } from "../state/chat";
@@ -487,6 +488,11 @@ export function IssuesPanel() {
 export const ROW_PARTS: Record<string, (w: number) => JSX.Element> = {
   scenes: (w) => <ScenesDock width={w} />,
   contents: (w) => <ContentsDock width={w} />,
+  effects: (w) => (
+    <DockFrame id="effects" sub="Layers and keyframes of the film's Blender shots" width={w} row>
+      <TimelineDock />
+    </DockFrame>
+  ),
   mixer: (w) => <MixerDock width={w} />,
   look: (w) => <LookDock width={w} />,
   export: (w) => <ExportDock width={w} grow />,
@@ -495,4 +501,4 @@ export const ROW_PARTS: Record<string, (w: number) => JSX.Element> = {
   recorder: (w) => <RecorderDock width={w} />,
   accounts: (w) => <AccountsDock width={w} />,
 };
-export const ROW_WIDTHS: Record<string, number> = { scenes: 222, contents: 248, mixer: 300, look: 216, export: 190, assets: 270, jobs: 380, recorder: 340, accounts: 600 };
+export const ROW_WIDTHS: Record<string, number> = { scenes: 222, contents: 248, effects: 680, mixer: 300, look: 216, export: 190, assets: 270, jobs: 380, recorder: 340, accounts: 600 };

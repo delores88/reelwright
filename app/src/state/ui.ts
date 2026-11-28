@@ -14,6 +14,7 @@ export type DockId =
   | "issues"
   | "scenes"
   | "contents"
+  | "effects"
   | "mixer"
   | "look"
   | "export"
@@ -30,6 +31,7 @@ export const DOCK_NAMES: Record<DockId, string> = {
   issues: "Issues",
   scenes: "Scenes",
   contents: "Layers",
+  effects: "Timeline",
   mixer: "Audio mixer",
   look: "Look",
   export: "Export",
@@ -42,9 +44,9 @@ export const DOCK_NAMES: Record<DockId, string> = {
 };
 
 /** Docks that sit in the row under the player, in their default order. */
-export const ROW_DOCKS: DockId[] = ["scenes", "contents", "mixer", "look", "export", "assets", "jobs", "recorder", "accounts"];
+export const ROW_DOCKS: DockId[] = ["scenes", "contents", "effects", "mixer", "look", "export", "assets", "jobs", "recorder", "accounts"];
 /** Docks Manual opens; Auto starts with them closed. */
-export const MANUAL_DOCKS: DockId[] = ["scenes", "contents", "mixer", "look", "export", "assets", "notes", "issues"];
+export const MANUAL_DOCKS: DockId[] = ["scenes", "contents", "effects", "mixer", "look", "export", "assets", "notes", "issues"];
 
 interface UiState {
   theme: "light" | "dark";

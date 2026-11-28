@@ -794,6 +794,13 @@ export const studio = {
   clipLevels: (path: string, file: string) => call<number[]>("harness_levels", { path, file }),
   finishClip: (path: string, file: string, edits: Record<string, unknown>) => call<string>("harness_finish", { path, file, edits }),
   onFinishProgress: (handler: (pct: number) => void): Promise<UnlistenFn> => listen<{ pct: number }>("film-finish", (m) => handler(m.payload.pct)),
+  // Editable shots (0.5.4): the film's Blender scenes, their objects and keyframes, edits and renders.
+  shotsList: (path: string) => call<ShotFile[]>("shots_list", { path }),
+  shotInspect: (path: string, shot: string) => call<ShotInfo>("shot_inspect", { path, shot }),
+  shotApply: (path: string, shot: string, edits: ShotEdit[]) => call<unknown>("shot_apply", { path, shot, edits }),
+  shotUndo: (path: string, shot: string) => call<number>("shot_undo", { path, shot }),
+  shotRender: (path: string, shot: string, quick: boolean) => call<string>("shot_render", { path, shot, quick }),
+  onShotProgress: (handler: (pct: number) => void): Promise<UnlistenFn> => listen<{ pct: number }>("shot-progress", (m) => handler(m.payload.pct)),
   harnessText: (path: string, file: string) => call<{ text: string; truncated: boolean }>("harness_text", { path, relative: file }),
   // The Director (rw_studio::director)
   directorHistory: (path: string) => call<DirectorTurn[]>("director_history", { path }),
@@ -933,3 +940,45 @@ export const pending = {
 
 export type { BridgeError };
 export { asError };
+
+/** An editable shot: a Blender scene in the film (0.5.4). */
+export interface ShotFile {
+  path: string;
+  name: string;
+  modified_ms: number;
+  render: string | null;
+  preview: string | null;
+  versions: number;
+}
+export type ShotEase = "linear" | "hold" | "smooth" | "ease_in" | "ease_out" | "ease_in_out";
+export interface ShotKey {
+  frame: number;
+  value: number[] | number;
+  easing: ShotEase;
+}
+export interface ShotObject {
+  name: string;
+  type: string;
+  hidden: boolean;
+  text: string | null;
+  color: string | null;
+  opacity: number | null;
+  props: { position: number[]; rotation: number[]; scale: number[] };
+  keys: { position: ShotKey[]; rotation: ShotKey[]; scale: ShotKey[]; opacity?: ShotKey[] };
+}
+export interface ShotInfo {
+  fps: number;
+  start: number;
+  end: number;
+  width: number;
+  height: number;
+  engine: string;
+  objects: ShotObject[];
+}
+export interface ShotEdit {
+  object: string;
+  op: "set" | "key" | "unkey" | "still" | "easing" | "text" | "color" | "hide";
+  prop?: "position" | "rotation" | "scale" | "opacity";
+  frame?: number;
+  value?: unknown;
+}

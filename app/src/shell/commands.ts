@@ -67,6 +67,7 @@ const DOCK_KEYS: Partial<Record<DockId, string>> = {
   director: "Ctrl+Alt+D",
   scenes: "Ctrl+Alt+S",
   contents: "Ctrl+Alt+C",
+  effects: "Shift+F5",
   mixer: "Ctrl+Alt+A",
   look: "Ctrl+Alt+K",
   export: "Ctrl+Alt+E",
@@ -221,7 +222,7 @@ export const MENUS: { name: string; items: string[] }[] = [
   { name: "View", items: ["view.studio", "view.library2", "view.machines", "view.navigator", "-", "view.script", "view.board", "view.audio", "view.music", "view.cut", "-", "view.light", "view.dark", "view.theme"] },
   {
     name: "Docks",
-    items: ["dock.director", "dock.notes", "dock.issues", "-", "dock.scenes", "dock.contents", "dock.mixer", "dock.look", "dock.export", "dock.assets", "-", "dock.jobs", "dock.recorder", "dock.accounts", "-", "dock.projects", "dock.details", "-", "docks.side", "docks.lock", "docks.reset"],
+    items: ["dock.director", "dock.notes", "dock.issues", "-", "dock.scenes", "dock.contents", "dock.effects", "dock.mixer", "dock.look", "dock.export", "dock.assets", "-", "dock.jobs", "dock.recorder", "dock.accounts", "-", "dock.projects", "dock.details", "-", "docks.side", "docks.lock", "docks.reset"],
   },
   { name: "Film", items: ["mode.toggle", "-", "film.draft", "film.stop", "film.publish", "-", "film.play", "play.toggle", "play.J", "play.L", "play.prevScene", "play.nextScene", "-", "trim.in", "trim.out", "-", "film.reviews"] },
   { name: "Machines", items: ["view.machines", "machines.add", "machines.test", "machines.hardware", "-", "dock.jobs"] },
