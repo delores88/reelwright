@@ -715,9 +715,20 @@ const NEWS = {
     "The Timeline: layers with their properties and keyframe diamonds you drag to retime, with easing on right-click (Linear, Ease in, Ease out, Easy ease, Smooth, Hold). Save keeps the previous version; Undo puts it back; Render makes the final.",
     "Reelwright finds Blender installed for one user as well as for everyone.",
   ],
+  "0.5.6": [
+    "Install Blender on a render helper from Machines: Reelwright uses a Blender 4 or newer that's already there, or installs Blender 4.5.10 for the helper's user in their own Programs folder, with no administrator rights. The installer is Blender's official one, from Blender's mirrors, checked against Blender's published checksum and Blender Foundation's signature before it runs. Progress shows step by step, with Cancel.",
+    "A test render on a helper without Blender offers to find or install it, then runs the test.",
+    "Fixed: the test render now runs inside Blender itself (blender.exe). It used to need a Python with Blender's bpy module, so pointing it at a normal Blender install failed.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
+  "0.5.6": [
+    "Editable animation needs Blender (free, blender.org). Shots made before this version were rendered straight to video and can't be edited; ask the chat to rebuild one as a Blender shot.",
+    "Text, color, glow and camera settings are fixed values for now; Transform properties take keyframes.",
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+    "Keep Reelwright open while a Claude chat is live on your phone: closing it ends the chats' live sessions.",
+  ],
   "0.5.5": [
     "Editable animation needs Blender (free, blender.org). Shots made before this version were rendered straight to video and can't be edited; ask the chat to rebuild one as a Blender shot.",
     "Text, color, glow and camera settings are fixed values for now; Transform properties take keyframes.",
