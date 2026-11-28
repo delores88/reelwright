@@ -178,6 +178,7 @@ pub mod work {
     pub const COMPONENTS: &str = "the film engine's components are downloading";
     pub const HELPER: &str = "a render helper is being set up, repaired or removed";
     pub const RENDER: &str = "a test render is running on a render helper";
+    pub const BLENDER: &str = "Blender is being set up on a render helper";
     /// Saving what a helper is (trusting it, its sign-in check, its graphics card, Blender's path).
     pub const HELPER_SAVE: &str = "a render helper's details are being saved";
     /// Check again, Keep earlier results, Check result, and the first recovery of results folders.

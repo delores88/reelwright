@@ -94,8 +94,9 @@ pub struct HelperProfile {
     pub gpus: Vec<GpuInfo>,
     #[serde(default)]
     pub worker: Option<WorkerState>,
-    /// The Blender Python a 3D job runs with on this helper. Set by hand for
-    /// now; a later milestone installs Blender on helpers as a component.
+    /// The Blender a 3D job runs with on this helper: blender.exe (what Install
+    /// Blender saves, rw_bridge::blender_install), or a Python that has Blender's
+    /// bpy module, set by hand. The name is kept for saved profiles.
     #[serde(default)]
     pub blender_python: Option<String>,
     /// VRAM kept free on each GPU for whoever sits at the helper.

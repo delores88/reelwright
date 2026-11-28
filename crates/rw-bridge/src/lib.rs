@@ -11,6 +11,7 @@
 //! so the app calls it from worker threads, never from the interface thread.
 
 pub mod acceptance;
+pub mod blender_install;
 pub mod board;
 pub mod download;
 pub mod error;

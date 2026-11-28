@@ -8,6 +8,7 @@ import { createStore, produce, reconcile, unwrap } from "solid-js/store";
 import {
   asError,
   bridge,
+  BLENDER_VERSION,
   diskGigabytes,
   gigabytes,
   vendorLabel,
@@ -162,6 +163,10 @@ interface CardState {
   repairBusy: BridgeError | null;
   blenderDraft: string;
   blenderEnrollment: string | null;
+  /** The path box for a Blender that is already on the helper, opened from the Blender panel. */
+  blenderManual: boolean;
+  /** Finding or installing Blender on the helper (rw_bridge::blender_install); thenRender is the enrollment a Test render waits on. */
+  blender: { requestId: string | null; step: number; total: number; message: string; cancelling: boolean; thenRender: string | null } | null;
   render: RenderState | null;
 }
 
@@ -176,6 +181,8 @@ const emptyCard = (): CardState => ({
   repairBusy: null,
   blenderDraft: "",
   blenderEnrollment: null,
+  blenderManual: false,
+  blender: null,
   render: null,
 });
 
@@ -570,6 +577,49 @@ export default function Machines() {
       replaceHelper(updated);
       if (updated.blender_python) await startRender(helper, enrollment);
     });
+  /** Find Blender on the helper, or install it there for its user; after a Test render asked for it, the render follows. */
+  async function setUpBlender(helper: HelperProfile, thenRender: boolean) {
+    const enrollment = helper.enrollment;
+    if (!enrollment) {
+      patch(helper.id, (state) => {
+        state.error = staleCard(helper);
+      });
+      void loadHelpers();
+      return;
+    }
+    patch(helper.id, (state) => {
+      state.error = null;
+      state.note = null;
+      state.blenderEnrollment = null;
+      state.blenderManual = false;
+      state.blender = { requestId: null, step: 0, total: 4, message: `Starting on ${helper.name}…`, cancelling: false, thenRender: thenRender ? enrollment : null };
+    });
+    try {
+      const requestId = await bridge.installBlender(helper.id, enrollment);
+      patch(helper.id, (state) => {
+        if (state.blender && !state.blender.requestId) state.blender.requestId = requestId;
+      });
+    } catch (reason) {
+      patch(helper.id, (state) => {
+        state.blender = null;
+        state.error = asError(reason);
+      });
+    }
+  }
+  async function cancelBlender(helper: HelperProfile) {
+    const requestId = card(helper.id).blender?.requestId;
+    if (!requestId) return;
+    try {
+      await bridge.installBlenderCancel(requestId);
+      patch(helper.id, (state) => {
+        if (state.blender) state.blender.cancelling = true;
+      });
+    } catch (reason) {
+      patch(helper.id, (state) => {
+        state.error = asError(reason);
+      });
+    }
+  }
   // The native side keeps the answer on its record of the job, so it is
   // shown again after this screen leaves and comes back.
   const checkResult = (helper: HelperProfile, requestId: string) =>
@@ -798,6 +848,40 @@ export default function Machines() {
         state.render = fromActive(job, lines);
       });
     });
+    // Blender set-up: progress and the end land only on the card that started that request.
+    bridge
+      .onBlenderProgress((p) => {
+        if (disposed) return;
+        patch(p.helper_id, (state) => {
+          const b = state.blender;
+          if (!b || (b.requestId && b.requestId !== p.request_id)) return;
+          b.requestId = p.request_id;
+          if (p.step != null) b.step = p.step;
+          if (p.total != null) b.total = p.total;
+          if (p.message) b.message = p.message;
+        });
+      })
+      .then(hold, () => setLiveLost(true));
+    bridge
+      .onBlenderDone((done) => {
+        if (disposed) return;
+        const b = card(done.helper_id).blender;
+        if (!b || (b.requestId && b.requestId !== done.request_id)) return;
+        const thenRender = b.thenRender;
+        const helper = done.helper;
+        patch(done.helper_id, (state) => {
+          state.blender = null;
+          if (done.error) state.error = done.error;
+          else
+            state.note =
+              done.found === "installed"
+                ? `Blender ${done.version} is installed on ${helper?.name} for its user. Reelwright will use it.`
+                : `Found Blender ${done.version} on ${helper?.name}. Reelwright will use it.`;
+        });
+        if (helper) replaceHelper(helper);
+        if (!done.error && helper?.blender_python && thenRender && thenRender === helper.enrollment) void startRender(helper, thenRender);
+      })
+      .then(hold, () => setLiveLost(true));
     // A job's end is never undone by a snapshot read before it: its key is
     // marked ended at once. Until the first snapshot has been applied, ends
     // wait, then each is merged: one the snapshot already had was settled by
@@ -1173,7 +1257,8 @@ export default function Machines() {
               const state = () => card(helper.id);
               const status = () => health(helper, live[helper.id]);
               const gpus = () => (live[helper.id]?.gpus.length ? live[helper.id]!.gpus : helper.gpus);
-              const working = () => state().busy != null || ["starting", "running", "fetching"].includes(state().render?.phase ?? "");
+              const working = () =>
+                state().busy != null || state().blender != null || ["starting", "running", "fetching"].includes(state().render?.phase ?? "");
               return (
                 <li class="card helper" data-helper={helper.id} data-health={status().state}>
                   <div class="helper-top">
@@ -1208,6 +1293,9 @@ export default function Machines() {
                       data-worker={helper.worker_unconfirmed ? "unconfirmed" : helper.worker ? "installed" : "none"}
                     >
                       {helper.worker_unconfirmed ? "Worker not confirmed" : helper.worker ? `Worker ${helper.worker.version}` : "No worker"}
+                    </li>
+                    <li class="chip" data-tone={helper.blender_python ? "ok" : "idle"} data-blender={helper.blender_python ? "set" : "none"} title={helper.blender_python ?? undefined}>
+                      {helper.blender_python ? "Blender set up" : "No Blender yet"}
                     </li>
                   </ul>
                   <Show when={helper.worker_unconfirmed}>
@@ -1372,7 +1460,50 @@ export default function Machines() {
                     </p>
                   </Show>
 
-                  <Show when={state().blenderEnrollment}>
+                  <Show when={state().blenderEnrollment && !state().blenderManual}>
+                    <div class="inline-form" data-blender-panel>
+                      <p>
+                        <strong>Blender isn't set up on {helper.name} yet.</strong> The test render and render jobs run Blender there.
+                      </p>
+                      <p class="fine">
+                        Reelwright uses a Blender 4 or newer that's already on {helper.name}. If there isn't one, it installs Blender{" "}
+                        {BLENDER_VERSION} for {helper.user} in their own Programs folder, with no administrator rights needed: Blender's
+                        official installer (344 MB, from Blender's mirrors), checked against Blender's published checksum and Blender
+                        Foundation's signature before it runs.
+                      </p>
+                      <div class="row">
+                        <button class="button primary small" type="button" data-action="blender-install" onClick={() => void setUpBlender(helper, true)}>
+                          Find or install Blender, then test
+                        </button>
+                        <button class="button subtle small" type="button" onClick={() => patch(helper.id, (s) => void (s.blenderManual = true))}>
+                          Point at a Blender that's there
+                        </button>
+                        <button class="button subtle small" type="button" onClick={() => patch(helper.id, (s) => void (s.blenderEnrollment = null))}>
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  </Show>
+                  <Show when={state().blender}>
+                    {(b) => (
+                      <div class="render" data-phase="running" data-blender-progress>
+                        <div class="render-head">
+                          <strong>{b().cancelling ? "Stopping…" : `Setting up Blender on ${helper.name}`}</strong>
+                          <span class="muted">
+                            {b().step > 0 ? `Step ${Math.min(b().step, b().total)} of ${b().total}: ` : ""}
+                            {b().message}
+                          </span>
+                        </div>
+                        <Meter value={Math.max(0, b().step - 0.5)} max={b().total} label={`Setting up Blender: step ${b().step} of ${b().total}`} />
+                        <div class="row">
+                          <button class="button subtle small" type="button" disabled={!b().requestId || b().cancelling} onClick={() => void cancelBlender(helper)}>
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </Show>
+                  <Show when={state().blenderEnrollment && state().blenderManual}>
                     <form
                       class="inline-form"
                       onSubmit={(event) => {
@@ -1381,26 +1512,26 @@ export default function Machines() {
                       }}
                     >
                       <label>
-                        Where is Blender's python.exe on {helper.name}?
+                        Where is Blender on {helper.name}?
                         <input
                           name="blender-python"
                           spellcheck={false}
                           autocomplete="off"
-                          placeholder="C:\Blender\python.exe"
+                          placeholder="C:\Program Files\Blender Foundation\Blender 4.5\blender.exe"
                           value={state().blenderDraft}
                           onInput={(event) => patch(helper.id, (s) => void (s.blenderDraft = event.currentTarget.value))}
                         />
                       </label>
                       <p class="fine">
-                        A test render runs a small Blender scene on the helper. Installing Blender on helpers for you
-                        comes in a later version; for now, point Reelwright at the one that is there.
+                        The full path of blender.exe (Blender 4 or newer). A Python that has Blender's bpy module works too; the
+                        python.exe inside Blender's own folder doesn't, because it has no bpy.
                       </p>
                       <div class="row">
                         <button class="button primary small" type="submit" disabled={!state().blenderDraft.trim()}>
                           Save and start the test render
                         </button>
-                        <button class="button subtle small" type="button" onClick={() => patch(helper.id, (s) => void (s.blenderEnrollment = null))}>
-                          Cancel
+                        <button class="button subtle small" type="button" onClick={() => patch(helper.id, (s) => void (s.blenderManual = false))}>
+                          Back
                         </button>
                       </div>
                     </form>
@@ -1611,6 +1742,20 @@ export default function Machines() {
                         onClick={() => void testRender(helper)}
                       >
                         Test render
+                      </button>
+                      <button
+                        class="button secondary small"
+                        type="button"
+                        data-action="blender"
+                        disabled={working() || !helper.worker || helper.worker_unconfirmed != null}
+                        title={
+                          helper.blender_python
+                            ? `Blender: ${helper.blender_python}. Look again, and install it if it's gone`
+                            : `Find Blender on ${helper.name}, or install Blender ${BLENDER_VERSION} for its user`
+                        }
+                        onClick={() => void setUpBlender(helper, false)}
+                      >
+                        {helper.blender_python ? "Check Blender" : "Install Blender"}
                       </button>
                       <span class="spacer" />
                       <button

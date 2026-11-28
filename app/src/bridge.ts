@@ -307,7 +307,34 @@ export const bridge = {
     listen<RenderProgress>("render-progress", (message) => handler(message.payload)),
   onRenderDone: (handler: (payload: RenderDone) => void): Promise<UnlistenFn> =>
     listen<RenderDone>("render-done", (message) => handler(message.payload)),
+  /** Find Blender on a helper, or install it there for its user (rw_bridge::blender_install). Returns the job's id at once. */
+  installBlender: (id: string, enrollment: string) => call<string>("helper_install_blender", { id, enrollment }),
+  installBlenderCancel: (requestId: string) => call<void>("blender_install_cancel", { requestId }),
+  onBlenderProgress: (handler: (payload: BlenderProgress) => void): Promise<UnlistenFn> =>
+    listen<BlenderProgress>("blender-progress", (message) => handler(message.payload)),
+  onBlenderDone: (handler: (payload: BlenderDone) => void): Promise<UnlistenFn> =>
+    listen<BlenderDone>("blender-done", (message) => handler(message.payload)),
 };
+
+/** The Blender version Reelwright installs on a helper that has none (rw_bridge::blender_install::VERSION). */
+export const BLENDER_VERSION = "4.5.10";
+export interface BlenderProgress {
+  helper_id: string;
+  request_id: string;
+  step: number | null;
+  total: number | null;
+  message: string | null;
+}
+export interface BlenderDone {
+  helper_id: string;
+  request_id: string;
+  /** "existing": a Blender that was already there; "installed": installed now. */
+  found: "existing" | "installed" | null;
+  blender: string | null;
+  version: string | null;
+  helper: HelperProfile | null;
+  error: BridgeError | null;
+}
 
 export function gigabytes(megabytes: number): string {
   const value = megabytes / 1024;

@@ -93,22 +93,40 @@ pub fn expected_names() -> Vec<String> {
     names
 }
 
-/// The job: Blender's Python runs the scene, which the worker finds in the
-/// job's own `in` folder.
-pub fn spec(blender_python: &str) -> JobSpec {
+/// Whether the helper's Blender is Blender itself (blender.exe) rather than a Python with
+/// Blender's bpy module. Blender's own bundled python.exe has no bpy, so it is neither.
+pub fn is_blender_exe(program: &str) -> bool {
+    program.rsplit(['\\', '/']).next().is_some_and(|name| name.eq_ignore_ascii_case("blender.exe"))
+}
+
+/// The job: the scene runs in Blender, which finds it in the job's own `in` folder. With
+/// blender.exe it runs in the background as Blender's script (arguments after `--` are the
+/// scene's; a Python error ends Blender with code 1, not 0); with a Python that has bpy, the
+/// Python runs it directly.
+pub fn spec(blender: &str) -> JobSpec {
+    let scene: Vec<String> = vec![
+        "--out".into(),
+        "{out}".into(),
+        "--frames".into(),
+        FRAMES.to_string(),
+        "--width".into(),
+        WIDTH.to_string(),
+        "--height".into(),
+        HEIGHT.to_string(),
+    ];
+    let script = format!("{{in}}\\{SCENE_NAME}");
+    let args = if is_blender_exe(blender) {
+        let mut args: Vec<String> = vec!["-b".into(), "--factory-startup".into(), "--python-exit-code".into(), "1".into(), "--python".into(), script, "--".into()];
+        args.extend(scene);
+        args
+    } else {
+        let mut args = vec![script];
+        args.extend(scene);
+        args
+    };
     JobSpec {
-        program: blender_python.to_owned(),
-        args: vec![
-            format!("{{in}}\\{SCENE_NAME}"),
-            "--out".into(),
-            "{out}".into(),
-            "--frames".into(),
-            FRAMES.to_string(),
-            "--width".into(),
-            WIDTH.to_string(),
-            "--height".into(),
-            HEIGHT.to_string(),
-        ],
+        program: blender.to_owned(),
+        args,
         cwd: None,
         env: BTreeMap::new(),
         timeout_s: Some(600),
@@ -147,7 +165,7 @@ fn failed(name: &str, detail: String) -> BridgeError {
         ErrorKind::JobFailed,
         format!("The test render didn't pass on {name}"),
         detail,
-        format!("Check that the path points to Blender's own python.exe on {name}, then run the test render again."),
+        format!("Check that Blender on {name} is blender.exe (or a Python with Blender's bpy module), then run the test render again."),
     )
 }
 
@@ -290,8 +308,8 @@ impl Bridge {
             BridgeError::new(
                 ErrorKind::InvalidInput,
                 format!("Reelwright doesn't know where Blender is on {}", helper.name),
-                "A test render runs Blender's Python on the helper. Installing Blender on helpers automatically comes in a later version.",
-                format!("Enter the full path of Blender's python.exe on {}, then start the test render again.", helper.name),
+                "A test render runs Blender on the helper.",
+                format!("Choose Install Blender on {}'s card (it finds the Blender that's there, or installs one), then start the test render again.", helper.name),
             )
         })?;
         // The scene travels as a file; where it lands on the helper is the

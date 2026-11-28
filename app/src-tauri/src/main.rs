@@ -487,6 +487,85 @@ async fn test_render_start(app: tauri::AppHandle, jobs: tauri::State<'_, Jobs>, 
     Ok(request_id)
 }
 
+/// Where a helper's Blender set-up stands, for the Machines card.
+#[derive(Clone, Serialize)]
+struct BlenderProgress {
+    helper_id: String,
+    request_id: String,
+    step: Option<u64>,
+    total: Option<u64>,
+    message: Option<String>,
+}
+/// A helper's Blender set-up ended: what was found or installed and the helper as saved, or why not.
+#[derive(Clone, Serialize)]
+struct BlenderDone {
+    helper_id: String,
+    request_id: String,
+    /// "existing" (a Blender that was already there) or "installed".
+    found: Option<String>,
+    blender: Option<String>,
+    version: Option<String>,
+    helper: Option<HelperProfile>,
+    error: Option<BridgeError>,
+}
+
+/// Find Blender on a helper, or install it there for the helper's user (rw_bridge::blender_install),
+/// and save it as the helper's Blender. Returns the job's id at once; progress arrives as
+/// `blender-progress` and the end as `blender-done`. Cancel with `blender_install_cancel`.
+#[tauri::command]
+async fn helper_install_blender(app: tauri::AppHandle, jobs: tauri::State<'_, Jobs>, id: String, enrollment: String) -> CommandResult<String> {
+    let permit = ADMISSION.enter(work::BLENDER)?;
+    let request_id = rw_bridge::protocol::unique_request_id("blender").ok_or_else(|| BridgeError::local("A job id could not be made."))?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    jobs.cancels
+        .lock()
+        .map_err(|_| BridgeError::local("The job list is unavailable."))?
+        .insert(request_id.clone(), cancel.clone());
+    let job_id = request_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut forward = |event: &JobEvent| {
+            let p = match event {
+                JobEvent::Started { .. } => Some((Some(0), None, Some("Started on the helper".to_owned()))),
+                JobEvent::Progress { progress, .. } => Some((progress.frame.map(u64::from), progress.total.map(u64::from), progress.message.clone())),
+                _ => None,
+            };
+            if let Some((step, total, message)) = p {
+                let _ = app.emit("blender-progress", BlenderProgress { helper_id: id.clone(), request_id: job_id.clone(), step, total, message });
+            }
+        };
+        let outcome = open_bridge().and_then(|bridge| bridge.install_blender_enrolled(&id, &enrollment, &job_id, &cancel, &mut forward));
+        let done = match outcome {
+            Ok(i) => BlenderDone {
+                helper_id: id.clone(),
+                request_id: job_id.clone(),
+                found: Some(i.found.found),
+                blender: Some(i.found.blender),
+                version: Some(i.found.version),
+                helper: Some(i.helper),
+                error: None,
+            },
+            Err(error) => BlenderDone { helper_id: id.clone(), request_id: job_id.clone(), found: None, blender: None, version: None, helper: None, error: Some(error) },
+        };
+        if let Ok(mut cancels) = app.state::<Jobs>().cancels.lock() {
+            cancels.remove(&job_id);
+        }
+        drop(permit);
+        let _ = app.emit("blender-done", done);
+    });
+    Ok(request_id)
+}
+
+/// Ask a helper's Blender set-up to stop (the helper confirms it in the result).
+#[tauri::command]
+async fn blender_install_cancel(jobs: tauri::State<'_, Jobs>, request_id: String) -> CommandResult<()> {
+    let cancels = jobs.cancels.lock().map_err(|_| BridgeError::local("The job list is unavailable."))?;
+    let Some(cancel) = cancels.get(&request_id) else {
+        return Err(BridgeError::local("Setting up Blender isn't running any more, so there is nothing to cancel."));
+    };
+    cancel.store(true, Ordering::Release);
+    Ok(())
+}
+
 /// Ask for a running test render to be cancelled. This records the request;
 /// the job is not stopped until the helper's receipt says so. A job this app
 /// holds no cancel handle for (it finished, or it is not this app's) is an
@@ -736,6 +815,8 @@ fn main() {
             results_keep_earlier,
             test_render_start,
             test_render_cancel,
+            helper_install_blender,
+            blender_install_cancel,
             render_state,
             render_dismiss,
             studio::library_scan,

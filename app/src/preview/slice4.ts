@@ -396,6 +396,43 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
         throw { kind: "invalid_input", title: "The selected helper was replaced", detail: "The enrollment changed.", fix: "Read the helper list again." };
       }
       return undefined;
+    // ?blender=install: the helper has no Blender and the set-up installs it (?blender=fail: the download fails;
+    // ?blender=slow: each step takes a while, for looking at the progress).
+    case "helper_install_blender": {
+      const mode = q().get("blender") ?? "install";
+      const id = `blender-${Date.now().toString(16)}`;
+      const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const steps: [number, string][] = [
+        [1, "Looking for Blender"],
+        [2, "Downloading Blender 4.5.10 (344 MB) from mirrors.ocf.berkeley.edu"],
+        [3, "Checking the installer"],
+        [4, "Installing Blender 4.5.10 for this user"],
+      ];
+      void (async () => {
+        await pause(300);
+        for (const [step, message] of steps) {
+          if (mode === "fail" && step === 3) break;
+          await emit("blender-progress", { helper_id: args.id, request_id: id, step, total: 4, message });
+          await pause(mode === "slow" ? 5000 : 700);
+        }
+        if (mode === "fail") {
+          await emit("blender-done", {
+            helper_id: args.id, request_id: id, found: null, blender: null, version: null, helper: null,
+            error: { kind: "job_failed", title: "Blender wasn't set up on AntonPC", detail: "Blender's installer couldn't be downloaded from any of Blender's mirrors. Check that the helper is online. Couldn't download Blender's installer from any mirror.", fix: "Try again, or install Blender on AntonPC yourself and point Reelwright at its python.exe.", exit_code: 4 },
+          });
+          return;
+        }
+        blenderSet = true;
+        const helper = { ...(helpers()[0] as Record<string, unknown>) };
+        await emit("blender-done", {
+          helper_id: args.id, request_id: id, found: "installed", version: "4.5",
+          blender: "C:\\Users\\anton\\AppData\\Local\\Programs\\Blender Foundation\\Blender 4.5\\blender.exe", helper, error: null,
+        });
+      })();
+      return id;
+    }
+    case "blender_install_cancel":
+      return null;
     case "test_render_start": {
       (window as unknown as { __renderStart?: unknown }).__renderStart = { id: args.id, enrollment: args.enrollment };
       const mode = q().get("render") ?? "";
@@ -498,6 +535,8 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
   }
 }
 
+/** The preview's Blender set-up has run (?blender=install). */
+let blenderSet = false;
 /** Preview helpers lists with the switches (?helpers=removing; ?helpers=preenroll, a helper saved before enrollment ids, whose enrollment the bridge derives). */
 export function helpers(): unknown[] {
   const mode = q().get("helpers");
@@ -512,7 +551,7 @@ export function helpers(): unknown[] {
       worker: workerRemoved || (q().get("install") === "unconfirmed" && !repaired) ? null : { version: "0.0.1", sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", installed_at: 1764000200 },
       worker_unconfirmed: unconfirmed ? 1764000250 : null,
       // The test-render modes have Blender set, so Test render starts at once.
-      blender_python: ["fast", "fastfail", "poll"].includes(q().get("render") ?? "") ? "C:\\Blender\\python.exe" : null, vram_reserve_mb: 1024, max_slots_per_gpu: 1, added_at: 1764000000, enrollment: mode === "preenroll" ? "pinned-9f2c41d07a3b5e68" : "enr-7f3a", removing_since: mode === "removing" ? 1764052000 : null,
+      blender_python: ["fast", "fastfail", "poll"].includes(q().get("render") ?? "") ? "C:\\Blender\\python.exe" : blenderSet ? "C:\\Users\\anton\\AppData\\Local\\Programs\\Blender Foundation\\Blender 4.5\\4.5\\python\\bin\\python.exe" : null, vram_reserve_mb: 1024, max_slots_per_gpu: 1, added_at: 1764000000, enrollment: mode === "preenroll" ? "pinned-9f2c41d07a3b5e68" : "enr-7f3a", removing_since: mode === "removing" ? 1764052000 : null,
     },
   ];
 }
