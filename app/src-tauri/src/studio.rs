@@ -481,7 +481,18 @@ pub async fn library_move(app: tauri::AppHandle, films: Vec<Selected>, project: 
     let root = library_root(&app)?;
     admitted(work::LIBRARY, move || {
         let to = project.as_ref().map(|p| (p.selection_id.as_str(), std::path::Path::new(&p.path)));
-        films.iter().take(500).map(|f| library::library_move_selected(&root, &f.selection_id, std::path::Path::new(&f.path), to).map(changed)).collect()
+        films
+            .iter()
+            .take(500)
+            .map(|f| {
+                let moved = library::library_move_selected(&root, &f.selection_id, std::path::Path::new(&f.path), to).map(changed)?;
+                // The film's Claude chats carry on in its new folder (Claude finds sessions by folder).
+                if let Some(new) = &moved {
+                    rw_studio::live::carry_sessions(std::path::Path::new(&library::display(std::path::Path::new(&f.path))), std::path::Path::new(new));
+                }
+                Ok(moved)
+            })
+            .collect()
     })
     .await
 }

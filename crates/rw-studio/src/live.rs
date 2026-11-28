@@ -105,6 +105,30 @@ pub fn transcript(folder: &Path, session: &str) -> PathBuf {
     home.join(".claude").join("projects").join(encoded).join(format!("{session}.jsonl"))
 }
 
+/// A film moved to another folder (Move to project): Claude Code finds a session by its folder, so
+/// copy the film's Claude transcripts to the new folder's place, and its chats carry on there.
+/// The originals stay. Returns how many were copied.
+pub fn carry_sessions(old: &Path, new: &Path) -> usize {
+    let (from, to) = (transcript(old, "x"), transcript(new, "x"));
+    let (Some(from), Some(to)) = (from.parent(), to.parent()) else { return 0 };
+    if from == to {
+        return 0;
+    }
+    let Ok(entries) = fs::read_dir(from) else { return 0 };
+    let _ = fs::create_dir_all(to);
+    let mut n = 0;
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.extension().is_some_and(|x| x == "jsonl") && let Some(name) = p.file_name() {
+            let dest = to.join(name);
+            if !dest.exists() && fs::copy(&p, &dest).is_ok() {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
 /// The terminal's text without its control sequences.
 fn plain(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
