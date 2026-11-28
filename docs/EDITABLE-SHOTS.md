@@ -50,3 +50,21 @@ Blender runs headless: `blender -b shots/x.blend --python bridge.py -- <command>
 3. The Effect Controls dock, keyframe diamonds, and the shots in the Scenes dock and project panel.
 4. Set up Blender when it's missing (pinned component, or the user's own install).
 5. The guide change, so chats build editable shots.
+
+## Interactive editing (Ben: "Figured it would be more interactive")
+
+A form that re-renders after every change isn't After Effects. The editor works in the viewer:
+
+- **Live Blender viewer** (`blender/live.py`): Blender stays open on the shot and answers one JSON line per request.
+  - `frame`: renders one quick EEVEE frame (JPEG at the viewer's width).
+  - `boxes`: each layer's outline, projected through the shot's camera.
+  - `path`: a layer's position over the shot, drawn as its motion path.
+  - `move`: puts a layer's center at a point of the frame, at its depth from the camera, and keyframes it if it's animated.
+  - `edits`: the same edits as `shots.py`, in memory.
+  - `save`.
+  - Measured on AntonPC (bpy 4.5, RTX 4090): 0.7 s to open, 14 s for the first frame (shader compile, once), then 0.6–0.7 s per frame at 960 px. Outlines take 1 ms, a move is exact and instant, a 48-point path takes 3 ms.
+- **Studio (next):**
+  - The Rust side keeps one live process per shot (like `live.rs`). The viewer shows the latest frame, rendered at a smaller size while dragging.
+  - Click a layer's outline to select it. Drag it to move. Corner handles scale it; a handle above it rotates it.
+  - The selected layer's motion path shows as a dotted line, with its keyframes as dots.
+  - Scrubbing the timeline asks for frames, debounced. Save writes the scene (the previous version is kept) and Render makes the final.

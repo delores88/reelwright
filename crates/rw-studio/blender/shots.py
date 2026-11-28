@@ -205,7 +205,7 @@ def inspect():
     return out
 
 
-def apply(edits):
+def apply(edits, save=True):
     rad = math.radians
     done = 0
     for e in edits:
@@ -284,7 +284,8 @@ def apply(edits):
             elif op == "easing":
                 ease(curves, frame, e["value"])
         done += 1
-    bpy.ops.wm.save_mainfile()
+    if save:
+        bpy.ops.wm.save_mainfile()
     return {"applied": done}
 
 
@@ -354,4 +355,5 @@ def main():
     json.dump(out, open(dst, "w", encoding="utf-8"), indent=1)
 
 
-main()
+if __name__ == "__main__":
+    main()
