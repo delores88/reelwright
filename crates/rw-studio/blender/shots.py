@@ -18,6 +18,43 @@ import bpy
 
 EASE = {"linear": ("LINEAR", "AUTO"), "hold": ("CONSTANT", "AUTO"), "smooth": ("BEZIER", "AUTO"), "ease_in": ("SINE", "EASE_IN"), "ease_out": ("SINE", "EASE_OUT"), "ease_in_out": ("SINE", "EASE_IN_OUT")}
 PROPS = {"position": "location", "rotation": "rotation_euler", "scale": "scale"}
+# Effect settings the Studio can change, by object type ("scene" for the shot itself).
+ATTRS = {
+    "FONT": ["data.size", "data.extrude", "data.bevel_depth", "data.space_character"],
+    "CAMERA": ["data.lens", "data.dof.use_dof", "data.dof.aperture_fstop", "data.dof.focus_distance"],
+    "scene": ["render.use_motion_blur", "render.motion_blur_shutter"],
+}
+
+
+def get_path(root, path):
+    obj = root
+    for part in path.split(".")[:-1]:
+        obj = getattr(obj, part)
+    return obj, path.split(".")[-1]
+
+
+def attrs_of(root, kind):
+    out = {}
+    for path in ATTRS.get(kind, []):
+        try:
+            obj, name = get_path(root, path)
+            v = getattr(obj, name)
+            out[path] = v if isinstance(v, (bool, int, float)) else float(v)
+        except Exception:
+            continue
+    return out
+
+
+def glow_input(m):
+    """The emission strength that makes a material glow."""
+    if not m:
+        return None
+    for n in m.node_tree.nodes:
+        if n.type == "EMISSION":
+            return n.inputs["Strength"]
+        if n.type == "BSDF_PRINCIPLED" and n.inputs.get("Emission Strength") is not None:
+            return n.inputs["Emission Strength"]
+    return None
 
 
 def argv():
@@ -128,6 +165,7 @@ def inspect():
         "width": int(r.resolution_x * r.resolution_percentage / 100),
         "height": int(r.resolution_y * r.resolution_percentage / 100),
         "engine": r.engine,
+        "attrs": attrs_of(scn, "scene"),
         "objects": [],
     }
     deg = math.degrees
@@ -148,8 +186,12 @@ def inspect():
             },
             "color": None,
             "opacity": None,
+            "attrs": attrs_of(o, o.type),
         }
         m = material(o)
+        g = glow_input(m)
+        if g is not None:
+            ob["attrs"]["glow"] = g.default_value
         _, cs = color_input(m)
         if cs is not None:
             ob["color"] = to_hex(cs.default_value)
@@ -167,11 +209,29 @@ def apply(edits):
     rad = math.radians
     done = 0
     for e in edits:
+        op, prop, frame = e["op"], e.get("prop"), e.get("frame")
+        if op == "attr" and e.get("object") == "__scene__":
+            if e["path"] not in ATTRS["scene"]:
+                raise SystemExit(f"{e['path']} can't be changed here.")
+            obj, name = get_path(bpy.context.scene, e["path"])
+            setattr(obj, name, e["value"])
+            done += 1
+            continue
         o = bpy.data.objects.get(e["object"])
         if o is None:
             raise SystemExit(f"No object named {e['object']!r} in this shot.")
-        op, prop, frame = e["op"], e.get("prop"), e.get("frame")
-        if op == "text":
+        if op == "attr":
+            if e["path"] == "glow":
+                g = glow_input(material(o))
+                if g is None:
+                    raise SystemExit(f"{o.name} has no glow to set.")
+                g.default_value = float(e["value"])
+            elif e["path"] in ATTRS.get(o.type, []):
+                obj, name = get_path(o, e["path"])
+                setattr(obj, name, e["value"])
+            else:
+                raise SystemExit(f"{e['path']} can't be changed on {o.name}.")
+        elif op == "text":
             o.data.body = e["value"]
         elif op == "hide":
             o.hide_render = bool(e["value"])

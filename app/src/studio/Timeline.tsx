@@ -11,7 +11,7 @@ import { menuAt } from "../shell/overlay";
 import { I } from "../ui/icons";
 
 type Prop = "position" | "scale" | "rotation" | "opacity";
-const PROPS: { id: Prop; name: string; dims: number; show: (v: number) => number; back: (v: number) => number; unit: string; step: number }[] = [
+export const PROPS: { id: Prop; name: string; dims: number; show: (v: number) => number; back: (v: number) => number; unit: string; step: number }[] = [
   { id: "position", name: "Position", dims: 3, show: (v) => v, back: (v) => v, unit: "", step: 0.01 },
   { id: "scale", name: "Scale", dims: 3, show: (v) => v * 100, back: (v) => v / 100, unit: "%", step: 0.5 },
   { id: "rotation", name: "Rotation", dims: 3, show: (v) => v, back: (v) => v, unit: "°", step: 0.5 },
@@ -30,7 +30,7 @@ const ICON: Record<string, string> = { font: "text", camera: "video", mesh: "cub
 const keysOf = (o: ShotObject, p: Prop): ShotKey[] => (o.keys as Record<string, ShotKey[] | undefined>)[p] ?? [];
 const valueOf = (o: ShotObject, p: Prop): number[] => (p === "opacity" ? [o.opacity ?? 1] : o.props[p]);
 const animated = (o: ShotObject, p: Prop) => keysOf(o, p).length > 0;
-const tc = (frame: number) => {
+export const tc = (frame: number) => {
   const info = shots.info;
   if (!info) return "0:00";
   const f = frame - info.start;
@@ -39,7 +39,7 @@ const tc = (frame: number) => {
 };
 
 /** A number you drag sideways or type into, like After Effects' blue values. */
-function Num(props: { value: number; step: number; unit?: string; onCommit: (v: number) => void }) {
+export function Num(props: { value: number; step: number; unit?: string; onCommit: (v: number) => void }) {
   const [live, setLive] = createSignal<number | null>(null);
   const shown = () => (live() ?? props.value).toFixed(props.step < 0.1 ? 2 : 1);
   let start = 0;
@@ -83,7 +83,7 @@ function Num(props: { value: number; step: number; unit?: string; onCommit: (v: 
 }
 
 /** One property row: stopwatch, values, keyframe navigator. */
-function PropRow(props: { o: ShotObject; p: (typeof PROPS)[number] }) {
+export function PropRow(props: { o: ShotObject; p: (typeof PROPS)[number] }) {
   const o = () => props.o;
   const keys = () => keysOf(o(), props.p.id);
   const isAnim = () => animated(o(), props.p.id);
@@ -132,7 +132,7 @@ function PropRow(props: { o: ShotObject; p: (typeof PROPS)[number] }) {
 }
 
 /** A property's keyframe track: diamonds you can drag in time, or right-click for easing. */
-function KeyTrack(props: { o: ShotObject; p: Prop; pct: (frame: number) => string; frameAt: (x: number) => number }) {
+export function KeyTrack(props: { o: ShotObject; p: Prop; pct: (frame: number) => string; frameAt: (x: number) => number }) {
   const [drag, setDrag] = createSignal<{ from: number; to: number } | null>(null);
   return (
     <div class="tlk">
@@ -237,6 +237,10 @@ export function TimelineDock() {
           </button>
           <button type="button" class="pbn sm" title="Render the shot at full quality as a new version in out/" disabled={!!shots.busy} onClick={() => void render(false)}>
             Render
+          </button>
+          <button type="button" class="tbn sm" title="Open the animation and effects editor (Ctrl+Shift+E)" onClick={() => void import("./Animate").then((m) => m.openAnimator())}>
+            <I n="full" s="xs" />
+            Editor
           </button>
         </Show>
       </div>

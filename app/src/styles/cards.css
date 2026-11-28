@@ -278,3 +278,28 @@
 .dia.now, .dia:hover { background: var(--accent); }
 .tlcti { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -.5px; background: var(--accent); pointer-events: none; }
 .tlcti::before { content: ""; position: absolute; top: 0; left: -5px; width: 11px; height: 8px; border-radius: 0 0 3px 3px; background: var(--accent); }
+
+/* The animation and effects editor (0.5.4): After Effects' layout for a Blender shot. */
+.anim { position: fixed; left: 0; right: 0; top: var(--bar-title); bottom: var(--bar-status); z-index: 40; display: grid; grid-template-columns: 220px 1fr 340px; grid-template-rows: 40px 1fr 320px; gap: 8px; padding: 8px; background: var(--win); }
+.axbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 12px; border-radius: var(--r-card); background: var(--surf); box-shadow: var(--elev-card); }
+.axlayers, .axfx, .axview, .axtl { min-height: 0; border-radius: var(--r-card); background: var(--surf); box-shadow: var(--elev-card); overflow: auto; }
+.axlayers { padding: 6px; }
+.axtl { grid-column: 1 / -1; display: flex; flex-direction: column; }
+.axtl .tl { flex: 1; }
+.axsec { padding: 10px 8px 4px; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--faint); }
+.axsec.top { padding-top: 8px; }
+.axlay { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: var(--r-ctl); background: none; color: var(--text); font: inherit; text-align: left; cursor: default; }
+.axlay:hover { background: var(--fill-hover); }
+.axlay.on { background: var(--accent-soft); color: var(--accent); }
+.axlay.off { opacity: .55; }
+.axview { display: flex; flex-direction: column; overflow: hidden; }
+.axstage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; background: var(--stage); }
+.axstage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.axbusy { position: absolute; left: 12px; bottom: 12px; display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: rgba(0, 0, 0, .65); color: #fff; font-size: var(--fs-caption); }
+.axtrans { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px; border-top: 1px solid var(--hair); font-size: var(--fs-caption); }
+.axfx { padding: 4px 8px 10px; font-size: var(--fs-caption); }
+.axh { display: flex; align-items: center; gap: 8px; padding: 6px 4px 2px; }
+.axfx .tlp { padding-left: 4px; }
+.axf { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 8px; min-height: 26px; padding: 0 4px; color: var(--muted); }
+.axv { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); }
+.axv .tltext { margin-right: 0; }

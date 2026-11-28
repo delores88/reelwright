@@ -155,6 +155,7 @@ export const COMMANDS: Record<string, Command> = {
   "play.next": { label: "Forward one frame", accel: "Right", run: () => transport("next"), enabled: hasFilm },
   "play.back": { label: "Back one second", accel: "Shift+Left", run: () => transport("back"), enabled: hasFilm },
   "play.fwd": { label: "Forward one second", accel: "Shift+Right", run: () => transport("fwd"), enabled: hasFilm },
+  "view.animate": { label: "Animation and effects editor", icon: "cube", run: () => void import("../studio/Animate").then((m) => m.openAnimator()), enabled: () => !!film.path },
   "trim.in": { label: "Set In at the playhead", accel: "I", run: () => void import("../state/finish").then((m) => m.setIn(film.playhead)), enabled: () => !!film.path && !film.scenes.length },
   "trim.out": { label: "Set Out at the playhead", accel: "O", run: () => void import("../state/finish").then((m) => m.setOut(film.playhead)), enabled: () => !!film.path && !film.scenes.length },
   "play.J": { label: "Play backward (again: faster)", accel: "J", run: () => transport("J"), enabled: hasFilm },
@@ -219,7 +220,7 @@ COMMANDS["dock.recorder"].accel = undefined;
 export const MENUS: { name: string; items: string[] }[] = [
   { name: "File", items: ["film.new", "view.library", "film.open", "-", "film.projects", "film.chats", "film.phone", "-", "film.reveal", "library.add", "library.location", "-", "film.export", "-", "film.close", "app.exit"] },
   { name: "Edit", items: ["edit.undo", "edit.redo", "-", "edit.cut", "edit.copy", "edit.paste", "edit.all", "-", "edit.note", "edit.ask", "edit.palette"] },
-  { name: "View", items: ["view.studio", "view.library2", "view.machines", "view.navigator", "-", "view.script", "view.board", "view.audio", "view.music", "view.cut", "-", "view.light", "view.dark", "view.theme"] },
+  { name: "View", items: ["view.studio", "view.library2", "view.machines", "view.animate", "view.navigator", "-", "view.script", "view.board", "view.audio", "view.music", "view.cut", "-", "view.light", "view.dark", "view.theme"] },
   {
     name: "Docks",
     items: ["dock.director", "dock.notes", "dock.issues", "-", "dock.scenes", "dock.contents", "dock.effects", "dock.mixer", "dock.look", "dock.export", "dock.assets", "-", "dock.jobs", "dock.recorder", "dock.accounts", "-", "dock.projects", "dock.details", "-", "docks.side", "docks.lock", "docks.reset"],

@@ -965,6 +965,8 @@ export interface ShotObject {
   opacity: number | null;
   props: { position: number[]; rotation: number[]; scale: number[] };
   keys: { position: ShotKey[]; rotation: ShotKey[]; scale: ShotKey[]; opacity?: ShotKey[] };
+  /** Effect settings: a text layer's size, extrude, bevel and spacing; a camera's lens and depth of field; glow. */
+  attrs?: Record<string, number | boolean>;
 }
 export interface ShotInfo {
   fps: number;
@@ -973,11 +975,14 @@ export interface ShotInfo {
   width: number;
   height: number;
   engine: string;
+  /** The shot's own settings (motion blur). */
+  attrs?: Record<string, number | boolean>;
   objects: ShotObject[];
 }
 export interface ShotEdit {
   object: string;
-  op: "set" | "key" | "unkey" | "still" | "easing" | "text" | "color" | "hide";
+  op: "set" | "key" | "unkey" | "still" | "easing" | "text" | "color" | "hide" | "attr";
+  path?: string;
   prop?: "position" | "rotation" | "scale" | "opacity";
   frame?: number;
   value?: unknown;

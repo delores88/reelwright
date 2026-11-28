@@ -8,6 +8,7 @@ import { openOverlay } from "./shell/overlay";
 import { OverlayHost } from "./shell/overlay";
 import { PreviewHost } from "./studio/Preview";
 import { PhoneHost } from "./studio/Phone";
+import { AnimationEditor } from "./studio/Animate";
 import Navigator, { ChatsManager } from "./studio/Navigator";
 import { refreshJobs } from "./shell/actions";
 import StatusBar from "./shell/StatusBar";
@@ -171,6 +172,7 @@ export default function App() {
       <OverlayHost />
       <PreviewHost />
       <PhoneHost />
+      <AnimationEditor />
       <ChatsManager />
       <Dialogs />
       <AccountsHost />
