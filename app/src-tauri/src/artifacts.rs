@@ -93,3 +93,49 @@ pub async fn harness_media(app: tauri::AppHandle, path: String, file: String) ->
     })
     .await
 }
+
+/// A film file's path inside the film folder, refused when it isn't plainly inside it.
+fn film_file(app: &tauri::AppHandle, path: &str, file: &str) -> Result<(std::path::PathBuf, std::path::PathBuf), StudioError> {
+    let film = intake::film_dir(&library_root(app)?, path)?;
+    let rel = std::path::Path::new(file);
+    if file.is_empty() || rel.is_absolute() || rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+        return Err(StudioError::refused("That file is not in this film."));
+    }
+    Ok((film.clone(), film.join(rel)))
+}
+
+fn ffmpeg_for(app: &tauri::AppHandle, film: &std::path::Path) -> Result<std::path::PathBuf, StudioError> {
+    let kit = rw_studio::finishing::toolkit(&crate::studio::places(app), film);
+    kit.tools
+        .get("ffmpeg")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_file())
+        .ok_or_else(|| StudioError::refused("ffmpeg isn't set up yet. Tools > Set up the film tools installs it."))
+}
+
+/// The sound's level over a film file, one value per 50 ms (0 = -60 dBFS, 100 = 0 dBFS): the
+/// Mixer's meter and the time strip's waveform (0.5.3).
+#[tauri::command]
+pub async fn harness_levels(app: tauri::AppHandle, path: String, file: String) -> Result<Vec<u8>, StudioError> {
+    let (film, input) = film_file(&app, &path, &file)?;
+    let ffmpeg = ffmpeg_for(&app, &film)?;
+    blocking(move || rw_studio::finish::levels(&ffmpeg, &input).map_err(failed)).await
+}
+
+/// Save the user's trim, look and sound for a film file as a new version beside it (0.5.3).
+/// Reports progress as "film-finish" events; returns the new file's path inside the film.
+#[tauri::command]
+pub async fn harness_finish(app: tauri::AppHandle, path: String, file: String, edits: rw_studio::finish::Edits) -> Result<String, StudioError> {
+    use tauri::Emitter;
+    let (film, input) = film_file(&app, &path, &file)?;
+    let ffmpeg = ffmpeg_for(&app, &film)?;
+    let emitter = app.clone();
+    blocking(move || {
+        let out = rw_studio::finish::render(&ffmpeg, &input, &edits, |pct| {
+            let _ = emitter.emit("film-finish", serde_json::json!({ "path": path, "file": file, "pct": pct }));
+        })
+        .map_err(|e| StudioError::new("finish", "The new version could not be saved", e.to_string(), "Check the settings and try again."))?;
+        Ok(out.strip_prefix(&film).unwrap_or(&out).to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"))
+    })
+    .await
+}

@@ -36,6 +36,7 @@ pub mod engine_setup;
 pub mod finishing;
 pub mod hardware;
 pub mod harness;
+pub mod finish;
 pub mod live;
 pub mod phone;
 pub mod publish;

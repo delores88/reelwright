@@ -707,6 +707,8 @@ fn main() {
             artifacts::harness_text,
             artifacts::harness_reveal,
             artifacts::harness_media,
+            artifacts::harness_levels,
+            artifacts::harness_finish,
             this_computer,
             list_helpers,
             helper_preview,

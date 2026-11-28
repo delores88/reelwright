@@ -105,3 +105,47 @@
 .pmuted a { color: var(--accent); word-break: break-all; }
 .phl { color: var(--accent); }
 .phl > .i { vertical-align: -2px; }
+
+/* Manual tools for what a film's chat made (0.5.3): Look and Mixer docks, trim, time strip. */
+.fdock { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; overflow: auto; font-size: var(--fs-caption); }
+.fempty { padding: 8px 2px; line-height: 1.5; }
+.fsl { display: grid; grid-template-columns: 74px 1fr 64px; align-items: center; gap: 8px; }
+.fsl input[type="range"], .ffader { width: 100%; accent-color: var(--accent-fill); }
+.fsl-l { color: var(--muted); }
+.fsl-v { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
+.frow { display: flex; align-items: center; gap: 8px; }
+.tbn.sm { height: var(--ctl-h-compact); padding: 0 10px; font-size: var(--fs-caption); }
+.fbar { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--hair); }
+.ftrim { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ftrim b { font-variant-numeric: tabular-nums; }
+.fsave { justify-content: center; gap: 6px; }
+.fnote2 { color: var(--accent); line-height: 1.4; }
+.fask { font-size: 11px; }
+.fch { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: var(--r-card); background: var(--step); box-shadow: inset 0 0 0 1px var(--hair); }
+.fch-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.fmeter { position: relative; height: 10px; border-radius: 3px; background: var(--step2); overflow: hidden; }
+.fmeter i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, var(--rw-success) 0%, var(--rw-success) 70%, var(--rw-accent-bright) 90%, var(--rw-accent) 100%); transition: width 60ms linear; }
+.fmeter u { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(0, 0, 0, .35); }
+.fgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+.fgrid label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.fgrid label.wide { grid-column: 1 / -1; }
+.fgrid input[type="number"] { width: 58px; height: var(--ctl-h-compact); border-radius: var(--r-ctl); border: 1px solid var(--stroke-ctl); background: var(--raise); color: var(--text); padding: 0 6px; font: inherit; }
+.fgrid select { flex: 1; min-width: 0; height: var(--ctl-h-compact); border-radius: var(--r-ctl); border: 1px solid var(--stroke-ctl); background: var(--raise); color: var(--text); font: inherit; }
+.scrub .trk:has(> i.whole) { height: 30px; margin-top: var(--sp-3); }
+.scrub .trk i.whole { border-radius: 4px; }
+.scrub .trk:has(> i.whole) .phd { top: -4px; height: 38px; }
+.fwave { position: absolute; left: 0; right: 0; top: 0; bottom: 0; width: 100%; height: 100%; pointer-events: none; }
+.fwave path { fill: var(--accent); opacity: .45; }
+.fcut { position: absolute; top: 0; bottom: 0; max-width: 100%; background: rgba(0, 0, 0, .45); pointer-events: none; }
+.fruler { position: relative; height: 16px; margin-top: 2px; font-size: 10px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.fruler span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; padding-top: 4px; }
+.fruler span::before { content: ""; position: absolute; left: 50%; top: 0; width: 1px; height: 4px; background: var(--faint); }
+.fruler span:first-child { transform: none; }
+.fruler span:first-child::before { left: 0; }
+.chn.none { display: none; }
+
+/* Side panel (0.5.3): the open film's project lists its films; the open film lists what it made. */
+.nvrow.nfilms.static { cursor: default; color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding-top: 8px; }
+.nvrow.nasset { padding-left: 34px; color: var(--muted); font-size: var(--fs-caption); }
+.nvrow.nasset .n { margin-left: auto; color: var(--accent); font-size: 11px; }
+.nvrow.nasset.more { color: var(--accent); }

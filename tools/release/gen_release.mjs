@@ -689,9 +689,23 @@ const NEWS = {
     "The phone dialog's buttons look like buttons.",
     "Live chats run in Claude Code's Bypass Permissions mode once you've accepted Claude Code's own warning for it (until then, with Reelwright's tools pre-approved). Closing Reelwright ends them cleanly, so they don't linger on your phone.",
   ],
+  "0.5.3": [
+    "Manual mode tweaks what the AI made. For a film made by its chats, the Look dock (exposure, contrast, saturation, warmth) and the Audio mixer (a channel strip with a level meter, volume, mute, fades and a loudness target) work on the clip in the player and preview live.",
+    "Trim with In and Out (the I and O keys, or the Trim buttons). Save as a new version renders your trim, look and sound beside the original, which stays untouched.",
+    "While a clip plays, the time strip shows its waveform and a time ruler.",
+    "The side panel opens on the current project: its chats, its films, and what the open film made (finals first), one click from the player. Other projects keep their films folded.",
+    "Cards that need you are blue, not yellow.",
+    "Move to project keeps a film's Claude chats.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
+  "0.5.3": [
+    "Steps show while a message runs and stay folded under it until Reelwright closes; reopening a film shows each message's reply, not its steps.",
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+    "Look and Mixer change the whole clip; to change one part, trim a version first, or ask the chat. A volume boost above 0 dB is heard once it's saved.",
+    "Keep Reelwright open while a Claude chat is live on your phone: closing it ends the chats' live sessions.",
+  ],
   "0.5.2": [
     "Steps show while a message runs and stay folded under it until Reelwright closes; reopening a film shows each message's reply, not its steps.",
     "One message runs at a time: a message in another chat waits until the running one finishes.",

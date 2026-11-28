@@ -22,6 +22,7 @@ import { frameArt } from "../ui/art";
 import { I, IB } from "../ui/icons";
 import { attachVideo, playing, refreshSource, sessionClip, shuttle, source, speed, toggle } from "./player-state";
 import { autoClip } from "./SessionClips";
+import { bindPreview, ClipStrip, Ruler, WarmFilter } from "./Finish";
 
 const pad = (n: number, of: number) => (of >= 10 ? String(n).padStart(2, "0") : String(n));
 
@@ -83,7 +84,8 @@ export function Stage() {
         {(s) => (
           <div class="frame vid">
             {/* TODO(native-player): interim WebView2 video, inside the player area only. The preview never plays sound. */}
-            <video ref={(el) => attachVideo(el)} src={s().url} preload="auto" playsinline muted={isPreview() || s().kind === "scene"} disablepictureinpicture aria-label="The film" />
+            <WarmFilter />
+            <video ref={(el) => { attachVideo(el); if (el) bindPreview(el); }} src={s().url} preload="auto" playsinline muted={isPreview() || s().kind === "scene"} disablepictureinpicture aria-label="The film" />
             <Show when={nearNote()}>
               {(n) => (
                 <div class="onpin">
@@ -161,6 +163,16 @@ function Scrub() {
           window.addEventListener("mouseup", up);
         }}
       >
+        <Show when={!film.chapters.length && film.total > 0}>
+          <i
+            class="whole"
+            style={{
+              flex: "1 1 0",
+              background: `linear-gradient(90deg,var(--accent-soft) ${(fill(0, film.total) * 100).toFixed(1)}%,var(--step2) ${(fill(0, film.total) * 100).toFixed(1)}%)`,
+            }}
+          />
+          <ClipStrip pct={pct} />
+        </Show>
         <For each={film.chapters}>
           {(c, i) => {
             const f = () => fill(c.start, c.seconds);
@@ -188,7 +200,10 @@ function Scrub() {
         </Show>
         <u class="phd" style={{ left: pct(film.playhead) }} />
       </div>
-      <div class="chn">
+      <Show when={!film.chapters.length && film.total > 0}>
+        <Ruler pct={pct} />
+      </Show>
+      <div class="chn" classList={{ none: !film.chapters.length }}>
         <For each={film.chapters}>
           {(c, i) => {
             const f = () => fill(c.start, c.seconds);

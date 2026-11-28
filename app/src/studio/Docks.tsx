@@ -2,7 +2,8 @@
 // Export, Jobs, Recorder, Accounts), the Notes and Issues panels, and the
 // frame every dock shares: a header that closes, collapses (double-click or
 // the arrow) and drags to rearrange the row, unless docks are locked.
-import { clips, SessionClips, SessionNote } from "./SessionClips";
+import { clips, SessionClips } from "./SessionClips";
+import { SessionLook, SessionMixer } from "./Finish";
 import { createEffect, createSignal, For, type JSX, on, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { chat, isHarness } from "../state/chat";
@@ -274,8 +275,8 @@ export function ContentsDock(props: { width: number }) {
 // music track with its level and credit (studio/Sound.tsx).
 export function MixerDock(props: { width: number }) {
   return (
-    <DockFrame id="mixer" sub={sessionFilm() ? "Set by the chat" : mixerSub()} width={props.width} row>
-      <Show when={!sessionFilm()} fallback={<SessionNote what="mix" />}>
+    <DockFrame id="mixer" sub={sessionFilm() ? "The clip in the player" : mixerSub()} width={props.width} row>
+      <Show when={!sessionFilm()} fallback={<SessionMixer />}>
         <MixerBody />
       </Show>
     </DockFrame>
@@ -287,7 +288,7 @@ export function MixerDock(props: { width: number }) {
 export function LookDock(props: { width: number }) {
   return (
     <DockFrame id="look" width={props.width} row>
-      <Show when={!sessionFilm()} fallback={<SessionNote what="look" />}>
+      <Show when={!sessionFilm()} fallback={<SessionLook />}>
       <div class="form">
         <Field id="look" swatch="#0a1330" />
         <Field id="cuts" />

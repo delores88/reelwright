@@ -830,6 +830,9 @@ export function installPreview() {
           return null;
         }
         // Preview only (?phone=1): the third sample chat is on the phone.
+        // Preview only (?clip=1): a made clip's sound levels, for the Mixer's meter and the waveform.
+        case "harness_levels":
+          return Array.from({ length: 600 }, (_, i) => Math.round(55 + 30 * Math.abs(Math.sin(i / 9)) * (0.6 + 0.4 * Math.sin(i / 53))));
         case "harness_phone_list":
           return q.get("phone") === "1" ? [{ chat: "c3", since_ms: Date.now() - 600000 }] : [];
         case "harness_phone_start":

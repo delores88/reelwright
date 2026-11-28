@@ -12,7 +12,9 @@ import { aiName, archiveChat, chat, currentChat, loadArchived, newChat, openChat
 import { openLibFilm, setPrompt, tell } from "../shell/actions";
 import { menuAt } from "../shell/overlay";
 import { Modal } from "../shell/dialogs";
-import { setUi } from "../state/ui";
+import { setDock, setUi } from "../state/ui";
+import { clips, playClip } from "./SessionClips";
+import { kindOfFile, previewFile } from "./Preview";
 import { I, IB } from "../ui/icons";
 
 const KEY = "rw.nav.open";
@@ -118,7 +120,10 @@ function chatMenu(f: LibFilm, c: FilmChat) {
   ];
 }
 
-/** A project in the panel: its chats (from all its films), newest first, then its films, folded. */
+/** A project in the panel: its chats (from all its films), newest first, then its films. The open
+ *  film's project lists its films, and the open film lists what it made (finals first), so a click
+ *  plays it; other projects keep their films folded (0.5.3, Ben: "films ... associated with the
+ *  current project", "navigate to relevant assets"). */
 function ProjectNode(props: { id: string | null; name: string; color: string | null; films: LibFilm[] }) {
   const key = `p:${props.id ?? ""}`;
   const expanded = () => isOpenNode(key);
@@ -130,6 +135,7 @@ function ProjectNode(props: { id: string | null; name: string; color: string | n
       .flatMap((f) => chatsOf(f.path).map((c) => ({ f, c })))
       .sort((x, y) => y.c.last_ms - x.c.last_ms);
   const [showFilms, setShowFilms] = createSignal(false);
+  const current = () => props.films.some((f) => f.path === film.path);
   const newIn = (e: MouseEvent) =>
     menuAt(e.currentTarget as Element, () =>
       (["claude", "codex"] as const).map((p) =>
@@ -181,18 +187,66 @@ function ProjectNode(props: { id: string | null; name: string; color: string | n
             </div>
           )}
         </For>
-        <button type="button" class="nvrow nfilms" onClick={() => setShowFilms((x) => !x)}>
-          <I n={showFilms() ? "cd" : "cr"} s="xs" />
-          <span class="ell">Films</span>
-          <span class="n">{props.films.length}</span>
-        </button>
-        <Show when={showFilms()}>
+        <Show
+          when={current()}
+          fallback={
+            <>
+              <button type="button" class="nvrow nfilms" onClick={() => setShowFilms((x) => !x)}>
+                <I n={showFilms() ? "cd" : "cr"} s="xs" />
+                <span class="ell">Films</span>
+                <span class="n">{props.films.length}</span>
+              </button>
+              <Show when={showFilms()}>
+                <For each={props.films}>
+                  {(f) => (
+                    <button type="button" class="nvrow nfilm" title={f.path} onClick={() => void openFilmChat(f)}>
+                      <I n="studio" s="xs" />
+                      <span class="ell">{f.name}</span>
+                    </button>
+                  )}
+                </For>
+              </Show>
+            </>
+          }
+        >
+          <div class="nvrow nfilms static">
+            <span class="ell">Films in {props.name}</span>
+            <span class="n">{props.films.length}</span>
+          </div>
           <For each={props.films}>
             {(f) => (
-              <button type="button" class="nvrow nfilm" classList={{ on: film.path === f.path }} title={f.path} onClick={() => void openFilmChat(f)}>
-                <I n="studio" s="xs" />
-                <span class="ell">{f.name}</span>
-              </button>
+              <>
+                <button type="button" class="nvrow nfilm" classList={{ on: film.path === f.path }} title={f.path} onClick={() => void openFilmChat(f)}>
+                  <I n="studio" s="xs" />
+                  <span class="ell">{f.name}</span>
+                </button>
+                <Show when={film.path === f.path}>
+                  <For each={clips().slice(0, 6)}>
+                    {(a) => {
+                      const video = () => a.kind === "video" || /\.(mp4|mov|webm|mkv)$/i.test(a.path);
+                      return (
+                        <button
+                          type="button"
+                          class="nvrow nasset"
+                          title={`${a.path}${video() ? " · plays in the player" : ""}`}
+                          onClick={() => (video() ? void playClip(a, true) : void previewFile(a.path, a.title, kindOfFile(a.path)))}
+                        >
+                          <I n={video() ? "video" : a.kind === "image" ? "image" : "sound"} s="xs" />
+                          <span class="ell">{a.title || a.path.split(/[\\/]/).pop()}</span>
+                          <Show when={a.final_artifact}>
+                            <span class="n">Final</span>
+                          </Show>
+                        </button>
+                      );
+                    }}
+                  </For>
+                  <Show when={clips().length > 0}>
+                    <button type="button" class="nvrow nasset more" onClick={() => setDock("scenes", true)}>
+                      <span class="ell">Show all in Scenes ({clips().length})</span>
+                    </button>
+                  </Show>
+                </Show>
+              </>
             )}
           </For>
         </Show>
@@ -217,7 +271,9 @@ export default function Navigator() {
       },
     ),
   );
-  const projects = () => (lib.data?.projects ?? []).filter((p) => !p.archived);
+  const currentProject = () => lib.data?.films.find((x) => x.path === film.path)?.project ?? null;
+  const projects = () =>
+    (lib.data?.projects ?? []).filter((p) => !p.archived).sort((a, b) => Number(b.id === currentProject()) - Number(a.id === currentProject()));
   const filmsIn = (id: string | null) =>
     (lib.data?.films ?? []).filter((f) => (f.project ?? null) === id && !f.archived).sort((a, b) => (b.edited_ms ?? 0) - (a.edited_ms ?? 0));
   return (

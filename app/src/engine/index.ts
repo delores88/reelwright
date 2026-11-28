@@ -788,6 +788,10 @@ export const studio = {
   harnessArtifacts: (path: string) => call<HarnessArtifact[]>("harness_artifacts", { path }),
   /** A player link for one of the film's own files (an artifact), checked to be inside the film. */
   harnessMedia: (path: string, file: string) => call<MediaRef>("harness_media", { path, file }),
+  // Manual tweaks to what a film's chat made (0.5.3): the sound's level over time, and a new version.
+  clipLevels: (path: string, file: string) => call<number[]>("harness_levels", { path, file }),
+  finishClip: (path: string, file: string, edits: Record<string, unknown>) => call<string>("harness_finish", { path, file, edits }),
+  onFinishProgress: (handler: (pct: number) => void): Promise<UnlistenFn> => listen<{ pct: number }>("film-finish", (m) => handler(m.payload.pct)),
   harnessText: (path: string, file: string) => call<{ text: string; truncated: boolean }>("harness_text", { path, relative: file }),
   // The Director (rw_studio::director)
   directorHistory: (path: string) => call<DirectorTurn[]>("director_history", { path }),
