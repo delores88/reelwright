@@ -229,6 +229,23 @@ pub fn session_of(dir: &Path, chat: &str) -> Option<(String, String)> {
     history(dir).ok()?.into_iter().rev().find(|r| r.turn.chat == chat && r.session.is_some()).map(|r| (r.turn.provider, r.session.unwrap()))
 }
 
+/// Delete a chat from the film for good: its messages and its name. Refused while a message runs
+/// in the film. The AI's own copy of the conversation (Claude Code's or Codex's) is left alone.
+/// Returns how many messages went.
+pub fn delete_chat(dir: &Path, chat: &str) -> Result<usize> {
+    ensure!(valid_chat(chat), "That chat does not exist.");
+    let _lock = lock(dir).context("A message is running in this film. Delete the chat when it has finished.")?;
+    let mut records = history(dir)?;
+    let before = records.len();
+    records.retain(|r| r.turn.chat != chat);
+    let gone = before - records.len();
+    ensure!(gone > 0, "That chat has no messages here.");
+    save(dir, &records)?;
+    let _ = rename(dir, chat, "");
+    crate::live::close(dir, chat);
+    Ok(gone)
+}
+
 /// Each chat's AI and its latest session, for reading what the chat did outside Reelwright.
 pub fn chat_sessions(dir: &Path) -> Vec<(String, String, String)> {
     let mut out: Vec<(String, String, String)> = Vec::new();
@@ -792,6 +809,18 @@ mod tests {
         rename(dir.path(), "", " ").unwrap();
         assert_eq!(chats(dir.path(), &turns)[1].title, "Make the launch ad");
         assert!(rename(dir.path(), "../x", "No").is_err());
+    }
+
+    #[test]
+    fn a_deleted_chat_is_gone_and_the_others_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = |t: Turn| Record { turn: t, signature: String::new(), session: None };
+        save(dir.path(), &[rec(turn("", "claude", "Old", 1)), rec(turn("c2", "claude", "Keep", 2)), rec(turn("", "claude", "Old again", 3))]).unwrap();
+        assert_eq!(delete_chat(dir.path(), "").unwrap(), 2);
+        let h = history(dir.path()).unwrap();
+        assert_eq!(h.iter().map(|r| r.turn.text.as_str()).collect::<Vec<_>>(), ["Keep"]);
+        assert!(delete_chat(dir.path(), "").is_err());
+        assert!(delete_chat(dir.path(), "../x").is_err());
     }
 
     #[test]

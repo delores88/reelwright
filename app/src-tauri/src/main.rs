@@ -689,6 +689,7 @@ fn main() {
             harness::harness_send,
             harness::harness_state,
             harness::harness_rename,
+            harness::harness_delete_chat,
             harness::harness_phone_start,
             harness::harness_phone_stop,
             harness::harness_phone_list,

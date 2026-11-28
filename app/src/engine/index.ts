@@ -776,6 +776,8 @@ export const studio = {
     call<HarnessTurn>("harness_send", { path, requestId, chat, provider, text, mode, model, effort, behavior, attachments }),
   harnessState: (path: string) => call<HarnessState>("harness_state", { path }),
   harnessRename: (path: string, chat: string, name: string) => call<unknown>("harness_rename", { path, chat, name }),
+  /** Delete a chat from a film for good (after the user confirms). */
+  harnessDeleteChat: (path: string, chat: string) => call<number>("harness_delete_chat", { path, chat }),
   // Phone access (0.5.2): Claude chats run live with Claude Code's Remote Control, so they're in the Claude app.
   /** Returns Remote Control's link to the session when it printed one. */
   phoneStart: (path: string, chat: string, title: string) => call<string | null>("harness_phone_start", { path, chat, title }),

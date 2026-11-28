@@ -1,9 +1,13 @@
 // Manual tools for what a film's chat made (0.5.3): the Look and Mixer docks' controls for the clip
 // in the player, the trim bar, the player's live preview, and the time strip's ruler and waveform.
 // Manual means tweaking what the AI did: everything here previews at once and saves as a new version.
-import { createEffect, For, Show } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
+import { mediaUrl, studio } from "../engine";
+import { made } from "../state/assets";
+import { menuAt } from "../shell/overlay";
+import { animAt, anchor, layerPng } from "./layerDraw";
 import { film } from "../state/film";
-import { anyChange, clearTrim, fin, levelAt, lookChanged, lookFilter, previewVolume, resetLook, resetSound, saveVersion, setFin, setIn, setOut, soundChanged, trimmed, warmScale } from "../state/finish";
+import { addLayer, anyChange, clearTrim, fin, levelAt, lookChanged, lookFilter, previewVolume, removeLayer, resetLook, resetSound, saveVersion, selLayer, setFin, setIn, setOut, soundChanged, trimmed, updateLayer, warmScale, type UiLayer } from "../state/finish";
 import { sessionClip } from "./player-state";
 import { I } from "../ui/icons";
 
@@ -11,6 +15,9 @@ const mmss = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStar
 
 /** Live preview on the player's video: the look as a filter, the sound settings as its volume. */
 export function bindPreview(el: HTMLVideoElement) {
+  el.addEventListener("loadedmetadata", () => {
+    if (el.videoWidth && el.videoHeight) setFin("size", { w: el.videoWidth, h: el.videoHeight });
+  });
   createEffect(() => {
     const on = !!sessionClip();
     el.style.filter = on ? lookFilter() : "";
@@ -112,8 +119,12 @@ export function SessionMixer() {
             </button>
           </div>
           <div class="fmeter" title="Level at the playhead (dBFS)">
-            <i style={{ width: `${level()}%` }} />
-            <For each={[-48, -36, -24, -12, -6, 0]}>{(db) => <u style={{ left: `${((db + 60) / 60) * 100}%` }} title={`${db} dB`} />}</For>
+            <For each={Array.from({ length: 30 }, (_, i) => i)}>
+              {(i) => <i classList={{ lit: level() > (i / 30) * 100, hot: i >= 24, top: i >= 28 }} />}
+            </For>
+          </div>
+          <div class="fscale">
+            <For each={[-60, -48, -36, -24, -12, -6, 0]}>{(db) => <span style={{ left: `${((db + 60) / 60) * 100}%` }}>{db}</span>}</For>
           </div>
           <input class="ffader" type="range" min={-30} max={12} step={0.5} value={fin.edits.gain_db} onInput={(e) => setFin("edits", "gain_db", Number(e.currentTarget.value))} onDblClick={() => setFin("edits", "gain_db", 0)} aria-label="Volume" />
           <Show when={fin.edits.gain_db > 0}>
@@ -151,26 +162,30 @@ export function SessionMixer() {
   );
 }
 
-/** The time strip's waveform, In/Out shading and ruler for a clip (no scenes to draw). */
+/** The time strip's waveform as columns (lit up to the playhead), with In/Out shading, for a clip. */
 export function ClipStrip(props: { pct: (t: number) => string }) {
-  const path = () => {
+  const N = 160;
+  const bars = () => {
     const l = fin.levels;
-    if (!l.length || !film.total) return "";
-    const n = Math.min(400, l.length);
-    const step = l.length / n;
-    let d = "M0,20";
-    for (let i = 0; i < n; i++) {
+    if (!l.length) return [] as number[];
+    const step = l.length / N;
+    return Array.from({ length: N }, (_, i) => {
       let peak = 0;
-      for (let j = Math.floor(i * step); j < Math.floor((i + 1) * step); j++) peak = Math.max(peak, l[j] ?? 0);
-      const h = (peak / 100) * 18;
-      d += ` L${((i / n) * 1000).toFixed(1)},${(20 - h).toFixed(1)}`;
-    }
-    return d + " L1000,20 Z";
+      for (let j = Math.floor(i * step); j < Math.max(Math.floor(i * step) + 1, Math.floor((i + 1) * step)); j++) peak = Math.max(peak, l[j] ?? 0);
+      return peak;
+    });
   };
+  const played = () => (film.total ? Math.floor((film.playhead / film.total) * N) : 0);
+  const w = 1000 / N;
   return (
     <>
       <svg class="fwave" viewBox="0 0 1000 20" preserveAspectRatio="none" aria-hidden="true">
-        <path d={path()} />
+        <For each={bars()}>
+          {(v, i) => {
+            const h = Math.max(0.6, (v / 100) * 18);
+            return <rect x={(i() * w + w * 0.18).toFixed(2)} y={(10 - h / 2).toFixed(2)} width={(w * 0.64).toFixed(2)} height={h.toFixed(2)} rx="0.4" class={i() < played() ? "on" : ""} />;
+          }}
+        </For>
       </svg>
       <Show when={fin.edits.start !== null}>
         <span class="fcut" style={{ left: 0, width: props.pct(fin.edits.start!) }} />
@@ -201,6 +216,221 @@ export function Ruler(props: { pct: (t: number) => string }) {
           </span>
         )}
       </For>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------ Layers (0.5.3) */
+
+const KIND: Record<UiLayer["kind"], { name: string; icon: string }> = {
+  lower: { name: "Name title", icon: "text" },
+  title: { name: "Title", icon: "text" },
+  text: { name: "Text", icon: "text" },
+  logo: { name: "Logo or watermark", icon: "image" },
+};
+const filmImages = () => (film.path ? (made[film.path] ?? []) : []).filter((a) => a.kind === "image" || /\.(png|jpe?g|webp)$/i.test(a.path));
+const t1 = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
+
+/** The live picture of a text layer, cached per its look and the preview size. */
+const pngCache = new Map<string, string>();
+function previewPng(l: UiLayer): string {
+  const key = JSON.stringify([l.kind, l.text, l.sub, l.pos, l.size, fin.size.w, fin.size.h]);
+  let url = pngCache.get(key);
+  if (!url) {
+    const scale = Math.min(1, 1280 / Math.max(1, fin.size.w));
+    url = layerPng(l, fin.size.w * scale, fin.size.h * scale);
+    if (pngCache.size > 60) pngCache.clear();
+    pngCache.set(key, url);
+  }
+  return url;
+}
+
+/** Layers drawn live over the player, exactly as Save renders them. */
+export function LayerPreview() {
+  const logos = new Map<string, string>();
+  const [, bump] = createSignal(0);
+  const logoUrl = (file: string) => {
+    if (!film.path) return "";
+    if (!logos.has(file)) {
+      logos.set(file, "");
+      void studio.harnessMedia(film.path, file).then((m) => {
+        logos.set(file, mediaUrl(m));
+        bump((n) => n + 1);
+      });
+    }
+    return logos.get(file) ?? "";
+  };
+  return (
+    <Show when={sessionClip() && fin.layers.length}>
+      <div class="lyrs" aria-hidden="true">
+        <div class="lyrs-box" style={{ "aspect-ratio": `${fin.size.w} / ${fin.size.h}`, "--ar": String(fin.size.w / Math.max(1, fin.size.h)) }}>
+          <For each={fin.layers}>
+            {(l) => {
+              const at = () => animAt(l, film.playhead);
+              const style = () => ({ opacity: l.hidden ? 0 : at().a * (l.kind === "logo" ? l.opacity : 1), transform: `translateY(${(at().rise * 100).toFixed(2)}%)` });
+              return (
+                <Show when={l.kind !== "logo"} fallback={<LogoImg l={l} url={l.file ? logoUrl(l.file) : ""} style={style()} />}>
+                  <img class="lyr" src={previewPng(l)} style={style()} classList={{ sel: fin.sel === l.id }} alt="" />
+                </Show>
+              );
+            }}
+          </For>
+        </div>
+      </div>
+    </Show>
+  );
+}
+
+function LogoImg(props: { l: UiLayer; url: string; style: Record<string, string | number> }) {
+  const [ratio, setRatio] = createSignal(1);
+  const geo = () => {
+    const { w: W, h: H } = fin.size;
+    const w = W * 0.14 * props.l.size;
+    const h = w * ratio();
+    const { x, y } = anchor(props.l.pos, W, H, w, h);
+    return { left: `${(x / W) * 100}%`, top: `${(y / H) * 100}%`, width: `${(w / W) * 100}%` };
+  };
+  return (
+    <Show when={props.url}>
+      <img class="lyr logo" src={props.url} alt="" onLoad={(e) => setRatio(e.currentTarget.naturalHeight / Math.max(1, e.currentTarget.naturalWidth))} style={{ ...geo(), ...props.style }} />
+    </Show>
+  );
+}
+
+/** Each layer's time on the clip, as a bar under the waveform. Click one to edit it. */
+export function Lanes(props: { pct: (t: number) => string }) {
+  return (
+    <Show when={fin.layers.length && film.total}>
+      <div class="lanes" style={{ height: `${fin.layers.length * 8 + 4}px` }}>
+        <For each={fin.layers}>
+          {(l, i) => (
+            <button
+              type="button"
+              class="lane"
+              classList={{ sel: fin.sel === l.id, off: l.hidden }}
+              data-kind={l.kind}
+              style={{ left: props.pct(l.start), width: `calc(${props.pct(l.end)} - ${props.pct(l.start)})`, top: `${i() * 8 + 2}px` }}
+              title={`${KIND[l.kind].name}: ${l.kind === "logo" ? (l.file ?? "") : l.text} · ${t1(l.start)}–${t1(l.end)}`}
+              onClick={() => setFin("sel", l.id)}
+            />
+          )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
+const POS: UiLayer["pos"][] = ["tl", "tc", "tr", "ml", "mc", "mr", "bl", "bc", "br"];
+
+/** The Layers dock for a film made by its chat: titles, name titles, text and logos over the clip. */
+export function SessionLayers() {
+  const add = (e: MouseEvent) =>
+    menuAt(
+      e.currentTarget as Element,
+      () => [
+        { label: "Name title", detail: "A name and role, like an interview's lower third", icon: "text", run: () => addLayer("lower") },
+        { label: "Title", detail: "A big line across the picture", icon: "text", run: () => addLayer("title") },
+        { label: "Text", detail: "A caption or note anywhere", icon: "text", run: () => addLayer("text") },
+        {
+          label: "Logo or watermark",
+          detail: filmImages().length ? "An image from this film, in a corner" : "Add an image to the film first (drop it on the chat)",
+          icon: "image",
+          disabled: !filmImages().length,
+          run: () => addLayer("logo", filmImages()[0]?.path ?? null),
+        },
+      ],
+      { width: 300 },
+    );
+  return (
+    <div class="fdock" data-session-layers>
+      <Show when={sessionClip()} fallback={<div class="faint fempty">Play one of the film's clips to add titles, text or a logo over it.</div>}>
+        <div class="frow">
+          <span class="faint">{fin.layers.length ? `${fin.layers.length} layer${fin.layers.length === 1 ? "" : "s"} over the clip` : "Nothing over the clip yet"}</span>
+          <span class="grow" />
+          <button type="button" class="tbn sm" onClick={add}>
+            <I n="plus" s="xs" />
+            Add
+          </button>
+        </div>
+        <div class="lyl">
+          <For each={[...fin.layers].reverse()}>
+            {(l) => (
+              <div class="lyl-row" classList={{ sel: fin.sel === l.id, off: l.hidden }} onClick={() => setFin("sel", l.id)}>
+                <I n={KIND[l.kind].icon} s="xs" />
+                <span class="ell">{l.kind === "logo" ? (l.file?.split("/").pop() ?? "Logo") : l.text || KIND[l.kind].name}</span>
+                <span class="faint lyl-t">
+                  {t1(l.start)}–{t1(l.end)}
+                </span>
+                <button type="button" class="tgb" title={l.hidden ? "Show" : "Hide"} onClick={(e) => (e.stopPropagation(), updateLayer(l.id, { hidden: !l.hidden }))}>
+                  <I n={l.hidden ? "eyeoff" : "eye"} s="xs" />
+                </button>
+                <button type="button" class="tgb" title="Remove" onClick={(e) => (e.stopPropagation(), removeLayer(l.id))}>
+                  <I n="trash" s="xs" />
+                </button>
+              </div>
+            )}
+          </For>
+        </div>
+        <Show when={selLayer()} keyed>
+          {(l) => (
+            <div class="lyed">
+              <Show when={l.kind === "logo"}>
+                <label class="lyf">
+                  <span>Image</span>
+                  <select value={l.file ?? ""} onChange={(e) => updateLayer(l.id, { file: e.currentTarget.value })}>
+                    <For each={filmImages()}>{(a) => <option value={a.path}>{a.path}</option>}</For>
+                  </select>
+                </label>
+              </Show>
+              <Show when={l.kind !== "logo"}>
+                <label class="lyf">
+                  <span>{l.kind === "lower" ? "Name" : l.kind === "title" ? "Title" : "Text"}</span>
+                  <input value={l.text} onInput={(e) => updateLayer(l.id, { text: e.currentTarget.value })} />
+                </label>
+                <Show when={l.kind !== "text"}>
+                  <label class="lyf">
+                    <span>{l.kind === "lower" ? "Role" : "Under it"}</span>
+                    <input value={l.sub} placeholder="Optional" onInput={(e) => updateLayer(l.id, { sub: e.currentTarget.value })} />
+                  </label>
+                </Show>
+              </Show>
+              <div class="lyf">
+                <span>Place</span>
+                <div class="lypos">
+                  <For each={POS}>{(p) => <button type="button" classList={{ on: l.pos === p }} title={p} onClick={() => updateLayer(l.id, { pos: p })} />}</For>
+                </div>
+              </div>
+              <Slider label="Size" value={l.size} min={0.5} max={2} step={0.05} show={(v) => `${Math.round(v * 100)}%`} onInput={(v) => updateLayer(l.id, { size: v || 1 })} />
+              <Show when={l.kind === "logo"}>
+                <Slider label="Opacity" value={l.opacity} min={0.1} max={1} step={0.05} show={(v) => `${Math.round(v * 100)}%`} onInput={(v) => updateLayer(l.id, { opacity: v || 1 })} />
+              </Show>
+              <label class="lyf">
+                <span>Moves</span>
+                <select value={l.anim} onChange={(e) => updateLayer(l.id, { anim: e.currentTarget.value as UiLayer["anim"] })}>
+                  <option value="slide">Slides up and fades in, then out</option>
+                  <option value="fade">Fades in, then out</option>
+                  <option value="none">Just appears</option>
+                </select>
+              </label>
+              <div class="lyf lytime">
+                <span>Shows</span>
+                <b>{t1(l.start)}</b>
+                <button type="button" class="tbn sm" title="Start at the playhead" onClick={() => updateLayer(l.id, { start: Math.min(film.playhead, l.end - 0.2) })}>
+                  From here
+                </button>
+                <b>{t1(l.end)}</b>
+                <button type="button" class="tbn sm" title="End at the playhead" onClick={() => updateLayer(l.id, { end: Math.max(film.playhead, l.start + 0.2) })}>
+                  To here
+                </button>
+                <button type="button" class="tbn sm pl" title="Show it for the whole clip" onClick={() => updateLayer(l.id, { start: 0, end: film.total })}>
+                  Whole clip
+                </button>
+              </div>
+            </div>
+          )}
+        </Show>
+        <FinishBar />
+      </Show>
     </div>
   );
 }

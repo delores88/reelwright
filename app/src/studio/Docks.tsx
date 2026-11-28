@@ -3,7 +3,7 @@
 // frame every dock shares: a header that closes, collapses (double-click or
 // the arrow) and drags to rearrange the row, unless docks are locked.
 import { clips, SessionClips } from "./SessionClips";
-import { SessionLook, SessionMixer } from "./Finish";
+import { SessionLayers, SessionLook, SessionMixer } from "./Finish";
 import { createEffect, createSignal, For, type JSX, on, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { chat, isHarness } from "../state/chat";
@@ -220,7 +220,18 @@ function ClassicScenesDock(props: { width: number }) {
 const [hidden, setHidden] = createStore<Record<string, boolean>>({});
 const [locked, setLocked] = createStore<Record<string, boolean>>({});
 
+/** Layers: a session film's titles, text and logos over the clip (0.5.3); a scene's elements otherwise. */
 export function ContentsDock(props: { width: number }) {
+  return (
+    <Show when={sessionFilm()} fallback={<ClassicContentsDock width={props.width} />}>
+      <DockFrame id="contents" sub="Titles, text and logos over the clip" width={props.width} row>
+        <SessionLayers />
+      </DockFrame>
+    </Show>
+  );
+}
+
+function ClassicContentsDock(props: { width: number }) {
   const scene = () => film.scenes[sceneAt(film.playhead)];
   const rows = () => {
     const s = scene();

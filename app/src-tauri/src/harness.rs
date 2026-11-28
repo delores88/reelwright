@@ -121,6 +121,12 @@ pub async fn harness_phone_trust(app: tauri::AppHandle, path: String) -> Result<
     let root = library_root(&app)?;
     blocking(move || rw_studio::phone::open_trust(&film, &root).map_err(card)).await
 }
+/// Delete a chat from a film for good (the user confirmed it).
+#[tauri::command]
+pub async fn harness_delete_chat(app: tauri::AppHandle, path: String, chat: String) -> Result<usize, StudioError> {
+    let (_, dir) = paths(&app, &path)?;
+    blocking(move || harness::delete_chat(&dir, &chat).map_err(card)).await
+}
 #[tauri::command]
 pub async fn harness_rename(
     app: tauri::AppHandle,

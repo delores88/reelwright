@@ -123,9 +123,15 @@
 .fask { font-size: 11px; }
 .fch { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: var(--r-card); background: var(--step); box-shadow: inset 0 0 0 1px var(--hair); }
 .fch-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.fmeter { position: relative; height: 10px; border-radius: 3px; background: var(--step2); overflow: hidden; }
-.fmeter i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, var(--rw-success) 0%, var(--rw-success) 70%, var(--rw-accent-bright) 90%, var(--rw-accent) 100%); transition: width 60ms linear; }
-.fmeter u { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(0, 0, 0, .35); }
+.fmeter { display: flex; gap: 2px; height: 10px; }
+.fmeter i { flex: 1; border-radius: 1px; background: var(--step2); }
+.fmeter i.lit { background: var(--rw-success); }
+.fmeter i.lit.hot { background: var(--rw-accent-bright); }
+.fmeter i.lit.top { background: var(--rw-accent); }
+.fscale { position: relative; height: 12px; font-size: 9px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.fscale span { position: absolute; transform: translateX(-50%); }
+.fscale span:first-child { transform: none; }
+.fscale span:last-child { transform: translateX(-100%); }
 .fgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
 .fgrid label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .fgrid label.wide { grid-column: 1 / -1; }
@@ -135,7 +141,8 @@
 .scrub .trk i.whole { border-radius: 4px; }
 .scrub .trk:has(> i.whole) .phd { top: -4px; height: 38px; }
 .fwave { position: absolute; left: 0; right: 0; top: 0; bottom: 0; width: 100%; height: 100%; pointer-events: none; }
-.fwave path { fill: var(--accent); opacity: .45; }
+.fwave rect { fill: var(--faint); opacity: .55; }
+.fwave rect.on { fill: var(--accent); opacity: .9; }
 .fcut { position: absolute; top: 0; bottom: 0; max-width: 100%; background: rgba(0, 0, 0, .45); pointer-events: none; }
 .fruler { position: relative; height: 16px; margin-top: 2px; font-size: 10px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .fruler span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; padding-top: 4px; }
@@ -149,3 +156,70 @@
 .nvrow.nasset { padding-left: 34px; color: var(--muted); font-size: var(--fs-caption); }
 .nvrow.nasset .n { margin-left: auto; color: var(--accent); font-size: 11px; }
 .nvrow.nasset.more { color: var(--accent); }
+
+/* The project panel, 0.5.4: one project at a time, films with their chats and what they made. */
+.nv2 { width: 248px; }
+.nv2-head { display: flex; align-items: center; gap: 4px; height: var(--dock-head); padding: 0 6px 0 8px; border-bottom: 1px solid var(--hair); }
+.nv2-proj { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 0; border-radius: var(--r-ctl); background: none; color: var(--text); font: inherit; font-weight: var(--fw-strong); text-align: left; cursor: default; }
+.nv2-proj:hover { background: var(--fill-hover); }
+.nv2-proj .sw { width: 9px; height: 9px; border-radius: 3px; flex: none; }
+.nv2-proj > .i:last-child { color: var(--faint); flex: none; }
+.nv2-label { display: flex; align-items: center; padding: 10px 8px 4px 14px; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--faint); }
+.nv2-tree { flex: 1; overflow: auto; padding: 0 6px 8px; }
+.nv2-row { display: flex; align-items: center; gap: 4px; width: 100%; height: 28px; padding: 0 4px; border: 0; border-radius: var(--r-ctl); background: none; color: var(--text); font: inherit; font-size: var(--fs-body); text-align: left; cursor: default; }
+.nv2-row:hover { background: var(--fill-hover); }
+.nv2-row.on { background: var(--accent-soft); }
+.nv2-row .ell { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nv2-name { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: default; }
+.nv2-row.nv2-f { font-weight: var(--fw-strong); }
+.nv2-row.nv2-f .nv2-name > .i { color: var(--muted); flex: none; }
+.nv2-row.nv2-f.on .nv2-name > .i { color: var(--accent); }
+.nv2-tw { display: grid; place-items: center; width: 18px; height: 22px; flex: none; padding: 0; border: 0; background: none; color: var(--faint); cursor: default; }
+.nv2-row.nv2-c, .nv2-row.nv2-m, .nv2-row.none, .nv2-sub { padding-left: 26px; }
+.nv2-row.nv2-c { color: var(--text); }
+.nv2-row.nv2-c.on { color: var(--accent); }
+.nv2-ai { display: grid; place-items: center; width: 16px; height: 16px; flex: none; border-radius: 4px; font-size: 10px; font-weight: 700; background: var(--accent-soft); color: var(--accent); }
+.nv2-ai[data-ai="codex"] { background: var(--fill-ctl); color: var(--text); box-shadow: inset 0 0 0 1px var(--hair); }
+.nv2-t { flex: none; color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.nv2-ph { flex: none; display: grid; place-items: center; color: var(--accent); }
+.nv2-act { display: grid; place-items: center; width: 22px; height: 22px; flex: none; padding: 0; border: 0; border-radius: var(--r-ctl); background: none; color: var(--muted); opacity: 0; cursor: default; }
+.nv2-row:hover .nv2-act, .nv2-row.on .nv2-act, .nv2-act.vis { opacity: 1; }
+.nv2-act:hover { background: var(--fill-hover); color: var(--text); }
+.nv2-row:hover .nv2-t { display: none; }
+.nv2-run { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--accent); animation: nv2pulse 1.2s ease-in-out infinite; }
+@keyframes nv2pulse { 50% { opacity: .35; } }
+.nv2-sub { margin-top: 4px; height: 22px; display: flex; align-items: center; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--faint); }
+.nv2-row.nv2-m { color: var(--muted); font-size: var(--fs-caption); }
+.nv2-row.nv2-m > .i { flex: none; }
+.nv2-row.nv2-m.on { color: var(--accent); }
+.nv2-row.nv2-m.more { color: var(--accent); }
+.nv2-tag { flex: none; padding: 0 5px; border-radius: 4px; font-size: 10px; color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-soft); }
+.nv2-row.none { color: var(--faint); font-size: var(--fs-caption); }
+.nv2-row.none:hover { background: none; }
+.nv2-film.open { padding-bottom: 4px; }
+
+/* Layers over the clip (0.5.3): the live overlay, the time strip's bars, the dock. */
+.lyrs { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; pointer-events: none; container-type: size; }
+.lyrs-box { position: relative; width: min(100cqw, calc(100cqh * var(--ar, 1.7778))); max-width: 100%; max-height: 100%; overflow: hidden; }
+.lyr { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.lyr.logo { height: auto; }
+.lanes { position: relative; margin-top: 4px; }
+.lane { position: absolute; height: 6px; min-width: 4px; padding: 0; border: 0; border-radius: 3px; background: var(--rw-chart-5); opacity: .75; cursor: default; }
+.lane[data-kind="lower"] { background: var(--rw-chart-3); }
+.lane[data-kind="logo"] { background: var(--rw-chart-2); }
+.lane.sel { opacity: 1; box-shadow: 0 0 0 2px var(--surf), 0 0 0 3px var(--accent); }
+.lane.off { opacity: .3; }
+.lyl { display: flex; flex-direction: column; gap: 2px; }
+.lyl-row { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 6px; border-radius: var(--r-ctl); color: var(--text); }
+.lyl-row:hover { background: var(--fill-hover); }
+.lyl-row.sel { background: var(--accent-soft); }
+.lyl-row.off { opacity: .55; }
+.lyl-t { font-size: 11px; font-variant-numeric: tabular-nums; }
+.lyed { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: var(--r-card); background: var(--step); box-shadow: inset 0 0 0 1px var(--hair); }
+.lyf { display: grid; grid-template-columns: 74px 1fr; align-items: center; gap: 8px; color: var(--muted); }
+.lyf input, .lyf select { min-width: 0; height: var(--ctl-h-compact); border-radius: var(--r-ctl); border: 1px solid var(--stroke-ctl); background: var(--raise); color: var(--text); padding: 0 6px; font: inherit; }
+.lyf.lytime { grid-template-columns: 74px auto auto auto auto 1fr; }
+.lyf.lytime b { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 400; }
+.lypos { display: grid; grid-template-columns: repeat(3, 16px); gap: 3px; }
+.lypos button { width: 16px; height: 10px; padding: 0; border: 0; border-radius: 2px; background: var(--step2); cursor: default; }
+.lypos button.on { background: var(--accent-fill); }

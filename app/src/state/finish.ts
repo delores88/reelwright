@@ -4,7 +4,7 @@
 // 1 + x/2, saturation 1 + x, warmth scales red up and blue down by 12% at full.
 import { createEffect, createRoot, on } from "solid-js";
 import { createStore } from "solid-js/store";
-import { inTauri, isPreview, studio } from "../engine";
+import { inTauri, isPreview, mediaUrl, studio } from "../engine";
 import { film } from "./film";
 import { loadMade } from "./assets";
 import { sessionClip } from "../studio/player-state";
@@ -22,23 +22,71 @@ export interface Edits {
   fade_out: number;
   loudness: number | null;
 }
+/** A title, text or logo over the picture (0.5.3). Times are on the clip; size 1 is the default. */
+export interface UiLayer {
+  id: string;
+  kind: "lower" | "title" | "text" | "logo";
+  text: string;
+  sub: string;
+  file: string | null;
+  pos: "tl" | "tc" | "tr" | "ml" | "mc" | "mr" | "bl" | "bc" | "br";
+  size: number;
+  start: number;
+  end: number;
+  anim: "none" | "fade" | "slide";
+  opacity: number;
+  hidden: boolean;
+}
 const LOOK = { exposure: 0, contrast: 0, saturation: 0, warmth: 0 };
 const SOUND = { gain_db: 0, mute: false, fade_in: 0, fade_out: 0, loudness: null as number | null };
 const NONE: Edits = { start: null, end: null, ...LOOK, ...SOUND };
 
-export const [fin, setFin] = createStore<{ edits: Edits; levels: number[]; busy: boolean; pct: number; note: string | null; clip: string | null }>({
+export const [fin, setFin] = createStore<{ edits: Edits; levels: number[]; busy: boolean; pct: number; note: string | null; clip: string | null; layers: UiLayer[]; sel: string | null; size: { w: number; h: number } }>({
   edits: { ...NONE },
   levels: [],
   busy: false,
   pct: 0,
   note: null,
   clip: null,
+  layers: [],
+  sel: null,
+  size: { w: 1920, h: 1080 },
 });
+
+let seq = 0;
+/** Add a layer at the playhead, selected, with sensible defaults for its kind. */
+export function addLayer(kind: UiLayer["kind"], file: string | null = null) {
+  const t = Math.min(film.playhead, Math.max(0, (film.total || 4) - 1));
+  const span = kind === "logo" ? film.total || 10 : Math.min(4, Math.max(1, (film.total || 4) - t));
+  const l: UiLayer = {
+    id: `l${Date.now()}${seq++}`,
+    kind,
+    text: kind === "lower" ? "Name Surname" : kind === "title" ? "Your title" : "Your text",
+    sub: kind === "lower" ? "Role or company" : "",
+    file,
+    pos: kind === "lower" ? "bl" : kind === "title" ? "mc" : kind === "logo" ? "tr" : "tc",
+    size: 1,
+    start: kind === "logo" ? 0 : t,
+    end: kind === "logo" ? film.total || 10 : t + span,
+    anim: kind === "logo" ? "none" : kind === "lower" ? "slide" : "fade",
+    opacity: kind === "logo" ? 0.85 : 1,
+    hidden: false,
+  };
+  setFin("layers", (ls) => [...ls, l]);
+  setFin("sel", l.id);
+}
+export const updateLayer = (id: string, patch: Partial<UiLayer>) => setFin("layers", (l) => l.id === id, patch);
+export function removeLayer(id: string) {
+  setFin("layers", (ls) => ls.filter((l) => l.id !== id));
+  if (fin.sel === id) setFin("sel", null);
+}
+export const selLayer = () => fin.layers.find((l) => l.id === fin.sel) ?? null;
+const shown = () => fin.layers.filter((l) => !l.hidden && l.end > l.start && (l.kind !== "logo" || l.file));
 
 export const lookChanged = () => fin.edits.exposure !== 0 || fin.edits.contrast !== 0 || fin.edits.saturation !== 0 || fin.edits.warmth !== 0;
 export const soundChanged = () => fin.edits.gain_db !== 0 || fin.edits.mute || fin.edits.fade_in > 0 || fin.edits.fade_out > 0 || fin.edits.loudness !== null;
 export const trimmed = () => fin.edits.start !== null || fin.edits.end !== null;
-export const anyChange = () => lookChanged() || soundChanged() || trimmed();
+export const anyChange = () => lookChanged() || soundChanged() || trimmed() || shown().length > 0;
 
 export const resetLook = () => setFin("edits", { ...LOOK });
 export const resetSound = () => setFin("edits", { ...SOUND });
@@ -77,7 +125,19 @@ export async function saveVersion(): Promise<string | null> {
   if (!c || !film.path || fin.busy) return null;
   setFin({ busy: true, pct: 0, note: null });
   try {
-    const rel = await studio.finishClip(film.path, c.path, { ...fin.edits });
+    const { w: W, h: H } = fin.size;
+    const { layerPng, anchor } = await import("../studio/layerDraw");
+    const layers = [];
+    for (const l of shown()) {
+      if (l.kind === "logo") {
+        const img = await loadImage(c.film, l.file!);
+        const w = W * 0.14 * l.size;
+        const h = (w * img.naturalHeight) / Math.max(1, img.naturalWidth);
+        const { x, y } = anchor(l.pos, W, H, w, h);
+        layers.push({ file: l.file, x, y, w, h, start: l.start, end: l.end, anim: l.anim, opacity: l.opacity });
+      } else layers.push({ png: layerPng(l, W, H), start: l.start, end: l.end, anim: l.anim, opacity: 1 });
+    }
+    const rel = await studio.finishClip(film.path, c.path, { ...fin.edits, layers });
     await loadMade(film.path);
     const m = await import("../studio/SessionClips");
     await m.playClip({ path: rel, title: rel.split("/").pop() ?? rel, kind: "video", bytes: 0, modified_ms: Date.now(), pinned: false, final_artifact: false, changed: true, order: null });
@@ -91,13 +151,27 @@ export async function saveVersion(): Promise<string | null> {
   }
 }
 
+/** A film image, loaded to know its size. */
+const images = new Map<string, HTMLImageElement>();
+export async function loadImage(filmPath: string, file: string): Promise<HTMLImageElement> {
+  const key = `${filmPath}|${file}`;
+  const hit = images.get(key);
+  if (hit?.complete && hit.naturalWidth) return hit;
+  const url = mediaUrl(await studio.harnessMedia(filmPath, file));
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  images.set(key, img);
+  return img;
+}
+
 // A new clip in the player starts from its original settings, with its sound measured for the meter.
 createRoot(() => {
   createEffect(
     on(sessionClip, (c) => {
       const key = c ? `${c.film}|${c.path}` : null;
       if (key === fin.clip) return;
-      setFin({ clip: key, edits: { ...NONE }, levels: [], note: null, pct: 0 });
+      setFin({ clip: key, edits: { ...NONE }, levels: [], note: null, pct: 0, layers: [], sel: null });
       if (!c || (!inTauri() && !isPreview())) return;
       void studio
         .clipLevels(c.film, c.path)

@@ -32,6 +32,84 @@ pub struct Edits {
     pub fade_out: f64,
     /// Integrated loudness to level to (LUFS), or none to keep the level.
     pub loudness: Option<f64>,
+    /// Titles, text and logos over the picture, bottom first.
+    pub layers: Vec<Layer>,
+}
+
+/// One layer over the picture. A title or text layer arrives as a full-frame transparent PNG the
+/// Studio drew (the same picture its preview shows); a logo is an image file in the film, scaled
+/// to `w` x `h` pixels at `x`, `y`. Times are on the clip's own timeline.
+#[derive(Deserialize, Serialize, Default, Clone, Debug)]
+#[serde(default)]
+pub struct Layer {
+    pub png: Option<String>,
+    pub file: Option<String>,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub start: f64,
+    pub end: f64,
+    /// "none", "fade" or "slide" (a fade with a short rise).
+    pub anim: String,
+    pub opacity: f64,
+}
+
+const ANIM: f64 = 0.4;
+
+/// Decode standard base64 (the Studio's PNG data), ignoring whitespace and an optional data: prefix.
+fn base64(text: &str) -> Result<Vec<u8>> {
+    let text = text.split_once("base64,").map(|(_, b)| b).unwrap_or(text);
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in text.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => bail!("A layer's picture is not valid."),
+        } as u32;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Ok(out)
+}
+
+/// The filter graph for the look and the layers, from [0:v] to [vout]; layer i is input i + 1.
+fn layer_graph(e: &Edits, start: f64, seconds: f64) -> String {
+    let mut g = format!("[0:v]{}[v0]", video_filter(e).unwrap_or_else(|| "null".into()));
+    for (i, l) in e.layers.iter().enumerate() {
+        let k = i + 1;
+        let (s, t) = ((l.start - start).max(0.0), (l.end - start).min(seconds));
+        let d = ANIM.min(((t - s) / 2.0).max(0.01));
+        let mut f = String::from("format=rgba");
+        if l.png.is_none() {
+            f.push_str(&format!(",scale={}:{}", l.w.round().max(2.0), l.h.round().max(2.0)));
+        }
+        let a = if l.opacity > 0.0 && l.opacity < 1.0 { l.opacity } else { 1.0 };
+        if a < 1.0 {
+            f.push_str(&format!(",colorchannelmixer=aa={a:.3}"));
+        }
+        if l.anim != "none" {
+            f.push_str(&format!(",fade=t=in:st={s:.3}:d={d:.3}:alpha=1,fade=t=out:st={:.3}:d={d:.3}:alpha=1", (t - d).max(s)));
+        }
+        let (x, y) = if l.png.is_some() { (0.0, 0.0) } else { (l.x.round(), l.y.round()) };
+        let y = if l.anim == "slide" {
+            format!("'{y}+H*0.04*(1-min(1,max(0,(t-{s:.3})/{d:.3})))+H*0.04*min(1,max(0,(t-{:.3})/{d:.3}))'", t - d)
+        } else {
+            format!("{y}")
+        };
+        g.push_str(&format!(";[{k}:v]{f}[l{k}];[v{}][l{k}]overlay=x={x}:y={y}:enable='between(t,{s:.3},{t:.3})':shortest=1[v{k}]", k - 1));
+    }
+    g.push_str(&format!(";[v{}]null[vout]", e.layers.len()));
+    g
 }
 
 fn command(ffmpeg: &Path) -> Command {
@@ -156,7 +234,7 @@ pub fn version_path(input: &Path) -> PathBuf {
 }
 
 /// The ffmpeg arguments for a new version (separate so they can be checked without ffmpeg).
-pub fn arguments(input: &Path, output: &Path, e: &Edits, p: &Probe) -> Result<Vec<String>> {
+pub fn arguments(input: &Path, output: &Path, e: &Edits, p: &Probe, layers: &[PathBuf]) -> Result<Vec<String>> {
     let start = e.start.unwrap_or(0.0).clamp(0.0, p.seconds);
     let end = e.end.unwrap_or(p.seconds).clamp(0.0, p.seconds);
     ensure!(end - start >= 0.1, "The part to keep is too short: set Out after In.");
@@ -164,23 +242,32 @@ pub fn arguments(input: &Path, output: &Path, e: &Edits, p: &Probe) -> Result<Ve
     let seconds = end - start;
     let vf = video_filter(e);
     let af = if e.mute { None } else { audio_filter(e, seconds) };
-    ensure!(trimmed || vf.is_some() || af.is_some() || (e.mute && p.audio), "Nothing has changed yet: trim it, or change its look or sound first.");
+    ensure!(trimmed || vf.is_some() || af.is_some() || (e.mute && p.audio) || !e.layers.is_empty(), "Nothing has changed yet: trim it, add a layer, or change its look or sound first.");
+    ensure!(layers.len() == e.layers.len(), "A layer's picture is missing.");
     let mut a: Vec<String> = vec!["-hide_banner".into(), "-y".into(), "-nostats".into(), "-progress".into(), "pipe:1".into()];
     if start > 0.0 {
         a.extend(["-ss".into(), format!("{start:.3}")]);
     }
     a.extend(["-i".into(), input.to_string_lossy().into_owned()]);
-    if trimmed {
+    for l in layers {
+        a.extend(["-loop".into(), "1".into(), "-i".into(), l.to_string_lossy().into_owned()]);
+    }
+    if trimmed || !layers.is_empty() {
         a.extend(["-t".into(), format!("{seconds:.3}")]);
     }
-    a.extend(["-map".into(), "0:v:0".into()]);
+    let graph = !layers.is_empty();
+    if graph {
+        a.extend(["-filter_complex".into(), layer_graph(e, start, seconds), "-map".into(), "[vout]".into()]);
+    } else {
+        a.extend(["-map".into(), "0:v:0".into()]);
+    }
     if p.audio && !e.mute {
         a.extend(["-map".into(), "0:a:0?".into()]);
     }
-    if vf.is_none() && !trimmed {
+    if vf.is_none() && !trimmed && !graph {
         a.extend(["-c:v".into(), "copy".into()]);
     } else {
-        if let Some(vf) = vf {
+        if let (Some(vf), false) = (vf, graph) {
             a.extend(["-vf".into(), vf]);
         }
         let keep = ["yuv420p", "yuv422p", "yuv444p", "yuv420p10le", "yuv422p10le", "yuv444p10le"];
@@ -200,10 +287,30 @@ pub fn arguments(input: &Path, output: &Path, e: &Edits, p: &Probe) -> Result<Ve
 
 /// Render a new version of `input` with the user's edits. Calls `progress` with 0..=100.
 /// Returns the new file's path.
-pub fn render(ffmpeg: &Path, input: &Path, e: &Edits, mut progress: impl FnMut(u8)) -> Result<PathBuf> {
+pub fn render(ffmpeg: &Path, film: &Path, input: &Path, e: &Edits, mut progress: impl FnMut(u8)) -> Result<PathBuf> {
     let p = probe(ffmpeg, input)?;
     let output = version_path(input);
-    let args = arguments(input, &output, e, &p)?;
+    let tmp = tempfile::tempdir()?;
+    let mut layers = Vec::new();
+    for (i, l) in e.layers.iter().enumerate() {
+        let path = match (&l.png, &l.file) {
+            (Some(data), _) => {
+                let path = tmp.path().join(format!("layer{i}.png"));
+                std::fs::write(&path, base64(data)?)?;
+                path
+            }
+            (None, Some(file)) => {
+                let rel = Path::new(file);
+                ensure!(!file.is_empty() && !rel.is_absolute() && rel.components().all(|c| matches!(c, std::path::Component::Normal(_))), "A logo must be a file in this film.");
+                let path = film.join(rel);
+                ensure!(path.is_file(), "The logo file {file} is missing.");
+                path
+            }
+            _ => bail!("A layer has no picture."),
+        };
+        layers.push(path);
+    }
+    let args = arguments(input, &output, e, &p, &layers)?;
     let seconds = (e.end.unwrap_or(p.seconds) - e.start.unwrap_or(0.0)).max(0.1);
     let mut child = command(ffmpeg).args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("ffmpeg could not be started")?;
     let mut err = child.stderr.take().context("no ffmpeg diagnostics")?;
@@ -237,16 +344,22 @@ mod tests {
         let p = parse_probe(text);
         assert_eq!(p, Probe { seconds: 59.55, pix_fmt: Some("yuv422p10le".into()), audio: true });
         let e = Edits { start: Some(2.0), end: Some(30.0), exposure: 0.5, warmth: 1.0, gain_db: -3.0, fade_out: 1.0, loudness: Some(-14.0), ..Default::default() };
-        let a = arguments(Path::new("in.mp4"), Path::new("out.mp4"), &e, &p).unwrap().join(" ");
+        let a = arguments(Path::new("in.mp4"), Path::new("out.mp4"), &e, &p, &[]).unwrap().join(" ");
         assert!(a.contains("-ss 2.000 -i in.mp4 -t 28.000"), "{a}");
         assert!(a.contains("colorchannelmixer=rr=1.4142:gg=1.4142:bb=1.4142,colorchannelmixer=rr=1.1200:bb=0.8800"), "{a}");
         assert!(a.contains("-pix_fmt yuv422p10le"), "{a}");
         assert!(a.contains("volume=-3.00dB,afade=t=out:st=27.000:d=1.000,loudnorm=I=-14.0"), "{a}");
         // Sound only: the picture is copied, untouched.
-        let s = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &Edits { gain_db: 2.0, ..Default::default() }, &p).unwrap().join(" ");
+        let s = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &Edits { gain_db: 2.0, ..Default::default() }, &p, &[]).unwrap().join(" ");
         assert!(s.contains("-c:v copy") && s.contains("volume=2.00dB"), "{s}");
         // Nothing changed: refused.
-        assert!(arguments(Path::new("in.mp4"), Path::new("o.mp4"), &Edits::default(), &p).is_err());
+        assert!(arguments(Path::new("in.mp4"), Path::new("o.mp4"), &Edits::default(), &p, &[]).is_err());
+        // A lower third from 1 s to 5 s, sliding in: a graph with the overlay timed on the clip.
+        let lower = Edits { layers: vec![Layer { png: Some("iVBORw0KGgo=".into()), start: 1.0, end: 5.0, anim: "slide".into(), ..Default::default() }], ..Default::default() };
+        let g = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &lower, &p, &[PathBuf::from("l0.png")]).unwrap().join(" ");
+        assert!(g.contains("-loop 1 -i l0.png -t 59.550 -filter_complex [0:v]null[v0];[1:v]format=rgba,fade=t=in:st=1.000:d=0.400:alpha=1"), "{g}");
+        assert!(g.contains("enable='between(t,1.000,5.000)':shortest=1[v1];[v1]null[vout] -map [vout]"), "{g}");
+        assert_eq!(base64("data:image/png;base64,aGk=").unwrap(), b"hi");
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("ad-edit-1.mp4");
         std::fs::write(&src, b"x").unwrap();
@@ -268,9 +381,18 @@ mod real {
         println!("levels: {} values, max {}", lv.len(), lv.iter().max().unwrap_or(&0));
         let e = super::Edits { start: Some(1.0), end: Some(4.0), exposure: 0.3, contrast: 0.2, saturation: 0.2, warmth: 0.6, gain_db: -2.0, fade_in: 0.5, loudness: Some(-14.0), ..Default::default() };
         let mut last = 0;
-        let out = super::render(&ff, &src, &e, |p| last = p).unwrap();
+        let out = super::render(&ff, dir.path(), &src, &e, |p| last = p).unwrap();
         let p = super::probe(&ff, &out).unwrap();
         println!("out {:?} {:.2}s {:?} audio {} progress {last}", out.file_name().unwrap(), p.seconds, p.pix_fmt, p.audio);
+        assert!((p.seconds - 3.0).abs() < 0.2);
+        // A logo layer sliding in at 80%, over a trimmed clip.
+        let logo = dir.path().join("logo.png");
+        let ok = std::process::Command::new(&ff).args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x2b8bff:s=200x80", "-frames:v", "1"]).arg(&logo).status().unwrap();
+        assert!(ok.success());
+        let e = super::Edits { start: Some(1.0), end: Some(4.0), layers: vec![super::Layer { file: Some("logo.png".into()), x: 40.0, y: 40.0, w: 200.0, h: 80.0, start: 1.5, end: 3.5, anim: "slide".into(), opacity: 0.8, ..Default::default() }], ..Default::default() };
+        let out = super::render(&ff, dir.path(), &src, &e, |_| {}).unwrap();
+        let p = super::probe(&ff, &out).unwrap();
+        println!("layer out {:?} {:.2}s", out.file_name().unwrap(), p.seconds);
         assert!((p.seconds - 3.0).abs() < 0.2);
     }
 }

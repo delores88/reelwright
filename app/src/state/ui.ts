@@ -29,7 +29,7 @@ export const DOCK_NAMES: Record<DockId, string> = {
   notes: "Notes",
   issues: "Issues",
   scenes: "Scenes",
-  contents: "Scene contents",
+  contents: "Layers",
   mixer: "Audio mixer",
   look: "Look",
   export: "Export",

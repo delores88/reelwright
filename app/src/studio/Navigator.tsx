@@ -9,11 +9,12 @@ import { studio, type FilmChat, type LibFilm } from "../engine";
 import { lib, scan } from "../state/library";
 import { film } from "../state/film";
 import { aiName, archiveChat, chat, currentChat, loadArchived, newChat, openChat, pickChat, refreshChats } from "../state/chat";
-import { openLibFilm, setPrompt, tell } from "../shell/actions";
+import { openLibFilm, setConfirm, setPrompt, tell } from "../shell/actions";
 import { menuAt } from "../shell/overlay";
 import { Modal } from "../shell/dialogs";
 import { setDock, setUi } from "../state/ui";
 import { clips, playClip } from "./SessionClips";
+import { sessionClip } from "./player-state";
 import { kindOfFile, previewFile } from "./Preview";
 import { I, IB } from "../ui/icons";
 
@@ -72,14 +73,6 @@ function toggle(k: string, on?: boolean) {
   setOpen(s);
 }
 
-const agoText = (ms: number) => {
-  const m = Math.max(0, (Date.now() - ms) / 60000);
-  if (m < 2) return "just now";
-  if (m < 60) return `${Math.round(m)} min ago`;
-  if (m < 1440) return `${Math.round(m / 60)} h ago`;
-  if (m < 2880) return "yesterday";
-  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-};
 
 /** Start a chat with one AI in a film (opening the film first). */
 async function startChat(f: LibFilm, p: "claude" | "codex") {
@@ -87,7 +80,27 @@ async function startChat(f: LibFilm, p: "claude" | "codex") {
   newChat(f.path, p);
 }
 
-/** A chat's menu in the panel: open, rename, archive, open its film. */
+/** Delete a chat for good, after the user confirms. */
+function deleteChat(f: LibFilm, c: FilmChat) {
+  setConfirm({
+    title: `Delete "${c.title || "Chat"}"?`,
+    text: `Its ${c.turns} message${c.turns === 1 ? "" : "s"} leave ${f.name} for good. The film's files and what the chat made stay.`,
+    detail: "This can't be undone in Reelwright.",
+    ok: "Delete the chat",
+    run: async () => {
+      try {
+        await studio.harnessDeleteChat(f.path, c.id);
+        if (film.path === f.path) await refreshChats(f.path);
+        else await loadChats(f.path);
+        tell(`Deleted "${c.title || "Chat"}".`);
+      } catch (e) {
+        tell((e as { detail?: string }).detail ?? "The chat could not be deleted.");
+      }
+    },
+  });
+}
+
+/** A chat's menu in the panel: open, rename, archive, delete, open its film. */
 function chatMenu(f: LibFilm, c: FilmChat) {
   return [
     { label: "Open", icon: "newchat", run: () => void openFilmChat(f, c.id) },
@@ -113,6 +126,7 @@ function chatMenu(f: LibFilm, c: FilmChat) {
         }),
     },
     { label: "Archive", detail: "Hidden here and in the tabs; kept with the film", icon: "folder", run: () => void archiveChat(f.path, c.id, true).then(() => tell("Archived. File > Manage chats brings it back.")) },
+    { label: "Delete…", detail: "Removes its messages from Reelwright for good", icon: "trash", run: () => deleteChat(f, c) },
     { sep: true },
     ...phoneItems(f.path, c),
     { sep: true },
@@ -120,138 +134,117 @@ function chatMenu(f: LibFilm, c: FilmChat) {
   ];
 }
 
-/** A project in the panel: its chats (from all its films), newest first, then its films. The open
- *  film's project lists its films, and the open film lists what it made (finals first), so a click
- *  plays it; other projects keep their films folded (0.5.3, Ben: "films ... associated with the
- *  current project", "navigate to relevant assets"). */
-function ProjectNode(props: { id: string | null; name: string; color: string | null; films: LibFilm[] }) {
-  const key = `p:${props.id ?? ""}`;
-  const expanded = () => isOpenNode(key);
+/** The project the panel shows: the open film's, unless the user picked another (kept per session). */
+const [picked, setPicked] = createSignal<string | null | undefined>(undefined);
+const PROJECT_KEY = "rw.nav.project";
+try {
+  const v = localStorage.getItem(PROJECT_KEY);
+  if (v !== null) setPicked(v === "" ? null : v);
+} catch {
+  // none kept
+}
+function pickProject(id: string | null) {
+  setPicked(id);
+  try {
+    localStorage.setItem(PROJECT_KEY, id ?? "");
+  } catch {
+    // not kept this time
+  }
+}
+
+const shortAgo = (ms: number) => {
+  const m = Math.max(0, (Date.now() - ms) / 60000);
+  if (m < 1) return "now";
+  if (m < 60) return `${Math.round(m)}m`;
+  if (m < 1440) return `${Math.round(m / 60)}h`;
+  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+};
+
+/** One film in the panel: its chats and, when it's open, what it made (finals first). */
+function FilmNode(props: { f: LibFilm }) {
+  const f = () => props.f;
+  const isOpen = () => film.path === f().path;
+  const expanded = () => isOpenNode(f().path);
   createEffect(() => {
-    if (expanded()) for (const f of props.films) if (film.path !== f.path && !other[f.path]) void loadChats(f.path);
+    if (expanded() && !isOpen() && !other[f().path]) void loadChats(f().path);
   });
-  const rows = () =>
-    props.films
-      .flatMap((f) => chatsOf(f.path).map((c) => ({ f, c })))
-      .sort((x, y) => y.c.last_ms - x.c.last_ms);
-  const [showFilms, setShowFilms] = createSignal(false);
-  const current = () => props.films.some((f) => f.path === film.path);
+  const running = () => chat.request?.film === f().path;
   const newIn = (e: MouseEvent) =>
-    menuAt(e.currentTarget as Element, () =>
-      (["claude", "codex"] as const).map((p) =>
-        props.films.length > 1
-          ? { label: `New ${aiName(p)} chat`, icon: "newchat", sub: () => props.films.map((f) => ({ label: `in ${f.name}`, run: () => void startChat(f, p) })) }
-          : { label: `New ${aiName(p)} chat`, icon: "newchat", run: () => void startChat(props.films[0], p) },
-      ),
-    );
+    menuAt(e.currentTarget as Element, () => (["claude", "codex"] as const).map((p) => ({ label: `New ${aiName(p)} chat`, detail: `in ${f().name}`, icon: "newchat", run: () => void startChat(f(), p) })), { width: 240 });
   return (
-    <>
-      <div class="nvrow proj">
-        <button type="button" class="nvpl" onClick={() => toggle(key)}>
+    <div class="nv2-film" classList={{ open: expanded() }}>
+      <div class="nv2-row nv2-f" classList={{ on: isOpen() }}>
+        <button type="button" class="nv2-tw" aria-label={expanded() ? "Fold" : "Unfold"} onClick={() => toggle(f().path)}>
           <I n={expanded() ? "cd" : "cr"} s="xs" />
-          <i class="sw" style={{ background: props.color ? `var(--${props.color})` : "var(--faint)" }} />
-          <span class="ell">{props.name}</span>
         </button>
-        <button type="button" class="nvadd" title={`New chat in ${props.name}`} aria-label={`New chat in ${props.name}`} onClick={newIn}>
+        <button type="button" class="nv2-name" title={f().path} onClick={() => void openFilmChat(f())}>
+          <I n="studio" s="xs" />
+          <span class="ell">{f().name}</span>
+        </button>
+        <Show when={running()}>
+          <span class="nv2-run" title="A message is running in this film" />
+        </Show>
+        <button type="button" class="nv2-act" title={`New chat in ${f().name}`} aria-label="New chat" onClick={newIn}>
           <I n="plus" s="xs" />
         </button>
       </div>
       <Show when={expanded()}>
-        <For each={rows()} fallback={<div class="nvrow nchat none">No chats yet. + starts one.</div>}>
-          {(r) => (
+        <For each={chatsOf(f().path)} fallback={<div class="nv2-row none">No chats yet</div>}>
+          {(c) => (
             <div
-              class="nvrow nchat"
-              classList={{ on: film.path === r.f.path && currentChat(r.f.path) === r.c.id }}
+              class="nv2-row nv2-c"
+              classList={{ on: isOpen() && currentChat(f().path) === c.id }}
               onContextMenu={(e) => {
                 e.preventDefault();
-                menuAt(e.currentTarget as Element, () => chatMenu(r.f, r.c), { width: 260 });
+                menuAt(e.currentTarget as Element, () => chatMenu(f(), c), { width: 260 });
               }}
             >
-              <button type="button" class="nvc" title={`${r.c.title || "Chat"} · ${aiName(r.c.provider)} · ${r.f.name}`} onClick={() => void openFilmChat(r.f, r.c.id)}>
-                <span class="ai" data-ai={r.c.provider}>{aiName(r.c.provider)}</span>
-                <span class="nvt">
-                  <span class="ell">{r.c.title || "Chat"}</span>
-                  <span class="nvs ell">
-                    <Show when={onPhone(r.f.path, r.c.id)}>
-                      <span class="phl" title="On your phone now. Its menu takes it back.">
-                        <I n="phone" s="xs" /> On your phone ·{" "}
-                      </span>
-                    </Show>
-                    {r.f.name} · {agoText(r.c.last_ms)}
-                  </span>
-                </span>
+              <button type="button" class="nv2-name" title={`${c.title || "Chat"} · ${aiName(c.provider)}`} onClick={() => void openFilmChat(f(), c.id)}>
+                <span class="nv2-ai" data-ai={c.provider}>{c.provider === "codex" ? "X" : "C"}</span>
+                <span class="ell">{c.title || "Chat"}</span>
               </button>
-              <button type="button" class="nvmore" title="Rename, archive or open" aria-label="Chat actions" onClick={(e) => menuAt(e.currentTarget as Element, () => chatMenu(r.f, r.c), { width: 260 })}>
+              <Show when={onPhone(f().path, c.id)}>
+                <span class="nv2-ph" title="Live on your phone">
+                  <I n="phone" s="xs" />
+                </span>
+              </Show>
+              <span class="nv2-t">{shortAgo(c.last_ms)}</span>
+              <button type="button" class="nv2-act" title="Rename, archive, delete" aria-label="Chat actions" onClick={(e) => menuAt(e.currentTarget as Element, () => chatMenu(f(), c), { width: 260 })}>
                 <I n="more" s="xs" />
               </button>
             </div>
           )}
         </For>
-        <Show
-          when={current()}
-          fallback={
-            <>
-              <button type="button" class="nvrow nfilms" onClick={() => setShowFilms((x) => !x)}>
-                <I n={showFilms() ? "cd" : "cr"} s="xs" />
-                <span class="ell">Films</span>
-                <span class="n">{props.films.length}</span>
-              </button>
-              <Show when={showFilms()}>
-                <For each={props.films}>
-                  {(f) => (
-                    <button type="button" class="nvrow nfilm" title={f.path} onClick={() => void openFilmChat(f)}>
-                      <I n="studio" s="xs" />
-                      <span class="ell">{f.name}</span>
-                    </button>
-                  )}
-                </For>
-              </Show>
-            </>
-          }
-        >
-          <div class="nvrow nfilms static">
-            <span class="ell">Films in {props.name}</span>
-            <span class="n">{props.films.length}</span>
-          </div>
-          <For each={props.films}>
-            {(f) => (
-              <>
-                <button type="button" class="nvrow nfilm" classList={{ on: film.path === f.path }} title={f.path} onClick={() => void openFilmChat(f)}>
-                  <I n="studio" s="xs" />
-                  <span class="ell">{f.name}</span>
-                </button>
-                <Show when={film.path === f.path}>
-                  <For each={clips().slice(0, 6)}>
-                    {(a) => {
-                      const video = () => a.kind === "video" || /\.(mp4|mov|webm|mkv)$/i.test(a.path);
-                      return (
-                        <button
-                          type="button"
-                          class="nvrow nasset"
-                          title={`${a.path}${video() ? " · plays in the player" : ""}`}
-                          onClick={() => (video() ? void playClip(a, true) : void previewFile(a.path, a.title, kindOfFile(a.path)))}
-                        >
-                          <I n={video() ? "video" : a.kind === "image" ? "image" : "sound"} s="xs" />
-                          <span class="ell">{a.title || a.path.split(/[\\/]/).pop()}</span>
-                          <Show when={a.final_artifact}>
-                            <span class="n">Final</span>
-                          </Show>
-                        </button>
-                      );
-                    }}
-                  </For>
-                  <Show when={clips().length > 0}>
-                    <button type="button" class="nvrow nasset more" onClick={() => setDock("scenes", true)}>
-                      <span class="ell">Show all in Scenes ({clips().length})</span>
-                    </button>
+        <Show when={isOpen() && clips().length > 0}>
+          <div class="nv2-sub">Made</div>
+          <For each={clips().slice(0, 5)}>
+            {(a) => {
+              const video = () => a.kind === "video" || /\.(mp4|mov|webm|mkv)$/i.test(a.path);
+              return (
+                <button
+                  type="button"
+                  class="nv2-row nv2-m"
+                  classList={{ on: sessionClip()?.path === a.path }}
+                  title={`${a.path}${video() ? " · plays in the player" : ""}`}
+                  onClick={() => (video() ? void playClip(a, true) : void previewFile(a.path, a.title, kindOfFile(a.path)))}
+                >
+                  <I n={video() ? "play" : a.kind === "image" ? "image" : "sound"} s="xs" />
+                  <span class="ell">{a.title || a.path.split(/[\\/]/).pop()}</span>
+                  <Show when={a.final_artifact}>
+                    <span class="nv2-tag">Final</span>
                   </Show>
-                </Show>
-              </>
-            )}
+                </button>
+              );
+            }}
           </For>
+          <Show when={clips().length > 5}>
+            <button type="button" class="nv2-row nv2-m more" onClick={() => setDock("scenes", true)}>
+              <span class="ell">All {clips().length} in the Scenes dock</span>
+            </button>
+          </Show>
         </Show>
       </Show>
-    </>
+    </div>
   );
 }
 
@@ -259,49 +252,65 @@ export default function Navigator() {
   onMount(() => {
     if (!lib.data) void scan();
   });
-  // The film on screen: its project and its chats are unfolded.
+  const openProject = () => lib.data?.films.find((x) => x.path === film.path)?.project ?? null;
+  // The open film unfolds, and the panel follows it to its project.
   createEffect(
     on(
       () => film.path,
       (p) => {
         if (!p) return;
-        const f = lib.data?.films.find((x) => x.path === p);
         toggle(p, true);
-        toggle(`p:${f?.project ?? ""}`, true);
+        if (picked() !== undefined && picked() !== openProject()) pickProject(openProject());
       },
     ),
   );
-  const currentProject = () => lib.data?.films.find((x) => x.path === film.path)?.project ?? null;
-  const projects = () =>
-    (lib.data?.projects ?? []).filter((p) => !p.archived).sort((a, b) => Number(b.id === currentProject()) - Number(a.id === currentProject()));
-  const filmsIn = (id: string | null) =>
-    (lib.data?.films ?? []).filter((f) => (f.project ?? null) === id && !f.archived).sort((a, b) => (b.edited_ms ?? 0) - (a.edited_ms ?? 0));
+  const shown = () => (picked() === undefined ? openProject() : picked()!);
+  const projects = () => (lib.data?.projects ?? []).filter((p) => !p.archived);
+  const project = () => projects().find((p) => p.id === shown());
+  const films = () =>
+    (lib.data?.films ?? []).filter((f) => (f.project ?? null) === (shown() ?? null) && !f.archived).sort((a, b) => Number(b.path === film.path) - Number(a.path === film.path) || (b.edited_ms ?? 0) - (a.edited_ms ?? 0));
+  const projectMenu = (e: MouseEvent) =>
+    menuAt(
+      e.currentTarget as Element,
+      () => [
+        { head: "Projects" },
+        ...projects().map((p) => ({ label: p.name, swatch: p.color ? `--${p.color}` : "--faint", checked: shown() === p.id, run: () => pickProject(p.id) })),
+        { label: "Not in a project", icon: "folder", checked: shown() === null, run: () => pickProject(null) },
+        { sep: true },
+        { label: "Manage projects and films…", icon: "library", run: () => setUi("view", "library") },
+        { label: "Manage chats…", icon: "newchat", run: () => void openChatsManager() },
+      ],
+      { width: 260 },
+    );
   return (
     <Show
       when={navOpen()}
       fallback={
         <div class="nvrail">
-          <IB n="list" title="Show projects and chats (Ctrl+B)" onClick={toggleNav} />
+          <IB n="list" title="Show the project panel (Ctrl+B)" onClick={toggleNav} />
         </div>
       }
     >
-      <div class="surf nav">
-        <div class="dh">
-          <span>Projects</span>
-          <span class="grow" />
-          <IB n="collapse" title="Hide projects and chats (Ctrl+B)" onClick={toggleNav} />
+      <div class="surf nav nv2">
+        <div class="nv2-head">
+          <button type="button" class="nv2-proj" title="Switch project" onClick={projectMenu}>
+            <i class="sw" style={{ background: project()?.color ? `var(--${project()!.color})` : "var(--faint)" }} />
+            <span class="ell">{project()?.name ?? "Not in a project"}</span>
+            <I n="cd" s="xs" />
+          </button>
+          <IB n="collapse" title="Hide the project panel (Ctrl+B)" onClick={toggleNav} />
         </div>
-        <div class="nvtree">
-          <For each={[...projects().map((p) => ({ id: p.id as string | null, name: p.name, color: p.color })), { id: null, name: "Not in a project", color: null }]}>
-            {(p) => (
-              <Show when={filmsIn(p.id).length}>
-                <ProjectNode id={p.id} name={p.name} color={p.color} films={filmsIn(p.id)} />
-              </Show>
-            )}
+        <div class="nv2-label">
+          <span>Films</span>
+          <span class="grow" />
+          <button type="button" class="nv2-act vis" title="New film in this project" aria-label="New film" onClick={() => void import("../shell/actions").then((m) => m.newFilm())}>
+            <I n="plus" s="xs" />
+          </button>
+        </div>
+        <div class="nv2-tree">
+          <For each={films()} fallback={<div class="nv2-row none">{lib.data ? "No films in this project yet" : "Reading the Library…"}</div>}>
+            {(f) => <FilmNode f={f} />}
           </For>
-          <Show when={!lib.data}>
-            <div class="nvrow none">Reading the Library…</div>
-          </Show>
         </div>
       </div>
     </Show>

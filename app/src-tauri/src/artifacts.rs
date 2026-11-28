@@ -131,7 +131,7 @@ pub async fn harness_finish(app: tauri::AppHandle, path: String, file: String, e
     let ffmpeg = ffmpeg_for(&app, &film)?;
     let emitter = app.clone();
     blocking(move || {
-        let out = rw_studio::finish::render(&ffmpeg, &input, &edits, |pct| {
+        let out = rw_studio::finish::render(&ffmpeg, &film, &input, &edits, |pct| {
             let _ = emitter.emit("film-finish", serde_json::json!({ "path": path, "file": file, "pct": pct }));
         })
         .map_err(|e| StudioError::new("finish", "The new version could not be saved", e.to_string(), "Check the settings and try again."))?;
