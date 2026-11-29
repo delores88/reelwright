@@ -1,0 +1,212 @@
+[
+  {
+    "id": "tiktok.desktop_authorize",
+    "value": "Desktop authorization: https://www.tiktok.com/v2/auth/authorize/ with client_key, response_type=code, scope (comma-separated), redirect_uri, state, code_challenge, code_challenge_method=S256. PKCE is required for desktop apps; S256 is the only method; verifier 43-128 unreserved characters, new per request.",
+    "source": "https://developers.tiktok.com/docs/en/login-kit-desktop",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.desktop_pkce_hex",
+    "value": "Non-standard: the desktop code_challenge is the HEX encoding of SHA256(code_verifier), not base64url as in RFC 7636. The page's Express sample also wrongly sends the verifier as code_challenge; do not copy it.",
+    "source": "https://developers.tiktok.com/docs/en/login-kit-desktop",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.desktop_redirect",
+    "value": "Desktop redirect URI host must be localhost or 127.0.0.1 with a port; a wildcard port (*) is supported and recommended (example http://127.0.0.1:*/callback/). http or https. Up to 10 redirect URIs per app, each under 512 characters, absolute, no query or fragment. Web redirect URIs must be https.",
+    "source": "https://developers.tiktok.com/docs/en/login-kit-desktop",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.callback",
+    "value": "The callback returns code, scopes (what the user actually granted, comma-separated), state, or error and error_description. Verify state. Users can grant a subset of scopes, so check scopes.",
+    "source": "https://developers.tiktok.com/doc/login-kit-desktop",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.token_exchange",
+    "value": "POST https://open.tiktokapis.com/v2/oauth/token/ (form-urlencoded): client_key, client_secret, code (URL-decoded), grant_type=authorization_code, redirect_uri, and code_verifier (required for desktop and mobile). client_secret is required even for desktop. Response: access_token, expires_in, refresh_token, refresh_expires_in, open_id, scope, token_type=Bearer.",
+    "source": "https://developers.tiktok.com/docs/en/oauth-get-a-user-access-token",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.secret_server_side",
+    "value": "TikTok says token calls belong on a server because they carry the client secret, which must never be exposed. Exchange, refresh and revoke all need client_secret, so all three go through the DeloresAI relay.",
+    "source": "https://developers.tiktok.com/doc/oauth-user-access-token-management",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.token_lifetimes",
+    "value": "CONFLICT: the token-management page says access tokens last 2 hours and refresh tokens 180 days. The refresh page's JSON example shows expires_in 86400 (24 h) and refresh_expires_in 31536000 (365 d). Don't hard-code either; schedule from expires_in and refresh_expires_in in each response, as TikTok advises.",
+    "source": "https://developers.tiktok.com/doc/oauth-user-access-token-management",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.refresh",
+    "value": "Refresh: POST https://open.tiktokapis.com/v2/oauth/token/ with client_key, client_secret, grant_type=refresh_token, refresh_token. Refresh tokens rotate: store the new one each time, because the old one stops working.",
+    "source": "https://developers.tiktok.com/docs/en/oauth-refresh-a-user-access-token",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.revoke",
+    "value": "Revoke: POST https://open.tiktokapis.com/v2/oauth/revoke/ with client_key, client_secret, token. Success returns an empty body.",
+    "source": "https://developers.tiktok.com/docs/en/oauth-revoke-a-user-access-token",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.scopes",
+    "value": "user.info.basic is added by default with Login Kit. video.upload = share as a draft to the user's TikTok inbox (Upload). video.publish = post directly (Direct Post). Each needs approval for the app, plus user authorization.",
+    "source": "https://developers.tiktok.com/doc/tiktok-api-scopes",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.creator_info",
+    "value": "Before each Direct Post: POST https://open.tiktokapis.com/v2/post/publish/creator_info/query/ (scope video.publish, 20 requests/min per token). Returns creator_avatar_url, creator_username, creator_nickname, privacy_level_options, comment_disabled, duet_disabled, stitch_disabled, max_video_post_duration_sec.",
+    "source": "https://developers.tiktok.com/doc/content-posting-api-reference-query-creator-info",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.privacy_options",
+    "value": "Public accounts get PUBLIC_TO_EVERYONE, MUTUAL_FOLLOW_FRIENDS, SELF_ONLY. Private accounts get FOLLOWER_OF_CREATOR, MUTUAL_FOLLOW_FRIENDS, SELF_ONLY. privacy_level must be one of the returned options.",
+    "source": "https://developers.tiktok.com/doc/content-posting-api-reference-query-creator-info",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.direct_post_init",
+    "value": "Direct Post: POST https://open.tiktokapis.com/v2/post/publish/video/init/ (scope video.publish, 6 requests/min per token). post_info: privacy_level (required), title (max 2200 UTF-16 runes), disable_duet, disable_stitch, disable_comment, video_cover_timestamp_ms, brand_content_toggle, brand_organic_toggle, is_aigc. source_info: source=FILE_UPLOAD with video_size, chunk_size, total_chunk_count; or PULL_FROM_URL with video_url on a verified domain. Returns publish_id and, for FILE_UPLOAD, upload_url.",
+    "source": "https://developers.tiktok.com/docs/en/content-posting-api-reference-direct-post",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.inbox_upload_init",
+    "value": "Upload to inbox (draft): POST https://open.tiktokapis.com/v2/post/publish/inbox/video/init/ (scope video.upload, 6 requests/min per token), source_info only, no post_info. The user must open the TikTok inbox notification to edit and post. Max 5 pending (unposted) shares per user per 24 hours (spam_risk_too_many_pending_share).",
+    "source": "https://developers.tiktok.com/docs/en/content-posting-api-reference-upload-video",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.chunk_upload",
+    "value": "PUT each chunk to upload_url with Content-Type (video/mp4, video/quicktime or video/webm), Content-Length and Content-Range: bytes FIRST-LAST/TOTAL, in order. 206 = more chunks expected, 201 = complete. Chunks are 5-64 MB; the last may be up to 128 MB; 1-1000 chunks; files under 5 MB go whole; files over 64 MB must be chunked; total_chunk_count = floor(video_size / chunk_size).",
+    "source": "https://developers.tiktok.com/doc/content-posting-api-media-transfer-guide",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.upload_url_validity",
+    "value": "upload_url is valid for 1 hour after issue; the upload must finish within it (a 403 means it expired).",
+    "source": "https://developers.tiktok.com/docs/en/content-posting-api-reference-upload-video",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.video_specs",
+    "value": "MP4 (recommended), WebM or MOV; H.264 (recommended), H.265, VP8 or VP9; 23-60 fps; width and height 360-4096 px; up to 4 GB; up to 10 minutes via the API, but each creator's max_video_post_duration_sec applies (often 3 min, sometimes 5 or 10).",
+    "source": "https://developers.tiktok.com/doc/content-posting-api-media-transfer-guide",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.status_fetch",
+    "value": "POST https://open.tiktokapis.com/v2/post/publish/status/fetch/ with {publish_id} (30 requests/min per token). Statuses: PROCESSING_UPLOAD, PROCESSING_DOWNLOAD, SEND_TO_USER_INBOX, PUBLISH_COMPLETE, FAILED (with fail_reason). publicaly_available_post_id (TikTok's spelling; a list) appears only after the post is public and has passed moderation.",
+    "source": "https://developers.tiktok.com/doc/content-posting-api-reference-get-video-status",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.unaudited_restrictions",
+    "value": "Until the app passes TikTok's Content Posting audit: at most 5 users can post in a rolling 24 hours, every posting account must be private at posting time, and posts can only be SELF_ONLY. A public account is refused at init with unaudited_client_can_only_post_to_private_accounts.",
+    "source": "https://developers.tiktok.com/doc/content-sharing-guidelines",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.audit",
+    "value": "The Direct Post audit is a separate application at https://developers.tiktok.com/application/content-posting-api. The usage estimate in that application sets the app's daily cap of active posting creators (error reached_active_user_cap).",
+    "source": "https://developers.tiktok.com/doc/content-sharing-guidelines",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.inbox_without_audit",
+    "value": "The Upload (inbox) pages state no audit requirement or unaudited restriction. They don't confirm one either, so 'Upload works before the audit' is plausible but undocumented. Upload still needs video.upload approved through app review.",
+    "source": "https://developers.tiktok.com/docs/en/content-posting-api-reference-upload-video",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.per_creator_cap",
+    "value": "Direct Post is capped per creator per 24 hours, typically around 15 posts, shared across all apps that use Direct Post.",
+    "source": "https://developers.tiktok.com/doc/content-sharing-guidelines",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.ux_requirements",
+    "value": "Required posting UX: fetch creator info when the post screen opens; show the creator's nickname; editable title; privacy dropdown with NO default; comment, duet and stitch toggles off by default and greyed out when the creator disabled them; block videos over the creator's max duration; show a preview; add no watermark or branding; upload only after explicit consent; say processing takes a few minutes. Commercial content disclosure toggle off by default ('Your brand' gives a Promotional content label, 'Branded content' gives Paid partnership; branded content can't be private). Show the Music Usage Confirmation declaration.",
+    "source": "https://developers.tiktok.com/doc/content-sharing-guidelines",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.app_registration",
+    "value": "Developer portal: Manage apps > Connect an app; choose an organization owner (individual owners 'not recommended'). The Desktop platform needs a verified official website URL (for apps created after 2024-09-09) and a Login Kit redirect URI. Add the Login Kit and Content Posting API products and their scopes; enable Direct Post in the Content Posting API settings.",
+    "source": "https://developers.tiktok.com/docs/en/getting-started-create-an-app",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.app_review",
+    "value": "App review: up to 5 demo videos (max 50 MB each); at least one shows the full flow with every product and scope; never-approved apps demo in a sandbox. The FAQ says several days to two weeks. Apps for private or personal use, or still in development, are rejected. The guidelines name iOS, Android and web only; desktop isn't mentioned.",
+    "source": "https://developers.tiktok.com/docs/en/app-review-guidelines",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.sandbox",
+    "value": "Sandbox: up to 5 sandboxes per app and up to 10 target-user accounts, which must be accounts you own and can log into. Lets you test without review, but 'does not offer access to Content Posting API for public videos'.",
+    "source": "https://developers.tiktok.com/docs/en/add-a-sandbox",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.rate_limit_window",
+    "value": "Rate limits use a 1-minute sliding window per access token; exceeding gives 429 rate_limit_exceeded. Posting endpoint limits are on each endpoint page (init 6/min, status 30/min, creator info 20/min).",
+    "source": "https://developers.tiktok.com/doc/tiktok-api-v2-rate-limit",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.revoke_by_user",
+    "value": "In the TikTok app: Profile > Menu (☰) > Settings and privacy > Security & permissions > Apps and services permissions > the app > Remove access.",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7543604785694562872&category=web_account",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.private_account_setting",
+    "value": "In the TikTok app: Profile > Menu (☰) > Settings and privacy > Privacy > Private account (on/off). The desktop path was not confirmed.",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7543538137926998533",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "tiktok.manual_post",
+    "value": "Web: click Upload at the top > Select video to upload (or Select file) > choose the video; the whole video uploads (trim in the app instead). App: Add post (+) > Upload > edit > Next (description, hashtags, privacy) > Post. New posts keep the previous post's privacy setting.",
+    "source": "https://www.tiktok.com/support/faq_detail?id=7581826684085606968&category=web_account",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  }
+]
