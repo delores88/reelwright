@@ -60,8 +60,14 @@ impl ProviderLimit {
 
     pub(super) fn claude(event: &Value) -> Option<Self> {
         let info = &event["rate_limit_info"];
+        // A plan window can read "rejected" while the account's extra usage carries the turn:
+        // Claude Code then answers normally on overage, so that notice is not a stop.
+        let overage_carries = info["rateLimitType"] != "overage"
+            && (info["isUsingOverage"] == true
+                || matches!(info["overageStatus"].as_str(), Some("allowed" | "allowed_warning")));
         if event["type"] == "rate_limit_event"
             && info["status"] == "rejected"
+            && !overage_carries
             && info["rateLimitType"].as_str().is_none_or(|bucket| {
                 matches!(
                     bucket,
@@ -393,8 +399,18 @@ mod tests {
             json!({"type":"result","subtype":"error_max_turns","is_error":true,"result":"You've hit your limit"}),
             json!({"type":"result","subtype":"error_during_execution","is_error":true,"result":"429 rate_limit_error: requests per minute"}),
             json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"requests_per_minute"}}),
+            // Weekly window full, extra usage on: Claude Code keeps answering on overage.
+            json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day",
+                "overageStatus":"allowed","isUsingOverage":true,"resetsAt":1796133600}}),
         ] {
             assert!(ProviderLimit::claude(&event).is_none());
+        }
+        // Extra usage refused or spent: a real stop.
+        for info in [
+            json!({"status":"rejected","rateLimitType":"seven_day","overageStatus":"rejected","isUsingOverage":false}),
+            json!({"status":"rejected","rateLimitType":"overage","overageStatus":"allowed","isUsingOverage":true}),
+        ] {
+            assert!(ProviderLimit::claude(&json!({"type":"rate_limit_event","rate_limit_info":info})).is_some());
         }
         let limit =
             ProviderLimit::claude(&json!({"type":"result","subtype":"success","is_error":true,
