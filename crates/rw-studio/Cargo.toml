@@ -21,7 +21,8 @@ serde_json = "=1.0.152"
 anyhow = "1"
 tempfile = "3"
 sha2 = "=0.10.9"
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Registry"] }
 # Setup-chat secrets (socials.rs) are wiped from memory when dropped.
 zeroize = "1"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+# Clipboard history (setup_tools.rs): a captured key is removed from Win+V too.
+windows = { version = "0.62", features = ["ApplicationModel_DataTransfer", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }

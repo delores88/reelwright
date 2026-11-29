@@ -122,10 +122,57 @@ impl SecretStore for Vault {
     }
 }
 
+/// Whether Windows clipboard history (Win+V) still holds a captured value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum History {
+    /// Clipboard history is off.
+    Off,
+    /// It was on, and the captured value's entry was removed.
+    Removed,
+    /// It is on and the entry could not be removed: it may still hold a copy.
+    MayHoldCopy,
+}
+
 /// The clipboard (the app) or a test double.
 pub trait Clipboard {
     fn read(&mut self) -> Result<Option<Sensitive>>;
     fn clear(&mut self) -> Result<()>;
+    /// Remove `value`'s entry from clipboard history, after [`Clipboard::clear`].
+    fn forget(&mut self, _value: &str) -> History {
+        History::Off
+    }
+}
+
+/// Clears the clipboard (and the value's clipboard-history entry) once a
+/// value was read and accepted, on every path: stored, or failed part way.
+struct Wipe<'a> {
+    clipboard: &'a mut dyn Clipboard,
+    value: &'a str,
+    done: Option<(bool, History)>,
+}
+impl Wipe<'_> {
+    fn now(&mut self) -> (bool, History) {
+        if self.done.is_none() {
+            let cleared = self.clipboard.clear().is_ok();
+            self.done = Some((cleared, self.clipboard.forget(self.value)));
+        }
+        self.done.unwrap_or((false, History::MayHoldCopy))
+    }
+}
+impl Drop for Wipe<'_> {
+    fn drop(&mut self) {
+        self.now();
+    }
+}
+
+/// Whether the user has Windows clipboard history on (HKCU\Software\Microsoft\Clipboard).
+fn clipboard_history_on() -> bool {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let key: Vec<u16> = "Software\\Microsoft\\Clipboard\0".encode_utf16().collect();
+    let name: Vec<u16> = "EnableClipboardHistory\0".encode_utf16().collect();
+    let (mut data, mut size) = (0u32, 4u32);
+    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&mut data as *mut u32).cast(), &mut size) };
+    read == 0 && data != 0
 }
 /// The Windows clipboard's text.
 pub struct WindowsClipboard;
@@ -175,6 +222,35 @@ impl Clipboard for WindowsClipboard {
         let _open = Open::new()?;
         ensure!(unsafe { EmptyClipboard() } != 0, "The clipboard could not be cleared.");
         Ok(())
+    }
+    fn forget(&mut self, value: &str) -> History {
+        use windows::ApplicationModel::DataTransfer::{Clipboard as History_, ClipboardHistoryItemsResultStatus, StandardDataFormats};
+        if !clipboard_history_on() {
+            return History::Off;
+        }
+        // The newest few entries: the site's Copy put the value there moments ago.
+        let removed = (|| -> windows::core::Result<bool> {
+            let found = History_::GetHistoryItemsAsync()?.join()?;
+            if found.Status()? != ClipboardHistoryItemsResultStatus::Success {
+                return Ok(false);
+            }
+            let (items, text) = (found.Items()?, StandardDataFormats::Text()?);
+            let mut removed = false;
+            for i in 0..items.Size()?.min(10) {
+                let item = items.GetAt(i)?;
+                let view = item.Content()?;
+                if !view.Contains(&text)? {
+                    continue;
+                }
+                let held = view.GetTextAsync()?.join()?;
+                let held = Zeroizing::new(String::from_utf16_lossy(&held));
+                if held.trim() == value {
+                    removed |= History_::DeleteItemFromHistory(&item)?;
+                }
+            }
+            Ok(removed)
+        })();
+        if removed.unwrap_or(false) { History::Removed } else { History::MayHoldCopy }
     }
 }
 
@@ -336,8 +412,10 @@ pub fn capture(root: &Path, clipboard: &mut dyn Clipboard, store: &dyn SecretSto
         }
         Err(e) => return Err(e),
     };
+    // From here the clipboard is cleared on every path, a failed store included.
+    let mut wipe = Wipe { clipboard, value: value.trimmed(), done: None };
     let item = keep(root, store, target, &value, "clipboard")?;
-    let cleared = clipboard.clear().is_ok();
+    let (cleared, history) = wipe.now();
     Ok(json!({
         "ok": true,
         "stored": item.target,
@@ -345,6 +423,11 @@ pub fn capture(root: &Path, clipboard: &mut dyn Clipboard, store: &dyn SecretSto
         "kind": item.kind,
         "public_id": item.public_id,
         "clipboard": if cleared { "cleared" } else { "could not be cleared: ask the user to copy something else over it" },
+        "clipboard_history": match history {
+            History::Off => "off",
+            History::Removed => "removed",
+            History::MayHoldCopy => "may_hold_copy",
+        },
         "said": "Stored in Windows Credential Manager on this PC. The value was not shared with you.",
     }))
 }
@@ -361,6 +444,9 @@ pub struct Handoff {
     pub instructions: String,
     /// The agent waits for Done or Cancel.
     pub wait: bool,
+    /// A confirmation the app itself asks for (never the agent's `handoff`):
+    /// the word on its button, which takes Done's place.
+    pub confirm: Option<String>,
 }
 /// The app's own masked dialog (`secret_prompt`).
 #[derive(Debug, Clone, Serialize)]
@@ -520,7 +606,7 @@ pub fn dispatch(root: &Path, chat: &SetupChat, host: &dyn Host, store: &dyn Secr
             if let Some(p) = &platform {
                 ensure!(valid_platform(p), "Choose youtube, linkedin, instagram or tiktok.");
             }
-            let card = Handoff { id: call_id(), chat: chat.id.clone(), platform, step: s(args, "step").map(|v| short(v, 200)), instructions: instructions.to_owned(), wait: args["wait"].as_bool().unwrap_or(true) };
+            let card = Handoff { id: call_id(), chat: chat.id.clone(), platform, step: s(args, "step").map(|v| short(v, 200)), instructions: instructions.to_owned(), wait: args["wait"].as_bool().unwrap_or(true), confirm: None };
             let answer = host.handoff(&card)?;
             Ok(json!({"ok": true, "answer": answer, "said": match answer {
                 "done" => "The user pressed Done.",
@@ -539,9 +625,21 @@ pub fn dispatch(root: &Path, chat: &SetupChat, host: &dyn Host, store: &dyn Secr
             let p = platform_arg(args)?;
             // The format is the app's own; a supplied one is refused before the clipboard is read.
             ensure!(args["expect"].is_null(), "Do not pass expect: Reelwright checks each kind of key against its own format.");
-            capture(root, clipboard, store, message, p, need(args, "kind")?, s(args, "public_id")).inspect(|_| {
+            capture(root, clipboard, store, message, p, need(args, "kind")?, s(args, "public_id")).inspect(|out| {
                 if let Some(item) = stored(root).into_iter().filter(|x| x.platform == p).max_by_key(|x| x.stored_ms) {
                     host.stored(&item);
+                }
+                if out["clipboard_history"] == "may_hold_copy" {
+                    let note = Handoff {
+                        id: call_id(),
+                        chat: chat.id.clone(),
+                        platform: Some(p.to_owned()),
+                        step: None,
+                        instructions: "Key stored. Windows clipboard history is on and may still hold a copy: press Win+V and delete it there.".into(),
+                        wait: false,
+                        confirm: None,
+                    };
+                    let _ = host.handoff(&note);
                 }
             })
         }
