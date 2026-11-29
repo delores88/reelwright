@@ -24,6 +24,9 @@ pub(crate) trait Vault: Send {
     fn linkedin_client_secret(&self, _client_id: &str) -> Result<Option<Secret>> {
         Ok(None)
     }
+    fn instagram_client_secret(&self, _app_id: &str) -> Result<Option<Secret>> {
+        Ok(None)
+    }
     fn put(&self, key: &str, value: &Secret) -> Result<()>;
     fn remove(&self, key: &str) -> Result<()>;
 }
@@ -106,6 +109,16 @@ impl Entry {
                 .enumerate()
                 .all(|(i, ch)| unsafe { *user.add(i) == ch })
     }
+
+    /// The credential's public UserName (an app ID), never its blob.
+    fn user_name(&self) -> Option<String> {
+        let user = unsafe { (*self.0).UserName };
+        if user.is_null() {
+            return None;
+        }
+        let len = (0..256).find(|&i| unsafe { *user.add(i) } == 0)?;
+        String::from_utf16(unsafe { std::slice::from_raw_parts(user, len) }).ok()
+    }
 }
 
 fn youtube_credential() -> Result<Option<Entry>> {
@@ -114,6 +127,10 @@ fn youtube_credential() -> Result<Option<Entry>> {
 
 fn linkedin_credential() -> Result<Option<Entry>> {
     build_credential("Reelwright/build/linkedin-client-secret")
+}
+
+fn instagram_credential() -> Result<Option<Entry>> {
+    build_credential("Reelwright/build/instagram-client-secret")
 }
 
 fn build_credential(target: &str) -> Result<Option<Entry>> {
@@ -150,6 +167,25 @@ pub fn linkedin_registration_present(public_client_id: &str) -> bool {
         && linkedin_credential()
             .and_then(|entry| stored_registration_present(entry.as_ref(), public_client_id))
             .unwrap_or(false)
+}
+
+/// Whether Windows Credential Manager holds a local Instagram registration for
+/// this exact public Instagram app ID. Only the username and blob metadata are checked.
+pub fn instagram_registration_present(app_id: &str) -> bool {
+    crate::oauth::valid_instagram_app_id(app_id)
+        && instagram_credential()
+            .and_then(|entry| stored_registration_present(entry.as_ref(), app_id))
+            .unwrap_or(false)
+}
+
+/// The public Instagram app ID named by the local registration's UserName, for a
+/// development build compiled without one. The secret blob is not read.
+pub fn instagram_registered_app_id() -> Option<String> {
+    let entry = instagram_credential().ok().flatten()?;
+    let id = entry.user_name()?;
+    (crate::oauth::valid_instagram_app_id(&id)
+        && stored_registration_present(Some(&entry), &id).unwrap_or(false))
+    .then_some(id)
 }
 
 fn registration_present_with<'a>(
@@ -261,6 +297,16 @@ impl Vault for WindowsVault {
         }
         linkedin_credential()?
             .filter(|entry| entry.registered_for(client_id))
+            .map(|entry| entry.desktop_secret())
+            .transpose()
+    }
+
+    fn instagram_client_secret(&self, app_id: &str) -> Result<Option<Secret>> {
+        if !crate::oauth::valid_instagram_app_id(app_id) {
+            return Ok(None);
+        }
+        instagram_credential()?
+            .filter(|entry| entry.registered_for(app_id))
             .map(|entry| entry.desktop_secret())
             .transpose()
     }

@@ -19,6 +19,13 @@ const GOOGLE: &[&str] = &[
 const LINKEDIN: &[&str] = &["openid", "profile", "w_member_social"];
 /// Port in the registered redirect URI for the local LinkedIn client.
 pub const LINKEDIN_LOCAL_PORT: u16 = 47613;
+/// Instagram API with Instagram Login (Business Login for Instagram).
+pub(crate) const INSTAGRAM: &[&str] = &[
+    "instagram_business_basic",
+    "instagram_business_content_publish",
+];
+/// Port in the registered redirect URI for the local Instagram app.
+pub const INSTAGRAM_LOCAL_PORT: u16 = 47614;
 
 pub(crate) fn valid_public_client_id(id: &str) -> bool {
     (1..256).contains(&id.len())
@@ -27,9 +34,15 @@ pub(crate) fn valid_public_client_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
 }
 
+/// Instagram app IDs are numeric.
+pub(crate) fn valid_instagram_app_id(id: &str) -> bool {
+    (1..=32).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
+}
+
 enum ClientAuthentication {
     NativePkce(Zeroizing<String>),
     LinkedinLocal,
+    InstagramLocal,
 }
 
 pub struct Authorization {
@@ -64,6 +77,13 @@ impl Authorization {
         )
     }
 
+    /// Business Login for Instagram for an app registered on this machine.
+    pub fn begin_instagram_local(app_id: &str) -> Result<Self> {
+        ensure!(valid_instagram_app_id(app_id), "invalid registered Instagram app");
+        let callback = Url::parse(&format!("http://localhost:{INSTAGRAM_LOCAL_PORT}/"))?;
+        Self::start(Platform::Instagram, app_id, callback, ClientAuthentication::InstagramLocal)
+    }
+
     fn start(
         platform: Platform,
         public_client_id: &str,
@@ -78,15 +98,19 @@ impl Authorization {
                 ("https://www.linkedin.com/oauth/native-pkce/authorization", LINKEDIN),
             (Platform::Linkedin, ClientAuthentication::LinkedinLocal) =>
                 ("https://www.linkedin.com/oauth/v2/authorization", LINKEDIN),
+            (Platform::Instagram, ClientAuthentication::InstagramLocal) =>
+                ("https://www.instagram.com/oauth/authorize", INSTAGRAM),
             _ => anyhow::bail!("no registered OAuth adapter for this platform"),
         };
+        // Instagram documents a comma-separated scope list.
+        let separator = if platform == Platform::Instagram { "," } else { " " };
         let state = Uuid::new_v4().simple().to_string();
         let mut url = Url::parse(start)?;
         url.query_pairs_mut()
             .append_pair("response_type", "code")
             .append_pair("client_id", public_client_id)
             .append_pair("redirect_uri", callback.as_str())
-            .append_pair("scope", &scopes.join(" "))
+            .append_pair("scope", &scopes.join(separator))
             .append_pair("state", &state);
         if let ClientAuthentication::NativePkce(verifier) = &client_auth {
             url.query_pairs_mut()
@@ -215,6 +239,9 @@ impl Host {
         application_approved: bool,
     ) -> Result<Account> {
         let code = auth.code(callback)?;
+        if auth.platform == Platform::Instagram {
+            return self.connect_instagram(&auth, &code, application_approved);
+        }
         let endpoint = match auth.platform {
             Platform::Youtube => "https://oauth2.googleapis.com/token",
             Platform::Linkedin => "https://www.linkedin.com/oauth/v2/accessToken",
@@ -234,6 +261,7 @@ impl Host {
                     .context("LinkedIn's local client registration is unavailable or does not match")?;
                 form.append_pair("client_secret", &credential.0);
             }
+            ClientAuthentication::InstagramLocal => anyhow::bail!("unsupported connection"),
         }
         if auth.platform == Platform::Youtube {
             self.add_google_client_secret(&mut form, &auth.public_client_id)?;
@@ -408,5 +436,196 @@ impl Host {
     pub fn disconnect(&self, account: &Account) -> Result<()> {
         let _lock = self.lock(account)?;
         self.disconnect_grant(account)
+    }
+}
+
+/// Meta's documented token error shape is `{error_type, code, error_message}`.
+/// Only the HTTP status and a known error type are reported; the message text
+/// can quote request data and is never forwarded.
+fn check_instagram_token_response(step: &str, response: &crate::transport::Reply) -> Result<()> {
+    if (200..300).contains(&response.status) {
+        return Ok(());
+    }
+    let body = response.json().unwrap_or_default();
+    let kind = body["error_type"]
+        .as_str()
+        .or_else(|| body["error"]["type"].as_str());
+    let reason = match kind {
+        Some("OAuthException") => " (OAuthException)",
+        Some("IGApiException") => " (IGApiException)",
+        _ => "",
+    };
+    anyhow::bail!("Instagram {step} returned HTTP {}{reason}", response.status)
+}
+
+#[derive(Deserialize)]
+struct InstagramLongLived {
+    access_token: String,
+    expires_in: i64,
+    token_type: Option<String>,
+}
+impl InstagramLongLived {
+    fn read(body: Vec<u8>) -> Result<(Secret, i64)> {
+        let bytes = Zeroizing::new(body);
+        let grant: Self = serde_json::from_slice(&bytes)
+            .map_err(|_| anyhow::anyhow!("invalid Instagram long-lived token response"))?;
+        ensure!(
+            grant.token_type.as_deref().is_none_or(|t| t.eq_ignore_ascii_case("bearer"))
+                && grant.expires_in > 0,
+            "unsupported or expired Instagram grant"
+        );
+        Ok((Secret::from_native_oauth(grant.access_token)?, grant.expires_in))
+    }
+}
+
+/// Instagram user IDs arrive as JSON strings or numbers.
+pub(crate) fn instagram_id(v: &serde_json::Value) -> Option<String> {
+    let id = match v {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Number(n) => n.as_u64()?.to_string(),
+        _ => return None,
+    };
+    (identifier(&id) && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
+}
+
+impl Host {
+    /// Code exchange, long-lived exchange and identity for Business Login for
+    /// Instagram. The app secret comes from the local registration only.
+    fn connect_instagram(
+        &self,
+        auth: &Authorization,
+        code: &str,
+        application_approved: bool,
+    ) -> Result<Account> {
+        ensure!(
+            matches!(auth.client_auth, ClientAuthentication::InstagramLocal),
+            "unsupported connection"
+        );
+        let credential = self
+            .vault
+            .instagram_client_secret(&auth.public_client_id)?
+            .context("Instagram's local app registration is unavailable or does not match")?;
+        // The redirect can carry a trailing "#_" that is not part of the code.
+        let code = code.trim_end_matches("#_");
+        let mut form = url::form_urlencoded::Serializer::new(String::new());
+        form.append_pair("client_id", &auth.public_client_id)
+            .append_pair("client_secret", &credential.0)
+            .append_pair("grant_type", "authorization_code")
+            .append_pair("redirect_uri", auth.callback.as_str())
+            .append_pair("code", code);
+        let form = Zeroizing::new(form.finish());
+        let r = self.http.send(
+            Method::POST,
+            &Url::parse("https://api.instagram.com/oauth/access_token")?,
+            None,
+            crate::transport::Headers::from([(
+                "content-type".into(),
+                "application/x-www-form-urlencoded".into(),
+            )]),
+            form.as_bytes().to_vec(),
+        )?;
+        check_instagram_token_response("token exchange", &r)?;
+        let body = Zeroizing::new(r.body);
+        let parsed: serde_json::Value = serde_json::from_slice(&body)
+            .map_err(|_| anyhow::anyhow!("invalid Instagram token response"))?;
+        // Documented as {"data":[{...}]}; older responses were the object itself.
+        let short = match parsed["data"].as_array() {
+            Some(items) => {
+                ensure!(items.len() == 1, "invalid Instagram token response");
+                &items[0]
+            }
+            None => &parsed,
+        };
+        let short_token = Secret::from_native_oauth(
+            short["access_token"]
+                .as_str()
+                .context("invalid Instagram token response")?
+                .to_owned(),
+        )?;
+        let granted_user = instagram_id(&short["user_id"]);
+        let permissions: Option<Vec<String>> = match &short["permissions"] {
+            serde_json::Value::String(s) => Some(
+                s.split([',', ' '])
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+            ),
+            serde_json::Value::Array(items) => Some(
+                items.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect(),
+            ),
+            _ => None,
+        };
+
+        // Documented as a GET with query parameters, made from this host.
+        let mut exchange = Url::parse("https://graph.instagram.com/access_token")?;
+        exchange
+            .query_pairs_mut()
+            .append_pair("grant_type", "ig_exchange_token")
+            .append_pair("client_secret", &credential.0)
+            .append_pair("access_token", &short_token.0);
+        let requested_at = now();
+        let r = self
+            .http
+            .send(Method::GET, &exchange, None, Default::default(), vec![]);
+        drop(exchange);
+        let r = r?;
+        check_instagram_token_response("long-lived token exchange", &r)?;
+        let (token, expires_in) = InstagramLongLived::read(r.body)?;
+
+        let me = crate::instagram::me(self.http.as_ref(), &token)?;
+        ensure!(
+            granted_user.as_ref().is_none_or(|u| *u == me.id),
+            "authorized Instagram account differs from the sign-in"
+        );
+        let scopes = permissions
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| INSTAGRAM.iter().map(|s| s.to_string()).collect());
+        let account = Account {
+            platform: Platform::Instagram,
+            id: me.id,
+            display: me.username,
+            kind: me.kind,
+            application_approved,
+            scopes,
+            grant_expires_unix: requested_at
+                .checked_add(expires_in)
+                .context("invalid grant expiry")?,
+            price_usd_micros: None,
+        };
+        let _lock = self.lock(&account)?;
+        self.replace_grant(&account, &auth.public_client_id, &token, None)?;
+        Ok(account)
+    }
+
+    /// Renew a long-lived Instagram token (allowed once it is 24 hours old and
+    /// before it expires). No upload or post is performed or retried here.
+    pub fn refresh_instagram(&self, account: &Account) -> Result<Account> {
+        ensure!(
+            account.platform == Platform::Instagram,
+            "reconnect this provider with its official authorization flow"
+        );
+        let _lock = self.lock(account)?;
+        self.check_connection(account)?;
+        let client = self.grant_client(account)?;
+        let current = self.token(account)?;
+        let mut url = Url::parse("https://graph.instagram.com/refresh_access_token")?;
+        url.query_pairs_mut()
+            .append_pair("grant_type", "ig_refresh_token")
+            .append_pair("access_token", &current.0);
+        let requested_at = now();
+        let r = self
+            .http
+            .send(Method::GET, &url, None, Default::default(), vec![]);
+        drop(url);
+        let r = r?;
+        check_instagram_token_response("token refresh", &r)?;
+        let (token, expires_in) = InstagramLongLived::read(r.body)?;
+        crate::instagram::verify_account(self.http.as_ref(), &token, account)?;
+        let mut updated = account.clone();
+        updated.grant_expires_unix = requested_at
+            .checked_add(expires_in)
+            .context("invalid renewed expiry")?;
+        self.replace_grant(&updated, &client, &token, None)?;
+        Ok(updated)
     }
 }

@@ -71,6 +71,13 @@ impl Host {
             .context("sign in required")
     }
 
+    /// The public client the active grant was issued to.
+    pub(super) fn grant_client(&self, account: &Account) -> Result<String> {
+        self.grant(account)?
+            .and_then(|g| g.client)
+            .context("reconnect to renew this grant")
+    }
+
     pub(super) fn refresh_grant(&self, account: &Account) -> Result<(String, Secret)> {
         let grant = self
             .grant(account)?
