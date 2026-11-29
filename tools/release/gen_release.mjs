@@ -774,7 +774,7 @@ const NEWS = {
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
   "0.5.7": [
-    "Editable animation needs Blender (free, blender.org). Shots made before this version were rendered straight to video and can't be edited; ask the chat to rebuild one as a Blender shot.",
+    "Editable animation needs a separate Blender installation (free, blender.org). For an older shot rendered straight to video, ask the chat to rebuild it as an editable Blender shot.",
     "Text, color, glow and camera settings are fixed values for now; Transform properties take keyframes.",
     "One message runs at a time: a message in another chat waits until the running one finishes.",
     "Keep Reelwright open while a Claude chat is live on your phone: closing it ends the chats' live sessions.",
