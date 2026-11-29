@@ -1,0 +1,233 @@
+[
+  {
+    "id": "instagram.api_choice",
+    "value": "Reelwright uses the Instagram API with Instagram Login (Business Login for Instagram). It uses Instagram credentials, the graph.instagram.com host and the instagram_business_* permissions. No Facebook Page is required. The alternative, Instagram API with Facebook Login, uses graph.facebook.com, instagram_* permissions and requires the Instagram account to be linked to a Facebook Page.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/overview",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.account_type",
+    "value": "The app user needs an Instagram professional account: Business or Creator. Personal accounts are not listed as supported.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/overview",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.professional_switch_makes_public",
+    "value": "Switching a private personal account to a professional account makes it public, and all pending follow requests are accepted automatically. The user can switch back to personal or change professional type at any time.",
+    "source": "https://help.instagram.com/502981923235522",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.oauth_authorize_url",
+    "value": "Authorization: GET https://www.instagram.com/oauth/authorize with client_id (Instagram App ID), redirect_uri, response_type=code, scope (comma-separated or URL-encoded space-separated) and optional state. Optional force_reauth=true forces credential entry even if signed in. Optional enable_fb_login (default true; false hides the Facebook Login option, added 2026-02-06).",
+    "source": "https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.scopes",
+    "value": "Publishing needs instagram_business_basic and instagram_business_content_publish. Other current scopes: instagram_business_manage_messages, instagram_business_manage_comments (and instagram_business_manage_insights in the App Dashboard defaults). The old names business_basic, business_content_publish, business_manage_comments and business_manage_messages were deprecated on 2025-01-27 and no longer work. Note: the App Review page spells the publish permission 'instagram_business_content_publishing'; every other page and the scope list use 'instagram_business_content_publish'.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.redirect_uri_rules",
+    "value": "redirect_uri must exactly match one of the OAuth Redirect URIs saved in the App Dashboard (the dashboard may add a trailing slash), and the same value must be sent again in the token exchange. The docs do not say whether http, localhost or 127.0.0.1 loopback URIs are accepted. Treat loopback as unsupported until tested; plan for an https redirect on the DeloresAI relay that hands off to the app.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.auth_code",
+    "value": "The authorization code is valid for 1 hour and can be used once. The redirect may append '#_' after the code; strip it before exchanging. Reusing a code returns 'Matching code was not found or was already used'.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.code_exchange",
+    "value": "Short-lived token: POST https://api.instagram.com/oauth/access_token (form fields client_id, client_secret, grant_type=authorization_code, redirect_uri, code). The documented response is JSON with a data array whose entry has access_token, user_id and permissions. Needs the app secret, so it runs on the DeloresAI relay, not in the desktop app. No PKCE parameters are documented for this flow.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.short_lived_token_lifetime",
+    "value": "A short-lived Instagram User access token expires 1 hour after it is issued.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/reference/access_token",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.long_lived_exchange",
+    "value": "Long-lived token: GET https://graph.instagram.com/access_token?grant_type=ig_exchange_token&client_secret=<APP_SECRET>&access_token=<SHORT_LIVED> (no version segment). Response: access_token, token_type 'bearer', expires_in (example 5184000 s, 60 days). Includes the app secret, so Meta says server-side only (relay).",
+    "source": "https://developers.facebook.com/docs/instagram-platform/reference/access_token",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.refresh",
+    "value": "Refresh: GET https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=<LONG_LIVED> (no version segment, no app secret). Conditions: the long-lived token is at least 24 hours old, not expired, and the user granted instagram_business_basic. Returns access_token, token_type, expires_in; the new token is valid 60 days from the refresh. A token not refreshed within 60 days expires and cannot be refreshed; the user must Connect again. Because no secret is needed, the desktop app can refresh by itself.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/reference/refresh_access_token",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.me_endpoint",
+    "value": "GET https://graph.instagram.com/v27.0/me?fields=user_id,username&access_token=<TOKEN>. user_id is the Instagram professional account ID used as <IG_ID> in publishing calls; id (if requested) is an app-scoped ID.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/get-started",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.graph_api_version",
+    "value": "Latest Graph API version is v27.0, released 2026-11-04 (v26.0 2026-07-29; v25.0 available until 2028-07-29; v24.0 until 2028-02-18). The Instagram publishing examples use v27.0. Recommendation: pin v27.0 for graph.instagram.com calls. Token endpoints (access_token, refresh_access_token) are unversioned.",
+    "source": "https://developers.facebook.com/docs/graph-api/changelog",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.reels_container_url",
+    "value": "Create a Reel container: POST https://graph.instagram.com/v27.0/<IG_ID>/media with media_type=REELS and video_url=<public URL>. Meta fetches the video with cURL, so the URL must be publicly reachable when the request is made. Response: {\"id\": \"<IG_CONTAINER_ID>\"}. The guide shows Authorization: Bearer <TOKEN> headers and JSON bodies; the get-started page passes access_token as a query parameter. Both forms appear in the docs.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/content-publishing/",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.reels_optional_params",
+    "value": "Optional Reel container params: caption (max 2200 chars, 30 hashtags, 20 @ mentions), share_to_feed (true = Feed and Reels tabs, false = Reels tab only; placement not guaranteed), cover_url (public image; overrides thumb_offset), thumb_offset (ms, default 0), audio_name (rename once only), collaborators (up to 3 usernames), user_tags, location_id (a Page with location data), is_ai_generated (AI label, added 2026-06-22), trial_params ({graduation_strategy: MANUAL or SS_PERFORMANCE}). is_paid_partnership, poll_attachment and is_comment_prompt_used are Facebook Login only. The reference page shows only graph.facebook.com examples and does not mark the others as Facebook-only.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.resumable_upload_scope",
+    "value": "IMPORTANT CHANGE vs plan: Meta's content-publishing guide and the resumable-uploads page both say resumable upload (upload_type=resumable, rupload.facebook.com) is 'only for apps that have implemented Facebook Login for Business'. The host table lists only graph.instagram.com for Instagram Login and puts rupload.facebook.com under Facebook Login and Unified Login. Whether rupload accepts an Instagram Login (Instagram User) token is undocumented. The only documented Reel upload for Instagram Login is video_url (a public URL). Test resumable with a tester account before relying on it.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/content-publishing/",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.resumable_sequence_fb_login",
+    "value": "Documented resumable sequence (Facebook Login): (1) POST https://graph.facebook.com/<VER>/<IG_USER_ID>/media with media_type=REELS and upload_type=resumable (plus caption etc.; video_url omitted). Response: {id: <IG_CONTAINER_ID>, uri: 'https://rupload.facebook.com/ig-api-upload/<VER>/<IG_CONTAINER_ID>'}. (2) POST to that uri with headers 'Authorization: OAuth <ACCESS_TOKEN>', 'offset: 0', 'file_size: <bytes>' and the raw file as the body; or, for a hosted file, 'Authorization: OAuth <ACCESS_TOKEN>' plus 'file_url: <public URL>' and no body. Success: {\"success\":true,\"message\":\"Upload successful.\"}. Failure: debug_info {retriable, type, message}. (3) Poll the container, (4) media_publish with creation_id. The page's JSON example is malformed (missing comma), so build requests from the parameter list.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/content-publishing/resumable-uploads/",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.resumable_resume",
+    "value": "To resume an interrupted resumable upload: GET the container with fields=id,status,status_code,video_status and read video_status.uploading_phase.bytes_transferred, then repeat the rupload POST with offset set to that value. The page's example output is internally inconsistent (shows status_code PUBLISHED during an in-progress upload) and the IG Container reference does not list video_status, so verify by test.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/content-publishing/resumable-uploads/",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.container_status",
+    "value": "Poll GET https://graph.instagram.com/<VER>/<IG_CONTAINER_ID>?fields=status_code,status. status_code values: IN_PROGRESS, FINISHED (ready to publish), PUBLISHED, ERROR (status then holds an error subcode), EXPIRED (not published within 24 hours). Meta recommends polling about once per minute for no more than 5 minutes. Optional field copyright_check_status {matches_found, status}.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-container",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.media_publish",
+    "value": "Publish: POST https://graph.instagram.com/v27.0/<IG_ID>/media_publish with creation_id=<IG_CONTAINER_ID> (JSON body {\"creation_id\": ...} with Authorization: Bearer <TOKEN> in the guide). Response: {\"id\": \"<IG_MEDIA_ID>\"}. Publishing before status_code is FINISHED fails (subcode 2207027).",
+    "source": "https://developers.facebook.com/docs/instagram-platform/content-publishing/",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.permalink",
+    "value": "Permalink: GET https://graph.instagram.com/v27.0/<IG_MEDIA_ID>?fields=id,permalink,shortcode,media_type,timestamp&access_token=<TOKEN> (permission instagram_business_basic). A Reel returns media_type VIDEO. media_product_type (which would say REELS) is marked Facebook Login only on the IG Media reference, while the publishing guide suggests using it; with Instagram Login do not depend on it.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/reference/instagram-media",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.publish_rate_limit",
+    "value": "CONFLICT in Meta's docs: the publishing guide says 100 API-published posts per account per 24-hour moving period (carousel = 1), but its carousel section and the content_publishing_limit reference (config.quota_total) say 50. Read the live limit from GET /<IG_ID>/content_publishing_limit?fields=quota_usage,config (graph.instagram.com for Instagram Login; optional since = Unix time within the last 24 h) and enforce config.quota_total over config.quota_duration (86400 s). Limit is enforced on media_publish.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/content_publishing_limit",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.api_rate_limit",
+    "value": "Most Instagram endpoints use the Business Use Case rate limit: calls per rolling 24 hours = 4800 x the number of impressions of the app user's account content.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/overview",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.reels_video_specs",
+    "value": "Reels: MOV or MP4 (MPEG-4 Part 14), no edit lists, moov atom at the front; HEVC or H.264, progressive, closed GOP, 4:2:0; 23-60 fps; up to 1920 px wide; aspect ratio 0.01:1 to 10:1 (9:16 recommended); VBR up to 25 Mbps; AAC up to 48 kHz, mono or stereo, 128 kbps; 3 s to 15 min; up to 300 MB.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.manual_reel_length",
+    "value": "In the Instagram apps and on instagram.com, reels can be up to 20 minutes; reels over 3 minutes are not recommended to new audiences. The API limit (15 min, 300 MB) is lower.",
+    "source": "https://help.instagram.com/225190788256708",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.container_expiry",
+    "value": "A container not published within 24 hours gets status_code EXPIRED and must be recreated.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/content-publishing/",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.ppa",
+    "value": "If the account is connected to a Facebook Page that requires Page Publishing Authorization (PPA), publishing is blocked until PPA is completed. Meta recommends telling users to complete PPA in advance.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/content-publishing/",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.access_levels",
+    "value": "Standard Access is the default: it works for people with a role on the app and accounts you own or manage (development and testing). Advanced Access is required to serve professional accounts you do not own or manage, and needs App Review plus Business Verification.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/overview",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.app_review",
+    "value": "An app used by multiple businesses must pass App Review before requesting Advanced Access. Submit a screencast per permission showing its end-to-end use (English UI if possible, captions or tooltips where unclear, visible login button). Remove recommended permissions the app does not use. Review duration is not documented.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/app-review",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.app_setup",
+    "value": "Developer setup: create a Meta app with use case 'Other' and type 'Business'; add the Instagram product (Set up); 'API setup with Instagram login' is added. In 'Set up Instagram business login' add a Redirect URL; under 'Business login settings' add OAuth Redirect URIs, a Deauthorize callback URL and a Data deletion request URL. Connect a business that has completed Business Verification before publishing (App settings > Basic).",
+    "source": "https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/create-a-meta-app-with-instagram",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.testers",
+    "value": "Before review, test accounts are added in the App Dashboard under App Roles > Roles or Instagram > API setup with Instagram login ('Generate access tokens' step). The Instagram test account must be public. Most apps can have up to 50 testers; apps linked to a verified business portfolio up to 500 testers plus analytics users. How an Instagram account accepts a tester invite is not described on the official pages fetched.",
+    "source": "https://developers.facebook.com/docs/development/build-and-test/app-roles",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.image_and_other_limits",
+    "value": "Publishing does not support shopping tags or filters. Images must be JPEG. Carousels up to 20 items.",
+    "source": "https://developers.facebook.com/docs/instagram-platform/content-publishing/",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "instagram.revoke_by_user",
+    "value": "A user removes an app on instagram.com: More > Settings > (below 'Your app and media') Website permissions > Apps and Websites > Active > Remove. Removal stops access to non-public information; the app may keep data it already stored. Apps with business or creator management permissions do not expire after 90 days of inactivity.",
+    "source": "https://help.instagram.com/1144624522593085",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  }
+]
