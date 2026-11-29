@@ -5,7 +5,8 @@
 //! chat's message runs.
 //!
 //! Secrets never reach the agent: `secret_capture_clipboard` reads the
-//! clipboard here, checks it against the expected format, stores it through
+//! clipboard here, checks it against the app's own format for that kind of key
+//! (never one the agent supplies; every mismatch gets the same answer), stores it through
 //! `rw_publish`'s Credential Manager vault and clears the clipboard;
 //! `secret_prompt` takes the value from the app's own masked dialog. Each tool
 //! answers with the stored item's name only. Every value stored this run is
@@ -177,44 +178,71 @@ impl Clipboard for WindowsClipboard {
     }
 }
 
-/// What a captured value must look like (the site's key format), so a wrong
-/// copy is refused instead of stored.
-#[derive(Debug, Default, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Expect {
+/// What a captured value must look like, so a wrong copy is refused instead of
+/// stored. The app owns it (per platform and kind: the knowledge base's
+/// `facts.json`, else [`Format::builtin`]); the agent never supplies one, so a
+/// refusal can never be steered to test the clipboard's contents.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Format {
     #[serde(default)]
     pub prefix: Option<String>,
-    #[serde(default)]
-    pub min_length: Option<usize>,
-    #[serde(default)]
-    pub max_length: Option<usize>,
-    /// "hex", "alnum", "base64url" or "printable" (the default).
-    #[serde(default)]
-    pub charset: Option<String>,
+    pub min_length: usize,
+    pub max_length: usize,
+    /// "hex", "alnum", "base64url", "token" (letters, digits and `-_.=+/`) or "printable".
+    pub charset: String,
 }
-impl Expect {
-    /// Which rule the value breaks, in words that never include the value.
-    fn check(&self, v: &str) -> Result<(), String> {
-        let (min, max) = (self.min_length.unwrap_or(8).max(4), self.max_length.unwrap_or(512).min(2048));
+impl Format {
+    fn new(prefix: Option<&str>, min_length: usize, max_length: usize, charset: &str) -> Self {
+        Self { prefix: prefix.map(str::to_owned), min_length, max_length, charset: charset.to_owned() }
+    }
+    /// The built-in formats: the app registrations' secrets Reelwright signs in
+    /// with, and 8 to 256 printable characters for anything else (a password).
+    fn builtin(platform: &str, kind: &str) -> Self {
+        match (platform, kind) {
+            // A Meta app secret: 32 hex digits.
+            ("instagram", "client_secret") => Self::new(None, 32, 32, "hex"),
+            // LinkedIn: older secrets are 16 letters and digits, newer ones "WPL_AP1." and base64.
+            ("linkedin", "client_secret") => Self::new(None, 16, 128, "token"),
+            // A Google OAuth client secret: "GOCSPX-" and base64url.
+            ("youtube", "client_secret") => Self::new(Some("GOCSPX-"), 24, 64, "base64url"),
+            _ => Self::new(None, 8, 256, "printable"),
+        }
+    }
+    /// The format for this platform and kind: a `<platform>.key_format.<kind>`
+    /// fact with a `format` object in the knowledge base, else the built-in one.
+    pub fn for_kind(platform: &str, kind: &str) -> Self {
+        kb_root()
+            .and_then(|k| kb_file(&k, platform, "facts").ok().flatten())
+            .and_then(|t| Self::from_facts(&t, platform, kind))
+            .unwrap_or_else(|| Self::builtin(platform, kind))
+    }
+    fn from_facts(text: &str, platform: &str, kind: &str) -> Option<Self> {
+        let id = format!("{platform}.key_format.{kind}");
+        let facts: Vec<Value> = serde_json::from_str(text).ok()?;
+        let fact = facts.into_iter().find(|f| f["id"] == id.as_str())?;
+        let f: Self = serde_json::from_value(fact["format"].clone()).ok()?;
+        let known = matches!(f.charset.as_str(), "hex" | "alnum" | "base64url" | "token" | "printable");
+        (known && (4..=f.max_length).contains(&f.min_length) && f.max_length <= 2048).then_some(f)
+    }
+    fn fits(&self, v: &str) -> bool {
         let n = v.chars().count();
-        if n < min || n > max {
-            return Err(format!("its length is not between {min} and {max} characters"));
-        }
-        if let Some(p) = self.prefix.as_deref().filter(|p| !p.is_empty())
-            && !v.starts_with(p)
-        {
-            return Err(format!("it does not start with \"{p}\""));
-        }
-        let ok = match self.charset.as_deref().unwrap_or("printable") {
+        let chars = match self.charset.as_str() {
             "hex" => v.chars().all(|c| c.is_ascii_hexdigit()),
             "alnum" => v.chars().all(|c| c.is_ascii_alphanumeric()),
             "base64url" => v.chars().all(|c| c.is_ascii_alphanumeric() || "-_=".contains(c)),
-            "printable" => v.chars().all(|c| c.is_ascii_graphic()),
-            other => return Err(format!("\"{other}\" is not a known character set (hex, alnum, base64url, printable)")),
+            "token" => v.chars().all(|c| c.is_ascii_alphanumeric() || "-_.=+/".contains(c)),
+            _ => v.chars().all(|c| c.is_ascii_graphic() || c == ' '),
         };
-        if ok { Ok(()) } else { Err("it has characters this kind of key does not have".into()) }
+        (self.min_length..=self.max_length).contains(&n) && self.prefix.as_deref().is_none_or(|p| v.starts_with(p)) && chars
     }
 }
+
+/// The one answer for every refused copy (no text, the wrong length, prefix or
+/// characters): it never says which rule failed, so it says nothing about what
+/// the clipboard holds.
+pub const REFUSED: &str = "The clipboard does not hold this kind of key. Nothing was stored. Copy the key again with the site's own Copy button, or store it with secret_prompt.";
+/// Refused copies allowed in one setup message.
+pub const MAX_FAILED_CAPTURES: u32 = 3;
 
 fn valid_kind(kind: &str) -> bool {
     (1..=40).contains(&kind.len()) && kind.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
@@ -281,18 +309,33 @@ fn keep(root: &Path, store: &dyn SecretStore, target: Target, value: &Sensitive,
     Ok(item)
 }
 
+/// What one setup message has done so far (the setup tools' channel lives for one message).
+#[derive(Default)]
+pub struct Message {
+    /// Refused clipboard copies; after [`MAX_FAILED_CAPTURES`] the clipboard is not read again.
+    pub failed_captures: u32,
+}
+
 /// `secret_capture_clipboard`: after the agent clicked a site's Copy button.
-/// Reads the clipboard, checks it against `expect`, stores it, clears the
-/// clipboard. Answers the stored item's name, never the value.
-pub fn capture(root: &Path, clipboard: &mut dyn Clipboard, store: &dyn SecretStore, platform: &str, kind: &str, expect: &Expect, public_id: Option<&str>) -> Result<Value> {
+/// Everything is checked before the clipboard is read; then the value must fit
+/// the app's own format for this platform and kind. It is stored and the
+/// clipboard cleared. Answers the stored item's name, never the value.
+pub fn capture(root: &Path, clipboard: &mut dyn Clipboard, store: &dyn SecretStore, message: &mut Message, platform: &str, kind: &str, public_id: Option<&str>) -> Result<Value> {
     let target = target_for(platform, kind, public_id)?;
-    let Some(value) = clipboard.read()? else {
-        bail!("The clipboard holds no text. Click the site's own Copy button for the key, then call this again.");
+    ensure!(
+        message.failed_captures < MAX_FAILED_CAPTURES,
+        "The clipboard was refused {MAX_FAILED_CAPTURES} times in this message, so Reelwright will not read it again until the user sends another message. Ask the user to store the key with secret_prompt instead."
+    );
+    let format = Format::for_kind(platform, kind);
+    let value = match clipboard.read() {
+        Ok(Some(v)) if format.fits(v.trimmed()) => v,
+        Ok(_) => {
+            // Not stored, and the clipboard is left as it was: it may be something else the user copied.
+            message.failed_captures += 1;
+            bail!(REFUSED);
+        }
+        Err(e) => return Err(e),
     };
-    if let Err(why) = expect.check(value.trimmed()) {
-        // Not stored, and the clipboard is left as it was: it may be something else the user copied.
-        bail!("What is on the clipboard does not look like this key ({why}). Nothing was stored. Copy the key again with the site's own Copy button.");
-    }
     let item = keep(root, store, target, &value, "clipboard")?;
     let cleared = clipboard.clear().is_ok();
     Ok(json!({
@@ -448,7 +491,8 @@ fn drift(root: &Path, chat: &SetupChat, args: &Value) -> Result<Value> {
 }
 
 /// Answer one setup tool call.
-pub fn dispatch(root: &Path, chat: &SetupChat, host: &dyn Host, store: &dyn SecretStore, clipboard: &mut dyn Clipboard, command: &str, args: &Value) -> Result<Value> {
+#[allow(clippy::too_many_arguments)]
+pub fn dispatch(root: &Path, chat: &SetupChat, host: &dyn Host, store: &dyn SecretStore, clipboard: &mut dyn Clipboard, message: &mut Message, command: &str, args: &Value) -> Result<Value> {
     match command {
         "kb_index" => kb_index(),
         "kb_read" => kb_read(args),
@@ -493,11 +537,9 @@ pub fn dispatch(root: &Path, chat: &SetupChat, host: &dyn Host, store: &dyn Secr
         }
         "secret_capture_clipboard" => {
             let p = platform_arg(args)?;
-            let expect: Expect = match &args["expect"] {
-                Value::Null => Expect::default(),
-                v => serde_json::from_value(v.clone()).context("expect takes prefix, min_length, max_length and charset.")?,
-            };
-            capture(root, clipboard, store, p, need(args, "kind")?, &expect, s(args, "public_id")).inspect(|_| {
+            // The format is the app's own; a supplied one is refused before the clipboard is read.
+            ensure!(args["expect"].is_null(), "Do not pass expect: Reelwright checks each kind of key against its own format.");
+            capture(root, clipboard, store, message, p, need(args, "kind")?, s(args, "public_id")).inspect(|_| {
                 if let Some(item) = stored(root).into_iter().filter(|x| x.platform == p).max_by_key(|x| x.stored_ms) {
                     host.stored(&item);
                 }
@@ -535,6 +577,7 @@ struct Call {
 pub fn serve(channel: &Path, root: &Path, chat: &SetupChat, host: &dyn Host, store: &dyn SecretStore, clipboard: &mut dyn Clipboard, stop: &AtomicBool) {
     let request = channel.join("setup-request.json");
     let result = channel.join("setup-result.json");
+    let mut message = Message::default();
     while !stop.load(Ordering::Acquire) {
         let Ok(bytes) = fs::read(&request) else {
             std::thread::sleep(Duration::from_millis(80));
@@ -543,7 +586,7 @@ pub fn serve(channel: &Path, root: &Path, chat: &SetupChat, host: &dyn Host, sto
         let _ = fs::remove_file(&request);
         let Ok(call) = serde_json::from_slice::<Call>(&bytes) else { continue };
         let mut answer = if TOOLS.contains(&call.command.as_str()) {
-            dispatch(root, chat, host, store, clipboard, &call.command, &call.args).unwrap_or_else(|e| json!({"ok": false, "message": e.to_string()}))
+            dispatch(root, chat, host, store, clipboard, &mut message, &call.command, &call.args).unwrap_or_else(|e| json!({"ok": false, "message": e.to_string()}))
         } else {
             json!({"ok": false, "message": "That is not a setup tool."})
         };
@@ -643,8 +686,7 @@ mod tests {
         let (host, store, stop) = (FakeHost::default(), FakeStore::default(), AtomicBool::new(false));
         let mut clipboard = FakeClipboard(Some(format!("  {VALUE}\n")), false);
         let call = json!({"id": "c1", "command": "secret_capture_clipboard", "args": {
-            "platform": "linkedin", "kind": "client_secret", "public_id": "fixture-app-id",
-            "expect": {"prefix": "fixture-", "min_length": 20, "charset": "printable"}}});
+            "platform": "linkedin", "kind": "client_secret", "public_id": "fixture-app-id"}});
         fs::write(channel.join("setup-request.json"), call.to_string()).unwrap();
         let answer = std::thread::scope(|s| {
             let serving = s.spawn(|| serve(&channel, &root, &chat(), &host, &store, &mut clipboard, &stop));
@@ -679,20 +721,40 @@ mod tests {
         assert!(!serde_json::to_string(&turn).unwrap().contains(VALUE));
     }
 
-    /// A copy that does not match the expected format is refused: nothing is
-    /// stored, the clipboard is left alone, and the refusal never quotes it.
+    /// A copy that does not fit the app's own format is refused with one and
+    /// the same answer whatever the clipboard holds, so refusals reveal nothing
+    /// about it; nothing is stored, the clipboard is left alone, a supplied
+    /// format is refused before the clipboard is read, and after three refusals
+    /// the clipboard is not read again in this message.
     #[test]
-    fn a_wrong_copy_is_refused_without_quoting_it() {
+    fn every_wrong_copy_gets_the_same_refusal() {
         let tmp = tempfile::tempdir().unwrap();
         let (host, store) = (FakeHost::default(), FakeStore::default());
-        let mut clipboard = FakeClipboard(Some("Dear team, see attached notes".into()), false);
-        let args = json!({"platform": "instagram", "kind": "api_key", "expect": {"prefix": "fixture-"}});
-        let err = dispatch(tmp.path(), &chat(), &host, &store, &mut clipboard, "secret_capture_clipboard", &args).unwrap_err().to_string();
-        assert!(!err.contains("Dear team") && err.contains("Nothing was stored"));
-        assert!(store.0.lock().unwrap().is_empty() && !clipboard.1);
+        let args = json!({"platform": "youtube", "kind": "client_secret", "public_id": "fixture-app-id"});
+        let wrong = [None, Some(""), Some("short"), Some("Dear team, see attached notes"), Some("GOCSPX-but has spaces!"), Some("fixture-0123456789abcdef-no-prefix")];
+        for copy in wrong {
+            let mut clipboard = FakeClipboard(copy.map(str::to_owned), false);
+            let err = dispatch(tmp.path(), &chat(), &host, &store, &mut clipboard, &mut Message::default(), "secret_capture_clipboard", &args).unwrap_err().to_string();
+            assert_eq!(err, REFUSED, "{copy:?}");
+            assert!(!clipboard.1);
+        }
+        assert!(store.0.lock().unwrap().is_empty());
+        // The agent cannot choose the format to test against.
+        let mut reads = FakeClipboard(Some("GOCSPX-fixture0123456789abcdefgh".into()), false);
+        let steered = json!({"platform": "youtube", "kind": "client_secret", "public_id": "fixture-app-id", "expect": {"prefix": "G"}});
+        assert_ne!(dispatch(tmp.path(), &chat(), &host, &store, &mut reads, &mut Message::default(), "secret_capture_clipboard", &steered).unwrap_err().to_string(), REFUSED);
+        // Three refusals per message, then the clipboard is not read again, even holding the right key.
+        let mut message = Message::default();
+        let mut clipboard = FakeClipboard(Some("short".into()), false);
+        for _ in 0..MAX_FAILED_CAPTURES {
+            assert!(dispatch(tmp.path(), &chat(), &host, &store, &mut clipboard, &mut message, "secret_capture_clipboard", &args).is_err());
+        }
+        let err = dispatch(tmp.path(), &chat(), &host, &store, &mut reads, &mut message, "secret_capture_clipboard", &args).unwrap_err().to_string();
+        assert_ne!(err, REFUSED);
+        assert!(store.0.lock().unwrap().is_empty() && reads.0.is_some());
         // Account sign-ins come only from Connect.
         let grant = json!({"platform": "youtube", "kind": "refresh_token"});
-        assert!(dispatch(tmp.path(), &chat(), &host, &store, &mut clipboard, "secret_capture_clipboard", &grant).is_err());
+        assert!(dispatch(tmp.path(), &chat(), &host, &store, &mut reads, &mut Message::default(), "secret_capture_clipboard", &grant).is_err());
     }
 
     /// The masked dialog's value goes to Credential Manager only.
@@ -702,7 +764,7 @@ mod tests {
         let (host, store) = (FakeHost::default(), FakeStore::default());
         let mut clipboard = FakeClipboard(None, false);
         let args = json!({"platform": "tiktok", "kind": "password", "purpose": "Choose a password for your new TikTok account"});
-        let out = dispatch(tmp.path(), &chat(), &host, &store, &mut clipboard, "secret_prompt", &args).unwrap();
+        let out = dispatch(tmp.path(), &chat(), &host, &store, &mut clipboard, &mut Message::default(), "secret_prompt", &args).unwrap();
         assert_eq!(out["stored"], "DeloresAI/Reelwright/Publishing/v1/setup-tiktok-password");
         assert!(!out.to_string().contains(PROMPTED));
         assert!(host.0.lock().unwrap().iter().all(|line| !line.contains(PROMPTED)));

@@ -60,27 +60,10 @@ pub struct Handoff {
 }
 #[derive(Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Expect {
-    /// The key's known prefix, if it has one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    prefix: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    min_length: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    max_length: Option<usize>,
-    /// hex, alnum, base64url or printable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    charset: Option<String>,
-}
-#[derive(Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct Capture {
     platform: String,
     /// client_secret (an app registration's secret; pass public_id), api_key, or another lower-case name.
     kind: String,
-    /// What the copied value must look like; a mismatch stores nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    expect: Option<Expect>,
     /// For client_secret: the app's public ID shown on the same page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     public_id: Option<String>,
@@ -140,7 +123,7 @@ impl ScriptEngine {
     async fn connect_start(&self, Parameters(args): Parameters<ForPlatform>) -> Result<String, ErrorData> {
         self.setup("connect_start", args).await
     }
-    #[tool(description = "After clicking a site's own Copy button for a key: Reelwright reads the clipboard, checks the format, stores it in Windows Credential Manager and clears the clipboard. The value is never returned.")]
+    #[tool(description = "After clicking a site's own Copy button for a key: Reelwright reads the clipboard, checks it against its own format for this kind of key, stores it in Windows Credential Manager and clears the clipboard. The value is never returned.")]
     async fn secret_capture_clipboard(&self, Parameters(args): Parameters<Capture>) -> Result<String, ErrorData> {
         self.setup("secret_capture_clipboard", args).await
     }
