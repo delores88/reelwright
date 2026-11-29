@@ -107,6 +107,10 @@ pub trait SecretStore: Sync {
     /// Store the value; answer the target's name.
     fn put(&self, target: &Target, value: &str) -> Result<String>;
     fn remove(&self, target: &str) -> Result<()>;
+    /// What is stored at `target` now, in words for a confirmation card (None: nothing).
+    fn existing(&self, _target: &Target) -> Result<Option<String>> {
+        Ok(None)
+    }
 }
 /// Windows Credential Manager through `rw_publish`'s vault.
 pub struct Vault;
@@ -119,6 +123,16 @@ impl SecretStore for Vault {
     }
     fn remove(&self, target: &str) -> Result<()> {
         rw_publish::remove_setup_target(target)
+    }
+    fn existing(&self, target: &Target) -> Result<Option<String>> {
+        Ok(match target {
+            Target::Build { platform, .. } => rw_publish::stored_build_registration(platform)?.map(|id| {
+                let name = crate::socials::platform_name(platform);
+                if id.is_empty() { format!("the {name} app registration stored on this PC") } else { format!("the {name} app registration stored on this PC (app ID {id})") }
+            }),
+            Target::Setup { platform, kind } => rw_publish::setup_secret_present(platform, kind)?
+                .then(|| format!("the {} {} stored on this PC during setup", crate::socials::platform_name(platform), kind.replace('_', " "))),
+        })
     }
 }
 
@@ -396,12 +410,14 @@ pub struct Message {
 /// Everything is checked before the clipboard is read; then the value must fit
 /// the app's own format for this platform and kind. It is stored and the
 /// clipboard cleared. Answers the stored item's name, never the value.
-pub fn capture(root: &Path, clipboard: &mut dyn Clipboard, store: &dyn SecretStore, message: &mut Message, platform: &str, kind: &str, public_id: Option<&str>) -> Result<Value> {
+#[allow(clippy::too_many_arguments)]
+pub fn capture(root: &Path, chat: &SetupChat, host: &dyn Host, clipboard: &mut dyn Clipboard, store: &dyn SecretStore, message: &mut Message, platform: &str, kind: &str, public_id: Option<&str>) -> Result<Value> {
     let target = target_for(platform, kind, public_id)?;
     ensure!(
         message.failed_captures < MAX_FAILED_CAPTURES,
         "The clipboard was refused {MAX_FAILED_CAPTURES} times in this message, so Reelwright will not read it again until the user sends another message. Ask the user to store the key with secret_prompt instead."
     );
+    may_replace(host, chat, store, &target, platform)?;
     let format = Format::for_kind(platform, kind);
     let value = match clipboard.read() {
         Ok(Some(v)) if format.fits(v.trimmed()) => v,
@@ -430,6 +446,21 @@ pub fn capture(root: &Path, clipboard: &mut dyn Clipboard, store: &dyn SecretSto
         },
         "said": "Stored in Windows Credential Manager on this PC. The value was not shared with you.",
     }))
+}
+
+/// A confirmation card of the app's own (not the agent's `handoff`): true only on its Confirm button.
+fn confirm(host: &dyn Host, chat: &SetupChat, platform: &str, text: String) -> Result<bool> {
+    let card = Handoff { id: call_id(), chat: chat.id.clone(), platform: Some(platform.to_owned()), step: None, instructions: text, wait: true, confirm: Some("Confirm".into()) };
+    Ok(host.handoff(&card)? == "done")
+}
+
+/// Never overwrite a stored item silently: the user confirms which one is replaced first.
+fn may_replace(host: &dyn Host, chat: &SetupChat, store: &dyn SecretStore, target: &Target, platform: &str) -> Result<()> {
+    if let Some(what) = store.existing(target)? {
+        let text = format!("A setup chat wants to store a new value in place of {what}. The one stored now will be replaced and stop being used. Confirm to replace it.");
+        ensure!(confirm(host, chat, platform, text)?, "The user kept the stored item: nothing was replaced or read. Ask in the chat what they would like to do.");
+    }
+    Ok(())
 }
 
 /* ------------------------------------------------------------ the app's side of the tools */
@@ -616,6 +647,10 @@ pub fn dispatch(root: &Path, chat: &SetupChat, host: &dyn Host, store: &dyn Secr
         }
         "connect_start" => {
             let p = platform_arg(args)?;
+            // The agent may ask for Connect; only the user's Confirm opens the sign-in page.
+            if !confirm(host, chat, p, format!("Reelwright will open {}'s sign-in page. You click Allow.", socials::platform_name(p)))? {
+                return Ok(json!({"ok": false, "answer": "cancelled", "said": "The user did not confirm, so the sign-in page was not opened. Ask in the chat what they would like to do."}));
+            }
             let mut out = host.connect(p)?;
             out["ok"] = json!(true);
             out["said"] = json!("Connected. The sign-in token stays in Windows Credential Manager; it is not shared with you.");
@@ -625,7 +660,7 @@ pub fn dispatch(root: &Path, chat: &SetupChat, host: &dyn Host, store: &dyn Secr
             let p = platform_arg(args)?;
             // The format is the app's own; a supplied one is refused before the clipboard is read.
             ensure!(args["expect"].is_null(), "Do not pass expect: Reelwright checks each kind of key against its own format.");
-            capture(root, clipboard, store, message, p, need(args, "kind")?, s(args, "public_id")).inspect(|out| {
+            capture(root, chat, host, clipboard, store, message, p, need(args, "kind")?, s(args, "public_id")).inspect(|out| {
                 if let Some(item) = stored(root).into_iter().filter(|x| x.platform == p).max_by_key(|x| x.stored_ms) {
                     host.stored(&item);
                 }
@@ -647,6 +682,7 @@ pub fn dispatch(root: &Path, chat: &SetupChat, host: &dyn Host, store: &dyn Secr
             let p = platform_arg(args)?;
             let kind = need(args, "kind")?;
             let target = target_for(p, kind, s(args, "public_id"))?;
+            may_replace(host, chat, store, &target, p)?;
             let ask = SecretAsk { id: call_id(), chat: chat.id.clone(), platform: p.into(), kind: kind.into(), purpose: short(need(args, "purpose")?, 400) };
             match host.prompt_secret(&ask)? {
                 None => Ok(json!({"ok": false, "answer": "cancelled", "said": "The user closed the dialog. Nothing was stored."})),

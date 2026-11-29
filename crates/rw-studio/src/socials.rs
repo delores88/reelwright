@@ -423,7 +423,7 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn platform_name(p: &str) -> &'static str {
+pub(crate) fn platform_name(p: &str) -> &'static str {
     match p {
         "youtube" => "YouTube",
         "linkedin" => "LinkedIn",

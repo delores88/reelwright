@@ -306,7 +306,8 @@ function StoredList(props: { p: Social }) {
   );
 }
 
-/** "Your turn" cards a setup chat raised: exactly what to do and where, with one Done button. Never a secret. */
+/** "Your turn" cards a setup chat raised: exactly what to do and where, with one Done button. Never a secret.
+ *  Confirm cards are Reelwright's own (Connect, replacing a stored item): nothing happens until the user confirms. */
 function YourTurn() {
   return (
     <Show when={tools.cards.length}>
@@ -315,8 +316,8 @@ function YourTurn() {
           {(c) => (
             <div class="socturn" data-card={c.id} role="alert">
               <div class="sth">
-                <I n="user" s="s" />
-                <b>Your turn</b>
+                <I n={c.confirm ? "shield" : "user"} s="s" />
+                <b>{c.confirm ? "Confirm" : "Your turn"}</b>
                 <Show when={c.platform}>
                   <span class="faint">· {SOCIAL_NAMES[c.platform!]}</span>
                 </Show>
@@ -326,7 +327,7 @@ function YourTurn() {
               </div>
               <p>{c.instructions}</p>
               <div class="stf">
-                <span class="faint">Reelwright can't see what you type on the site.</span>
+                <span class="faint">{c.confirm ? `Nothing happens until you press ${c.confirm}.` : "Reelwright can't see what you type on the site."}</span>
                 <span class="grow" />
                 <Show when={c.wait}>
                   <button type="button" class="tbn pl" onClick={() => void answerCard(c, false)}>
@@ -334,7 +335,7 @@ function YourTurn() {
                   </button>
                 </Show>
                 <button type="button" class="pbn" data-action="done" onClick={() => void answerCard(c, true)}>
-                  Done
+                  {c.confirm ?? "Done"}
                 </button>
               </div>
             </div>

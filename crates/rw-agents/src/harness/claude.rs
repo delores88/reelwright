@@ -36,8 +36,10 @@ fn arguments(turn: &Turn) -> Vec<OsString> {
                 *a = "Bash,PowerShell,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch".into();
             }
         }
-        // The setup tools (rw-agent-mcp --setup-channel), and only them: pre-approved, since none
-        // returns a secret and Connect still needs the user's Allow on the platform's own page.
+        // The setup tools (rw-agent-mcp --setup-channel), and only them: pre-approved here, since
+        // none returns a secret, and the ones that act for the user ask in Reelwright itself:
+        // connect_start opens the sign-in page only after the user's Confirm on a card, and
+        // replacing a stored registration or secret needs the same.
         if let Some((engine, channel)) = turn.setup_engine() {
             let config = json!({"mcpServers":{"reelwright":{"command":engine,"args":["mcp","--setup-channel",channel],"timeout":86_400_000}}});
             if let Some(at) = args.iter().position(|a| a == r#"{"mcpServers":{}}"#) {

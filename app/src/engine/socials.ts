@@ -84,6 +84,8 @@ export interface Handoff {
   instructions: string;
   /** The chat waits for Done or Cancel. */
   wait: boolean;
+  /** A confirmation Reelwright itself asks for (Connect, replacing a stored item): its button's word, in Done's place. */
+  confirm: string | null;
 }
 /** A setup chat asked for a secret in the app's own masked dialog (rw_studio::setup_tools::SecretAsk). */
 export interface SecretAsk {

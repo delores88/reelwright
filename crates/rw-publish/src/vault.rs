@@ -411,6 +411,18 @@ pub fn store_setup_secret(platform: &str, kind: &str, value: &str) -> Result<Str
     Ok(target)
 }
 
+/// Whether an app registration is stored for this platform, and the public app
+/// ID it is bound to (its UserName; empty if it has none). The secret is not read.
+pub fn stored_build_registration(platform: &str) -> Result<Option<String>> {
+    Ok(build_credential(&build_registration_target(platform)?)?.map(|entry| entry.user_name().unwrap_or_default()))
+}
+
+/// Whether a setup-time secret of this kind is stored for this platform. The value is not read.
+pub fn setup_secret_present(platform: &str, kind: &str) -> Result<bool> {
+    let name: Vec<u16> = setup_secret_target(platform, kind)?.encode_utf16().chain([0]).collect();
+    Ok(Entry::read(&name)?.is_some())
+}
+
 /// Delete a stored setup-time secret by its target (only the two shapes above).
 pub fn remove_setup_target(target: &str) -> Result<()> {
     let ours = SETUP_PLATFORMS.iter().any(|p| target == format!("Reelwright/build/{p}-client-secret"))
