@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::HashMap,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::Path,
     sync::{
@@ -40,8 +40,7 @@ fn refused(title: &str, error: &anyhow::Error) -> StudioError {
 
 /// The registered public OAuth client of each API platform, compiled into a
 /// release build (`RW_YOUTUBE_CLIENT_ID`, `RW_LINKEDIN_CLIENT_ID` at build
-/// time). TODO(lead): none is registered yet (docs/LISTING.md gate G3), so
-/// Connect says so instead of opening a sign-in page that cannot work.
+/// time). Private registration material is obtained separately at runtime.
 pub fn client_id(platform: Platform) -> Option<&'static str> {
     match platform {
         Platform::Youtube => option_env!("RW_YOUTUBE_CLIENT_ID"),
@@ -75,7 +74,12 @@ pub struct PlatformRow {
 }
 
 pub fn platforms() -> Vec<PlatformRow> {
-    let row = |platform: Platform, name, route, note| PlatformRow { platform, name, route, registered: route == "api" && client_id(platform).is_some(), note, composer: platform.composer() };
+    let row = |platform: Platform, name, route, note| {
+        let registered = client_id(platform).is_some_and(|id| {
+            platform != Platform::Linkedin || rw_publish::linkedin_registration_present(id)
+        });
+        PlatformRow { platform, name, route, registered, note, composer: platform.composer() }
+    };
     vec![
         row(Platform::Youtube, "YouTube", "api", "Uploads through YouTube's official API. You choose who can see it, and whether it is made for kids, on each card."),
         row(Platform::Linkedin, "LinkedIn", "api", "Member posts through LinkedIn's official API. Company pages are not available yet."),
@@ -465,11 +469,18 @@ impl Desk {
                 "Use Export for now: Reelwright prepares the file and the text, and you post it on the platform's own page.",
             ));
         };
-        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| StudioError::io("Opening a local address for the sign-in reply", &e))?;
+        let local_linkedin = platform == Platform::Linkedin && rw_publish::linkedin_registration_present(client);
+        let bind_port = if local_linkedin { rw_publish::oauth::LINKEDIN_LOCAL_PORT } else { 0 };
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, bind_port))
+            .map_err(|e| StudioError::io("Opening a local address for the sign-in reply", &e))?;
         let port = listener.local_addr().map_err(|e| StudioError::io("Opening a local address for the sign-in reply", &e))?.port();
-        let auth = rw_publish::oauth::Authorization::begin(platform, client, port).map_err(|e| refused("The sign-in could not start", &e))?;
+        let auth = if local_linkedin {
+            rw_publish::oauth::Authorization::begin_linkedin_local(client)
+        } else {
+            rw_publish::oauth::Authorization::begin(platform, client, port)
+        }.map_err(|e| refused("The sign-in could not start", &e))?;
         open(auth.authorization_url().as_str())?;
-        let callback = wait_for_reply(&listener, port, cancel)?;
+        let callback = wait_for_reply(&listener, &auth, cancel)?;
         self.host(move |b| {
             let account = b.connect(auth, &callback).map_err(|e| StudioError::new("publish", "The account was not connected", plain(&e), "Try Connect again."))?;
             Ok(account_view(&account))
@@ -590,10 +601,36 @@ fn settle(b: &dyn Backend, intent: &str, account: &Account, error: &anyhow::Erro
 }
 
 /// The sign-in page's one reply: `GET /?code=..&state=..` on the local port.
-fn wait_for_reply(listener: &TcpListener, port: u16, cancel: &AtomicBool) -> Result<url::Url, StudioError> {
+fn read_callback(stream: &std::net::TcpStream, expected: &url::Url, state: &str) -> Option<url::Url> {
+    let mut lines = BufReader::new(stream.take(24 * 1024)).lines();
+    let first = lines.next()?.ok()?;
+    let mut request = first.split_whitespace();
+    if request.next()? != "GET" { return None; }
+    let target = request.next()?;
+    if !target.starts_with("/?") { return None; }
+    let callback = expected.join(target).ok()?;
+    let authority = &expected[url::Position::BeforeHost..url::Position::AfterPort];
+    let mut host_matches = false;
+    loop {
+        let header = lines.next()?.ok()?;
+        if header.is_empty() { break; }
+        let (name, value) = header.split_once(':')?;
+        if name.eq_ignore_ascii_case("Host") {
+            if host_matches || !value.trim().eq_ignore_ascii_case(authority) { return None; }
+            host_matches = true;
+        }
+    }
+    let matches_state = callback.query_pairs().any(|(k, v)| k == "state" && v == state);
+    let has_result = callback.query_pairs().any(|(k, _)| k == "code" || k == "error");
+    (host_matches && matches_state && has_result).then_some(callback)
+}
+
+fn wait_for_reply(listener: &TcpListener, auth: &rw_publish::oauth::Authorization, cancel: &AtomicBool) -> Result<url::Url, StudioError> {
     listener.set_nonblocking(true).map_err(|e| StudioError::io("Waiting for the sign-in reply", &e))?;
     let deadline = Instant::now() + Duration::from_secs(600);
     let gone = |detail: &str| StudioError::new("publish", "The sign-in did not finish", detail.to_owned(), "Press Connect to try again.");
+    let state = auth.authorization_url().query_pairs().find(|(k, _)| k == "state")
+        .map(|(_, v)| v.into_owned()).ok_or_else(|| gone("The sign-in request had no state."))?;
     loop {
         if cancel.load(Ordering::Acquire) {
             return Err(gone("It was cancelled here."));
@@ -605,14 +642,13 @@ fn wait_for_reply(listener: &TcpListener, port: u16, cancel: &AtomicBool) -> Res
             Ok((mut stream, _)) => {
                 let _ = stream.set_nonblocking(false);
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                let mut line = String::new();
-                let _ = BufReader::new(&stream).read_line(&mut line);
-                let target = line.split_whitespace().nth(1).unwrap_or("");
-                let body = "<!doctype html><meta charset=utf-8><title>Reelwright</title><p>You can close this tab and go back to Reelwright.";
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-                if line.starts_with("GET /") && !target.starts_with("/favicon") {
-                    return url::Url::parse(&format!("http://127.0.0.1:{port}{target}")).map_err(|_| gone("The reply could not be read."));
-                }
+                let Some(callback) = read_callback(&stream, auth.callback_url(), &state) else {
+                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    continue;
+                };
+                let body = "<!doctype html><meta charset=utf-8><title>Reelwright</title><script>history.replaceState(null,'','/')</script><p>You can close this tab and go back to Reelwright.";
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                return Ok(callback);
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(100)),
             Err(e) => return Err(StudioError::io("Waiting for the sign-in reply", &e)),
