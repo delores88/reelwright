@@ -116,6 +116,7 @@ enum Encoding {
     Mp4,
     Png,
     Linkedin,
+    Instagram,
 }
 
 /// FFmpeg receives a private copy of the selected open file, including for MP4s
@@ -190,6 +191,20 @@ fn render(
             "-bufsize:v", &format!("{}k", 2 * target_kbps), "-x264-params", "filler=1"]);
         cmd.args(["-ac", "2", "-ar", "48000", "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1"]);
     }
+    if encoding == Encoding::Instagram {
+        video = "0:V:0"; // Exclude cover art from the upload.
+        let probe = crate::finish::probe_publish_mp4(exe, staged.path())?;
+        let seconds = rw_core::join::mp4_seconds(staged.as_file_mut())
+            .ok()
+            .filter(|s| *s > 0.0)
+            .unwrap_or(probe.seconds);
+        rw_publish::check_instagram_duration(seconds)?;
+        // Instagram's Reels limits: 300 MB, VBR at most 25 Mb/s, AAC at most 48 kHz.
+        let target_kbps = ((280_000_000.0 * 8.0 / seconds / 1000.0 - 128.0) as u32).clamp(500, 8_000);
+        cmd.args(["-b:v", &format!("{target_kbps}k"), "-maxrate:v", &format!("{}k", (2 * target_kbps).min(20_000)),
+            "-bufsize:v", &format!("{}k", 2 * target_kbps)]);
+        cmd.args(["-ac", "2", "-ar", "48000", "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1"]);
+    }
     cmd.args(["-map", video]);
     let mut filters = Vec::new();
     if still(ext) && encoding != Encoding::Png {
@@ -199,6 +214,9 @@ fn render(
     if encoding == Encoding::Linkedin {
         // Keep the film's shape. Letterbox wider-than-16:9 and taller-than-9:16 cuts.
         filters.push("fps=30,scale=w='if(gte(dar,1),1920,1080)':h='if(gte(dar,1),1080,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=w='max(iw,1080)':h='max(ih,1080)':x=(ow-iw)/2:y=(oh-ih)/2,setsar=1".into());
+    } else if encoding == Encoding::Instagram {
+        // At most 1920 pixels wide; 9:16 at 1080x1920 is Instagram's recommended shape.
+        filters.push("fps=30,scale=w='if(gte(dar,1),1920,1080)':h='if(gte(dar,1),1080,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,setsar=1".into());
     } else if let Some(f) = shape {
         filters.push(format!("scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1", w=f.width,h=f.height));
     } else if encoding != Encoding::Png {
@@ -219,9 +237,10 @@ fn render(
             "1",
         ]);
     } else {
-        if encoding != Encoding::Linkedin {
+        if !matches!(encoding, Encoding::Linkedin | Encoding::Instagram) {
             cmd.args(["-crf", "18"]);
         }
+        let audio_rate = if encoding == Encoding::Instagram { "128k" } else { "192k" };
         cmd.args([
             "-map",
             audio,
@@ -232,7 +251,7 @@ fn render(
             "-c:a",
             "aac",
             "-b:a",
-            "192k",
+            audio_rate,
             "-movflags",
             "+faststart",
             "-f",
@@ -267,7 +286,7 @@ fn finish(
     destination: Option<&Path>,
     shape: Option<&str>,
     ffmpeg: Option<&Path>,
-    linkedin: bool,
+    platform: Option<Encoding>,
 ) -> anyhow::Result<Finished> {
     let shape = format(shape)?;
     let mut input = rw_core::creative_files::open_output(film, relative)?;
@@ -285,7 +304,7 @@ fn finish(
     };
     let src_ext = extension(Path::new(relative));
     let target_ext = destination.map(extension).unwrap_or_else(|| "mp4".into());
-    let unchanged = !linkedin && shape.is_none() && target_ext == src_ext;
+    let unchanged = platform.is_none() && shape.is_none() && target_ext == src_ext;
     let mut prepared = temporary(dir.path(), ".part")?;
     if unchanged {
         if destination.is_none() {
@@ -298,15 +317,20 @@ fn finish(
             target_ext == "mp4" || png,
             "Choose MP4 for a video, PNG for a still, or the original file extension."
         );
-        let encoding = if linkedin {
-            Encoding::Linkedin
+        let encoding = if let Some(platform) = platform {
+            platform
         } else if png {
             Encoding::Png
         } else {
             Encoding::Mp4
         };
         render(&mut input, &src_ext, &prepared, encoding, shape, ffmpeg)?;
-        if linkedin {
+        if platform == Some(Encoding::Instagram) {
+            let seconds = rw_core::join::mp4_seconds(prepared.as_file_mut())?;
+            rw_publish::check_instagram_duration(seconds)?;
+            rw_publish::check_instagram_size(prepared.as_file().metadata()?.len())?;
+        }
+        if platform == Some(Encoding::Linkedin) {
             // Check the complete encoded file, including its precise MP4 presentation duration.
             let seconds = rw_core::join::mp4_seconds(prepared.as_file_mut())?;
             let bytes = prepared.as_file().metadata()?.len();
@@ -336,7 +360,11 @@ fn finish(
         }
         target
     } else {
-        let prefix = if linkedin { "linkedin" } else { "publish" };
+        let prefix = match platform {
+            Some(Encoding::Linkedin) => "linkedin",
+            Some(Encoding::Instagram) => "instagram",
+            _ => "publish",
+        };
         let target = out_dir.path().join(format!("{prefix}-{sha256}.mp4"));
         if let Err(e) = prepared.persist_noclobber(&target) {
             if e.error.kind() != io::ErrorKind::AlreadyExists {
@@ -365,7 +393,7 @@ pub fn export(
     shape: Option<&str>,
     ffmpeg: Option<&Path>,
 ) -> Result<Finished> {
-    finish(film, relative, Some(target), shape, ffmpeg, false).map_err(failed)
+    finish(film, relative, Some(target), shape, ffmpeg, None).map_err(failed)
 }
 
 pub fn prepare_publish(
@@ -374,7 +402,7 @@ pub fn prepare_publish(
     shape: Option<&str>,
     ffmpeg: Option<&Path>,
 ) -> Result<Finished> {
-    finish(film, relative, None, shape, ffmpeg, false).map_err(failed)
+    finish(film, relative, None, shape, ffmpeg, None).map_err(failed)
 }
 
 /// Prepare the selected master for either LinkedIn workflow, before the card or export.
@@ -383,7 +411,16 @@ pub fn prepare_linkedin(film: &Path, video: &str, ffmpeg: Option<&Path>) -> Resu
     if path.file_name() != Some(OsStr::new(video)) || extension(path) != "mp4" {
         return Err(StudioError::refused("Choose an MP4 film in the out folder."));
     }
-    finish(film, &format!("out/{video}"), None, None, ffmpeg, true).map_err(failed)
+    finish(film, &format!("out/{video}"), None, None, ffmpeg, Some(Encoding::Linkedin)).map_err(failed)
+}
+
+/// Prepare the selected master as an Instagram Reel (MP4, H.264, AAC), before the card or export.
+pub fn prepare_instagram(film: &Path, video: &str, ffmpeg: Option<&Path>) -> Result<Finished> {
+    let path = Path::new(video);
+    if path.file_name() != Some(OsStr::new(video)) || extension(path) != "mp4" {
+        return Err(StudioError::refused("Choose an MP4 film in the out folder."));
+    }
+    finish(film, &format!("out/{video}"), None, None, ffmpeg, Some(Encoding::Instagram)).map_err(failed)
 }
 
 #[cfg(test)]

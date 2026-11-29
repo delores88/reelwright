@@ -131,6 +131,8 @@ pub struct Film {
     pub needs_you: bool,
     /// Personal feed links from this film's confirmed LinkedIn publication receipts.
     pub linkedin_posts: Vec<String>,
+    /// Permalinks from this film's confirmed Instagram publication receipts.
+    pub instagram_posts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -235,6 +237,10 @@ pub(crate) fn scan_index(root: &Path, created: bool, index: &mut studio_library:
                 linkedin_posts: f.published.iter()
                     .filter(|r| r["platform"] == "linkedin")
                     .filter_map(|r| rw_publish::linkedin_post_url(r["post_id"].as_str()?))
+                    .collect(),
+                instagram_posts: f.published.iter()
+                    .filter(|r| r["platform"] == "instagram")
+                    .filter_map(|r| rw_publish::instagram_post_url(r["url"].as_str()?))
                     .collect(),
             });
         }
@@ -469,7 +475,7 @@ fn read_film(dir: &Path, id: String, selection_id: String, project: Option<Strin
             edited_ms = edited_ms.max(modified_ms(&entry.path()));
         }
     }
-    Film { id, selection_id, name: file_name(dir), project, path: display(dir), status, seconds, scenes, edited_ms, archived: false, needs_you: false, linkedin_posts: Vec::new() }
+    Film { id, selection_id, name: file_name(dir), project, path: display(dir), status, seconds, scenes, edited_ms, archived: false, needs_you: false, linkedin_posts: Vec::new(), instagram_posts: Vec::new() }
 }
 
 /// The films a Library search finds (name and project name), as the folders

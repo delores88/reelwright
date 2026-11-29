@@ -45,9 +45,31 @@ pub fn client_id(platform: Platform) -> Option<&'static str> {
     match platform {
         Platform::Youtube => option_env!("RW_YOUTUBE_CLIENT_ID"),
         Platform::Linkedin => option_env!("RW_LINKEDIN_CLIENT_ID"),
+        Platform::Instagram => option_env!("RW_INSTAGRAM_CLIENT_ID"),
         _ => None,
     }
     .filter(|c| !c.is_empty())
+}
+
+/// The Instagram app this copy signs in with: the compiled public app ID, or in
+/// a development build the UserName of the local registration in Credential
+/// Manager (`Reelwright/build/instagram-client-secret`). Never the secret.
+pub fn instagram_app_id() -> Option<String> {
+    client_id(Platform::Instagram).map(str::to_owned).or_else(rw_publish::instagram_registered_app_id)
+}
+
+/// The public client to start a sign-in with, compiled or (Instagram) local.
+fn sign_in_client(platform: Platform) -> Option<String> {
+    match platform {
+        Platform::Instagram => instagram_app_id(),
+        _ => client_id(platform).map(str::to_owned),
+    }
+}
+
+/// Instagram tokens last 60 days and can be renewed once a day old: renew in
+/// the last 30 days. Only Instagram is renewed here.
+fn renewal_due(a: &Account, now: i64) -> bool {
+    a.platform == Platform::Instagram && (1..=30 * 86_400).contains(&a.grant_expires_unix.saturating_sub(now))
 }
 
 /// Whether this copy can complete Google's desktop sign-in: a public client id
@@ -75,16 +97,24 @@ pub struct PlatformRow {
 
 pub fn platforms() -> Vec<PlatformRow> {
     let row = |platform: Platform, name, route, note| {
-        let registered = client_id(platform).is_some_and(|id| {
-            platform != Platform::Linkedin || rw_publish::linkedin_registration_present(id)
-        });
+        let registered = match platform {
+            Platform::Instagram => instagram_app_id().is_some_and(|id| rw_publish::instagram_registration_present(&id)),
+            _ => client_id(platform).is_some_and(|id| {
+                platform != Platform::Linkedin || rw_publish::linkedin_registration_present(id)
+            }),
+        };
         PlatformRow { platform, name, route, registered, note, composer: platform.composer() }
+    };
+    let instagram = if instagram_app_id().is_some() {
+        row(Platform::Instagram, "Instagram", "api", "Reels through Instagram's official API, for Creator and Business accounts. Personal accounts are posted by hand.")
+    } else {
+        row(Platform::Instagram, "Instagram", "manual", "Export, then post in Instagram. Personal accounts are always posted by hand.")
     };
     vec![
         row(Platform::Youtube, "YouTube", "api", "Uploads through YouTube's official API. You choose who can see it, and whether it is made for kids, on each card."),
         row(Platform::Linkedin, "LinkedIn", "api", "Member posts through LinkedIn's official API. Company pages are not available yet."),
         row(Platform::Tiktok, "TikTok", "manual", "Export, then post in TikTok Studio. TikTok keeps posts from unreviewed apps private."),
-        row(Platform::Instagram, "Instagram", "manual", "Export, then post in Instagram. Personal accounts are always posted by hand."),
+        instagram,
         row(Platform::Facebook, "Facebook Pages", "manual", "Export, then post from Meta Business Suite."),
         row(Platform::X, "X", "manual", "Export, then post on X. X charges per post through its API, so Reelwright does not post there."),
         row(Platform::Vimeo, "Vimeo", "manual", "Export, then upload on Vimeo."),
@@ -109,7 +139,11 @@ fn now() -> i64 {
 }
 fn account_view(a: &Account) -> AccountView {
     let now = now();
-    let availability = a.api_availability(now);
+    let mut availability = a.api_availability(now);
+    // The video_url route needs a hosting URL; see rw_publish::NEEDS_VIDEO_HOST.
+    if a.platform == Platform::Instagram && availability == "available" && !rw_publish::instagram_publishing_ready() {
+        availability = "video_host_required";
+    }
     let remaining = a.grant_expires_unix.saturating_sub(now);
     let days = remaining / 86_400;
     AccountView {
@@ -124,6 +158,7 @@ fn account_view(a: &Account) -> AccountView {
             "available" if a.platform == Platform::Linkedin && remaining <= 7 * 86_400 =>
                 "Sign-in expires within a week. Reconnect soon.".into(),
             "available" if a.platform == Platform::Linkedin => "Signed in".into(),
+            "video_host_required" => "Signed in. Posting through a video URL needs a hosting URL, which is not set up yet.".into(),
             "available" if days >= 1 => format!("Signed in · renews in {days} days"),
             "available" => "Signed in".into(),
             "sign_in_required" => "Needs you: sign in again".into(),
@@ -217,6 +252,10 @@ pub trait Backend {
     fn history(&self, account: &Account) -> anyhow::Result<Vec<Value>>;
     fn connect(&mut self, auth: rw_publish::oauth::Authorization, callback: &url::Url) -> anyhow::Result<Account>;
     fn disconnect(&self, account: &Account) -> anyhow::Result<()>;
+    /// Renew a sign-in that renews in place (Instagram's long-lived token).
+    fn refresh(&self, account: &Account) -> anyhow::Result<Account> {
+        Ok(account.clone())
+    }
 }
 
 /// The real host: tokens in Windows Credential Manager, intents in
@@ -260,6 +299,9 @@ impl Backend for Native {
     }
     fn disconnect(&self, account: &Account) -> anyhow::Result<()> {
         self.host.disconnect(account)
+    }
+    fn refresh(&self, account: &Account) -> anyhow::Result<Account> {
+        self.host.refresh_instagram(account)
     }
 }
 
@@ -315,8 +357,18 @@ impl Desk {
         sender.send(Box::new(move |b| { let _ = reply.send(b.and_then(work)); })).map_err(|_| gone())?;
         answer.recv().map_err(|_| gone())?
     }
+    /// The connected accounts, with any Instagram token in its renewal window
+    /// renewed first. A failed renewal keeps the current grant (it is still valid).
+    fn connected(backend: &dyn Backend) -> anyhow::Result<Vec<Account>> {
+        let now = now();
+        Ok(backend
+            .accounts()?
+            .into_iter()
+            .map(|a| if renewal_due(&a, now) { backend.refresh(&a).unwrap_or(a) } else { a })
+            .collect())
+    }
     fn account(backend: &dyn Backend, platform: Platform, id: Option<&str>) -> Result<Account, StudioError> {
-        let accounts = backend.accounts().map_err(|e| refused(UNAVAILABLE, &e))?;
+        let accounts = Self::connected(backend).map_err(|e| refused(UNAVAILABLE, &e))?;
         accounts
             .into_iter()
             .find(|a| a.platform == platform && id.is_none_or(|id| a.id == id))
@@ -324,7 +376,7 @@ impl Desk {
     }
 
     pub fn accounts(&self) -> Result<Vec<AccountView>, StudioError> {
-        self.host(|b| Ok(b.accounts().map_err(|e| refused(UNAVAILABLE, &e))?.iter().map(account_view).collect()))
+        self.host(|b| Ok(Self::connected(b).map_err(|e| refused(UNAVAILABLE, &e))?.iter().map(account_view).collect()))
     }
 
     /// Make the review card for one destination. Nothing is sent.
@@ -334,9 +386,12 @@ impl Desk {
             let account = Self::account(b, request.platform, request.account.as_deref())?;
             let draft = request.draft(&account.id);
             let (id, card) = b.review(&film, draft, &account).map_err(|e| StudioError::new("publish", "This card cannot be made", plain(&e), "Fix what it says, then review again. Nothing was sent."))?;
-            let route = match account.api_availability(now()) {
+            let route = match account_view(&account).availability {
+                "available" if request.platform == Platform::Instagram && rw_publish::instagram_route() == rw_publish::InstagramRoute::Rupload =>
+                    format!("Uploads straight to Instagram's API as {}, after you press Publish. This direct upload is not yet confirmed by Meta for this kind of sign-in, so Instagram may refuse it.", account.display),
                 "available" => format!("Uploads through {}'s official API as {}, after you press Publish.", name(request.platform), account.display),
-                "reconnect_required" => "Reconnect LinkedIn in Tools > Accounts, then review again.".into(),
+                "reconnect_required" => format!("Reconnect {} in Tools > Accounts, then review again.", name(request.platform)),
+                "video_host_required" => format!("Cannot upload yet: {}.", rw_publish::NEEDS_VIDEO_HOST),
                 other => format!("Cannot upload yet: {}.", other.replace('_', " ")),
             };
             Ok(Card {
@@ -461,7 +516,7 @@ impl Desk {
     /// system browser (`open`), and the reply comes back to a one-use local
     /// address. Waits up to ten minutes, or until `cancel` is set.
     pub fn connect(&self, platform: Platform, open: impl FnOnce(&str) -> Result<(), StudioError>, cancel: &AtomicBool) -> Result<AccountView, StudioError> {
-        let Some(client) = client_id(platform) else {
+        let Some(client) = sign_in_client(platform) else {
             return Err(StudioError::new(
                 "not_registered",
                 format!("{}'s sign-in is not set up in this copy of Reelwright", name(platform)),
@@ -469,13 +524,32 @@ impl Desk {
                 "Use Export for now: Reelwright prepares the file and the text, and you post it on the platform's own page.",
             ));
         };
+        let client = client.as_str();
+        // Instagram's token exchange needs the app secret: today only a local
+        // registration holds it (the planned sign-in relay would too).
+        if platform == Platform::Instagram && !rw_publish::instagram_registration_present(client) {
+            return Err(StudioError::new(
+                "not_registered",
+                "Instagram's sign-in is not set up in this copy of Reelwright",
+                "Connecting Instagram needs this copy's Instagram app registration on this computer, and it is not there. Nothing was opened.",
+                "Use Export for now: Reelwright prepares the file and the text, and you post it in Instagram.",
+            ));
+        }
         let local_linkedin = platform == Platform::Linkedin && rw_publish::linkedin_registration_present(client);
-        let bind_port = if local_linkedin { rw_publish::oauth::LINKEDIN_LOCAL_PORT } else { 0 };
+        let bind_port = if local_linkedin {
+            rw_publish::oauth::LINKEDIN_LOCAL_PORT
+        } else if platform == Platform::Instagram {
+            rw_publish::oauth::INSTAGRAM_LOCAL_PORT
+        } else {
+            0
+        };
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, bind_port))
             .map_err(|e| StudioError::io("Opening a local address for the sign-in reply", &e))?;
         let port = listener.local_addr().map_err(|e| StudioError::io("Opening a local address for the sign-in reply", &e))?.port();
         let auth = if local_linkedin {
             rw_publish::oauth::Authorization::begin_linkedin_local(client)
+        } else if platform == Platform::Instagram {
+            rw_publish::oauth::Authorization::begin_instagram_local(client)
         } else {
             rw_publish::oauth::Authorization::begin(platform, client, port)
         }.map_err(|e| refused("The sign-in could not start", &e))?;
@@ -505,7 +579,7 @@ fn outcome(intent: &str, receipt: &Value) -> Outcome {
     let platform = receipt["platform"].as_str().unwrap_or("");
     let said = match status.as_str() {
         "published" => "Posted.".to_owned(),
-        "processing" => format!("Uploaded. {} is still processing it; Check again shows when it is up.", if platform == "linkedin" { "LinkedIn" } else { "YouTube" }),
+        "processing" => format!("Uploaded. {} is still processing it; Check again shows when it is up.", match platform { "linkedin" => "LinkedIn", "instagram" => "Instagram", _ => "YouTube" }),
         _ => "The platform's answer was not clear.".to_owned(),
     };
     Outcome {
@@ -549,7 +623,7 @@ fn recorded(intent: &str, platform: Platform, row: Option<Value>) -> Outcome {
         "" => ("not_sent", "Reelwright's records show this upload never started: nothing was sent. You can review and publish it again.".to_owned()),
         "closed_absent" => ("not_posted", format!("Recorded: the post is not on {}. You can review and publish it again.", name(platform))),
         "published" | "closed_present" => ("published", "Posted.".to_owned()),
-        "processing" | "linkedin_processing" => ("processing", format!("Uploaded. {} was still processing it; Check again shows when it is up.", name(platform))),
+        "processing" | "linkedin_processing" | "instagram_processing" => ("processing", format!("Uploaded. {} was still processing it; Check again shows when it is up.", name(platform))),
         "resumable" => ("unknown", format!("The upload to {} stopped part way. Try to finish it, or look at {} and say what you see; nothing more is sent until you do.", name(platform), name(platform))),
         _ => ("unknown", format!("The upload stopped before {} confirmed it. It may or may not be posted. Look at the destination and say what you see; nothing more is sent until you do.", name(platform))),
     };
@@ -592,6 +666,9 @@ fn settle(b: &dyn Backend, intent: &str, account: &Account, error: &anyhow::Erro
         "published" | "closed_present" => ("published", "Posted.".to_owned()),
         "linkedin_processing" if account.api_availability(now()) == "reconnect_required" =>
             ("processing", format!("The video is uploaded. {} Use Check again to continue.", plain(error))),
+        // Nothing is on Instagram before media_publish, which this phase has not reached.
+        "instagram_processing" =>
+            ("processing", format!("Instagram has the video but has not finished with it, and nothing is posted yet. {} Use Check again to continue.", plain(error))),
         _ => (
             "unknown",
             format!("The upload stopped before the platform confirmed it ({}). It may or may not be posted. Look at the destination and say what you see; nothing more is sent until you do.", plain(error).trim_end_matches('.')),

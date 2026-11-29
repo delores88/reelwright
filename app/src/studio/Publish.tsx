@@ -391,7 +391,7 @@ function ReviewCard(props: { d: Dest }) {
                 <button type="button" class="tbn ol" data-answer="absent" onClick={() => void settle(d(), "absent")} disabled={d().state === "working"}>
                   It is not there
                 </button>
-                <Show when={d().platform === "youtube"}>
+                <Show when={d().platform === "youtube" || d().platform === "instagram"}>
                   <button type="button" class="tbn" onClick={() => void settle(d(), "recover")} disabled={d().state === "working"}>
                     Try to finish the upload
                   </button>
@@ -525,7 +525,7 @@ function PendingList() {
                           <button type="button" class="tbn ol" data-answer="absent" disabled={busy()} onClick={() => void settlePending(p, "absent")}>
                             It is not there
                           </button>
-                          <Show when={p.phase === "resumable"}>
+                          <Show when={p.phase === "resumable" || p.phase === "instagram_upload"}>
                             <button type="button" class="tbn" disabled={busy()} onClick={() => void settlePending(p, "recover")}>
                               Try to finish the upload
                             </button>
@@ -702,7 +702,7 @@ export function AccountsDialog() {
                         <span class="dot" classList={{ ok: a.availability === "available", wait: a.availability !== "available" }} />
                         <span>
                           <b>{a.display}</b> <span class="faint">· {a.health}</span>
-                          <Show when={a.platform === "linkedin"}>
+                          <Show when={a.platform === "linkedin" || a.platform === "instagram"}>
                             <br />
                             <small class="faint">Sign-in expiry {new Date(a.expires_unix * 1000).toLocaleString()}</small>
                           </Show>
@@ -721,7 +721,7 @@ export function AccountsDialog() {
                       when={pub.connecting === r.platform}
                       fallback={
                         <button type="button" class="tbn ol" data-action="connect" disabled={!!pub.connecting} onClick={() => void connect(r.platform)}>
-                          {mine().length && r.platform === "linkedin" ? "Reconnect LinkedIn" : mine().length ? "Connect another" : `Connect ${r.name}`}
+                          {mine().length && (r.platform === "linkedin" || r.platform === "instagram") ? `Reconnect ${r.name}` : mine().length ? "Connect another" : `Connect ${r.name}`}
                         </button>
                       }
                     >

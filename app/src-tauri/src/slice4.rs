@@ -285,19 +285,23 @@ pub async fn publish_disconnect(publishing: tauri::State<'_, Publishing>, platfo
 pub async fn publish_review(app: tauri::AppHandle, publishing: tauri::State<'_, Publishing>, path: String, request: Request) -> StudioResult<Card> {
     let root = library_root(&app)?;
     let desk = Arc::clone(&publishing.desk);
-    if request.platform != publish::Platform::Linkedin {
+    if !matches!(request.platform, publish::Platform::Linkedin | publish::Platform::Instagram) {
         return blocking(move || desk.review(&intake::film_dir(&root, &path)?, &request)).await;
     }
     let places = places(&app);
     admitted(work::EXPORT, move || {
         let film = intake::film_dir(&root, &path)?;
-        desk.review(&film, &prepare_linkedin_request(&film, &places, request)?)
+        desk.review(&film, &prepare_platform_request(&film, &places, request)?)
     }).await
 }
 
-fn prepare_linkedin_request(film: &std::path::Path, places: &rw_studio::tools::Places, mut request: Request) -> StudioResult<Request> {
+/// LinkedIn and Instagram post their own prepared variant of the film.
+fn prepare_platform_request(film: &std::path::Path, places: &rw_studio::tools::Places, mut request: Request) -> StudioResult<Request> {
     let ffmpeg = rw_studio::tools::find(places, "ffmpeg").ok();
-    request.video = rw_studio::finishing::prepare_linkedin(film, &request.video, ffmpeg.as_deref())?.video;
+    request.video = match request.platform {
+        publish::Platform::Instagram => rw_studio::finishing::prepare_instagram(film, &request.video, ffmpeg.as_deref())?,
+        _ => rw_studio::finishing::prepare_linkedin(film, &request.video, ffmpeg.as_deref())?,
+    }.video;
     Ok(request)
 }
 
@@ -350,8 +354,8 @@ pub async fn publish_export(app: tauri::AppHandle, path: String, request: Reques
     let places = places(&app);
     admitted(work::EXPORT, move || {
         let film = intake::film_dir(&root, &path)?;
-        let request = if request.platform == publish::Platform::Linkedin {
-            prepare_linkedin_request(&film, &places, request)?
+        let request = if matches!(request.platform, publish::Platform::Linkedin | publish::Platform::Instagram) {
+            prepare_platform_request(&film, &places, request)?
         } else { request };
         publish::export(&film, &request)
     }).await
