@@ -59,7 +59,8 @@ export interface SetupChat {
   turns: number;
   last_ms: number;
 }
-export type SetupMode = "auto" | "manual" | "bypass";
+/** Setup chats never run in Bypass (docs/SOCIAL-SETUP.md §7). */
+export type SetupMode = "auto" | "manual";
 
 export const setupChats = {
   list: () => call<SetupChat[]>("socials_chats"),

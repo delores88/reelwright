@@ -1,8 +1,8 @@
 // A setup chat in the Socials view's Guided setup tab (docs/SOCIAL-SETUP.md
 // §3): the same native harness and turn steps as film chats (Claude or Codex,
-// model, Auto / Manual / Bypass, Stop, resume, attachments), in a store and
-// workspace of its own. Setup chats are listed, opened, renamed and archived
-// only here.
+// model, Auto / Manual, Stop, resume, attachments), in a store and workspace of
+// its own. Setup chats are listed, opened, renamed and archived only here, and
+// never run in Bypass: they drive the user's signed-in browser and store keys.
 import { createEffect, For, Match, on, onMount, Show, Switch } from "solid-js";
 import type { Model } from "../engine";
 import type { Social } from "../engine/socials";
@@ -36,10 +36,11 @@ import Markdown from "../ui/Markdown";
 import { I, IB } from "../ui/icons";
 
 const MODES = {
-  auto: { label: "Auto", detail: "The AI asks before commands, the browser and setup tools; you allow or deny each on a card" },
-  manual: { label: "Manual", detail: "Claude asks before every command too (Claude only)" },
-  bypass: { label: "Bypass permissions", detail: "The AI acts without asking, as Claude Code and Codex allow. Passwords, codes and CAPTCHAs stay yours" },
+  auto: { label: "Auto", detail: "The AI asks before commands and the browser; you allow or deny each on a card. Setup chats have no Bypass" },
+  manual: { label: "Manual", detail: "The same in setup chats: Claude asks before every command (Claude only)" },
 } as const;
+/** Codex cannot be made to ask before every command (docs/SOCIAL-SETUP.md §7). */
+const CODEX_LIMIT = "Codex runs read-only commands it trusts (ls, cat and the like) without asking; it asks before everything else.";
 
 function chatsMenu(platform: Social): MenuItem[] {
   const items: MenuItem[] = [{ head: "Setup chats" }];
@@ -98,7 +99,7 @@ function modeMenu(): MenuItem[] {
   return (Object.keys(MODES) as (keyof typeof MODES)[]).map((m) => ({
     label: MODES[m].label,
     detail: MODES[m].detail,
-    icon: m === "bypass" ? "bolt" : "shield",
+    icon: "shield",
     checked: setup.mode === m,
     disabled: m === "manual" && codex,
     run: () => setSetup("mode", m),
@@ -230,6 +231,11 @@ export default function SetupChat(props: { platform: Social }) {
         </div>
       </Show>
       <div class="comp">
+        <Show when={(currentChat()?.provider ?? chosenProvider()) === "codex"}>
+          <div class="faint setclimit" role="note">
+            <I n="alert" s="xs" /> {CODEX_LIMIT}
+          </div>
+        </Show>
         <Show when={setup.files.length}>
           <div class="fcs">
             <For each={setup.files}>
@@ -268,7 +274,7 @@ export default function SetupChat(props: { platform: Social }) {
           <IB n="plus" title="Attach files (a screenshot of an error helps)" onClick={() => void attach()} />
           <span class="grow" />
           <button type="button" class="selb" title="How the AI acts on this message" onClick={(e) => menuAt(e.currentTarget, modeMenu, { up: true, right: true, width: 320 })}>
-            <I n={setup.mode === "bypass" ? "bolt" : "shield"} s="s" />
+            <I n="shield" s="s" />
             {MODES[setup.mode].label}
             <I n="cd" s="xs" />
           </button>

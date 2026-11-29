@@ -564,6 +564,7 @@ impl crate::harness::Place for SetupPlace {
 pub fn send(root: &Path, id: &str, exe: &Path, mut req: crate::harness::Request, host: &dyn crate::setup_tools::Host, emit: impl Fn(Value)) -> Result<crate::harness::Turn> {
     let chat = get(root, id)?;
     ensure!(!chat.archived, "This setup chat is archived. Unarchive it to carry on.");
+    ensure!(req.mode != "bypass", "Setup chats never run in Bypass. Choose Auto.");
     req.chat = String::new();
     // One channel per message, outside the workspace, readable by this user
     // only, and a random token every request through it must carry.

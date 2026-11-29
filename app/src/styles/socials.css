@@ -67,6 +67,7 @@ li[data-state="blocked"] .sckb { box-shadow: inset 0 0 0 1.5px var(--hl-line); c
 .setch .selb { max-width: 60%; }
 .setchat .comp textarea.txt { width: 100%; resize: none; color: var(--text); background: none; border: 0; outline: none; font: inherit; line-height: var(--lh-body); display: block; }
 .setcerr { margin: 0 var(--sp-3) var(--sp-2); }
+.setclimit { display: flex; align-items: center; gap: var(--sp-1); font-size: 12px; margin: 0 0 var(--sp-2); }
 .setchat .act .md p { margin: 0; }
 
 /* "Your turn" cards and stored items (setup tools). Cards that need the user are blue, never yellow. */

@@ -184,7 +184,7 @@ export async function send() {
   const id = chat.id;
   const provider = chat.provider;
   if (provider === "codex" && setup.mode === "manual") {
-    setSetup("error", "Codex runs trusted commands without asking. Choose Auto or Bypass for Codex, or start a Claude chat for Manual.");
+    setSetup("error", "Codex runs trusted commands without asking. Choose Auto for Codex, or start a Claude chat for Manual.");
     return;
   }
   const chosen = chosenModel();

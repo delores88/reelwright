@@ -56,7 +56,9 @@ fn arguments(turn: &Turn) -> Vec<OsString> {
         args.retain(|a| a != "--permission-prompts" && a != "host" && a != "--permission-prompt-tool" && a != "stdio");
         args.extend(["--permission-mode", "bypassPermissions"].map(Into::into));
     }
-    if turn.manual {
+    // Manual, and every setup chat: Claude asks before every Bash and PowerShell command,
+    // whatever allow rules the user's own settings hold.
+    if turn.manual || turn.setup {
         args.extend(
             [
                 "--settings",

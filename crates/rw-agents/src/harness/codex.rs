@@ -139,6 +139,11 @@ pub(super) fn run(ui: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
     }
     if ui.bypass {
         params["approvalPolicy"] = json!("never");
+    } else if ui.setup {
+        // Setup chats: Codex's strictest policy that still runs the (pre-approved) setup tools.
+        // It asks before every command except the read-only ones Codex itself trusts (ls, cat,
+        // ...), which it runs without a card: a known limit (docs/SOCIAL-SETUP.md §7).
+        params["approvalPolicy"] = json!("untrusted");
     }
     if let Some(effort) = &ui.effort {
         params["effort"] = json!(effort);

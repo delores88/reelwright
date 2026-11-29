@@ -335,6 +335,10 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         Some("setup") => true,
         _ => bail!("A chat is a film chat or a setup chat."),
     };
+    // A setup chat drives the user's signed-in browser and stores keys: it always asks.
+    if setup && bypass {
+        return Err(Refusal("bypass_unavailable", "Setup chats never run in Bypass: choose Auto, and the AI asks before commands.").into());
+    }
     let channel = match flags.get("--setup-channel") {
         None => None,
         Some(dir) => {
