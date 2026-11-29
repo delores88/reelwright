@@ -1,15 +1,15 @@
 <!--
-Reelwright 0.5.8 privacy notice source. The Marketplace manifest currently links to the published 0.3.0 notice. Publish this revision and verify its public URL before updating the release manifest.
+The 0.5.9 Marketplace manifest links this notice in the public v0.5.9 source tag. Verify the link after tagging and before publishing.
 -->
 
 # Reelwright privacy notice
 
-**Applies to:** Reelwright for Windows, 0.5.8, from DeloresAI (Ben Van Dorn).
+**Applies to:** Reelwright for Windows, 0.5.9, from DeloresAI.
 **Last updated:** November 2026.
 
 Reelwright is a free Windows app that turns a written brief into a narrated film. It is built to work on your own computer. This notice says what stays on your PC, what leaves it, where it goes and how to delete it.
 
-**In short:** Reelwright has no DeloresAI account of its own and no servers that receive your films. It sends no analytics, crash reports or usage data. When you start a step that needs your film’s text, Reelwright sends it to the AI program you signed in to (Claude Code or Codex). When you choose to publish directly, the service you select also receives the video and post text you approve. Publishing and reports happen only when you click for them.
+**In short:** Reelwright has no DeloresAI account of its own and no servers that receive your films. It sends no analytics, crash reports or usage data. When you use a film or Socials setup chat, your signed-in Claude Code or Codex program sends the messages, attachments and tool results it uses to its provider. When you choose to publish directly, the service you select also receives the video and post text you approve. Publishing and reports happen only when you click for them.
 
 ## 1. What runs on your computer
 
@@ -41,6 +41,10 @@ The program you chose receives, from that program, under your account:
 - **A second opinion**, only if you turn it on (it is off by default and offered only when both Claude and Codex are signed in): the brief and the script go to the *other* program for a review.
 - **Checking which models you have**, and the Claude Code check in Settings, send no film content. The Claude Code check runs the program's `--version` and asks it whether it is signed in.
 
+**Socials setup chats.** When you start a setup chat, Anthropic or OpenAI receives your messages, the files you attach, the platform guide and the results your AI requests. Those results can include checklist progress, a connected account’s display name, type, connection status and sign-in expiry, and the names and dates of stored items. Browser tools can send visible page contents and screenshots to the same AI provider. Enter passwords, keys and codes in the service’s sign-in page or Reelwright’s masked prompt. Text pasted directly into chat becomes part of your message.
+
+**Setup approvals.** Setup chats run in Auto or Manual. Claude asks before shell commands. Codex can run trusted read-only commands without asking and requests approval for other shell commands. Reelwright asks you to confirm before a setup chat opens a service’s sign-in page or replaces a stored item.
+
 What Anthropic or OpenAI do with this data is set by their own terms and privacy policies, under your account. Reelwright adds no charge; your plan's usage limits apply.
 
 ## 3. The update check
@@ -57,16 +61,17 @@ On first launch, Reelwright downloads the narrator's voice model (from Hugging F
 
 ## 5. Accounts and publishing (optional)
 
-You can publish a finished film from Reelwright.
+**Manual export.** Reelwright saves the video and post text in the film’s `publishing\manual` folder. Your browser opens the site when you select its upload link. The service receives your file, text and audience choice when you submit them. TikTok, Facebook Pages, X and Vimeo use this route. It is also available for YouTube, LinkedIn and Instagram.
 
-- **Nothing is posted before you click Publish.** You review the destination, the video and its text on a review card first. An AI session cannot press Publish.
-- **Account sign-in.** When you choose Connect in Tools > Accounts, your browser opens the service’s consent page. Reelwright keeps the resulting access token in Windows Credential Manager under your Windows account. For direct YouTube publishing, it reads your channel ID and title to show which account will receive the post. Publishing records stay in `%LOCALAPPDATA%\Reelwright\Publishing`. The film folder also keeps a receipt under `publishing\receipts`.
-- **LinkedIn personal feed.** Reelwright 0.5.8 prepares a compatible MP4 and caption on your PC. If you open LinkedIn’s posting page, your browser visits LinkedIn. When you select the file and submit the post there, LinkedIn receives the video, the text you enter and your audience choice under your own member account. Guided export uses no LinkedIn account grant in Reelwright.
-- **YouTube publishing.** When direct posting is available, YouTube receives the reviewed video, title, description and the choices on its review card.
-- **YouTube permissions:** `youtube.upload` (to upload the video you publish) and `youtube.readonly` (to read which channel you signed in to). Reelwright uses Google user data only to show your channel and to upload the videos you choose to publish. It keeps that data on your PC, does not send it to DeloresAI, does not sell it, does not use it for advertising, and does not use it to develop or train AI models. Reelwright's use and transfer to any other app of information received from Google APIs will adhere to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
-- **Until Google approves Reelwright** for direct YouTube posting, Reelwright prepares the video and text and opens the site's own upload page, where you post it yourself.
-- **TikTok, Instagram, Facebook, X and Vimeo** are export only: Reelwright copies the video and its text into the film's `publishing\manual` folder and opens the site's upload page. It sends nothing to those services and uses no browser automation, passwords or cookies for publishing. The only browser use is the Pixabay session you start yourself, in section 2.
-- **Disconnect.** Open Tools > Accounts and choose Disconnect for the account. Reelwright removes the account and its sign-in credentials from this PC. Earlier posts stay on the service, and local publish receipts stay with the film. To revoke Reelwright’s access at LinkedIn too, open Settings & Privacy > Data privacy > Permitted services and remove Reelwright. For YouTube, use Google Account permissions. [LinkedIn’s instructions](https://www.linkedin.com/help/linkedin/answer/a519947) · [Google Account permissions](https://myaccount.google.com/permissions)
+**Connected accounts.** View > Socials (Ctrl+4) shows which accounts can post. Connect opens the service’s consent page. The service sends its sign-in response to Reelwright on this PC. Reelwright keeps access tokens and any refresh tokens in Windows Credential Manager under your Windows account. Direct publishing sends the reviewed video, text and options when you click **Publish**. The setup chat cannot press that button.
+
+- **LinkedIn.** On a clean install, you upload the exported H.264 video and caption on LinkedIn. Direct personal-feed posting requires the registration owner’s matching app secret in Windows Credential Manager and a connected member account. LinkedIn receives a sign-in request for `openid`, `profile` and `w_member_social`. Reelwright reads the member identity and display name. When you publish directly, LinkedIn receives the reviewed video, title, post text and audience. Company Page posting is unavailable.
+- **YouTube.** A public install offers guided export. A configured Google desktop registration enables direct upload. Google receives a request for `youtube.readonly` to identify your channel and `youtube.upload` to upload the video you approve. YouTube receives the reviewed video, title, description and publishing choices. If your setup chat asks for platform status, the chosen AI provider can receive the channel display name and connection status as described in section 2. Reelwright uses Google user data for account setup, channel identification and uploads that you request. DeloresAI does not sell that data or use it for advertising or AI training. Reelwright’s use and transfer of data received from Google APIs follows the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including its Limited Use requirements.
+- **Instagram.** A public install offers manual posting. Direct Reel publishing requires an eligible Creator or Business account and a locally configured Meta app registration. Instagram receives the sign-in request for `instagram_business_basic` and `instagram_business_content_publish` and provides the account identity. For a direct post, Meta receives the caption and video for the connected account. The alternate URL route needs a public HTTPS video host. This release includes no host and stops before sending a URL. Direct byte upload through Instagram Login remains unconfirmed. Personal accounts post manually.
+
+**What Socials keeps.** App registration secrets, setup keys or passwords you choose to save, and connected-account tokens are stored in Windows Credential Manager. Socials lists setup items by name and date. Reelwright’s secret tools return only item names to Claude or Codex and redact stored values and current account tokens from setup records, events and tool replies, including after restart. No setup tool releases a stored secret to either AI. When capturing a matching clipboard value, Reelwright clears it and attempts to remove its entry from Windows clipboard history. If removal fails, it tells you to clear the entry with Windows+V. A rejected format leaves the clipboard untouched.
+
+**Removal.** Choose **Disconnect** in Socials to remove an account and its tokens from this PC. Use **Delete** on stored setup items to remove local app registrations, keys or passwords. Disconnecting leaves posts on the service and local receipts in the film’s `publishing\receipts` folder. Revoke the app separately in Google Account permissions, LinkedIn’s permitted services, or Instagram’s Apps and websites settings. Section 9 lists the local records and how to erase them. [Google Account permissions](https://myaccount.google.com/permissions) · [LinkedIn permitted services](https://www.linkedin.com/help/linkedin/answer/a519947)
 
 ## 6. Render helpers (optional)
 
@@ -96,7 +101,9 @@ Reelwright sends no analytics, no crash reports and no usage data to DeloresAI o
 | Files dropped or pasted into the composer | `%LOCALAPPDATA%\DeloresStudio\Reelwright\inbox` (copies; cleared after a week) | Delete the folder |
 | Downloaded voice model and ffmpeg | `%LOCALAPPDATA%\Reelwright\components` | Delete the folder (Reelwright offers to download them again) |
 | Settings, window layout, the Library location, update records | `%APPDATA%\com.deloresai.reelwright` and `%LOCALAPPDATA%\com.deloresai.reelwright` | Delete the folders after uninstalling |
-| YouTube and LinkedIn sign-ins and publishing records | Windows Credential Manager; `%LOCALAPPDATA%\Reelwright\Publishing` | Disconnect the account in Reelwright; revoke access at the service |
+| Connected YouTube, LinkedIn or Instagram accounts and their tokens | Windows Credential Manager and account records in `%LOCALAPPDATA%\Reelwright\Publishing` | Disconnect in Socials and revoke the grant at the service. To erase remaining local publishing history, close Reelwright and delete the Publishing folder |
+| App registration secrets, saved setup keys or passwords | Windows Credential Manager | Choose Delete for the stored item in Socials. An owner-provisioned registration can also be removed from Windows Credential Manager |
+| Setup chats, attachments, work files, checklist and stored item names and dates | `%LOCALAPPDATA%\Reelwright\Setup` | Archive hides the chat. To erase all local setup history, first delete unwanted stored credentials in Socials, then close Reelwright and delete the Setup folder |
 | Render helper records | `%LOCALAPPDATA%\Reelwright\bridge` on this PC; Reelwright's folder on the helper | Forget the helper and remove its worker in Reelwright |
 | What Claude or Codex received | With Anthropic or OpenAI, under your account | Under their own privacy settings and policies |
 | A report you uploaded | The DeloresAI Marketplace | Delete it on Reelwright's report page (it expires after 90 days) |
@@ -115,7 +122,7 @@ Sources checked for each section (claude/rw-011):
 2 Providers: crates/rw-agents/src/session.rs (API-key variables removed from the child's environment; Claude account sign-in required, Codex forced_login_method="chatgpt"); crates/rw-agents/src/attachments.rs and spikes/s3-agents/RESULT.md (32 files, 256 MiB, read only what was attached); the Director's tools (film_state, film_history, set_sentence_text, set_scene_params, add_scene, move_scene, remove_scene, take_pick, undo, redo, read_attachment, ask_user); crates/rw-agents/src/film/pronunciation.rs (the selected word, resumed writer session); crates/rw-agents/src/opinion.rs (brief and script to the other provider; app off by default, offered only when both are signed in); app/src-tauri/src/onboarding.rs (--version only) and crates/rw-studio/src/providers.rs (rw-agents models).
 3 Updates: app/src-tauri/src/updates.rs (CATALOG GET, user_agent "Reelwright/<version> (+https://deloresai.com)", no cookie or account; once a day; Settings > Updates switch) and docs/UPDATER.md.
 4 Downloads: components/vendor.windows-x64.json, docs/LISTING.md 4.7.
-5 Publishing: crates/rw-publish (oauth.rs scopes youtube.upload, youtube.readonly; openid, profile, w_member_social; vault.rs Windows Credential Manager; lib.rs %LOCALAPPDATA%\Reelwright\Publishing\intents.sqlite; project.rs publishing\receipts), docs/PUBLISHING.md (no browser automation), docs/LISTING.md 4.2 (disconnect does not call the provider's revoke endpoint).
+5 Publishing and Socials: docs/SOCIAL-SETUP.md section 7, app/src-tauri/src/socials.rs, crates/rw-studio/src/setup_tools.rs, crates/rw-publish/src/instagram.rs, and crates/rw-publish (oauth.rs scopes youtube.upload, youtube.readonly; openid, profile, w_member_social; vault.rs Windows Credential Manager; lib.rs %LOCALAPPDATA%\Reelwright\Publishing\intents.sqlite; project.rs publishing\receipts), docs/PUBLISHING.md (no browser automation), docs/LISTING.md 4.2 (disconnect does not call the provider's revoke endpoint).
 6 Helpers: crates/rw-bridge (lib.rs %LOCALAPPDATA%\Reelwright\bridge), docs/LISTING.md 4.2.
 7 Reports: app/src-tauri/src/report.rs and app/src/shell/report.tsx; DeloresAI docs/publishing/private-workflow-reports.md (visibility, 90-day retention, deletion).
 8 Telemetry: docs/LISTING.md 4.9 (HTTP clients only in rw-components, rw-publish and the app's updater); report.rs sends nothing.

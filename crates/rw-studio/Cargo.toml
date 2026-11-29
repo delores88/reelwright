@@ -26,6 +26,16 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Stor
 zeroize = "1"
 # Clipboard history (setup_tools.rs): a captured key is removed from Win+V too.
 # Setup channels (socials.rs) are made readable by the current user only.
-windows = { version = "0.62", features = ["ApplicationModel_DataTransfer", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Com", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+windows = { version = "0.62", features = [
+    "ApplicationModel_DataTransfer",
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Com",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+] }
 # The setup channel's per-message token (socials.rs).
 uuid = { version = "1", features = ["v4"] }

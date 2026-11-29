@@ -1,6 +1,6 @@
 // Records which commit and which bytes a staged build came from (written by build.ps1, checked by gen_release.mjs).
 //   node tools/release/provenance.mjs <stage dir> <rw-motion Skia output dir>
-// Fails if the shipping inputs (app, crates, assets, components, Cargo.toml, Cargo.lock) have uncommitted edits.
+// Fails if the shipping inputs, including the bundled Socials guides, have uncommitted edits.
 // Covers the installer, reelwright.exe, rw-worker.exe, every film-engine program and bundled resource in
 // engine-programs.json (one commit, one record), the npm lock, the interface files and the Skia archive used.
 import { skiaMemberHashes } from "./license-notices.mjs";
@@ -17,7 +17,7 @@ const git = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8" });
 const sha256 = (f) => createHash("sha256").update(fs.readFileSync(f)).digest("hex");
 // components/ is shipping input: rw-components.exe compiles in the SHA-256 of its catalog.
 // These inputs select and verify the OAuth registration compiled into the desktop host.
-const SHIPPING = ["app", "crates", "assets", "components", "Cargo.toml", "Cargo.lock", "tools/release/oauth-clients.json", "tools/release/build.ps1", "tools/release/provenance.mjs"];
+const SHIPPING = ["app", "crates", "assets", "components", "kb/socials", "Cargo.toml", "Cargo.lock", "tools/release/oauth-clients.json", "tools/release/build.ps1", "tools/release/provenance.mjs"];
 const dirty = git("status", "--porcelain", "--", ...SHIPPING).split("\n").filter((l) => l && !/^.. app\/(stage|dist|node_modules)\//.test(l));
 if (dirty.length) throw new Error(`Refusing to record a build with uncommitted shipping changes:\n${dirty.join("\n")}`);
 const engine = JSON.parse(fs.readFileSync(path.join(here, "engine-programs.json"), "utf8"));

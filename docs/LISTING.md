@@ -1,8 +1,8 @@
-# Reelwright: Marketplace listing text and disclosures (0.5.0, early access)
+# Reelwright Marketplace listing and disclosures (0.5.9, early access)
 
-**Status:** draft prepared overnight on 2026-11-25 for the lead's review, written against `main` at `ff7aab1`, and corrected the next night (interface slice 5, branch `claude/ui-slice5`) to what ships now: first launch downloads the narrator model and ffmpeg (3,118,262,289 bytes) and no Blender; microphone recording is included (the Recorder); direct posting to YouTube opens once Google approves Reelwright (its consent screen is in Testing and the desktop registration Google requires stays in the developer's private build), with guided export until then, and the earlier LinkedIn integration offered guided export; render helpers are early. Nothing here was uploaded, published or run, and the app was never launched. The manifest fields in `tools/release/manifest.template.json` and `tools/release/release-input.json` quote this file word for word. The Marketplace's own manifest schema accepted the result (section 8).
+The 0.5.9 listing and privacy disclosures below describe the public installer and identify the registrations needed for direct publishing. The release generator takes its Marketplace copy from `tools/release/manifest.template.json`. Sections 5 through 8 include earlier review evidence.
 
-**Read "Ship gates" (section 6) before this text goes public.** A few sentences below depend on work outside the code: the Google and LinkedIn sign-in apps. (The component catalog no longer needs a publisher key or signature: the release pins it by SHA-256, docs/RELEASE-KEYS.md.) Each such sentence is tied to a gate.
+For the publishing prerequisites, see sections 4.1 and 4.2. Packaging and provider sign-in are separate checks.
 
 Sources: the Marketplace checklist (`docs/inbox/4db3a2a1-8710-48f1-87c7-a8bcc8b7486c.md`), the Marketplace values answer (`docs/inbox/codex-marketplace-reelwright-values-20261125-01.md`), `docs/MARKETPLACE.md`, `docs/PUBLISHING.md`, `docs/ARCHITECTURE.md`, `docs/HARDWARE.md`, the `RESULT.md` files under `spikes/`, and the code.
 
@@ -10,7 +10,7 @@ Sources: the Marketplace checklist (`docs/inbox/4db3a2a1-8710-48f1-87c7-a8bcc8b7
 
 > Make narrated films from a written brief with Claude. Your own Claude Code sign-in writes the script (Codex works too); narration and rendering run on your PC. Free, early access.
 
-## 2. Description (manifest `description`, 6,126 of 12,000 characters)
+## 2. Description (manifest `description`)
 
 Reelwright is a free Windows desktop app that turns a written brief, and the photos, video clips, audio and logos you drop in, into a finished film, with Claude writing and composing it. This is early access: expect rough edges.
 
@@ -22,13 +22,13 @@ What you need. A Windows 11 PC with 8 GB of memory and about 8 GB of free disk, 
 
 Setup. The installer carries the app and its film engine. On first launch Reelwright downloads the narrator voice model and ffmpeg: 3,118,262,289 bytes (about 3.1 GB). Blender is not included. The downloads come from the hosts listed under permissions, are checked against fixed SHA-256 hashes in a catalog that ships inside the installer, and are not scanned by the Marketplace. Narration runs on the processor, about 2.7 seconds per second of speech on a 16-core laptop and slower on weaker PCs. GPU narration is not working yet.
 
-Early features. Render helpers: you can add other Windows PCs with NVIDIA RTX cards on your network, reached over SSH, and run test renders on them. Sending a film's own scenes to a helper is not part of this release. Publishing: direct posting to YouTube opens once Google approves Reelwright. Until then, Reelwright prepares the video and text and opens YouTube's upload page, where you post it yourself. For LinkedIn, guided export prepares a compatible MP4 and the post text on your PC. Open LinkedIn, select the video, choose your audience and post it yourself. TikTok, Instagram, Facebook, X and Vimeo also use guided export.
+Early features. Render helpers: you can add other Windows PCs with NVIDIA RTX cards on your network, reached over SSH, and run test renders on them. Sending a film's own scenes to a helper is not part of this release. Socials (Ctrl+4) includes a checklist, a manual and a setup chat with your own Claude or Codex for YouTube, LinkedIn, Instagram and TikTok. Publish shows the connected account and links to the manual. LinkedIn personal-feed posting requires the registration owner’s matching app secret on this PC and a connected member account. Other PCs prepare a compatible MP4 and caption for LinkedIn. Public installs offer guided export for YouTube and Instagram. A separately configured Google desktop registration enables YouTube upload. Instagram Reel publishing requires an eligible Creator or Business account and a local Meta app registration. The Instagram direct upload has not been confirmed live. For TikTok, Facebook Pages, X and Vimeo, you upload the prepared video and text on the site yourself.
 
 Updates. Reelwright checks deloresai.com for a newer approved release when it starts and once a day; you can turn this off in Settings. The check sends no account, file or usage information. You approve each update in your browser, Reelwright verifies the download, and it installs through ordinary Windows setup when you choose Install. Your films, components, settings and accounts stay where they are.
 
 Reports. Help > Send a report gathers a small diagnostics file (the app and Windows versions, whether Claude Code and Codex are found and signed in, and the state of recent film jobs) and shows you every line of it first. It never contains your films, briefs, sign-ins or account names. Reelwright does not upload it: you attach it yourself on Reelwright's private report page on deloresai.com.
 
-Not included yet: 3D scenes, screen recording, cutdowns and thumbnails and translated captions (0.3.2). Tags and subtitle files are not uploaded with a post; Reelwright tells you to add them on the platform's own page.
+Editable Blender scenes need a separately installed copy of Blender. Screen recording and translated captions are not included. Tags and subtitle files are not uploaded with a post; Reelwright tells you to add them on the platform's own page.
 
 The Windows installer is unsigned. Windows SmartScreen may warn on first run.
 
@@ -67,9 +67,10 @@ One section per item of the Marketplace checklist. Quoted manifest text is marke
 |---|---|---|---|
 | Claude (Anthropic), through the Claude Code program | One of Claude or Codex is required for the script step | The user's own Claude subscription and its limits. Reelwright adds nothing | Claude account sign-in only |
 | Codex (OpenAI), through the Codex app or program | The other half of that "one of" | The user's own ChatGPT plan and its Codex limits | ChatGPT sign-in only (`forced_login_method="chatgpt"`, `session.rs` line 802) |
-| YouTube (Google) | Optional, publishing only | None from Reelwright. Google's API quota and YouTube's terms apply | Direct posting opens once Google approves Reelwright (gate G3). Until then Accounts shows YouTube as "Direct posting opens once Google approves Reelwright. Until then, Reelwright prepares the video and text and opens YouTube's upload page.", offers no Connect, and the Publish dock gives guided export |
-| LinkedIn | Optional, publishing only | None from Reelwright. LinkedIn's API terms apply | Guided export in 0.5.8. Choose the video, audience and post text on LinkedIn |
-| TikTok, Instagram, Facebook, X, Vimeo | Not used | None | Export only. Reelwright makes no call to them |
+| YouTube (Google) | Optional | Google quota and YouTube terms apply | Guided export on a public install. Direct upload requires a configured Google desktop registration and a connected channel |
+| LinkedIn | Optional | LinkedIn terms apply | Member-feed posting on the registration owner’s configured PC. A clean install offers guided export |
+| Instagram (Meta) | Optional | Meta terms and limits apply | Guided export on a public install. The conditional Reel route requires a local app registration and eligible Creator or Business account |
+| TikTok, Facebook Pages, X, Vimeo | Optional manual posting | Platform terms apply | Prepare the video and text locally, then upload on the site |
 | Hugging Face, GitHub | Not accounts. Anonymous downloads | None | Component hosts, section 5 (Blender is not included) |
 | Render helpers | Optional | None | Other Windows PCs you own, with OpenSSH Server and an NVIDIA RTX card |
 
@@ -79,17 +80,19 @@ DeloresAI charges no model, compute or API fee. Local compute is the user's own 
 
 | | Local film making | Optional render helpers (early) | Optional publishing (early) |
 |---|---|---|---|
-| What it does | Brief, script review, narration, 2D render, encode, Library, edits | Add another Windows PC with an NVIDIA RTX card and run a test render on it | Publish to YouTube when its sign-in is available. Prepare a video and text for LinkedIn and other sites |
-| Who receives what | Nothing leaves the PC except the script step: your brief, script, notes, answers and attached files go to Anthropic (Claude) or OpenAI (Codex) through their own program | The helper program (`rw-worker.exe`, about 0.75 MB) and job files go to the helper over SSH. Result files come back, checked by size and SHA-256 | For YouTube direct publishing, Google receives the video, title, caption and choices and returns your channel identity at sign-in. With LinkedIn guided export, you upload on LinkedIn yourself |
-| When transfers begin | When you start the script step. The model list is fetched earlier and carries no film content | When you press a helper action (add, install worker, test render). Not in the background | Not at sign-in, not at review. The video leaves the PC when you upload it on LinkedIn, or click **Publish** on a direct YouTube review card. A session cannot press it |
-| Retained where | In your folders. Provider retention is the provider's | On the helper in `%LOCALAPPDATA%\Reelwright\worker` until you remove the worker. Pins and profiles on this PC under `%LOCALAPPDATA%\Reelwright\bridge` | By YouTube or LinkedIn under your account. On this PC: a local record (`%LOCALAPPDATA%\Reelwright\Publishing\intents.sqlite`), a receipt in the film (`publishing\receipts`), and tokens in Windows Credential Manager |
-| How you disconnect | Sign out in the Claude or Codex program. Reelwright holds no sign-in | Forget the helper, and optionally remove the worker. The SSH key you set up stays authorized on the helper until you remove it there | Disconnect the account in Reelwright. That deletes the account and its tokens from this PC. It does not call the provider's revoke endpoint, so also remove Reelwright from your Google or LinkedIn connected-apps page |
+| What it does | Script, narration, render, encode and edit | Add a Windows PC and run a render over SSH | Prepare files for manual posting or publish to an eligible connected account from a review card |
+| Who receives what | The chosen AI provider receives the brief, messages, attachments and tool results used in your chat | The helper receives its worker and job files over SSH | The connected service receives the video, text and post settings you approve. Instagram byte upload is unconfirmed live and the alternate URL route lacks a video host in this release |
+| When transfers begin | When you use the provider, including a Socials setup chat | When you start a helper action | Account details arrive during sign-in. Submit the video with Publish on the review card or by uploading it on the site |
+| Retained where | Film files in your Library, setup chats in your local Setup folder, provider records under its policies | Job files on the helper and trust records on this PC | Local account tokens in Windows Credential Manager, publishing records on this PC, receipts in the film and posts on the chosen service |
+| How you disconnect | Sign out in the provider’s program | Forget the helper and remove its worker and SSH authorization | Disconnect in Socials, then revoke access in the service’s settings. Use Delete in Socials to remove a saved setup item separately |
 | Network | Internet for the script step and setup | Private addresses only (10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10). A public address is refused unless you explicitly allow that one helper (`crates/rw-bridge/src/net.rs`) | Internet, official HTTPS APIs only, redirects off, no proxy (`crates/rw-publish/src/transport.rs`) |
 
-Social publishing as built (`crates/rw-publish`, `spikes/rw-publish/RESULT.md`):
-- **YouTube** (once Google approves Reelwright; until then guided export). Google's installed-app sign-in with PKCE in your system browser (scopes `youtube.upload` and `youtube.readonly`). The channel is read back and must match the reviewed destination. Visibility, made-for-kids, altered or synthetic content and subscriber notification are your explicit choices, never defaults. The upload is resumable, and a receipt is written only after YouTube confirms the video.
-- **LinkedIn.** Guided export prepares an H.264 MP4 with AAC audio and the caption from your film. Open LinkedIn’s composer to upload the video, choose its visibility and publish. Tools > Accounts has no LinkedIn Connect button in 0.5.8.
-- **Other sites.** TikTok, Instagram, Facebook, X and Vimeo are manual. The video and caption are copied together into `publishing\manual` in the film and the site's own upload page is offered. Reelwright uses no browser automation and no passwords, cookies or profiles for any site (docs/PUBLISHING.md verdict).
+Social publishing uses these routes.
+
+- **YouTube.** Guided export is available on a clean install. With a configured Google desktop registration, Connect reads the channel using `youtube.readonly`. Review your visibility, audience and disclosure choices before clicking Publish to send the video using `youtube.upload`.
+- **LinkedIn.** Guided export prepares an H.264 MP4, AAC audio and your caption for manual upload. Direct posting to a personal feed requires the registration owner’s local secret matching the public client ID and a member grant. Review the account and audience before publishing. Company Page posting is unavailable.
+- **Instagram.** A clean install opens **Do it myself**. Direct Reels need a local app registration with publishing access and an eligible Creator or Business account. Personal accounts upload manually. Direct byte upload with Instagram Login is unconfirmed. The alternate URL route stops before sending because this release has no video host.
+- **Other sites.** TikTok, Facebook Pages, X and Vimeo use manual export. The film and caption are saved in `publishing\manual`. You submit them in the site’s own composer.
 - **Duplicates and failures.** A second click or an unresolved earlier dispatch stops a new upload. An ambiguous final LinkedIn post stops as "unknown" and needs a person to check the account.
 
 ### 4.3 File access
@@ -97,6 +100,7 @@ Social publishing as built (`crates/rw-publish`, `spikes/rw-publish/RESULT.md`):
 Manifest `permissions.filesystem`:
 - Reads and writes the project folders you choose (default Videos\Reelwright) and the picture, audio and font files you import or attach.
 - Stores downloaded components, settings, helper trust files and publishing records in Reelwright's own folders under %LOCALAPPDATA%.
+- Stores setup chat history, attachments, work files, checklists and credential names and dates in %LOCALAPPDATA%\Reelwright\Setup.
 - Writes each film's renders, narration and finished video inside that film's folder; exports publishing copies to publishing\manual there.
 - Reads the SSH key file you point to for render helpers (not copied) and runs the system OpenSSH client.
 
@@ -107,15 +111,16 @@ Also true, and not in the manifest for lack of room. Reelwright looks for its en
 ### 4.4 Credentials
 
 Manifest `permissions.credentials`:
-- Reelwright holds no passwords or API keys. Claude and Codex keep their own sign-ins; API-key settings are ignored.
-- If you connect YouTube or LinkedIn, sign-in tokens are kept in Windows Credential Manager and removed when you disconnect.
+- Claude and Codex retain their own AI sign-ins. Reelwright's setup tools return only stored item names and keep secret values out of the chat.
+- Socials uses Windows Credential Manager for publishing tokens, local app registrations and any keys or passwords you choose to save.
+- Confirm before setup opens provider sign-in or replaces a stored item. Disconnect to remove local account tokens. Delete saved setup items separately.
 - Render helpers use an SSH key you point to; the key stays where it is.
 
 Reelwright never sees a Claude or ChatGPT password or token, because the provider's own program holds it. The Publish step never hands a token to a Claude or Codex session. A session can only ask for a review card.
 
 ### 4.5 Network destinations
 
-Section 5 is the audit. In short: component downloads (Hugging Face and GitHub; the three Blender hosts stay declared only because the catalog names Blender as an optional part, which this release never asks for) and, only if publishing is connected, the Google and LinkedIn APIs. The Claude and Codex programs make their own connections to Anthropic and OpenAI, and those hosts are deliberately not in the manifest list (section 5.1). Render helpers are reached by SSH at private addresses you type. The app window can load nothing from the internet: its content security policy allows only the app itself and its local media host (`app/src-tauri/tauri.conf.json` line 26).
+Optional direct publishing contacts Google, LinkedIn or Meta. Instagram uses api.instagram.com and graph.instagram.com for its account and publishing APIs. A direct byte upload uses rupload.facebook.com. In a manual export your browser opens the destination. Component downloads, music search and Marketplace updates make their own requests. Claude or Codex contacts its provider under your sign-in. Optional render helpers use SSH.
 
 ### 4.6 Background activity and elevation
 
@@ -140,9 +145,11 @@ Reelwright has the DeloresAI native updater (`docs/UPDATER.md`), the same one Co
 
 ### 4.9 Privacy and telemetry
 
+The manifest links the versioned [0.5.9 privacy notice](https://github.com/delores88/reelwright/blob/v0.5.9/docs/PRIVACY-REELWRIGHT.md).
+
 Manifest `privacy`:
-- *dataLeavesDevice:* Script step: your brief, the script and notes, your answers to the writer's questions and any files you attach (up to 32 files, 256 MB) go to the provider you chose, Anthropic (Claude) or OpenAI (Codex), through that provider's own program and sign-in, when you start that step. Listing models sends no film content. Narration, rendering and encoding run on your PC and send nothing. First-launch setup downloads components from the declared hosts and sends no project data. Render helpers: if you add one, the helper program and job files go to that computer over SSH, normally on your own network. LinkedIn guided export prepares your video and caption locally. You send them to LinkedIn when you upload and publish on its website. Where YouTube direct publishing is available, clicking Publish on a review card sends the video, title, caption and options to Google. TikTok, Instagram, Facebook, X and Vimeo are export only; Reelwright sends nothing to them. Microphone clips you record stay in the film's folder unless you attach them to a message. Update check: when Reelwright starts and once a day, unless you turn it off, it asks deloresai.com whether a newer approved release exists; the request carries only Reelwright's name and version. If you approve an update in your browser, the Marketplace records that approval with your DeloresAI account, as it does for any download, and delivers the installer. No film content or usage data is sent to DeloresAI.
-- *retention:* Projects, scripts and finished films stay in folders you choose (default Videos\Reelwright) until you delete them; DeloresAI keeps no copy. Claude and Codex keep prompts and files under Anthropic's and OpenAI's own policies. A published video is kept by YouTube or LinkedIn under your account. Publishing keeps a local record and receipts on this PC and sign-in tokens in Windows Credential Manager until you disconnect the account; disconnecting removes them from this PC, and you revoke access at Google or LinkedIn separately. A render helper keeps the helper program and job files in Reelwright's folder on that PC until you remove them.
+- *dataLeavesDevice:* The Claude or Codex program you use sends your film brief, script, notes, answers and attached files to Anthropic or OpenAI under your account. A Socials setup chat can send its messages, attachments, platform checklist, connected account display name, type, status and expiry, stored item names and tool results to that provider. If you use its browser tools, page content and screenshots can also reach that provider. Reelwright’s setup tools never give either AI the value of a stored secret or sign-in token. Enter credentials in the service’s sign-in page or Reelwright’s masked prompt. Narration, rendering and encoding run locally. Component downloads send no project data. Music searches send your search terms to the source. An optional render helper receives job files over SSH. A connected service receives the browser sign-in request and returns account details. On a direct Publish click, Google receives the reviewed video, title, description and options, LinkedIn receives the video, title, commentary and audience for your member feed, or Instagram receives the video, caption and account for a Reel. The alternate public URL route has no video host in this release. Guided export writes local files. You submit the file and text to the service yourself. Public installs offer guided export for YouTube and Instagram, and for LinkedIn on a PC without the owner’s matching registration. TikTok, Facebook Pages, X and Vimeo are manual. Microphone clips stay in the film unless you attach them. The optional daily update check sends the app name and version. If you approve an update, the Marketplace records that approval under your account. Film content and setup secrets do not go to DeloresAI.
+- *retention:* Your films, drafts and receipts stay in your Library until you delete them. Local publishing history is in Reelwright’s Publishing folder. Each platform keeps posts under its own terms. Disconnect in Socials to remove an account and its tokens from this PC, and revoke access at the provider separately. Local app registrations and any passwords or keys you choose to save use Windows Credential Manager. Delete stored setup items in Socials. The Setup folder under %LOCALAPPDATA%\Reelwright contains setup chats, work files, the checklist and stored item names and dates. Archiving hides a chat. To erase local setup history, first delete unwanted saved credentials in Socials, then close Reelwright and delete that folder. Anthropic or OpenAI retains the data its program received under your account settings and its policies. A render helper keeps job files until you remove them.
 - *telemetry:* None. Reelwright sends no analytics, crash reports or usage data to DeloresAI or anyone else. Help > Send a report only saves a file you can read first; you choose whether to upload it on deloresai.com.
 
 Checked in code: none of `reelwright.exe`, `rw-bridge`, `rw-worker`, `rw-studio`, `rw-core`, `rw-agents`, `rw-voice` or `rw-motion` has an HTTP client dependency (no `reqwest`, `ureq` or `hyper` in their own manifests or in the lock files of `rw-core`, `rw-agents`, `rw-voice` and `rw-motion`). The HTTP clients in the product source are in `rw-components` and `rw-publish`. Whether the Tauri runtime inside `reelwright.exe` uses `reqwest` itself is not determined (section 7).
@@ -166,7 +173,10 @@ Checked in code: none of `reelwright.exe`, `rw-bridge`, `rw-worker`, `rw-studio`
 | `cdn-lfs.hf.co`, `cas-bridge.xethub.hf.co`, `objects.githubusercontent.com` | assumed redirect targets; not seen in the measured chains | yes | removed 2026-11-25 |
 | `www.googleapis.com` | `crates/rw-publish/src/youtube.rs` lines 9, 24, 42, 111; `oauth.rs` line 171 | no | **added** |
 | `oauth2.googleapis.com` | `oauth.rs` lines 139, 285 | no | **added** |
-| `api.linkedin.com` | `linkedin.rs` lines 16, 27, 88, 99, 126; `oauth.rs` line 176 | no | **added** |
+| `api.linkedin.com` | LinkedIn identity, video and posting APIs | no | Direct member posting with the owner’s local registration |
+| `api.instagram.com` | Instagram exchanges the authorization code with the local app registration after you consent | no | Conditional on a configured Instagram registration |
+| `graph.instagram.com` | Token exchange and renewal, professional account identity, publishing quota, Reel creation, status, publication and result link | no | Conditional on a configured Instagram registration |
+| `rupload.facebook.com` | Approved video bytes and upload authorization on the resumable Reel route | no | Conditional on a configured Instagram registration. Direct upload is unconfirmed live with Instagram Login |
 | `www.linkedin.com` | `oauth.rs` line 140 (token); `linkedin.rs` line 61 (pre-signed upload under `/dms-uploads/`) | no | **added** |
 | `api.anthropic.com` | no occurrence anywhere in the repo's code | yes | **removed** |
 | `api.openai.com` | none | yes | **removed** |
@@ -180,7 +190,7 @@ Checked in code: none of `reelwright.exe`, `rw-bridge`, `rw-worker`, `rw-studio`
 |---|---|---|
 | `accounts.google.com` | `oauth.rs` line 43 | The sign-in page. The URL is shown for your browser to open after your Connect click, and Reelwright's process does not contact it |
 | `www.linkedin.com/oauth/native-pkce/authorization` | `oauth.rs` line 45 | Same. The host is declared anyway for the other reasons above |
-| `studio.youtube.com`, `x.com`, `www.tiktok.com`, `www.instagram.com`, `business.facebook.com`, `vimeo.com` | `types.rs` lines 21 to 27 | Upload pages offered for manual posting. Your browser opens them, and Reelwright does not contact them |
+| `studio.youtube.com`, `x.com`, `www.tiktok.com`, `www.instagram.com`, `business.facebook.com`, `vimeo.com` | Manual composers in `types.rs` and Instagram sign-in in `oauth.rs` | Your browser opens these pages. Instagram also uses its website for login consent and the optional published Reel link |
 | `www.youtube.com` | `youtube.rs` line 105 | Builds a result link string only |
 | `docs.x.com` | `types.rs` line 185 | A source note inside a JSON string |
 | `127.0.0.1:<port>` | `oauth.rs` line 50 | Loopback sign-in callback, not a destination |
@@ -199,7 +209,7 @@ State on `claude/ui-slice5` (main at `6f5a151` and later merged in). The listing
 |---|---|---|
 | G1 Engine programs reach the user | "narrates, renders and encodes on your own computer" | **Met in code.** `tools/release/engine-programs.json` stages rw, rw-agents, rw-agent-mcp, rw-voice, rw-motion and now rw-pronounce in `<install>\bin\`; the slice 4 package (bf2e7b0) proved the first five in the expanded installer. rw-pronounce is in the list but **no package has been built with it yet** |
 | G2 First-launch download is wired | "On first launch Reelwright downloads the narrator voice model and ffmpeg: 3,118,262,289 bytes" | **Wired; no key needed.** The Get the film engine screen drives the bundled `rw-components.exe` (slice 4). Since 2026-11-25 its release build pins the catalog's SHA-256 instead of needing a publisher key and signature (docs/RELEASE-KEYS.md), and `package.ps1` proves the staged manager accepts the staged catalog and refuses a changed one. Not yet shown: a package built this way and a real first-launch download on a clean install |
-| G3 Publishing sign-in registered | The Publishing paragraph, the YouTube and LinkedIn integrations | The registered LinkedIn app had both products enabled. LinkedIn rejected OpenID during the real desktop PKCE authorization. The 0.5.8 release uses guided export. See `spikes/linkedin/RESULT.md`. |
+| G3 Publishing sign-in | Offer direct posting only when the local registration and the account qualify | LinkedIn uses the owner’s standard registration and matching local secret. Public YouTube and Instagram installs offer guided export. Instagram byte upload remains unconfirmed with Instagram Login |
 | G4 Blender decision | "Blender is not included" | **Decided: not included.** Removed from the manifest's `executableDownloads` and the text. The three Blender hosts remain in `permissions.domains` because the catalog still lists Blender as optional; delete them from `component-inventory.json` if the lead prefers |
 | G5 Numbers in the description | "8 GB of memory and about 8 GB of free disk", "about 2.7 seconds per second of speech", "3,118,262,289 bytes" | Memory and disk are the manifest's existing `requirements`, not freshly measured. 2.7 s is measured on a 16-core Core Ultra 9 laptop (docs/HARDWARE.md). The byte count is the catalog's required parts |
 | G6 Installer size | "The installer carries the app and its film engine" | The slice 4 package measured 15,094,959 bytes with five engine programs; rw-pronounce and the component manager add to it. The text gives no number |

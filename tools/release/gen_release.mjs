@@ -78,7 +78,7 @@ const sourceCommit = run("git", ["rev-parse", "HEAD"]).trim();
 // (tools/release, which this generator rewrites, may differ) and the working tree must hold no edits to them.
 // components/ is shipping input: rw-components.exe compiles in the SHA-256 of its catalog.
 // These inputs select and verify the OAuth registration compiled into the desktop host.
-const SHIPPING = ["app", "crates", "assets", "components", "Cargo.toml", "Cargo.lock", "tools/release/oauth-clients.json", "tools/release/build.ps1", "tools/release/provenance.mjs"];
+const SHIPPING = ["app", "crates", "assets", "components", "kb/socials", "Cargo.toml", "Cargo.lock", "tools/release/oauth-clients.json", "tools/release/build.ps1", "tools/release/provenance.mjs"];
 const engine = readJson(path.join(here, "engine-programs.json"));
 // Read before the programs list: a program built only with a publisher key may be recorded as missing.
 const provenanceEarly = (() => {
@@ -396,7 +396,6 @@ const bom = {
   components: [...files, ...components],
   dependencies: [],
 };
-writeJson(path.join(out, "payload.cdx.json"), bom);
 
 // ---- reconcile the notices with what Syft finds in the real installed payload ----------------------
 // The Marketplace inventories the expanded installer with Syft, and every package it reports needs one notice row
@@ -409,7 +408,28 @@ const payloadDir = fs.mkdtempSync(path.join(process.env.RW_SCRATCH ?? process.en
 let syftComponents;
 try {
   // Same layout as the dry run: the expanded files under expanded/ and the raw installer beside them.
-  run(seven, ["x", "-tNsis", "-y", "-bso0", "-bsp0", `-o${path.join(payloadDir, "expanded")}`, "--", installerOut]);
+  const expanded = path.join(payloadDir, "expanded");
+  run(seven, ["x", "-tNsis", "-y", "-bso0", "-bsp0", `-o${expanded}`, "--", installerOut]);
+  // Studio reads these first-party files beside the installed executable.
+  const guideDir = "kb/socials";
+  const trackedGuides = run("git", ["ls-files", "-z", "--", guideDir]).split("\0").filter(Boolean).sort();
+  const installedGuides = walkFiles(path.join(expanded, guideDir))
+    .map((file) => path.relative(expanded, file).replaceAll("\\", "/")).sort();
+  if (!trackedGuides.includes(`${guideDir}/index.json`) || JSON.stringify(trackedGuides) !== JSON.stringify(installedGuides)) {
+    throw new Error("The installed Socials guide files differ from the files tracked in kb/socials.");
+  }
+  for (const name of installedGuides) {
+    const digest = sha256(path.join(expanded, name));
+    if (digest !== sha256(path.join(repo, name))) throw new Error(`Installed Socials guide differs from this checkout: ${name}`);
+    bom.components.push({
+      type: "file",
+      "bom-ref": `file:${name}`,
+      name,
+      version,
+      hashes: [{ alg: "SHA-256", content: digest }],
+      licenses: [{ expression: FIRST_PARTY_LICENSE }],
+    });
+  }
   fs.copyFileSync(installerOut, path.join(payloadDir, installerName));
   const cdxFile = path.join(payloadDir, "..", `${path.basename(payloadDir)}.cdx.json`);
   run("syft", [`dir:${payloadDir}`, "--config", path.join(marketDir, "services/validation/syft.yaml"), "-o", `cyclonedx-json=${cdxFile}`], {
@@ -427,6 +447,7 @@ try {
 } finally {
   fs.rmSync(payloadDir, { recursive: true, force: true });
 }
+writeJson(path.join(out, "payload.cdx.json"), bom);
 const have = new Set(notices.map((n) => n.purl));
 const byNameVersion = new Map(meta.packages.map((p) => [`${p.name}@${p.version}`, p]));
 const nsisCopying = path.join(process.env.LOCALAPPDATA ?? "", "tauri", "NSIS", "COPYING");
@@ -743,6 +764,12 @@ const NEWS = {
     "Reelwright checks the prepared file against LinkedIn’s video length and size limits. Open LinkedIn’s posting page to upload the file, choose your audience and publish.",
     "LinkedIn rejected the OpenID permission needed for Reelwright’s desktop sign-in. This release uses guided export for LinkedIn.",
   ],
+  "0.5.9": [
+    "Open View > Socials (Ctrl+4) for the YouTube, LinkedIn, Instagram and TikTok guides. Follow the checklist, read the manual or start a setup chat with your own Claude or Codex. Publish shows the selected account and links back to its guide.",
+    "LinkedIn personal-feed posting is available on the registration owner's PC with the matching local app secret and member sign-in. Other PCs use guided export. Public YouTube and Instagram installs also offer a manual upload. TikTok remains export only.",
+    "Setup chats ask before opening a sign-in page or replacing a saved credential. Reelwright keeps captured secrets in Windows Credential Manager and returns only item names to the chat. Claude asks before shell commands. Codex may run trusted read-only commands without asking.",
+    "Claude Director turns can run for up to two hours. An extra-usage notice no longer ends a turn that can continue.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
@@ -856,7 +883,7 @@ const KNOWN = {
     "If Windows blocks a save while the Director adds a file, the note about it may suggest Edit > Undo. Use the asset bin's refresh button instead.",
   ],
 };
-const known = (KNOWN[version === "0.5.8" ? "0.5.7" : version] ?? []).map((line) => `- ${line}`).join("\n");
+const known = (KNOWN[["0.5.8", "0.5.9"].includes(version) ? "0.5.7" : version] ?? []).map((line) => `- ${line}`).join("\n");
 const news = NEWS[version] ?? [];
 const newsSection = news.length ? `\n## What's new\n${news.map((line) => `- ${line}`).join("\n")}\n` : "";
 write(
@@ -864,12 +891,12 @@ write(
   `# Reelwright ${version} (${prerelease ? "beta, " : ""}${version === "0.1.0" ? "first release, " : ""}early access)
 ${newsSection}
 ## What it does
-Reelwright is a free Windows desktop app that builds films from a description and the photos, clips, audio and logos you drop in, with Claude writing and composing them, using your own computers. Your Claude Code sign-in (your own Claude subscription) develops the script and plan; Codex, through your ChatGPT plan, can write it instead. On first start Reelwright checks that Claude Code is installed and signed in and links to its install page if it is missing. Narration, 2D motion graphics and encoding (ffmpeg) run on your machines. Optional captions, four film shapes for wide and phone screens, licensed music with credits and an automatic or manual mix, and post text written for each platform. You can prepare videos and post text for YouTube and LinkedIn.
+Reelwright is a free Windows desktop app that builds films from a description and the photos, clips, audio and logos you drop in, with Claude writing and composing them, using your own computers. Your Claude Code sign-in (your own Claude subscription) develops the script and plan; Codex, through your ChatGPT plan, can write it instead. On first start Reelwright checks that Claude Code is installed and signed in and links to its install page if it is missing. Narration, 2D motion graphics and encoding (ffmpeg) run on your machines. Optional captions, four film shapes for wide and phone screens, licensed music with credits and an automatic or manual mix, and post text written for each platform. Socials includes account setup and manual posting guides for YouTube, LinkedIn, Instagram and TikTok.
 
 ## Early access: what to expect
 - Render helpers (sending GPU work to other Windows PCs with NVIDIA RTX cards on your network) are early and have been tested on few machines.
-- 3D scenes are not made in this release, and Blender is not included. Narration runs on the processor; GPU narration is not working yet.
-- Direct publishing requires an enabled provider sign-in. If Tools > Accounts offers guided export, Reelwright prepares files for you to post on the site. LinkedIn in this release uses guided export. You start the upload on LinkedIn’s posting page. TikTok, Instagram, Facebook, X and Vimeo are export only.
+- Editable Blender scenes require a separately installed copy of Blender. Narration runs on the processor.
+- Direct publishing requires a supported registration and connected account. LinkedIn requires the registration owner’s local secret. Direct YouTube upload requires a separately configured Google desktop registration. Instagram Reel publishing requires a local Meta app registration and an eligible Creator or Business account. Instagram direct upload is unconfirmed, and the alternate URL route has no video host in this release. For a manual post, review the exported video and text and submit them on the platform. TikTok, Facebook Pages, X and Vimeo use manual posting.
 - The Recorder records short microphone clips inside the app; the microphone is on only while you record.
 - New in 0.3 and early: free composition from your own files has been tested with scripted writers and one live Claude-written film; the screens are new. Writing a film around several files can take several minutes and uses more of your plan.
 - New in 0.2 and early: Get from Pixabay has been tested with scripted Claude and Codex sessions, not yet with a live download, and with Claude it needs the Claude in Chrome extension. Tags and subtitle files are not uploaded with a post; add them on the platform's own page.
@@ -881,9 +908,9 @@ Reelwright is a free Windows desktop app that builds films from a description an
 - Those downloads come from the hosts listed under permissions in the manifest, are checked against pinned SHA-256 hashes, and are NOT scanned by the Marketplace (its scan covers the source and the installer only).
 
 ## Permission and data changes
-- Network: only the declared hosts (component downloads; Google and LinkedIn if you connect publishing). Your own Claude or Codex program contacts its provider by itself; those hosts are not declared because Reelwright's code does not contact them. Render helpers are reached by SSH at addresses you enter.
+- The service you connect receives the sign-in request. For a direct post, Google, LinkedIn or Instagram receives the approved video, text and settings when you click Publish. With guided export you upload in your browser. Component downloads, music search, Marketplace updates and optional SSH render helpers also use the network.
 - Files: your chosen project folders and Reelwright's own application storage folder. No administrator rights and no background services.
-- Data: script-step prompts, project text and attached files go to the provider you chose (Claude by default, or Codex). You choose when to upload the exported video and text to LinkedIn in your browser. Direct YouTube publishing sends the reviewed video and text to Google. Sign-in tokens for those are kept in Windows Credential Manager. No telemetry. Nothing goes to DeloresAI.
+- Your chosen Claude or Codex provider receives the messages and attachments you use with it. A Socials setup chat can also receive checklist and account status, tool results and browser content. Its local history and checklist stay in Reelwright’s Setup folder. Sign-in tokens and setup secrets stay in Windows Credential Manager. Disconnect a sign-in or delete a stored setup item in Socials. Reelwright sends no telemetry.
 
 ## Known issues
 ${known ? `${known}\n` : ""}- Component hosting is still being finalized; see the manifest's declared downloads.
