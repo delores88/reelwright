@@ -17,7 +17,7 @@ fn headers() -> Headers {
 pub(crate) fn verify_account(http: &dyn Transport, t: &Secret, a: &Account) -> Result<()> {
     let url = Url::parse("https://api.linkedin.com/v2/userinfo")?;
     let r = http.send(Method::GET, &url, Some(t), Headers::new(), vec![])?;
-    ensure!(r.status != 401, "LinkedIn no longer accepts this sign-in. Reconnect LinkedIn in Tools > Accounts before posting");
+    ensure!(r.status != 401, "LinkedIn no longer accepts this sign-in. Reconnect LinkedIn in Socials before posting");
     r.success()?;
     ensure!(
         r.json()?["sub"] == a.id,

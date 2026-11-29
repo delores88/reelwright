@@ -21,6 +21,12 @@ impl Vault for FakeVault {
         }
         Ok(None)
     }
+    fn instagram_client_secret(&self, app_id: &str) -> Result<Option<Secret>> {
+        if app_id == IG_APP {
+            return Ok(Some(Secret::from_native_oauth(IG_SECRET.into())?));
+        }
+        Ok(None)
+    }
     fn youtube_client_secret(&self, client_id: &str) -> Result<Option<Secret>> {
         if client_id == "fixture-client" {
             return Ok(Some(Secret::from_native_oauth("fixture-google-parameter".into())?));
@@ -125,6 +131,8 @@ impl Fixture {
         let video_name = if platform == Platform::Linkedin {
             video.resize(75_000, 0);
             format!("linkedin-{}.mp4", hex::encode(Sha256::digest(&video)))
+        } else if platform == Platform::Instagram {
+            format!("instagram-{}.mp4", hex::encode(Sha256::digest(&video)))
         } else {
             "film.mp4".into()
         };
@@ -147,6 +155,13 @@ impl Fixture {
                     notify_subscribers: false,
                 }),
             )
+        } else if platform == Platform::Instagram {
+            (
+                AccountKind::Creator,
+                oauth::INSTAGRAM.iter().map(|s| s.to_string()).collect(),
+                Visibility::Public,
+                None,
+            )
         } else {
             (
                 AccountKind::Member,
@@ -157,7 +172,7 @@ impl Fixture {
         };
         let account = Account {
             platform,
-            id: "fixture_owner".into(),
+            id: if platform == Platform::Instagram { IG_USER.into() } else { "fixture_owner".into() },
             display: "Local fixture".into(),
             kind,
             application_approved: true,
@@ -217,11 +232,22 @@ impl Fixture {
                 &[],
                 json!({"sub":self.account.id}),
             ),
+            Platform::Instagram => self.wire.step(
+                Method::GET,
+                "/v27.0/me",
+                true,
+                200,
+                &[],
+                json!({"user_id":self.account.id,"username":"fixture.studio","account_type":"MEDIA_CREATOR"}),
+            ),
             _ => unreachable!(),
         }
     }
 }
 const UP: &str = "/upload/youtube/v3/videos";
+const IG_APP: &str = "100000000000001";
+const IG_SECRET: &str = "fixture-instagram-parameter";
+const IG_USER: &str = "17800000000000001";
 #[test]
 fn youtube_click_recovery_and_receipt() -> Result<()> {
     let mut f = Fixture::new(Platform::Youtube)?;
@@ -815,7 +841,11 @@ fn protective_refusals_and_export() -> Result<()> {
         let mut d = f.draft.clone();
         d.platform = platform;
         d.youtube = None;
-        let t = f.host.review(&f.film, d, &a)?;
+        // Instagram refuses this card earlier: a private caption on an unprepared file.
+        let Ok(t) = f.host.review(&f.film, d, &a) else {
+            assert_eq!(platform, Platform::Instagram);
+            continue;
+        };
         assert!(f.host.on_publish_click(&t, &a).is_err());
     }
     assert!(f.wire.calls.lock().unwrap().is_empty());
@@ -846,5 +876,243 @@ fn protective_refusals_and_export() -> Result<()> {
     println!(
         "refused changed media, destination, revoked grant, missing choices, out-of-project files, off-domain upload URI, five unavailable/paid routes and bad OAuth state; zero transport calls. Manual export matched video and caption."
     );
+    Ok(())
+}
+
+#[test]
+fn instagram_token_exchange_sends_the_secret_and_never_reports_it() -> Result<()> {
+    const CALLBACK: &str = "http://localhost:47614/";
+    fn start() -> Result<(oauth::Authorization, Url)> {
+        let auth = oauth::Authorization::begin_instagram_local(IG_APP)?;
+        let state = auth.authorization_url().query_pairs()
+            .find(|(key, _)| key == "state").unwrap().1.into_owned();
+        let mut reply = auth.callback_url().clone();
+        reply.query_pairs_mut().append_pair("code", "fixture-code").append_pair("state", &state);
+        Ok((auth, reply))
+    }
+    let f = Fixture::new(Platform::Instagram)?;
+    let (auth, _) = start()?;
+    {
+        let browser = auth.authorization_url();
+        assert_eq!(browser.origin().ascii_serialization(), "https://www.instagram.com");
+        assert_eq!(browser.path(), "/oauth/authorize");
+        let query: BTreeMap<_, _> = browser.query_pairs().collect();
+        assert_eq!(query.len(), 5);
+        assert_eq!(query["client_id"], IG_APP);
+        assert_eq!(query["redirect_uri"], CALLBACK);
+        assert_eq!(query["response_type"], "code");
+        assert_eq!(query["scope"], "instagram_business_basic,instagram_business_content_publish");
+        assert!(!query["state"].is_empty());
+    }
+
+    // Provider errors are reduced to the status and a known type: the secret,
+    // even when echoed back in the provider's message, never appears.
+    let (auth, reply) = start()?;
+    f.wire.step(Method::POST, "/oauth/access_token", false, 400, &[],
+        json!({"error_type":"OAuthException","code":400,"error_message":format!("bad client_secret {IG_SECRET}")}));
+    let error = format!("{:#}", f.host.finish_connect(auth, &reply, true).unwrap_err());
+    assert_eq!(error, "Instagram token exchange returned HTTP 400 (OAuthException)");
+    let (auth, reply) = start()?;
+    f.wire.step(Method::POST, "/oauth/access_token", false, 200, &[],
+        json!({"data":[{"access_token":"fixture-short-lived","user_id":IG_USER,"permissions":"instagram_business_basic"}]}));
+    f.wire.step(Method::GET, "/access_token", false, 400, &[],
+        json!({"error":{"type":"OAuthException","message":format!("client_secret={IG_SECRET}")}}));
+    let error = format!("{:#}", f.host.finish_connect(auth, &reply, true).unwrap_err());
+    assert_eq!(error, "Instagram long-lived token exchange returned HTTP 400 (OAuthException)");
+    f.wire.calls.lock().unwrap().clear();
+
+    let (auth, reply) = start()?;
+    f.wire.step(Method::POST, "/oauth/access_token", false, 200, &[],
+        json!({"data":[{"access_token":"fixture-short-lived","user_id":IG_USER,
+            "permissions":"instagram_business_basic,instagram_business_content_publish"}]}));
+    f.wire.step(Method::GET, "/access_token", false, 200, &[],
+        json!({"access_token":"dummy-test-bearer","token_type":"bearer","expires_in":5_183_944}));
+    f.identity();
+    let before = now();
+    let account = f.host.finish_connect(auth, &reply, true)?;
+    assert_eq!((account.id.as_str(), account.display.as_str()), (IG_USER, "fixture.studio"));
+    assert_eq!(account.kind, AccountKind::Creator);
+    assert!((before + 5_183_944..=now() + 5_183_944).contains(&account.grant_expires_unix));
+    assert_eq!(account.api_availability(now()), "available");
+    {
+        let calls = f.wire.calls.lock().unwrap();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0].0, "https://api.instagram.com/oauth/access_token");
+        let form: BTreeMap<_, _> = url::form_urlencoded::parse(&calls[0].2).collect();
+        assert_eq!(form.len(), 5);
+        assert_eq!(form["client_id"], IG_APP);
+        assert_eq!(form["client_secret"], IG_SECRET);
+        assert_eq!(form["grant_type"], "authorization_code");
+        assert_eq!(form["redirect_uri"], CALLBACK);
+        assert_eq!(form["code"], "fixture-code");
+        let exchange = Url::parse(&calls[1].0)?;
+        assert_eq!(exchange.host_str(), Some("graph.instagram.com"));
+        let query: BTreeMap<_, _> = exchange.query_pairs().collect();
+        assert_eq!(query["grant_type"], "ig_exchange_token");
+        assert_eq!(query["client_secret"], IG_SECRET);
+        assert_eq!(query["access_token"], "fixture-short-lived");
+        assert_eq!(calls[2].0, "https://graph.instagram.com/v27.0/me?fields=user_id,username,account_type");
+    }
+    let stored = serde_json::to_string(&f.host.accounts()?)?;
+    assert!(!stored.contains(IG_SECRET) && !stored.contains("dummy-test-bearer") && !stored.contains("fixture-short-lived"));
+
+    // Renewal sends the long-lived token only, never the app secret.
+    f.wire.step(Method::GET, "/refresh_access_token", false, 200, &[],
+        json!({"access_token":"dummy-test-bearer","token_type":"bearer","expires_in":5_184_000}));
+    f.identity();
+    let renewed = f.host.refresh_instagram(&account)?;
+    assert!(renewed.grant_expires_unix > account.grant_expires_unix);
+    let calls = f.wire.calls.lock().unwrap();
+    let refresh = Url::parse(&calls[3].0)?;
+    let query: BTreeMap<_, _> = refresh.query_pairs().collect();
+    assert_eq!((query.len(), &*query["grant_type"]), (2, "ig_refresh_token"));
+    assert!(!calls[3].0.contains(IG_SECRET));
+    Ok(())
+}
+#[derive(Clone, Default)]
+struct FakeVideoHost(Arc<Mutex<Vec<String>>>);
+impl instagram::VideoHost for FakeVideoHost {
+    fn stage(&self, media: &mut Media) -> Result<Url> {
+        Ok(Url::parse(&format!("https://media.example.invalid/{}.mp4", media.sha256))?)
+    }
+    fn withdraw(&self, sha256: &str) -> Result<()> {
+        self.0.lock().unwrap().push(sha256.into());
+        Ok(())
+    }
+}
+const IG_MEDIA: &str = "/v27.0/17800000000000001/media";
+const IG_PUBLISH: &str = "/v27.0/17800000000000001/media_publish";
+const IG_QUOTA: &str = "/v27.0/17800000000000001/content_publishing_limit";
+const IG_UPLOAD: &str = "/ig-api-upload/v27.0/9001";
+impl Fixture {
+    /// Identity, then the account's posting quota, as every Instagram click reads them.
+    fn instagram_preflight(&self) {
+        self.identity();
+        self.wire.step(Method::GET, IG_QUOTA, true, 200, &[],
+            json!({"data":[{"quota_usage":3,"config":{"quota_total":100,"quota_duration":86400}}]}));
+    }
+}
+
+#[test]
+fn instagram_container_upload_status_and_publish() -> Result<()> {
+    let mut f = Fixture::new(Platform::Instagram)?;
+    f.draft.caption = "A local film. #reelwright".into();
+    // The video_url route without a hosting URL refuses before any request or record.
+    f.host.set_instagram_route(InstagramRoute::VideoUrl);
+    let ticket = f.host.review(&f.film, f.draft.clone(), &f.account)?;
+    let refused = f.host.on_publish_click(&ticket, &f.account).unwrap_err();
+    assert!(refused.to_string().contains("needs a hosting URL"), "{refused}");
+    assert!(f.wire.calls.lock().unwrap().is_empty() && f.host.history(&f.account)?.is_empty());
+
+    // Default route: resumable container, the file to rupload, status, publish, permalink.
+    f.host.set_instagram_route(InstagramRoute::Rupload);
+    let ticket = f.host.review(&f.film, f.draft.clone(), &f.account)?;
+    f.instagram_preflight();
+    f.wire.step(Method::POST, IG_MEDIA, true, 200, &[],
+        json!({"id":"9001","uri":"https://rupload.facebook.com/ig-api-upload/v27.0/9001"}));
+    f.wire.step(Method::POST, IG_UPLOAD, false, 200, &[], json!({"success":true,"message":"Upload successful."}));
+    for _ in 0..INSTAGRAM_POLLS {
+        f.wire.step(Method::GET, "/v27.0/9001", true, 200, &[], json!({"status_code":"IN_PROGRESS"}));
+    }
+    assert_eq!(f.host.on_publish_click(&ticket, &f.account)?["status"], "processing");
+    assert_eq!(f.host.history(&f.account)?[0]["status"], "instagram_processing");
+    {
+        let calls = f.wire.calls.lock().unwrap();
+        let container: Value = serde_json::from_slice(&calls[2].2)?;
+        assert_eq!(container, json!({"media_type":"REELS","upload_type":"resumable",
+            "caption":"A local film. #reelwright","share_to_feed":true}));
+        let (url, headers, body) = &calls[3];
+        assert_eq!(url, "https://rupload.facebook.com/ig-api-upload/v27.0/9001");
+        assert_eq!(headers["authorization"], "OAuth dummy-test-bearer");
+        assert_eq!(headers["offset"], "0");
+        assert_eq!(headers["file_size"], f.video.len().to_string());
+        assert_eq!(body, &f.video);
+        assert_eq!(calls[4].0, "https://graph.instagram.com/v27.0/9001?fields=status_code,status");
+    }
+    // A second click, or a new card after a restart, is refused while it processes.
+    let calls_before = f.wire.calls.lock().unwrap().len();
+    assert!(f.host.on_publish_click(&ticket, &f.account).is_err());
+    f.reopen()?;
+    let again = f.host.review(&f.film, f.draft.clone(), &f.account)?;
+    assert!(f.host.on_publish_click(&again, &f.account).is_err());
+    assert_eq!(f.wire.calls.lock().unwrap().len(), calls_before);
+
+    // Check again: the same container finishes and is published once.
+    f.identity();
+    f.wire.step(Method::GET, "/v27.0/9001", true, 200, &[], json!({"status_code":"FINISHED"}));
+    f.wire.step(Method::POST, IG_PUBLISH, true, 200, &[], json!({"id":"9100"}));
+    f.wire.step(Method::GET, "/v27.0/9100", true, 200, &[], json!({"permalink":"https://www.instagram.com/reel/Fixture1/"}));
+    let receipt = f.host.recover(&ticket.id, &f.account)?;
+    assert_eq!((&receipt["status"], &receipt["post_id"]), (&json!("published"), &json!("9100")));
+    assert_eq!(receipt["url"], "https://www.instagram.com/reel/Fixture1/");
+    {
+        let calls = f.wire.calls.lock().unwrap();
+        let n = calls.len();
+        assert_eq!(serde_json::from_slice::<Value>(&calls[n - 2].2)?, json!({"creation_id":"9001"}));
+        assert_eq!(calls[n - 1].0, "https://graph.instagram.com/v27.0/9100?fields=permalink");
+    }
+    let path = f.film.join("publishing/receipts").join(format!("{}.json", ticket.id));
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path)?)?, receipt);
+    assert!(f.wire.queue.lock().unwrap().is_empty());
+
+    // The video_url route, with a host: Meta fetches the served file; ERROR closes it unposted.
+    let served = FakeVideoHost::default();
+    f.host.set_video_host(Box::new(served.clone()));
+    // The same film and text already posted: a different caption makes a new card.
+    f.draft.caption = "A second cut.".into();
+    let hosted = f.host.review(&f.film, f.draft.clone(), &f.account)?;
+    f.instagram_preflight();
+    f.wire.step(Method::POST, IG_MEDIA, true, 200, &[], json!({"id":"9003"}));
+    f.wire.step(Method::GET, "/v27.0/9003", true, 200, &[], json!({"status_code":"ERROR"}));
+    let failed = f.host.on_publish_click(&hosted, &f.account).unwrap_err();
+    assert!(failed.to_string().contains("could not process this video (ERROR)"), "{failed}");
+    let sha = hex::encode(Sha256::digest(&f.video));
+    let calls = f.wire.calls.lock().unwrap();
+    let body: Value = serde_json::from_slice(&calls[calls.len() - 2].2)?;
+    assert_eq!(body["video_url"], format!("https://media.example.invalid/{sha}.mp4"));
+    assert_eq!(served.0.lock().unwrap().as_slice(), [sha]);
+    let rows = f.host.history(&f.account)?;
+    assert_eq!(rows.iter().find(|r| r["id"] == hosted.id()).unwrap()["status"], "closed_absent");
+    assert!(instagram_post_url("https://www.instagram.com.example/reel/x/").is_none());
+    Ok(())
+}
+
+#[test]
+fn instagram_upload_drop_is_unknown_and_never_sent_again() -> Result<()> {
+    let mut f = Fixture::new(Platform::Instagram)?;
+    let ticket = f.host.review(&f.film, f.draft.clone(), &f.account)?;
+    f.instagram_preflight();
+    f.wire.step(Method::POST, IG_MEDIA, true, 200, &[], json!({"id":"9001"}));
+    // The connection drops while the video is sent: it may or may not have arrived.
+    f.wire.queue.lock().unwrap().push_back((Method::POST, IG_UPLOAD, false, None));
+    assert!(f.host.on_publish_click(&ticket, &f.account).is_err());
+    assert_eq!(f.host.history(&f.account)?[0]["status"], "instagram_upload");
+    f.reopen()?;
+    let calls_before = f.wire.calls.lock().unwrap().len();
+    assert!(f.host.on_publish_click(&ticket, &f.account).is_err());
+    let retry = f.host.review(&f.film, f.draft.clone(), &f.account)?;
+    assert!(f.host.on_publish_click(&retry, &f.account).is_err());
+    assert_eq!(f.wire.calls.lock().unwrap().len(), calls_before);
+
+    // Finishing reads the container instead of sending the file again. It
+    // arrived; the publish reply is then lost, and the post is unknown.
+    f.identity();
+    f.wire.step(Method::GET, "/v27.0/9001", true, 200, &[], json!({"status_code":"FINISHED"}));
+    f.wire.queue.lock().unwrap().push_back((Method::POST, IG_PUBLISH, true, None));
+    assert!(f.host.recover(&ticket.id, &f.account).is_err());
+    assert!(f.wire.calls.lock().unwrap().iter().filter(|c| c.0.contains("rupload")).count() == 1);
+    assert_eq!(f.host.history(&f.account)?[0]["status"], "unknown");
+    f.reopen()?;
+    let calls_before = f.wire.calls.lock().unwrap().len();
+    assert!(f.host.recover(&ticket.id, &f.account).is_err());
+    assert!(f.host.on_publish_click(&ticket, &f.account).is_err());
+    assert_eq!(f.wire.calls.lock().unwrap().len(), calls_before);
+    // Only the user's look settles it; a post they saw is never sent again.
+    f.host.reconcile_after_destination_check(&ticket.id, &f.account, ObservedDelivery::Present)?;
+    let after = f.host.review(&f.film, f.draft.clone(), &f.account)?;
+    assert!(f.host.on_publish_click(&after, &f.account).is_err());
+    assert_eq!(f.host.history(&f.account)?[0]["status"], "closed_present");
+    assert_eq!(f.wire.calls.lock().unwrap().len(), calls_before);
+    assert!(!f.film.join("publishing/receipts").exists());
     Ok(())
 }

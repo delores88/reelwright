@@ -60,6 +60,7 @@ export interface LibFilm {
   review?: string;
   needs_you?: boolean;
   linkedin_posts?: string[];
+  instagram_posts?: string[];
   rendered_on?: string;
   /** Preview only: which sample poster drawing to use (TODO(engine): a real poster frame from rw-media). */
   poster?: number;

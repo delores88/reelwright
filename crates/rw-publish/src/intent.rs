@@ -348,7 +348,8 @@ impl Host {
         ensure!(
             matches!(
                 row.status.as_str(),
-                "resumable" | "linkedin_processing" | "processing"
+                "resumable" | "linkedin_processing" | "instagram_upload" | "instagram_processing"
+                    | "processing"
             ),
             "delivery unresolved; inspect the official destination"
         );
@@ -374,6 +375,24 @@ impl Host {
                     &row.sha,
                     row.approved,
                     video,
+                    &token,
+                    account,
+                )
+            }
+            ("instagram_upload" | "instagram_processing", Platform::Instagram) => {
+                let media = row.media(&draft, seal.bytes)?;
+                let value = receipt.context("missing approved container")?;
+                let container = value["container"]
+                    .as_str()
+                    .context("missing approved container id")?;
+                instagram::verify_account(self.http.as_ref(), &token, account)?;
+                self.finish_instagram(
+                    id,
+                    &draft,
+                    &media.root,
+                    &row.sha,
+                    row.approved,
+                    container,
                     &token,
                     account,
                 )

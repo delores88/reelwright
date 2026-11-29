@@ -392,7 +392,7 @@ function ReviewCard(props: { d: Dest }) {
                 <button type="button" class="tbn ol" data-answer="absent" onClick={() => void settle(d(), "absent")} disabled={d().state === "working"}>
                   It is not there
                 </button>
-                <Show when={d().platform === "youtube"}>
+                <Show when={d().platform === "youtube" || d().platform === "instagram"}>
                   <button type="button" class="tbn" onClick={() => void settle(d(), "recover")} disabled={d().state === "working"}>
                     Try to finish the upload
                   </button>
@@ -529,7 +529,7 @@ function PendingList() {
                           <button type="button" class="tbn ol" data-answer="absent" disabled={busy()} onClick={() => void settlePending(p, "absent")}>
                             It is not there
                           </button>
-                          <Show when={p.phase === "resumable"}>
+                          <Show when={p.phase === "resumable" || p.phase === "instagram_upload"}>
                             <button type="button" class="tbn" disabled={busy()} onClick={() => void settlePending(p, "recover")}>
                               Try to finish the upload
                             </button>

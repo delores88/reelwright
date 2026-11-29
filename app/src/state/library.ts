@@ -88,7 +88,7 @@ export function search(q: string) {
   searchTimer = window.setTimeout(() => void runSearch(q), 150);
 }
 export const STATUS_WORD: Record<LibFilm["status"], string> = { writing: "Writing", script: "Script ready", voiced: "Voiced", rendered: "Scenes rendered", made: "Draft" };
-export const statusOf = (f: LibFilm) => f.linkedin_posts?.length ? "Published" : (f.review ?? STATUS_WORD[f.status]);
+export const statusOf = (f: LibFilm) => f.linkedin_posts?.length || f.instagram_posts?.length ? "Published" : (f.review ?? STATUS_WORD[f.status]);
 export const projectOf = (f: LibFilm) => lib.data?.projects.find((p) => p.id === f.project) ?? null;
 export const colorOf = (f: LibFilm) => projectOf(f)?.color ?? null;
 

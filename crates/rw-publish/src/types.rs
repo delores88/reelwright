@@ -84,6 +84,23 @@ pub fn check_linkedin_size(bytes: u64) -> Result<()> {
     );
     Ok(())
 }
+/// Instagram's documented Reels duration: 3 seconds to 15 minutes.
+pub fn check_instagram_duration(seconds: f64) -> Result<()> {
+    ensure!(
+        (3.0..=900.0).contains(&seconds),
+        "Instagram Reels must be 3 seconds to 15 minutes long. This video is {seconds:.3} seconds."
+    );
+    Ok(())
+}
+
+/// Instagram's documented Reels file size cap is 300 MB.
+pub fn check_instagram_size(bytes: u64) -> Result<()> {
+    ensure!(
+        (1..=300_000_000).contains(&bytes),
+        "Instagram Reels can be at most 300 MB. The prepared video is {bytes} bytes."
+    );
+    Ok(())
+}
 impl Draft {
     pub fn validate(&self) -> Result<()> {
         ensure!(identifier(&self.account), "invalid account identifier");
@@ -120,6 +137,14 @@ impl Draft {
                     Visibility::Public | Visibility::Connections
                 ) && self.caption.chars().count() <= 3000,
                 "invalid LinkedIn visibility or commentary"
+            ),
+            // Documented caption limits: 2,200 characters, 30 hashtags, 20 @ tags.
+            Platform::Instagram => ensure!(
+                self.visibility == Visibility::Public
+                    && self.caption.chars().count() <= 2200
+                    && self.caption.matches('#').count() <= 30
+                    && self.caption.matches('@').count() <= 20,
+                "Instagram captions allow 2,200 characters, 30 hashtags and 20 @ tags, and posts follow the account's own privacy"
             ),
             _ => (),
         }
@@ -158,7 +183,8 @@ impl Account {
         let availability = self.api_availability(now);
         ensure!(
             availability != "reconnect_required",
-            "Reconnect LinkedIn in Tools > Accounts before posting"
+            "Reconnect {} in Socials before posting",
+            if self.platform == Platform::Instagram { "Instagram" } else { "LinkedIn" }
         );
         ensure!(
             availability == "available",
@@ -172,7 +198,7 @@ impl Account {
             return "application_access_required";
         }
         // Reserve time to upload and finalize the video while the grant is valid.
-        if self.platform == Platform::Linkedin
+        if matches!(self.platform, Platform::Linkedin | Platform::Instagram)
             && self.grant_expires_unix <= now.saturating_add(15 * 60)
         {
             return "reconnect_required";
@@ -194,6 +220,13 @@ impl Account {
                     && scope("w_member_social")
                     && scope("openid")
                     && scope("profile") =>
+            {
+                "available"
+            }
+            Platform::Instagram
+                if matches!(self.kind, AccountKind::Creator | AccountKind::Business)
+                    && scope("instagram_business_basic")
+                    && scope("instagram_business_content_publish") =>
             {
                 "available"
             }

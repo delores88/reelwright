@@ -39,6 +39,19 @@ pub(crate) trait Transport: Send {
         headers: Headers,
         body: Vec<u8>,
     ) -> Result<Reply>;
+    /// A request authorized as `Authorization: OAuth <token>` (Meta's rupload
+    /// host). Fakes see the header; the real client marks it sensitive.
+    fn send_oauth(
+        &self,
+        method: Method,
+        url: &Url,
+        token: &Secret,
+        mut headers: Headers,
+        body: Vec<u8>,
+    ) -> Result<Reply> {
+        headers.insert("authorization".into(), format!("OAuth {}", token.0.as_str()));
+        self.send(method, url, None, headers, body)
+    }
 }
 pub(crate) struct Http(Client);
 impl Http {
@@ -70,7 +83,35 @@ impl Transport for Http {
         for (k, v) in headers {
             request = request.header(k, v);
         }
-        let response = request.body(body).send().map_err(|_| {
+        self.finish(request.body(body))
+    }
+    fn send_oauth(
+        &self,
+        method: Method,
+        url: &Url,
+        token: &Secret,
+        headers: Headers,
+        body: Vec<u8>,
+    ) -> Result<Reply> {
+        let mut value = reqwest::header::HeaderValue::from_str(&format!("OAuth {}", token.0.as_str()))
+            .map_err(|_| anyhow::anyhow!("invalid stored credential"))?;
+        value.set_sensitive(true);
+        // One request carries the whole Reel (at most 300 MB): allow about 256 KB/s.
+        let seconds = 120 + body.len() as u64 / 250_000;
+        let mut request = self
+            .0
+            .request(method, url.clone())
+            .timeout(Duration::from_secs(seconds))
+            .header(reqwest::header::AUTHORIZATION, value);
+        for (k, v) in headers {
+            request = request.header(k, v);
+        }
+        self.finish(request.body(body))
+    }
+}
+impl Http {
+    fn finish(&self, request: reqwest::blocking::RequestBuilder) -> Result<Reply> {
+        let response = request.send().map_err(|_| {
             anyhow::anyhow!("official API transport unavailable; delivery may be unknown")
         })?;
         let status = response.status().as_u16();

@@ -516,6 +516,20 @@ function Details() {
                     )}
                   </For>
                 </Show>
+                <Show when={f().instagram_posts?.length}>
+                  <div class="sec">Posted to Instagram</div>
+                  <For each={f().instagram_posts}>
+                    {(url) => (
+                      <div class="dr">
+                        <I n="globe" s="xs" />
+                        <a href={url} class="ell" title={url} onClick={(event) => {
+                          event.preventDefault();
+                          void s4.open(url).catch(() => tell("The Instagram post could not be opened."));
+                        }}>{url}</a>
+                      </div>
+                    )}
+                  </For>
+                </Show>
                 <div class="sec">Cuts</div>
                 <For each={d()?.cuts ?? []} fallback={<div class="dr off"><span class="faint">No cuts yet</span></div>}>
                   {(c, i) => <Cut name={c.name === "film" ? "Draft" : c.name} meta={ago(c.modified_ms)} cur={i() === 0} />}
