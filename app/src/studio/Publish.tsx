@@ -351,6 +351,7 @@ function ReviewCard(props: { d: Dest }) {
           <div class="pcf">
             <span class="faint">Nothing has left this computer. Publish sends this exact file of {d().filmName}.</span>
             <span class="grow" />
+            <HandLink p={d().platform} />
             <button type="button" class="pbn" data-action="publish" disabled={d().state === "working" || c().account.availability !== "available" || stale(d())} onClick={() => void publishCard(d())}>
               <Show when={d().state === "working"} fallback={<I n="publish" s="s" />}>
                 <I n="spin" s="s" />
@@ -442,6 +443,9 @@ function ExportCard(props: { d: Dest }) {
       </div>
       <Show when={d().error}>{(e) => <Callout error={e()} />}</Show>
       <div class="pcf">
+        <button type="button" class="lnk" data-action="manual" onClick={() => openSocials(d().platform, "manual")}>
+          Do it myself: posting by hand on {nameOf(d().platform)}
+        </button>
         <span class="grow" />
         <Show
           when={d().exported}
@@ -548,6 +552,79 @@ function PendingList() {
   );
 }
 
+/** A destination chip's second line: the account it posts through, or what it needs. */
+function chipWords(p: Platform): string {
+  if (rowOf(p)?.route !== "api") return "export";
+  const a = accountOf(p);
+  if (!a) return "not connected";
+  return a.availability === "available" ? `as ${a.display}` : "needs action";
+}
+
+/** "How to post this by hand": the platform's Do it myself guide in the Socials view. */
+function HandLink(props: { p: Platform }) {
+  return (
+    <button type="button" class="lnk phand" data-action="manual" title={`What Reelwright does for ${nameOf(props.p)}, step by step, to do it yourself`} onClick={() => openSocials(props.p, "manual")}>
+      How to post this by hand
+    </button>
+  );
+}
+
+/**
+ * Each chosen destination's account, as the Socials view shows it (one account list for both):
+ * the account a post goes through, and Connect or Fix, which open Socials on that platform.
+ */
+function DestAccounts() {
+  return (
+    <div class="paccs">
+      <For each={pub.selected}>
+        {(p) => {
+          const a = () => accountOf(p);
+          const api = () => rowOf(p)?.route === "api";
+          return (
+            <div class="pacc" data-platform={p}>
+              <b>{nameOf(p)}</b>
+              <Show
+                when={api()}
+                fallback={
+                  <>
+                    <span class="faint ell">export, then post on {nameOf(p)}'s own page</span>
+                    <button type="button" class="lnk" onClick={() => openSocials(p, "manual")}>
+                      Do it myself
+                    </button>
+                  </>
+                }
+              >
+                <Show
+                  when={a()}
+                  fallback={
+                    <>
+                      <span class="faint ell">not connected</span>
+                      <button type="button" class="lnk" data-action="connect" onClick={() => openSocials(p, "guided")}>
+                        Connect
+                      </button>
+                    </>
+                  }
+                >
+                  {(acc) => (
+                    <>
+                      <span class="ell">
+                        {acc().availability === "available" ? `posts as ${acc().display}` : acc().health}
+                      </span>
+                      <button type="button" class="lnk" data-action={acc().availability === "available" ? "account" : "fix"} onClick={() => openSocials(p, "guided")}>
+                        {acc().availability === "available" ? "Change in Socials" : "Fix"}
+                      </button>
+                    </>
+                  )}
+                </Show>
+              </Show>
+            </div>
+          );
+        }}
+      </For>
+    </div>
+  );
+}
+
 /** The Publish dock: destinations, the text, the platform's own choices, then a card per destination. */
 export function PublishPanel() {
   const choose = (p: Platform) => setPub("selected", (s) => (s.includes(p) ? s.filter((x) => x !== p) : [...s, p]));
@@ -563,7 +640,7 @@ export function PublishPanel() {
             {(r) => (
               <button type="button" class="pchip" classList={{ on: pub.selected.includes(r.platform) }} data-platform={r.platform} onClick={() => choose(r.platform)} title={r.note}>
                 {r.name}
-                <small>{r.route === "api" ? (accountOf(r.platform) ? "connected" : "not connected") : "export"}</small>
+                <small>{chipWords(r.platform)}</small>
               </button>
             )}
           </For>
@@ -573,6 +650,7 @@ export function PublishPanel() {
             Socials
           </button>
         </div>
+        <DestAccounts />
         <div class="pform">
           <input class="pubin" placeholder={`Title (${film.name})`} value={pub.title} onInput={(e) => setPub("title", e.currentTarget.value)} aria-label="Title" />
           <textarea class="pubin" rows={2} placeholder="Description" value={pub.caption} onInput={(e) => setPub("caption", e.currentTarget.value)} aria-label="Description" />
@@ -640,6 +718,7 @@ export function PublishPanel() {
                         <div class="pcf">
                           <span class="faint">Connect an account to publish here, or export instead.</span>
                           <span class="grow" />
+                          <HandLink p={d.platform} />
                           <button type="button" class="tbn ol" onClick={() => openSocials(d.platform, "guided")}>
                             Connect {nameOf(d.platform)}
                           </button>
