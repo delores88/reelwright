@@ -1,14 +1,17 @@
 //! Instagram Reels through the Instagram API with Instagram Login
 //! (graph.instagram.com, Graph API v27.0).
 //!
-//! Meta documents one way for this login type to deliver a Reel's bytes: a
-//! container whose `video_url` Meta fetches from a public HTTPS address. The
-//! resumable upload to rupload.facebook.com is documented only for apps using
-//! Facebook Login for Business. Publishing therefore needs a [`VideoHost`] that
-//! serves the approved file at a short-lived public URL. No such host exists
-//! yet, so the native host refuses an Instagram publish before anything is sent.
-use super::transport::{Headers, Transport, json_headers};
-use super::{Account, AccountKind, Draft, Media, Result, Secret};
+//! Two routes deliver a Reel's bytes ([`InstagramRoute`]):
+//! - `Rupload` (default): a resumable container, then the file to
+//!   rupload.facebook.com with `Authorization: OAuth`. Meta documents this only
+//!   for Facebook Login for Business; with an Instagram Login token it is
+//!   UNTESTED LIVE and may be refused.
+//! - `VideoUrl`: the documented Instagram Login route. Meta fetches the file
+//!   from a public HTTPS URL that a [`VideoHost`] serves. No host exists yet, so
+//!   this route refuses a publish before anything is sent ("needs a hosting URL").
+use super::transport::{Headers, Transport, endpoint, json_headers};
+use super::{Account, AccountKind, Draft, Media, Result, Secret, check_instagram_size};
+use std::io::{Read, Seek};
 use crate::oauth::instagram_id;
 use anyhow::{Context, ensure};
 use reqwest::Method;
@@ -25,13 +28,36 @@ pub(crate) trait VideoHost: Send {
     fn withdraw(&self, sha256: &str) -> Result<()>;
 }
 
-/// Whether this copy can publish Instagram Reels: it needs a public video host.
+/// How the approved file reaches Instagram.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstagramRoute {
+    /// Resumable upload to rupload.facebook.com. Untested live with Instagram Login.
+    Rupload,
+    /// Meta fetches a public `video_url` served by a [`VideoHost`].
+    VideoUrl,
+}
+
+/// The route this copy uses: `RW_INSTAGRAM_ROUTE=video_url` selects the
+/// documented URL route; anything else, the direct upload.
+pub fn instagram_route() -> InstagramRoute {
+    match std::env::var("RW_INSTAGRAM_ROUTE").as_deref() {
+        Ok("video_url") => InstagramRoute::VideoUrl,
+        _ => InstagramRoute::Rupload,
+    }
+}
+
+/// Whether a public video host is available for the `VideoUrl` route.
 pub fn instagram_video_host_present() -> bool {
     false
 }
 
-/// Said wherever an Instagram publish is refused for want of the host.
-pub const NEEDS_VIDEO_HOST: &str = "Instagram publishing needs a public video host, which this copy of Reelwright does not have yet. Nothing was sent";
+/// Whether this copy can deliver a Reel on its selected route.
+pub fn instagram_publishing_ready() -> bool {
+    instagram_route() == InstagramRoute::Rupload || instagram_video_host_present()
+}
+
+/// Said wherever the `VideoUrl` route is refused for want of the host.
+pub const NEEDS_VIDEO_HOST: &str = "Instagram publishing through a video URL needs a hosting URL, which this copy of Reelwright does not have yet. Nothing was sent";
 
 pub(crate) struct Me {
     pub id: String,
@@ -108,6 +134,56 @@ pub(crate) fn create_container(
     instagram_id(&r.json()?["id"]).context("missing Instagram container id")
 }
 
+/// A resumable Reel container. Returns its id and the rupload address.
+pub(crate) fn create_resumable(http: &dyn Transport, t: &Secret, d: &Draft) -> Result<(String, Url)> {
+    let body = json!({"media_type":"REELS","upload_type":"resumable",
+        "caption":d.caption,"share_to_feed":true});
+    let r = http.send(
+        Method::POST,
+        &graph(&format!("{}/media", d.account))?,
+        Some(t),
+        json_headers(),
+        serde_json::to_vec(&body)?,
+    )?;
+    ensure!(
+        (200..300).contains(&r.status),
+        "Instagram refused the Reel (HTTP {})",
+        r.status
+    );
+    let v = r.json()?;
+    let container = instagram_id(&v["id"]).context("missing Instagram container id")?;
+    let expected = format!("/ig-api-upload/v27.0/{container}");
+    let uri = match v["uri"].as_str() {
+        Some(raw) => endpoint(raw, "rupload.facebook.com", "/ig-api-upload/")?,
+        None => Url::parse(&format!("https://rupload.facebook.com{expected}"))?,
+    };
+    ensure!(
+        uri.path().trim_end_matches('/').ends_with(&format!("/{container}")) && uri.query().is_none(),
+        "refused untrusted upload endpoint"
+    );
+    Ok((container, uri))
+}
+
+/// The whole approved file in one request, from byte 0.
+pub(crate) fn upload(http: &dyn Transport, t: &Secret, uri: &Url, m: &mut Media) -> Result<()> {
+    check_instagram_size(m.bytes)?;
+    let mut bytes = Vec::with_capacity(m.bytes as usize);
+    m.file.rewind()?;
+    m.file.read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 == m.bytes, "video changed since review");
+    let headers = Headers::from([
+        ("offset".into(), "0".into()),
+        ("file_size".into(), m.bytes.to_string()),
+    ]);
+    let r = http.send_oauth(Method::POST, uri, t, headers, bytes)?;
+    ensure!(
+        (200..300).contains(&r.status) && r.json()?["success"] == json!(true),
+        "Instagram did not accept the upload (HTTP {})",
+        r.status
+    );
+    Ok(())
+}
+
 pub(crate) enum ContainerStatus {
     InProgress,
     Finished,
@@ -132,6 +208,30 @@ pub(crate) fn status(http: &dyn Transport, t: &Secret, container: &str) -> Resul
         Some("PUBLISHED") => anyhow::bail!("Instagram reports this Reel already published; look at Instagram"),
         _ => anyhow::bail!("Instagram video processing status unavailable"),
     }
+}
+
+/// Refuse when Instagram says the account's moving 24-hour API posting quota is
+/// used up (`content_publishing_limit`). Meta's pages give 100 and 50 posts; the
+/// endpoint's own `quota_total` decides. An unreadable answer does not block.
+pub(crate) fn check_quota(http: &dyn Transport, t: &Secret, d: &Draft) -> Result<()> {
+    let Ok(r) = http.send(
+        Method::GET,
+        &graph(&format!("{}/content_publishing_limit?fields=quota_usage,config", d.account))?,
+        Some(t),
+        Headers::new(),
+        vec![],
+    ) else {
+        return Ok(());
+    };
+    let v = r.json().unwrap_or_default();
+    let row = &v["data"][0];
+    if let (Some(used), Some(total)) = (row["quota_usage"].as_u64(), row["config"]["quota_total"].as_u64()) {
+        ensure!(
+            used < total,
+            "Instagram's limit of {total} API posts in 24 hours is used up for this account. Try again later. Nothing was sent"
+        );
+    }
+    Ok(())
 }
 
 /// Publish a finished container. A lost reply leaves the post unknown.

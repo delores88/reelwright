@@ -969,7 +969,6 @@ fn instagram_token_exchange_sends_the_secret_and_never_reports_it() -> Result<()
     assert!(!calls[3].0.contains(IG_SECRET));
     Ok(())
 }
-
 #[derive(Clone, Default)]
 struct FakeVideoHost(Arc<Mutex<Vec<String>>>);
 impl instagram::VideoHost for FakeVideoHost {
@@ -981,41 +980,59 @@ impl instagram::VideoHost for FakeVideoHost {
         Ok(())
     }
 }
+const IG_MEDIA: &str = "/v27.0/17800000000000001/media";
+const IG_PUBLISH: &str = "/v27.0/17800000000000001/media_publish";
+const IG_QUOTA: &str = "/v27.0/17800000000000001/content_publishing_limit";
+const IG_UPLOAD: &str = "/ig-api-upload/v27.0/9001";
+impl Fixture {
+    /// Identity, then the account's posting quota, as every Instagram click reads them.
+    fn instagram_preflight(&self) {
+        self.identity();
+        self.wire.step(Method::GET, IG_QUOTA, true, 200, &[],
+            json!({"data":[{"quota_usage":3,"config":{"quota_total":100,"quota_duration":86400}}]}));
+    }
+}
 
 #[test]
-fn instagram_container_processing_publish_and_permalink() -> Result<()> {
+fn instagram_container_upload_status_and_publish() -> Result<()> {
     let mut f = Fixture::new(Platform::Instagram)?;
     f.draft.caption = "A local film. #reelwright".into();
-    // This release has no public video host: refused before any request or record.
+    // The video_url route without a hosting URL refuses before any request or record.
+    f.host.set_instagram_route(InstagramRoute::VideoUrl);
     let ticket = f.host.review(&f.film, f.draft.clone(), &f.account)?;
     let refused = f.host.on_publish_click(&ticket, &f.account).unwrap_err();
-    assert!(refused.to_string().contains("needs a public video host"), "{refused}");
+    assert!(refused.to_string().contains("needs a hosting URL"), "{refused}");
     assert!(f.wire.calls.lock().unwrap().is_empty() && f.host.history(&f.account)?.is_empty());
 
-    let served = FakeVideoHost::default();
-    f.host.set_video_host(Box::new(served.clone()));
+    // Default route: resumable container, the file to rupload, status, publish, permalink.
+    f.host.set_instagram_route(InstagramRoute::Rupload);
     let ticket = f.host.review(&f.film, f.draft.clone(), &f.account)?;
-    f.identity();
-    f.wire.step(Method::POST, "/v27.0/17800000000000001/media", true, 200, &[], json!({"id":"9001"}));
+    f.instagram_preflight();
+    f.wire.step(Method::POST, IG_MEDIA, true, 200, &[],
+        json!({"id":"9001","uri":"https://rupload.facebook.com/ig-api-upload/v27.0/9001"}));
+    f.wire.step(Method::POST, IG_UPLOAD, false, 200, &[], json!({"success":true,"message":"Upload successful."}));
     for _ in 0..INSTAGRAM_POLLS {
         f.wire.step(Method::GET, "/v27.0/9001", true, 200, &[], json!({"status_code":"IN_PROGRESS"}));
     }
-    let first = f.host.on_publish_click(&ticket, &f.account)?;
-    assert_eq!(first["status"], "processing");
+    assert_eq!(f.host.on_publish_click(&ticket, &f.account)?["status"], "processing");
     assert_eq!(f.host.history(&f.account)?[0]["status"], "instagram_processing");
     {
         let calls = f.wire.calls.lock().unwrap();
-        let container: Value = serde_json::from_slice(&calls[1].2)?;
-        let sha = hex::encode(Sha256::digest(&f.video));
-        assert_eq!(container, json!({"media_type":"REELS","caption":"A local film. #reelwright","share_to_feed":true,
-            "video_url":format!("https://media.example.invalid/{sha}.mp4")}));
-        assert_eq!(calls[2].0, "https://graph.instagram.com/v27.0/9001?fields=status_code,status");
+        let container: Value = serde_json::from_slice(&calls[2].2)?;
+        assert_eq!(container, json!({"media_type":"REELS","upload_type":"resumable",
+            "caption":"A local film. #reelwright","share_to_feed":true}));
+        let (url, headers, body) = &calls[3];
+        assert_eq!(url, "https://rupload.facebook.com/ig-api-upload/v27.0/9001");
+        assert_eq!(headers["authorization"], "OAuth dummy-test-bearer");
+        assert_eq!(headers["offset"], "0");
+        assert_eq!(headers["file_size"], f.video.len().to_string());
+        assert_eq!(body, &f.video);
+        assert_eq!(calls[4].0, "https://graph.instagram.com/v27.0/9001?fields=status_code,status");
     }
-    // A second click on the same card, or a new card, is refused while it processes.
+    // A second click, or a new card after a restart, is refused while it processes.
     let calls_before = f.wire.calls.lock().unwrap().len();
     assert!(f.host.on_publish_click(&ticket, &f.account).is_err());
     f.reopen()?;
-    f.host.set_video_host(Box::new(served.clone()));
     let again = f.host.review(&f.film, f.draft.clone(), &f.account)?;
     assert!(f.host.on_publish_click(&again, &f.account).is_err());
     assert_eq!(f.wire.calls.lock().unwrap().len(), calls_before);
@@ -1023,11 +1040,10 @@ fn instagram_container_processing_publish_and_permalink() -> Result<()> {
     // Check again: the same container finishes and is published once.
     f.identity();
     f.wire.step(Method::GET, "/v27.0/9001", true, 200, &[], json!({"status_code":"FINISHED"}));
-    f.wire.step(Method::POST, "/v27.0/17800000000000001/media_publish", true, 200, &[], json!({"id":"9100"}));
+    f.wire.step(Method::POST, IG_PUBLISH, true, 200, &[], json!({"id":"9100"}));
     f.wire.step(Method::GET, "/v27.0/9100", true, 200, &[], json!({"permalink":"https://www.instagram.com/reel/Fixture1/"}));
     let receipt = f.host.recover(&ticket.id, &f.account)?;
-    assert_eq!(receipt["status"], "published");
-    assert_eq!(receipt["post_id"], "9100");
+    assert_eq!((&receipt["status"], &receipt["post_id"]), (&json!("published"), &json!("9100")));
     assert_eq!(receipt["url"], "https://www.instagram.com/reel/Fixture1/");
     {
         let calls = f.wire.calls.lock().unwrap();
@@ -1037,33 +1053,59 @@ fn instagram_container_processing_publish_and_permalink() -> Result<()> {
     }
     let path = f.film.join("publishing/receipts").join(format!("{}.json", ticket.id));
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path)?)?, receipt);
-    assert_eq!(served.0.lock().unwrap().len(), 1);
     assert!(f.wire.queue.lock().unwrap().is_empty());
+
+    // The video_url route, with a host: Meta fetches the served file; ERROR closes it unposted.
+    let served = FakeVideoHost::default();
+    f.host.set_video_host(Box::new(served.clone()));
+    // The same film and text already posted: a different caption makes a new card.
+    f.draft.caption = "A second cut.".into();
+    let hosted = f.host.review(&f.film, f.draft.clone(), &f.account)?;
+    f.instagram_preflight();
+    f.wire.step(Method::POST, IG_MEDIA, true, 200, &[], json!({"id":"9003"}));
+    f.wire.step(Method::GET, "/v27.0/9003", true, 200, &[], json!({"status_code":"ERROR"}));
+    let failed = f.host.on_publish_click(&hosted, &f.account).unwrap_err();
+    assert!(failed.to_string().contains("could not process this video (ERROR)"), "{failed}");
+    let sha = hex::encode(Sha256::digest(&f.video));
+    let calls = f.wire.calls.lock().unwrap();
+    let body: Value = serde_json::from_slice(&calls[calls.len() - 2].2)?;
+    assert_eq!(body["video_url"], format!("https://media.example.invalid/{sha}.mp4"));
+    assert_eq!(served.0.lock().unwrap().as_slice(), [sha]);
+    let rows = f.host.history(&f.account)?;
+    assert_eq!(rows.iter().find(|r| r["id"] == hosted.id()).unwrap()["status"], "closed_absent");
     assert!(instagram_post_url("https://www.instagram.com.example/reel/x/").is_none());
     Ok(())
 }
 
 #[test]
-fn instagram_lost_publish_reply_is_unknown_and_never_sent_again() -> Result<()> {
+fn instagram_upload_drop_is_unknown_and_never_sent_again() -> Result<()> {
     let mut f = Fixture::new(Platform::Instagram)?;
-    f.host.set_video_host(Box::new(FakeVideoHost::default()));
     let ticket = f.host.review(&f.film, f.draft.clone(), &f.account)?;
-    f.identity();
-    f.wire.step(Method::POST, "/v27.0/17800000000000001/media", true, 200, &[], json!({"id":"9002"}));
-    f.wire.step(Method::GET, "/v27.0/9002", true, 200, &[], json!({"status_code":"FINISHED"}));
-    // The connection drops after the video is uploaded and processed, while publishing.
-    f.wire.queue.lock().unwrap()
-        .push_back((Method::POST, "/v27.0/17800000000000001/media_publish", true, None));
+    f.instagram_preflight();
+    f.wire.step(Method::POST, IG_MEDIA, true, 200, &[], json!({"id":"9001"}));
+    // The connection drops while the video is sent: it may or may not have arrived.
+    f.wire.queue.lock().unwrap().push_back((Method::POST, IG_UPLOAD, false, None));
     assert!(f.host.on_publish_click(&ticket, &f.account).is_err());
-    assert_eq!(f.host.history(&f.account)?[0]["status"], "unknown");
+    assert_eq!(f.host.history(&f.account)?[0]["status"], "instagram_upload");
     f.reopen()?;
-    f.host.set_video_host(Box::new(FakeVideoHost::default()));
     let calls_before = f.wire.calls.lock().unwrap().len();
-    assert!(f.host.recover(&ticket.id, &f.account).is_err());
     assert!(f.host.on_publish_click(&ticket, &f.account).is_err());
     let retry = f.host.review(&f.film, f.draft.clone(), &f.account)?;
     assert!(f.host.on_publish_click(&retry, &f.account).is_err());
+    assert_eq!(f.wire.calls.lock().unwrap().len(), calls_before);
+
+    // Finishing reads the container instead of sending the file again. It
+    // arrived; the publish reply is then lost, and the post is unknown.
+    f.identity();
+    f.wire.step(Method::GET, "/v27.0/9001", true, 200, &[], json!({"status_code":"FINISHED"}));
+    f.wire.queue.lock().unwrap().push_back((Method::POST, IG_PUBLISH, true, None));
+    assert!(f.host.recover(&ticket.id, &f.account).is_err());
+    assert!(f.wire.calls.lock().unwrap().iter().filter(|c| c.0.contains("rupload")).count() == 1);
     assert_eq!(f.host.history(&f.account)?[0]["status"], "unknown");
+    f.reopen()?;
+    let calls_before = f.wire.calls.lock().unwrap().len();
+    assert!(f.host.recover(&ticket.id, &f.account).is_err());
+    assert!(f.host.on_publish_click(&ticket, &f.account).is_err());
     assert_eq!(f.wire.calls.lock().unwrap().len(), calls_before);
     // Only the user's look settles it; a post they saw is never sent again.
     f.host.reconcile_after_destination_check(&ticket.id, &f.account, ObservedDelivery::Present)?;

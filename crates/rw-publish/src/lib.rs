@@ -34,7 +34,10 @@ use transport::{Http, Transport};
 #[path = "../../rw-components/src/disk.rs"]
 mod disk;
 mod instagram;
-pub use instagram::{NEEDS_VIDEO_HOST, instagram_post_url, instagram_video_host_present};
+pub use instagram::{
+    InstagramRoute, NEEDS_VIDEO_HOST, instagram_post_url, instagram_publishing_ready,
+    instagram_route, instagram_video_host_present,
+};
 mod linkedin;
 pub use linkedin::linkedin_post_url;
 pub mod oauth;
@@ -71,6 +74,7 @@ pub struct Host {
     http: Box<dyn Transport>,
     /// Serves Instagram's `video_url`. None in this release (NEEDS_VIDEO_HOST).
     video_host: Option<Box<dyn instagram::VideoHost>>,
+    instagram_route: InstagramRoute,
 }
 /// Container status checks during one click before it reports "processing".
 const INSTAGRAM_POLLS: u32 = 6;
@@ -122,6 +126,7 @@ impl Host {
             vault,
             http,
             video_host: None,
+            instagram_route: instagram_route(),
         };
         host.retry_grant_cleanup()?;
         host.retry_url_cleanup()?;
@@ -212,14 +217,17 @@ impl Host {
             "video changed since review"
         );
         self.allow_new_review(ticket, current)?;
-        if current.platform == Platform::Instagram {
+        if current.platform == Platform::Instagram && self.instagram_route == InstagramRoute::VideoUrl {
             ensure!(self.video_host.is_some(), "{NEEDS_VIDEO_HOST}");
         }
         let token = self.token(current)?;
         match current.platform {
             Platform::Youtube => youtube::verify_account(self.http.as_ref(), &token, current)?,
             Platform::Linkedin => linkedin::verify_account(self.http.as_ref(), &token, current)?,
-            Platform::Instagram => instagram::verify_account(self.http.as_ref(), &token, current)?,
+            Platform::Instagram => {
+                instagram::verify_account(self.http.as_ref(), &token, current)?;
+                instagram::check_quota(self.http.as_ref(), &token, &ticket.draft)?;
+            }
             _ => anyhow::bail!("no approved API route"),
         }
         // A process can stop after the request reaches the provider. Reserve the
@@ -279,24 +287,38 @@ impl Host {
             Platform::Instagram => {
                 // Nothing can appear on Instagram before media_publish: every
                 // failure up to a created container closes the intent as absent.
-                let video_host = self.video_host.as_ref().context(NEEDS_VIDEO_HOST)?;
-                let container = video_host.stage(&mut media).and_then(|url| {
-                    instagram::create_container(self.http.as_ref(), &token, &ticket.draft, &url)
-                });
-                let container = match container {
-                    Ok(container) => container,
+                let created = match (self.instagram_route, &self.video_host) {
+                    (InstagramRoute::Rupload, _) => {
+                        instagram::create_resumable(self.http.as_ref(), &token, &ticket.draft)
+                            .map(|(container, uri)| (container, Some(uri)))
+                    }
+                    (InstagramRoute::VideoUrl, Some(host)) => host.stage(&mut media).and_then(|url| {
+                        instagram::create_container(self.http.as_ref(), &token, &ticket.draft, &url)
+                            .map(|container| (container, None))
+                    }),
+                    (InstagramRoute::VideoUrl, None) => Err(anyhow::anyhow!(NEEDS_VIDEO_HOST)),
+                };
+                let (container, upload) = match created {
+                    Ok(created) => created,
                     Err(e) => {
-                        let _ = video_host.withdraw(&media.sha256);
+                        if let Some(host) = &self.video_host {
+                            let _ = host.withdraw(&media.sha256);
+                        }
                         self.transition(&ticket.id, &["preparing"], "closed_absent", None)?;
                         return Err(e);
                     }
                 };
-                self.transition(
-                    &ticket.id,
-                    &["preparing"],
-                    "instagram_processing",
-                    Some(&json!({"container":container})),
-                )?;
+                let receipt = json!({"container":container});
+                if let Some(uri) = upload {
+                    self.transition(&ticket.id, &["preparing"], "instagram_upload", Some(&receipt))?;
+                    // A failure here leaves the delivery open: the bytes may have
+                    // arrived. Recovery reads the container's status; the file is
+                    // never sent again.
+                    instagram::upload(self.http.as_ref(), &token, &uri, &mut media)?;
+                    self.transition(&ticket.id, &["instagram_upload"], "instagram_processing", Some(&receipt))?;
+                } else {
+                    self.transition(&ticket.id, &["preparing"], "instagram_processing", Some(&receipt))?;
+                }
                 return self.finish_instagram(
                     &ticket.id,
                     &ticket.draft,
@@ -424,7 +446,7 @@ impl Host {
                 return Ok(json!({"status":"processing","intent_id":id,"platform":"instagram"}));
             }
             instagram::ContainerStatus::Failed(code) => {
-                self.transition(id, &["instagram_processing"], "closed_absent", None)?;
+                self.transition(id, &["instagram_upload", "instagram_processing"], "closed_absent", None)?;
                 if let Some(h) = &self.video_host {
                     let _ = h.withdraw(sha);
                 }
@@ -435,7 +457,7 @@ impl Host {
         if let Some(h) = &self.video_host {
             let _ = h.withdraw(sha);
         }
-        self.transition(id, &["instagram_processing"], "unknown", None)?;
+        self.transition(id, &["instagram_upload", "instagram_processing"], "unknown", None)?;
         let media = instagram::publish(self.http.as_ref(), token, d, container)?;
         // The post exists once media_publish answers; a missing link does not undo it.
         let url = instagram::permalink(self.http.as_ref(), token, &media).unwrap_or_default();
@@ -444,6 +466,11 @@ impl Host {
     #[cfg(test)]
     fn set_video_host(&mut self, host: Box<dyn instagram::VideoHost>) {
         self.video_host = Some(host);
+        self.instagram_route = InstagramRoute::VideoUrl;
+    }
+    #[cfg(test)]
+    fn set_instagram_route(&mut self, route: InstagramRoute) {
+        self.instagram_route = route;
     }
     fn finish(
         &self,
