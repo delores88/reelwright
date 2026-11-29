@@ -30,7 +30,7 @@ pub use vault::{
 };
 /// Setup-time secrets from the Socials view's setup chats (rw_studio::socials).
 pub use vault::{
-    build_registration_target, remove_setup_target, setup_secret_present, setup_secret_target, store_build_registration,
+    build_registration_target, read_setup_target, remove_setup_target, setup_secret_present, setup_secret_target, store_build_registration,
     store_setup_secret, stored_build_registration,
 };
 mod transport;

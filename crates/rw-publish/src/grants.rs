@@ -146,6 +146,22 @@ impl Host {
         Ok(())
     }
 
+    /// Every connected account's live sign-in values, read from the vault, so
+    /// the host can redact them should one ever show in an AI's output. Never
+    /// logged or returned to an agent; unreadable slots are skipped.
+    pub fn grant_values_for_redaction(&self) -> Vec<zeroize::Zeroizing<String>> {
+        let mut out = Vec::new();
+        for account in self.accounts().unwrap_or_default() {
+            let Ok(Some(grant)) = self.grant(&account) else { continue };
+            for kind in ["access", "refresh"] {
+                if let Ok(Some(secret)) = slot(&account, &grant.revision, kind).and_then(|k| self.vault.get(&k)) {
+                    out.push(secret.0);
+                }
+            }
+        }
+        out
+    }
+
     pub(super) fn disconnect_grant(&self, account: &Account) -> Result<()> {
         if let Some(old) = self.grant(account)? {
             self.check_connection(account)?;

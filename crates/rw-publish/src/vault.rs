@@ -423,11 +423,26 @@ pub fn setup_secret_present(platform: &str, kind: &str) -> Result<bool> {
     Ok(Entry::read(&name)?.is_some())
 }
 
+/// A stored setup-time item's value, by its target (only the two shapes
+/// below), for the host's redaction list only: never logged or shown.
+pub fn read_setup_target(target: &str) -> Result<Option<Zeroizing<String>>> {
+    ensure!(is_setup_target(target), "not a setup secret");
+    let Some(entry) = build_credential(target)? else { return Ok(None) };
+    if target.starts_with("Reelwright/build/") {
+        return Ok(Some(entry.desktop_secret()?.0));
+    }
+    let text = std::str::from_utf8(entry.blob()?).map_err(|_| anyhow::anyhow!("invalid stored credential"))?;
+    Ok(Some(Zeroizing::new(text.to_owned())))
+}
+
+fn is_setup_target(target: &str) -> bool {
+    SETUP_PLATFORMS.iter().any(|p| target == format!("Reelwright/build/{p}-client-secret"))
+        || target.strip_prefix("DeloresAI/Reelwright/Publishing/v1/setup-").is_some_and(|rest| identifier(&format!("setup-{rest}")))
+}
+
 /// Delete a stored setup-time secret by its target (only the two shapes above).
 pub fn remove_setup_target(target: &str) -> Result<()> {
-    let ours = SETUP_PLATFORMS.iter().any(|p| target == format!("Reelwright/build/{p}-client-secret"))
-        || target.strip_prefix("DeloresAI/Reelwright/Publishing/v1/setup-").is_some_and(|rest| identifier(&format!("setup-{rest}")));
-    ensure!(ours, "not a setup secret");
+    ensure!(is_setup_target(target), "not a setup secret");
     let name: Vec<u16> = target.encode_utf16().chain([0]).collect();
     ensure!(
         unsafe { CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) } != 0

@@ -60,6 +60,22 @@ impl Sensitive {
 static STORED: LazyLock<Mutex<Vec<Zeroizing<String>>>> = LazyLock::new(Mutex::default);
 const REDACTED: &str = "[stored secret]";
 
+/// Add values stored before this run (or elsewhere) to the redaction list.
+pub fn remember_all(values: impl IntoIterator<Item = Zeroizing<String>>) {
+    for v in values {
+        remember(v.trim());
+    }
+}
+
+/// At the start of a setup message: the items in the list of stored setup
+/// secrets are read back from Credential Manager into (wiped-on-drop) memory,
+/// so they are redacted even after a restart; the host adds the connected
+/// accounts' sign-ins.
+fn preload(root: &Path, store: &dyn SecretStore, host: &dyn Host) {
+    remember_all(stored(root).iter().filter_map(|item| store.read(&item.target).ok().flatten()));
+    host.preload_redaction();
+}
+
 fn remember(value: &str) {
     if value.len() >= 4 {
         let mut all = STORED.lock().unwrap();
@@ -107,6 +123,10 @@ pub trait SecretStore: Sync {
     /// Store the value; answer the target's name.
     fn put(&self, target: &Target, value: &str) -> Result<String>;
     fn remove(&self, target: &str) -> Result<()>;
+    /// A stored item's value, for the redaction list only.
+    fn read(&self, _target: &str) -> Result<Option<Zeroizing<String>>> {
+        Ok(None)
+    }
     /// What is stored at `target` now, in words for a confirmation card (None: nothing).
     fn existing(&self, _target: &Target) -> Result<Option<String>> {
         Ok(None)
@@ -123,6 +143,9 @@ impl SecretStore for Vault {
     }
     fn remove(&self, target: &str) -> Result<()> {
         rw_publish::remove_setup_target(target)
+    }
+    fn read(&self, target: &str) -> Result<Option<Zeroizing<String>>> {
+        rw_publish::read_setup_target(target)
     }
     fn existing(&self, target: &Target) -> Result<Option<String>> {
         Ok(match target {
@@ -506,6 +529,8 @@ pub trait Host: Sync {
     fn stored(&self, item: &Stored);
     /// The chat's message ended: its open cards and dialogs close as cancelled.
     fn cancel(&self, chat: &str);
+    /// Add the connected accounts' sign-ins to the redaction list ([`remember_all`]); may finish later.
+    fn preload_redaction(&self) {}
 }
 
 fn s<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -712,6 +737,7 @@ pub fn serve(channel: &Path, root: &Path, chat: &SetupChat, host: &dyn Host, sto
     let request = channel.join("setup-request.json");
     let result = channel.join("setup-result.json");
     let mut message = Message::default();
+    preload(root, store, host);
     while !stop.load(Ordering::Acquire) {
         let Ok(bytes) = fs::read(&request) else {
             std::thread::sleep(Duration::from_millis(80));

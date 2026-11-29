@@ -229,6 +229,11 @@ impl setup_tools::Host for AppHost {
         self.0.state::<SetupWaits>().0.lock().unwrap().retain(|_, (c, _)| c != chat);
         let _ = self.0.emit("setup-cancel", json!({"chat": chat}));
     }
+    fn preload_redaction(&self) {
+        // The publishing desk may be busy with an upload: read the sign-ins beside the message, not before it.
+        let app = self.0.clone();
+        std::thread::spawn(move || setup_tools::remember_all(app.state::<Publishing>().desk.grant_values()));
+    }
 }
 
 /// The user pressed Done (true) or Cancel (false) on a "Your turn" card.

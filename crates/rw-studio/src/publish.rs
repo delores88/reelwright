@@ -256,6 +256,10 @@ pub trait Backend {
     fn refresh(&self, account: &Account) -> anyhow::Result<Account> {
         Ok(account.clone())
     }
+    /// The connected accounts' sign-in values, for redaction only (setup chats).
+    fn grant_values(&self) -> Vec<zeroize::Zeroizing<String>> {
+        Vec::new()
+    }
 }
 
 /// The real host: tokens in Windows Credential Manager, intents in
@@ -302,6 +306,9 @@ impl Backend for Native {
     }
     fn refresh(&self, account: &Account) -> anyhow::Result<Account> {
         self.host.refresh_instagram(account)
+    }
+    fn grant_values(&self) -> Vec<zeroize::Zeroizing<String>> {
+        self.host.grant_values_for_redaction()
     }
 }
 
@@ -373,6 +380,12 @@ impl Desk {
             .into_iter()
             .find(|a| a.platform == platform && id.is_none_or(|id| a.id == id))
             .ok_or_else(|| StudioError::new("publish", "That account is not connected", "Reelwright has no connected account for this destination.", "Connect it in Socials, then review again."))
+    }
+
+    /// The connected accounts' sign-in values, so a setup chat can redact them
+    /// (docs/SOCIAL-SETUP.md §7). Never shown, logged or given to an agent.
+    pub fn grant_values(&self) -> Vec<zeroize::Zeroizing<String>> {
+        self.host(|b| Ok(b.grant_values())).unwrap_or_default()
     }
 
     pub fn accounts(&self) -> Result<Vec<AccountView>, StudioError> {
