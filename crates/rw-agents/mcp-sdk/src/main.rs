@@ -1,5 +1,6 @@
 //! Engine tools for Reelwright's signed-in provider sessions.
 mod director_tools;
+mod setup_tools;
 use anyhow::{Context, Result, bail, ensure};
 use director_tools::*;
 use rmcp::{
@@ -46,6 +47,8 @@ enum Role {
     Writer,
     Director,
     DraftDirector,
+    /// A Socials setup chat (`--setup-channel`): the setup tools only, never the film tools.
+    Setup,
 }
 impl Role {
     fn permits(self, tool: &str) -> bool {
@@ -55,6 +58,7 @@ impl Role {
             Self::Writer => WRITER_COMMANDS.contains(&tool),
             Self::Director => COMMANDS.contains(&tool),
             Self::DraftDirector => draft_command(tool),
+            Self::Setup => false,
         }
     }
 }
@@ -501,6 +505,7 @@ async fn main() -> Result<()> {
         Some("--director-channel") => Role::Director,
         Some("--draft-director-channel") => Role::DraftDirector,
         Some("--writer-channel") => Role::Writer,
+        Some("--setup-channel") => Role::Setup,
         _ => Role::Script,
     };
     let channel = match args.as_slice() {
@@ -542,6 +547,10 @@ async fn main() -> Result<()> {
 }
 
 fn routes(role: Role, interactive: bool, attached: bool) -> ToolRouter<ScriptEngine> {
+    // A setup chat gets the setup tools and nothing else; the film roles never get them.
+    if role == Role::Setup {
+        return ScriptEngine::setup_router();
+    }
     let mut tool_router = ScriptEngine::tool_router();
     for name in rw_agents::session::director_tools::COMMANDS {
         if !role.permits(name) {
@@ -573,6 +582,7 @@ mod tests {
             (Role::Writer, true, true),
             (Role::Script, true, false),
             (Role::Script, false, false),
+            (Role::Setup, true, false),
         ] {
             let router = routes(role, interactive, attached);
             let names = router
@@ -580,6 +590,13 @@ mod tests {
                 .into_iter()
                 .map(|tool| tool.name.to_string())
                 .collect::<BTreeSet<_>>();
+            if role == Role::Setup {
+                let setup = rw_agents::harness::SETUP_TOOLS.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+                assert_eq!(names, setup);
+                continue;
+            }
+            // No film role ever sees a setup tool.
+            assert!(rw_agents::harness::SETUP_TOOLS.iter().all(|t| !names.contains(*t)));
             let mut expected = BTreeSet::from(["script_format".to_owned()]);
             if interactive {
                 expected.insert("ask_user".into());
@@ -591,6 +608,7 @@ mod tests {
                 Role::Director => COMMANDS,
                 Role::Writer => WRITER_COMMANDS,
                 Role::Script => &[][..],
+                Role::Setup => unreachable!(),
                 Role::DraftDirector => {
                     expected.extend(
                         [

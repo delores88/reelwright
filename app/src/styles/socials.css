@@ -68,3 +68,14 @@ li[data-state="blocked"] .sckb { box-shadow: inset 0 0 0 1.5px var(--hl-line); c
 .setchat .comp textarea.txt { width: 100%; resize: none; color: var(--text); background: none; border: 0; outline: none; font: inherit; line-height: var(--lh-body); display: block; }
 .setcerr { margin: 0 var(--sp-3) var(--sp-2); }
 .setchat .act .md p { margin: 0; }
+
+/* "Your turn" cards and stored items (setup tools). Cards that need the user are blue, never yellow. */
+.socturns { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3) 0; flex: none; }
+.socturn { border-radius: var(--r-card); background: var(--hl-soft); color: var(--hl-text); box-shadow: inset 0 0 0 1px var(--hl-line); padding: var(--sp-3); line-height: var(--lh-body); }
+.socturn .sth { display: flex; align-items: center; gap: var(--sp-2); }
+.socturn p { margin: var(--sp-2) 0; color: var(--text); white-space: pre-wrap; }
+.socturn .stf { display: flex; align-items: center; gap: var(--sp-2); }
+.socturn .faint { color: inherit; opacity: .75; }
+.socstored { display: flex; flex-direction: column; gap: 2px; }
+.socsi { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2); border-radius: var(--r-ctl); background: var(--raise); }
+.socsi small { font-size: var(--fs-caption); }

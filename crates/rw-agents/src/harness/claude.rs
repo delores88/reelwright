@@ -21,11 +21,10 @@ fn arguments(turn: &Turn) -> Vec<OsString> {
         "--strict-mcp-config",
         "--mcp-config",
         r#"{"mcpServers":{}}"#,
-        "--append-system-prompt",
-        turn.guide(),
     ]
     .map(OsString::from)
     .to_vec();
+    args.extend(["--append-system-prompt".into(), turn.guide().into()]);
     if turn.setup {
         // Setup chats get Claude Code's browser integration (Claude in Chrome) instead of
         // --no-chrome, and the web tools to check the platforms' live pages. Film chats keep
@@ -36,6 +35,16 @@ fn arguments(turn: &Turn) -> Vec<OsString> {
             } else if a == "Bash,PowerShell,Read,Edit,Write,Glob,Grep" {
                 *a = "Bash,PowerShell,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch".into();
             }
+        }
+        // The setup tools (rw-agent-mcp --setup-channel), and only them: pre-approved, since none
+        // returns a secret and Connect still needs the user's Allow on the platform's own page.
+        if let Some((engine, channel)) = turn.setup_engine() {
+            let config = json!({"mcpServers":{"reelwright":{"command":engine,"args":["mcp","--setup-channel",channel],"timeout":86_400_000}}});
+            if let Some(at) = args.iter().position(|a| a == r#"{"mcpServers":{}}"#) {
+                args[at] = config.to_string().into();
+            }
+            let allowed: Vec<String> = SETUP_TOOLS.iter().map(|t| format!("mcp__reelwright__{t}")).collect();
+            args.extend(["--allowedTools".into(), allowed.join(",").into()]);
         }
     }
     if turn.bypass {

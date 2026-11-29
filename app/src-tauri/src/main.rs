@@ -754,6 +754,7 @@ fn main() {
         .manage(slice4::Setup::default())
         .manage(slice4::Recording::default())
         .manage(slice4::Publishing::default())
+        .manage(socials::SetupWaits::default())
         .manage(updates::UpdateState::default())
         .manage(opinion::Opinions::default())
         .manage(report::Reports::default())
@@ -942,6 +943,11 @@ fn main() {
             socials::socials_chat_send,
             socials::socials_chat_stop,
             socials::socials_chat_answer,
+            socials::socials_handoff_answer,
+            socials::socials_secret_submit,
+            socials::socials_secret_cancel,
+            socials::socials_stored,
+            socials::socials_stored_delete,
             update_action,
             update_auto_check,
             onboarding::ai_programs,

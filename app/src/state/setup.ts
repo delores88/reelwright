@@ -136,7 +136,9 @@ export async function openChat(id: string) {
 /** "Set up <platform>" (briefed from its playbook) or "Ask about setup" (platform null). */
 export async function newChat(platform: Social | null, provider?: "claude" | "codex", firstWords?: string) {
   try {
-    const c = await setupChats.create(platform, provider ?? chosenProvider());
+    // A new chat takes the composer's AI (not the open chat's lock): Auto picks Claude first.
+    const pick = setup.model.startsWith("codex:") ? "codex" : setup.model.startsWith("claude:") ? "claude" : autoProvider();
+    const c = await setupChats.create(platform, provider ?? pick);
     batch(() => {
       setSetup("chats", (l) => [c, ...l]);
       setSetup({ current: c.id, error: null });

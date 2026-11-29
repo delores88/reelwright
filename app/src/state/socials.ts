@@ -6,9 +6,10 @@ import { createStore } from "solid-js/store";
 import { asError, type BridgeError } from "../bridge";
 import { inTauri } from "../engine";
 import type { AccountView, PlatformRow } from "../engine/slice4";
-import { socials, type Check, type Guide, type Social } from "../engine/socials";
-import { pub } from "../studio/Publish";
+import { setupTools, socials, type Check, type Guide, type Handoff, type SecretAsk, type Social, type Stored } from "../engine/socials";
+import { loadAccounts, pub } from "../studio/Publish";
 import type { SocialsTab } from "./socialsNav";
+import { ui } from "./ui";
 
 export const SOCIAL_NAMES: Record<Social, string> = { youtube: "YouTube", linkedin: "LinkedIn", instagram: "Instagram", tiktok: "TikTok" };
 
@@ -89,3 +90,65 @@ export function statusOf(p: Social): SocialStatus {
 export function defaultTab(p: Social): SocialsTab {
   return statusOf(p).direct ? "guided" : "manual";
 }
+
+/* ------------------------------------------------------------ setup tools: "Your turn" cards, the masked dialog, stored items */
+
+interface ToolState {
+  /** "Your turn" cards raised by setup chats, oldest first. */
+  cards: Handoff[];
+  /** The masked dialog a setup chat asked for (one at a time). */
+  asks: SecretAsk[];
+  stored: Stored[];
+}
+export const [tools, setTools] = createStore<ToolState>({ cards: [], asks: [], stored: [] });
+
+export async function loadStored() {
+  if (!inTauri()) return;
+  try {
+    setTools("stored", await setupTools.stored());
+  } catch {
+    // The list stays as it was.
+  }
+}
+export async function deleteStored(target: string) {
+  await setupTools.deleteStored(target);
+  await loadStored();
+}
+/** Done (true) or Cancel on a "Your turn" card. */
+export async function answerCard(card: Handoff, done: boolean) {
+  setTools("cards", (l) => l.filter((c) => c.id !== card.id));
+  if (card.wait) await setupTools.answer(card.id, done).catch(() => false);
+}
+/** The masked dialog's Store: the value goes to the waiting tool and is not kept here. */
+export async function submitSecret(ask: SecretAsk, value: string) {
+  setTools("asks", (l) => l.filter((a) => a.id !== ask.id));
+  await setupTools.submitSecret(ask.id, value).catch(() => false);
+}
+export async function cancelSecret(ask: SecretAsk) {
+  setTools("asks", (l) => l.filter((a) => a.id !== ask.id));
+  await setupTools.cancelSecret(ask.id).catch(() => false);
+}
+
+if (inTauri())
+  void import("@tauri-apps/api/event").then(async ({ listen }) => {
+    const { tell } = await import("../shell/actions");
+    const needYou = (p: Social | null) => {
+      if (ui.view !== "socials") tell(`A setup chat needs you${p ? ` for ${SOCIAL_NAMES[p]}` : ""}: open Socials (View > Socials).`);
+    };
+    await listen<Handoff>("setup-handoff", ({ payload }) => {
+      setTools("cards", (l) => [...l, payload]);
+      needYou(payload.platform);
+    });
+    await listen<SecretAsk>("setup-secret", ({ payload }) => {
+      setTools("asks", (l) => [...l, payload]);
+      needYou(payload.platform);
+    });
+    // The message ended: the cards and dialogs it was waiting on close.
+    await listen<{ chat: string }>("setup-cancel", ({ payload }) => {
+      setTools("cards", (l) => l.filter((c) => c.chat !== payload.chat || !c.wait));
+      setTools("asks", (l) => l.filter((a) => a.chat !== payload.chat));
+    });
+    await listen<Stored>("setup-stored", () => void loadStored());
+    await listen<{ platform: Social }>("setup-checklist", ({ payload }) => void loadGuide(payload.platform));
+    await listen<{ platform: Social }>("setup-accounts", () => void loadAccounts());
+  });

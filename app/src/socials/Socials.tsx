@@ -11,7 +11,8 @@ import { createEffect, createSignal, For, Match, on, onMount, Show, Switch, type
 import { s4 } from "../engine/slice4";
 import { SOCIALS, type Social, type Step } from "../engine/socials";
 import { connect, disconnect, loadAccounts, pub } from "../studio/Publish";
-import { defaultTab, expiryText, guideState, loadGuide, SOCIAL_NAMES, statusOf, tick } from "../state/socials";
+import { answerCard, cancelSecret, defaultTab, deleteStored, expiryText, guideState, loadGuide, loadStored, SOCIAL_NAMES, statusOf, submitSecret, tick, tools } from "../state/socials";
+import { Modal } from "../shell/dialogs";
 import { setSocialsNav, socialsNav, type SocialsTab } from "../state/socialsNav";
 import Markdown from "../ui/Markdown";
 import SetupChat from "./SetupChat";
@@ -140,6 +141,7 @@ function AccountPane(props: { p: Social }) {
         <Show when={done()?.p === props.p}>
           <p class="socsaid" role="status">{done()!.text}</p>
         </Show>
+        <StoredList p={props.p} />
         <p class="faint small">Reelwright never sees your password. Sign-in tokens stay in Windows Credential Manager on this PC.</p>
       </div>
     </div>
@@ -227,6 +229,7 @@ function Tabs(props: { p: Social }) {
         </button>
       </div>
       <Show when={guideState.errors[props.p]}>{(e) => <Callout title={e().title} detail={e().detail} fix={e().fix} />}</Show>
+      <YourTurn />
       <Switch>
         <Match when={tab() === "manual"}>
           <GuideText
@@ -267,8 +270,142 @@ function Tabs(props: { p: Social }) {
   );
 }
 
+/** Items setup chats stored in Credential Manager for this platform: names and dates, with Delete. */
+function StoredList(props: { p: Social }) {
+  const mine = () => tools.stored.filter((s) => s.platform === props.p);
+  const [error, setError] = createSignal("");
+  return (
+    <Show when={mine().length}>
+      <div class="socstored">
+        <b>Stored on this PC</b>
+        <For each={mine()}>
+          {(s) => (
+            <div class="socsi" data-target={s.target}>
+              <I n="lock" s="s" />
+              <span class="grow">
+                {s.kind.replace(/_/g, " ")}
+                <Show when={s.public_id}>
+                  <small class="faint"> · app {s.public_id}</small>
+                </Show>
+                <br />
+                <small class="faint ell" title={s.target}>
+                  {s.target} · {new Date(s.stored_ms).toLocaleDateString()}
+                </small>
+              </span>
+              <button type="button" class="tbn pl" onClick={() => void deleteStored(s.target).then(() => setError("")).catch((e: { title?: string; detail?: string }) => setError(e.detail ?? e.title ?? "It could not be deleted."))}>
+                Delete
+              </button>
+            </div>
+          )}
+        </For>
+        <Show when={error()}>
+          <p class="faint">{error()}</p>
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
+/** "Your turn" cards a setup chat raised: exactly what to do and where, with one Done button. Never a secret. */
+function YourTurn() {
+  return (
+    <Show when={tools.cards.length}>
+      <div class="socturns">
+        <For each={tools.cards}>
+          {(c) => (
+            <div class="socturn" data-card={c.id} role="alert">
+              <div class="sth">
+                <I n="user" s="s" />
+                <b>Your turn</b>
+                <Show when={c.platform}>
+                  <span class="faint">· {SOCIAL_NAMES[c.platform!]}</span>
+                </Show>
+                <Show when={c.step}>
+                  <span class="faint">· step {c.step}</span>
+                </Show>
+              </div>
+              <p>{c.instructions}</p>
+              <div class="stf">
+                <span class="faint">Reelwright can't see what you type on the site.</span>
+                <span class="grow" />
+                <Show when={c.wait}>
+                  <button type="button" class="tbn pl" onClick={() => void answerCard(c, false)}>
+                    Cancel
+                  </button>
+                </Show>
+                <button type="button" class="pbn" data-action="done" onClick={() => void answerCard(c, true)}>
+                  Done
+                </button>
+              </div>
+            </div>
+          )}
+        </For>
+      </div>
+    </Show>
+  );
+}
+
+/**
+ * The app's own masked dialog for a setup chat's secret_prompt: the value goes to Windows
+ * Credential Manager through the waiting tool. The chat is told only that it was stored.
+ * Mounted at the window's top level, so it shows over any view.
+ */
+export function SecretDialogHost() {
+  const ask = () => tools.asks[0];
+  let field: HTMLInputElement | undefined;
+  const store = () => {
+    const a = ask();
+    if (!a || !field?.value) return;
+    const value = field.value;
+    field.value = "";
+    void submitSecret(a, value);
+  };
+  return (
+    <Show when={ask()} keyed>
+      {(a) => (
+        <Modal
+          title="Keep a secret on this PC"
+          sub={SOCIAL_NAMES[a.platform]}
+          width={460}
+          onClose={() => void cancelSecret(a)}
+          foot={
+            <>
+              <span class="faint">Stored in Windows Credential Manager. Claude and Codex never see it.</span>
+              <span class="grow" />
+              <button type="button" class="tbn pl" onClick={() => void cancelSecret(a)}>
+                Cancel
+              </button>
+              <button type="button" class="pbn" data-action="store" onClick={store}>
+                Store
+              </button>
+            </>
+          }
+        >
+          <p>{a.purpose}</p>
+          <input
+            ref={(el) => {
+              field = el;
+              queueMicrotask(() => el.focus());
+            }}
+            class="pubin"
+            type="password"
+            autocomplete="new-password"
+            spellcheck={false}
+            aria-label={a.kind.replace(/_/g, " ")}
+            placeholder={a.kind.replace(/_/g, " ")}
+            onKeyDown={(e) => e.key === "Enter" && store()}
+          />
+        </Modal>
+      )}
+    </Show>
+  );
+}
+
 export default function Socials() {
-  onMount(() => void loadAccounts());
+  onMount(() => {
+    void loadAccounts();
+    void loadStored();
+  });
   createEffect(on(() => socialsNav.platform, (p) => void loadGuide(p)));
   return (
     <div class="socials">

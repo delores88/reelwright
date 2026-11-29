@@ -541,16 +541,41 @@ impl crate::harness::Place for SetupPlace {
     fn env(&self) -> BTreeMap<std::ffi::OsString, std::ffi::OsString> {
         rw_agents::harness::environment()
     }
+    fn redact(&self, event: &mut Value) {
+        crate::setup_tools::redact_value(event);
+    }
+    fn redact_turn(&self, t: &mut crate::harness::Turn) {
+        for field in [&mut t.text, &mut t.reply, &mut t.detail] {
+            *field = crate::setup_tools::redact(field);
+        }
+    }
 }
 
 /// Send one message in a setup chat, with the same turn engine, record format,
-/// modes, Stop and resume as a film chat.
-pub fn send(root: &Path, id: &str, exe: &Path, mut req: crate::harness::Request, emit: impl Fn(Value)) -> Result<crate::harness::Turn> {
+/// modes, Stop and resume as a film chat. While it runs, the setup tools'
+/// calls (rw-agent-mcp --setup-channel) are answered here through `host`.
+pub fn send(root: &Path, id: &str, exe: &Path, mut req: crate::harness::Request, host: &dyn crate::setup_tools::Host, emit: impl Fn(Value)) -> Result<crate::harness::Turn> {
     let chat = get(root, id)?;
     ensure!(!chat.archived, "This setup chat is archived. Unarchive it to carry on.");
     req.chat = String::new();
-    let mut place = SetupPlace { folder: workspace(root, id)?, platform: chat.platform, args: Vec::new() };
-    crate::harness::run(&journal(root, id)?, exe, req, &mut place, emit)
+    // One channel per message, outside the workspace.
+    let channel = tempfile::Builder::new().prefix("rw-setup-").tempdir()?;
+    let mut place = SetupPlace {
+        folder: workspace(root, id)?,
+        platform: chat.platform.clone(),
+        args: vec!["--setup-channel".into(), channel.path().as_os_str().to_owned()],
+    };
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut clipboard = crate::setup_tools::WindowsClipboard;
+            crate::setup_tools::serve(channel.path(), root, &chat, host, &crate::setup_tools::Vault, &mut clipboard, &stop);
+        });
+        let result = crate::harness::run(&journal(root, id)?, exe, req, &mut place, emit);
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        host.cancel(&chat.id);
+        result
+    })
 }
 
 #[cfg(test)]

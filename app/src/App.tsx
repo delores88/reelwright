@@ -28,7 +28,7 @@ import { setUi, ui } from "./state/ui";
 import { recorder, stopRecording } from "./studio/recorder-state";
 import Setup from "./screens/Setup";
 import { HardwareDialog } from "./screens/Hardware";
-import Socials from "./socials/Socials";
+import Socials, { SecretDialogHost } from "./socials/Socials";
 import { checkEngine, hardware, setup } from "./state/slice4";
 import { startUpdates } from "./state/updates";
 import { watchOpinions } from "./state/opinion";
@@ -178,6 +178,7 @@ export default function App() {
       <AnimationEditor />
       <ChatsManager />
       <Dialogs />
+      <SecretDialogHost />
       <Show when={hardware.open}>
         <HardwareDialog />
       </Show>

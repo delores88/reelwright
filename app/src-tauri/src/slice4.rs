@@ -194,9 +194,9 @@ pub const YOUTUBE_WAITS: &str = "Direct posting opens once Google approves Reelw
 #[derive(Serialize)]
 pub struct PlatformChoice {
     #[serde(flatten)]
-    row: PlatformRow,
+    pub(crate) row: PlatformRow,
     /// Direct posting waits for the platform to approve Reelwright; until then, guided export.
-    awaiting: bool,
+    pub(crate) awaiting: bool,
 }
 
 /// Whether this copy carries the YouTube desktop registration that Google's
@@ -227,7 +227,7 @@ pub fn choices(rows: Vec<PlatformRow>, youtube_registered: bool) -> Vec<Platform
         })
         .collect()
 }
-fn available() -> Vec<PlatformChoice> {
+pub(crate) fn available() -> Vec<PlatformChoice> {
     choices(publish::platforms(), youtube_registration_present())
 }
 

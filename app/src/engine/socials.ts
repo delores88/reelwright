@@ -72,3 +72,42 @@ export const setupChats = {
   stop: (chat: string, requestId: string) => call<void>("socials_chat_stop", { chat, requestId }),
   answer: (chat: string, requestId: string, approvalId: string, allow: boolean) => call<void>("socials_chat_answer", { chat, requestId, approvalId, allow }),
 };
+
+/* ---------------------------------------------------------------- setup tools: cards, the masked dialog, stored items */
+
+/** A "Your turn" card a setup chat raised (rw_studio::setup_tools::Handoff). */
+export interface Handoff {
+  id: string;
+  chat: string;
+  platform: Social | null;
+  step: string | null;
+  instructions: string;
+  /** The chat waits for Done or Cancel. */
+  wait: boolean;
+}
+/** A setup chat asked for a secret in the app's own masked dialog (rw_studio::setup_tools::SecretAsk). */
+export interface SecretAsk {
+  id: string;
+  chat: string;
+  platform: Social;
+  kind: string;
+  purpose: string;
+}
+/** An item stored in Windows Credential Manager during setup: its name and date, never its value. */
+export interface Stored {
+  platform: Social;
+  kind: string;
+  target: string;
+  public_id: string | null;
+  stored_ms: number;
+  how: "clipboard" | "dialog";
+}
+
+export const setupTools = {
+  answer: (id: string, done: boolean) => call<boolean>("socials_handoff_answer", { id, done }),
+  /** The dialog's value goes straight to the waiting tool, which stores it; nothing comes back. */
+  submitSecret: (id: string, value: string) => call<boolean>("socials_secret_submit", { id, value }),
+  cancelSecret: (id: string) => call<boolean>("socials_secret_cancel", { id }),
+  stored: () => call<Stored[]>("socials_stored"),
+  deleteStored: (target: string) => call<void>("socials_stored_delete", { target }),
+};

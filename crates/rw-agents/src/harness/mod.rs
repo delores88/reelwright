@@ -142,6 +142,8 @@ struct Turn {
     provider: &'static str,
     /// A setup chat (`--kind setup`): the setup guide, browser control for Claude, the web tools.
     setup: bool,
+    /// A setup chat's tool channel (`--setup-channel`): rw-agent-mcp's setup tools answer through it.
+    channel: Option<PathBuf>,
     film: PathBuf,
     resume: Option<String>,
     model: Option<String>,
@@ -157,10 +159,40 @@ struct Turn {
     sequence: u32,
 }
 
+/// The setup tools a setup chat's MCP server offers (rw-agent-mcp --setup-channel).
+pub const SETUP_TOOLS: [&str; 10] = [
+    "kb_index",
+    "kb_read",
+    "kb_search",
+    "platform_status",
+    "checklist_set",
+    "handoff",
+    "connect_start",
+    "secret_capture_clipboard",
+    "secret_prompt",
+    "kb_report_drift",
+];
+
 impl Turn {
+    /// A setup chat's tool server: rw-agent-mcp beside this program (or RW_AGENT_MCP_EXE) and the channel.
+    /// None for film chats, and when this install has no rw-agent-mcp.exe.
+    fn setup_engine(&self) -> Option<(PathBuf, &Path)> {
+        let channel = self.channel.as_deref().filter(|_| self.setup)?;
+        let exe = std::env::var_os("RW_AGENT_MCP_EXE")
+            .map(PathBuf::from)
+            .or_else(|| std::env::current_exe().ok().map(|p| p.with_file_name("rw-agent-mcp.exe")))?;
+        exe.is_file().then_some((exe, channel))
+    }
     /// The standing instructions for this kind of chat.
-    fn guide(&self) -> &'static str {
-        if self.setup { SETUP_GUIDE } else { GUIDE }
+    fn guide(&self) -> String {
+        if !self.setup {
+            return GUIDE.to_owned();
+        }
+        if self.setup_engine().is_some() {
+            SETUP_GUIDE.to_owned()
+        } else {
+            format!("{SETUP_GUIDE} Reelwright's setup tools are not available in this install: ask the user in the chat for non-secret steps, never for a secret, and tell them to store keys themselves in Reelwright.")
+        }
     }
     /// The provider's environment: setup chats also let a tool wait for the user (a handoff card).
     fn environment(&self) -> BTreeMap<OsString, OsString> {
@@ -259,7 +291,7 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         ensure!(
             matches!(
                 name,
-                "--provider" | "--film" | "--mode" | "--resume" | "--model" | "--effort" | "--title" | "--kind"
+                "--provider" | "--film" | "--mode" | "--resume" | "--model" | "--effort" | "--title" | "--kind" | "--setup-channel"
             ) && flags.insert(name, &pair[1]).is_none(),
             "Unknown or repeated film session option."
         );
@@ -298,9 +330,18 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         Some("setup") => true,
         _ => bail!("A chat is a film chat or a setup chat."),
     };
+    let channel = match flags.get("--setup-channel") {
+        None => None,
+        Some(dir) => {
+            let dir = PathBuf::from(dir);
+            ensure!(setup && dir.is_absolute() && dir.is_dir(), "A setup channel belongs to a setup chat and names an existing folder.");
+            Some(dir)
+        }
+    };
     let mut turn = Turn {
         provider,
         setup,
+        channel,
         manual,
         bypass,
         frames: std::cell::Cell::new(0),

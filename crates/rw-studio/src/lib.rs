@@ -44,6 +44,7 @@ pub mod shots;
 pub mod phone;
 pub mod publish;
 pub mod socials;
+pub mod setup_tools;
 pub mod recorder;
 pub mod film;
 pub mod film02;
