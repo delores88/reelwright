@@ -25,6 +25,7 @@
 //! - [`hardware`]: this computer's hardware verdict in plain words (rw-hardware).
 //! - [`recorder`]: Recorder capture, trim, labels and routes (rw-record).
 //! - [`publish`]: accounts, review cards, the Publish click and reconcile (rw-publish).
+//! - [`socials`]: the Socials view: the setup knowledge base, checklists, setup chats and their tools.
 //!
 //! Errors are [`StudioError`]: fixed words for a card, never raw OS output.
 
@@ -42,6 +43,8 @@ pub mod shotlive;
 pub mod shots;
 pub mod phone;
 pub mod publish;
+pub mod socials;
+pub mod setup_tools;
 pub mod recorder;
 pub mod film;
 pub mod film02;

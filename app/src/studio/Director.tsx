@@ -765,7 +765,7 @@ const isRead = (t: string) => /^(Read|Grep|Glob|LS)$/.test(t);
 const firstLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** One step, like Claude Code shows it: a summary line that shimmers while it runs; click for the whole of it. */
-function ToolStep(props: { tool: string; cmd: string; running: boolean }) {
+export function ToolStep(props: { tool: string; cmd: string; running: boolean }) {
   const [open, setOpen] = createSignal(false);
   return (
     <div class="tstep" classList={{ run: props.running, open: open() }}>
@@ -785,7 +785,7 @@ function ToolStep(props: { tool: string; cmd: string; running: boolean }) {
 }
 
 /** A finished message's steps, folded into one line. */
-function ToolSteps(props: { steps: { tool: string; cmd: string }[] }) {
+export function ToolSteps(props: { steps: { tool: string; cmd: string }[] }) {
   const [open, setOpen] = createSignal(false);
   const summary = () => {
     const n = (f: (t: string) => boolean) => props.steps.filter((s) => f(s.tool)).length;

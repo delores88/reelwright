@@ -25,6 +25,8 @@ mod vault;
 use vault::Secret;
 use vault::{Vault, WindowsVault, grant_key};
 pub use vault::{linkedin_registration_present, youtube_registration_present};
+/// Setup-time secrets from the Socials view's setup chats (rw_studio::socials).
+pub use vault::{build_registration_target, remove_setup_target, setup_secret_target, store_build_registration, store_setup_secret};
 mod transport;
 use transport::{Http, Transport};
 #[allow(dead_code)]

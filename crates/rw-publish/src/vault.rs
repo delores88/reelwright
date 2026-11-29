@@ -297,6 +297,88 @@ impl Vault for WindowsVault {
     }
 }
 
+/* ------------------------------------------------------------ setup-time secrets (docs/SOCIAL-SETUP.md §5, §7) */
+
+/// The platforms a setup chat may store a secret for.
+const SETUP_PLATFORMS: [&str; 4] = ["youtube", "linkedin", "instagram", "tiktok"];
+
+fn setup_kind(kind: &str) -> bool {
+    (1..=40).contains(&kind.len()) && kind.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// The Credential Manager target of an app registration's private half: the
+/// same `Reelwright/build/<platform>-client-secret` slot the sign-in reads,
+/// with the public app ID as its UserName.
+pub fn build_registration_target(platform: &str) -> Result<String> {
+    ensure!(SETUP_PLATFORMS.contains(&platform), "unknown platform");
+    Ok(format!("Reelwright/build/{platform}-client-secret"))
+}
+
+/// The Credential Manager target of another setup-time secret (a key or a
+/// password the user chose to keep): Reelwright's own namespace, never a grant.
+pub fn setup_secret_target(platform: &str, kind: &str) -> Result<String> {
+    ensure!(SETUP_PLATFORMS.contains(&platform) && setup_kind(kind), "invalid setup secret name");
+    let name: Vec<u16> = target(&format!("setup-{platform}-{}", kind.replace('_', "-")))?;
+    Ok(String::from_utf16_lossy(&name[..name.len() - 1]))
+}
+
+fn write_generic(target: &str, user: Option<&str>, blob: &[u8]) -> Result<()> {
+    ensure!(
+        !blob.is_empty() && blob.len() <= CRED_MAX_CREDENTIAL_BLOB_SIZE as usize,
+        "secret too large for Credential Manager"
+    );
+    let mut name: Vec<u16> = target.encode_utf16().chain([0]).collect();
+    let mut user: Option<Vec<u16>> = user.map(|u| u.encode_utf16().chain([0]).collect());
+    let cred = CREDENTIALW {
+        Type: CRED_TYPE_GENERIC,
+        TargetName: name.as_mut_ptr(),
+        UserName: user.as_mut().map_or(std::ptr::null_mut(), |u| u.as_mut_ptr()),
+        CredentialBlobSize: blob.len() as u32,
+        CredentialBlob: blob.as_ptr().cast_mut(),
+        Persist: CRED_PERSIST_LOCAL_MACHINE,
+        ..Default::default()
+    };
+    ensure!(
+        unsafe { CredWriteW(&cred, 0) } != 0,
+        "native credential storage unavailable"
+    );
+    Ok(())
+}
+
+/// Store an app registration's private half where the sign-in reads it
+/// (UTF-16LE, as Credential Manager keeps a typed password), bound to its
+/// public app ID. The value is never returned or logged.
+pub fn store_build_registration(platform: &str, public_id: &str, value: &str) -> Result<String> {
+    ensure!(crate::oauth::valid_public_client_id(public_id), "invalid public app ID");
+    ensure!(!value.is_empty() && !value.chars().any(char::is_control), "invalid secret");
+    let target = build_registration_target(platform)?;
+    let wide = Zeroizing::new(value.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>());
+    write_generic(&target, Some(public_id), &wide)?;
+    Ok(target)
+}
+
+/// Store another setup-time secret (UTF-8) under Reelwright's own namespace.
+pub fn store_setup_secret(platform: &str, kind: &str, value: &str) -> Result<String> {
+    ensure!(!value.is_empty() && !value.chars().any(char::is_control), "invalid secret");
+    let target = setup_secret_target(platform, kind)?;
+    write_generic(&target, None, value.as_bytes())?;
+    Ok(target)
+}
+
+/// Delete a stored setup-time secret by its target (only the two shapes above).
+pub fn remove_setup_target(target: &str) -> Result<()> {
+    let ours = SETUP_PLATFORMS.iter().any(|p| target == format!("Reelwright/build/{p}-client-secret"))
+        || target.strip_prefix("DeloresAI/Reelwright/Publishing/v1/setup-").is_some_and(|rest| identifier(&format!("setup-{rest}")));
+    ensure!(ours, "not a setup secret");
+    let name: Vec<u16> = target.encode_utf16().chain([0]).collect();
+    ensure!(
+        unsafe { CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) } != 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(1168),
+        "native credential removal unavailable"
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod registration_tests {
     use super::*;

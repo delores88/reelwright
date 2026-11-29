@@ -69,14 +69,29 @@ fn sandbox(start: &Value) -> Result<Option<Value>> {
 }
 
 pub(super) fn run(ui: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
-    let args = [
+    let mut args: Vec<OsString> = [
         "app-server",
         "-c",
         r#"forced_login_method="chatgpt""#,
         "-c",
         r#"model_provider="openai""#,
     ]
-    .map(Into::into);
+    .map(Into::into)
+    .to_vec();
+    // Setup chats: the setup tools (rw-agent-mcp --setup-channel), approved, with a long wait for
+    // a "Your turn" card. Codex keeps its own tools otherwise; film chats get none of this.
+    if let Some((engine, channel)) = ui.setup_engine() {
+        let mut config = vec![
+            format!("mcp_servers.reelwright.command={}", serde_json::to_string(&engine)?),
+            format!("mcp_servers.reelwright.args={}", json!(["mcp", "--setup-channel", channel])),
+            format!("mcp_servers.reelwright.enabled_tools={}", json!(SETUP_TOOLS)),
+            "mcp_servers.reelwright.tool_timeout_sec=86400".to_owned(),
+        ];
+        config.extend(SETUP_TOOLS.iter().map(|t| format!("mcp_servers.reelwright.tools.{t}.approval_mode=\"approve\"")));
+        for c in config {
+            args.extend(["-c".into(), c.into()]);
+        }
+    }
     let mut s = ui.spawn(exe, &args)?;
     s.rpc_checked(
         1,
@@ -117,7 +132,7 @@ pub(super) fn run(ui: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
         let _ = s.rpc_checked(5, "thread/name/set", json!({"threadId": thread, "name": format!("Reelwright · {title}")}), &mut || ui.check());
     }
     let mut params =
-        json!({"threadId":thread,"input":[{"type":"text","text":format!("{GUIDE}\n\n{prompt}")}]});
+        json!({"threadId":thread,"input":[{"type":"text","text":format!("{}\n\n{prompt}", ui.guide())}]});
     if let Some(policy) = policy {
         params["sandboxPolicy"] = policy;
     }

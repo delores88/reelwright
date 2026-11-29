@@ -1,0 +1,712 @@
+//! The setup MCP tools' app side (docs/SOCIAL-SETUP.md §5). `rw-agent-mcp mcp
+//! --setup-channel DIR` exposes the tools to a setup chat only, and forwards
+//! each call through DIR (`setup-request.json`, answered by
+//! `setup-result.json`); [`serve`] answers them here, in the app, while the
+//! chat's message runs.
+//!
+//! Secrets never reach the agent: `secret_capture_clipboard` reads the
+//! clipboard here, checks it against the expected format, stores it through
+//! `rw_publish`'s Credential Manager vault and clears the clipboard;
+//! `secret_prompt` takes the value from the app's own masked dialog. Each tool
+//! answers with the stored item's name only. Every value stored this run is
+//! also kept (in memory, wiped on drop) to redact it from turn records, events
+//! and tool answers, should it appear anywhere.
+use crate::socials::{self, FILES, PLATFORMS, SetupChat, kb_file, kb_root, now_ms, valid_platform};
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{
+        LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use zeroize::Zeroizing;
+
+/// The tools a setup chat has, by name (rw-agent-mcp's setup router serves exactly these).
+pub const TOOLS: [&str; 10] = [
+    "kb_index",
+    "kb_read",
+    "kb_search",
+    "platform_status",
+    "checklist_set",
+    "handoff",
+    "connect_start",
+    "secret_capture_clipboard",
+    "secret_prompt",
+    "kb_report_drift",
+];
+
+/* ------------------------------------------------------------ secrets */
+
+/// A secret on its way to Credential Manager. Deliberately implements neither
+/// Debug, Display, Serialize nor Clone; wiped from memory when dropped.
+pub struct Sensitive(Zeroizing<String>);
+impl Sensitive {
+    pub fn new(value: String) -> Self {
+        Self(Zeroizing::new(value))
+    }
+    fn trimmed(&self) -> &str {
+        self.0.trim()
+    }
+}
+
+/// Every value stored this run, to redact wherever it might show.
+static STORED: LazyLock<Mutex<Vec<Zeroizing<String>>>> = LazyLock::new(Mutex::default);
+const REDACTED: &str = "[stored secret]";
+
+fn remember(value: &str) {
+    if value.len() >= 4 {
+        let mut all = STORED.lock().unwrap();
+        if !all.iter().any(|v| v.as_str() == value) {
+            all.push(Zeroizing::new(value.to_owned()));
+        }
+    }
+}
+/// Text with every value stored this run replaced by "[stored secret]".
+pub fn redact(text: &str) -> String {
+    let all = STORED.lock().unwrap();
+    let mut out = text.to_owned();
+    for v in all.iter() {
+        if out.contains(v.as_str()) {
+            out = out.replace(v.as_str(), REDACTED);
+        }
+    }
+    out
+}
+/// The same, for every string in a JSON value (an event, a tool answer).
+pub fn redact_value(v: &mut Value) {
+    match v {
+        Value::String(s) => {
+            let r = redact(s);
+            if r != *s {
+                *s = r;
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(redact_value),
+        Value::Object(o) => o.values_mut().for_each(redact_value),
+        _ => {}
+    }
+}
+
+/// Where a setup secret goes in Credential Manager.
+pub enum Target {
+    /// An app registration's private half: `Reelwright/build/<platform>-client-secret`, UserName = the public app ID.
+    Build { platform: String, public_id: String },
+    /// Another key or a password the user chose to keep, in Reelwright's own namespace.
+    Setup { platform: String, kind: String },
+}
+
+/// Credential Manager (the app) or a test double.
+pub trait SecretStore: Sync {
+    /// Store the value; answer the target's name.
+    fn put(&self, target: &Target, value: &str) -> Result<String>;
+    fn remove(&self, target: &str) -> Result<()>;
+}
+/// Windows Credential Manager through `rw_publish`'s vault.
+pub struct Vault;
+impl SecretStore for Vault {
+    fn put(&self, target: &Target, value: &str) -> Result<String> {
+        match target {
+            Target::Build { platform, public_id } => rw_publish::store_build_registration(platform, public_id, value),
+            Target::Setup { platform, kind } => rw_publish::store_setup_secret(platform, kind, value),
+        }
+    }
+    fn remove(&self, target: &str) -> Result<()> {
+        rw_publish::remove_setup_target(target)
+    }
+}
+
+/// The clipboard (the app) or a test double.
+pub trait Clipboard {
+    fn read(&mut self) -> Result<Option<Sensitive>>;
+    fn clear(&mut self) -> Result<()>;
+}
+/// The Windows clipboard's text.
+pub struct WindowsClipboard;
+struct Open;
+impl Open {
+    fn new() -> Result<Self> {
+        use windows_sys::Win32::System::DataExchange::OpenClipboard;
+        // Another program may hold the clipboard for a moment.
+        for _ in 0..20 {
+            if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
+                return Ok(Self);
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        bail!("Another program is holding the clipboard. Try again in a moment.")
+    }
+}
+impl Drop for Open {
+    fn drop(&mut self) {
+        unsafe { windows_sys::Win32::System::DataExchange::CloseClipboard() };
+    }
+}
+impl Clipboard for WindowsClipboard {
+    fn read(&mut self) -> Result<Option<Sensitive>> {
+        use windows_sys::Win32::System::{
+            DataExchange::{GetClipboardData, IsClipboardFormatAvailable},
+            Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+            Ole::CF_UNICODETEXT,
+        };
+        let _open = Open::new()?;
+        if unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT as u32) } == 0 {
+            return Ok(None);
+        }
+        let handle = unsafe { GetClipboardData(CF_UNICODETEXT as u32) };
+        if handle.is_null() {
+            return Ok(None);
+        }
+        let data = unsafe { GlobalLock(handle) } as *const u16;
+        ensure!(!data.is_null(), "The clipboard could not be read.");
+        let units = unsafe { GlobalSize(handle) } / 2;
+        let wide = Zeroizing::new(unsafe { std::slice::from_raw_parts(data, units) }.iter().copied().take_while(|&c| c != 0).collect::<Vec<u16>>());
+        unsafe { GlobalUnlock(handle) };
+        Ok(String::from_utf16(&wide).ok().map(Sensitive::new))
+    }
+    fn clear(&mut self) -> Result<()> {
+        use windows_sys::Win32::System::DataExchange::EmptyClipboard;
+        let _open = Open::new()?;
+        ensure!(unsafe { EmptyClipboard() } != 0, "The clipboard could not be cleared.");
+        Ok(())
+    }
+}
+
+/// What a captured value must look like (the site's key format), so a wrong
+/// copy is refused instead of stored.
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Expect {
+    #[serde(default)]
+    pub prefix: Option<String>,
+    #[serde(default)]
+    pub min_length: Option<usize>,
+    #[serde(default)]
+    pub max_length: Option<usize>,
+    /// "hex", "alnum", "base64url" or "printable" (the default).
+    #[serde(default)]
+    pub charset: Option<String>,
+}
+impl Expect {
+    /// Which rule the value breaks, in words that never include the value.
+    fn check(&self, v: &str) -> Result<(), String> {
+        let (min, max) = (self.min_length.unwrap_or(8).max(4), self.max_length.unwrap_or(512).min(2048));
+        let n = v.chars().count();
+        if n < min || n > max {
+            return Err(format!("its length is not between {min} and {max} characters"));
+        }
+        if let Some(p) = self.prefix.as_deref().filter(|p| !p.is_empty())
+            && !v.starts_with(p)
+        {
+            return Err(format!("it does not start with \"{p}\""));
+        }
+        let ok = match self.charset.as_deref().unwrap_or("printable") {
+            "hex" => v.chars().all(|c| c.is_ascii_hexdigit()),
+            "alnum" => v.chars().all(|c| c.is_ascii_alphanumeric()),
+            "base64url" => v.chars().all(|c| c.is_ascii_alphanumeric() || "-_=".contains(c)),
+            "printable" => v.chars().all(|c| c.is_ascii_graphic()),
+            other => return Err(format!("\"{other}\" is not a known character set (hex, alnum, base64url, printable)")),
+        };
+        if ok { Ok(()) } else { Err("it has characters this kind of key does not have".into()) }
+    }
+}
+
+fn valid_kind(kind: &str) -> bool {
+    (1..=40).contains(&kind.len()) && kind.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn target_for(platform: &str, kind: &str, public_id: Option<&str>) -> Result<Target> {
+    ensure!(valid_platform(platform), "Choose youtube, linkedin, instagram or tiktok.");
+    ensure!(valid_kind(kind), "Name the kind of secret in lower case, like client_secret or api_key.");
+    if kind == "client_secret" {
+        let id = public_id.map(str::trim).filter(|s| !s.is_empty()).context("An app's client secret is stored with its public app ID: pass public_id (shown on the same page).")?;
+        ensure!(id.len() < 256 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b)), "That public app ID has characters an app ID does not have.");
+        return Ok(Target::Build { platform: platform.to_owned(), public_id: id.to_owned() });
+    }
+    ensure!(!matches!(kind, "access" | "refresh" | "access_token" | "refresh_token"), "Account sign-ins are stored by Connect (connect_start), never captured.");
+    Ok(Target::Setup { platform: platform.to_owned(), kind: kind.to_owned() })
+}
+
+/// One item stored during setup: its name and date, never its value (§7: the view lists them, with Delete).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Stored {
+    pub platform: String,
+    pub kind: String,
+    /// The Credential Manager target.
+    pub target: String,
+    /// The public app ID it belongs to, for an app registration.
+    #[serde(default)]
+    pub public_id: Option<String>,
+    pub stored_ms: u64,
+    /// "clipboard" or "dialog".
+    pub how: String,
+}
+fn ledger_path(root: &Path) -> PathBuf {
+    root.join("stored.json")
+}
+pub fn stored(root: &Path) -> Vec<Stored> {
+    fs::read_to_string(ledger_path(root)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+fn record(root: &Path, item: Stored) -> Result<()> {
+    let mut all = stored(root);
+    all.retain(|s| s.target != item.target);
+    all.push(item);
+    fs::create_dir_all(root)?;
+    rw_core::project::write(&ledger_path(root), &all)
+}
+/// Delete a stored item from Credential Manager and from the list.
+pub fn delete_stored(root: &Path, store: &dyn SecretStore, target: &str) -> Result<()> {
+    let mut all = stored(root);
+    ensure!(all.iter().any(|s| s.target == target), "That item is not in the list of setup secrets.");
+    store.remove(target)?;
+    all.retain(|s| s.target != target);
+    rw_core::project::write(&ledger_path(root), &all)
+}
+
+fn keep(root: &Path, store: &dyn SecretStore, target: Target, value: &Sensitive, how: &str) -> Result<Stored> {
+    let v = value.trimmed();
+    let name = store.put(&target, v)?;
+    remember(v);
+    let (platform, kind, public_id) = match target {
+        Target::Build { platform, public_id } => (platform, "client_secret".to_owned(), Some(public_id)),
+        Target::Setup { platform, kind } => (platform, kind, None),
+    };
+    let item = Stored { platform, kind, target: name, public_id, stored_ms: now_ms(), how: how.into() };
+    record(root, item.clone())?;
+    Ok(item)
+}
+
+/// `secret_capture_clipboard`: after the agent clicked a site's Copy button.
+/// Reads the clipboard, checks it against `expect`, stores it, clears the
+/// clipboard. Answers the stored item's name, never the value.
+pub fn capture(root: &Path, clipboard: &mut dyn Clipboard, store: &dyn SecretStore, platform: &str, kind: &str, expect: &Expect, public_id: Option<&str>) -> Result<Value> {
+    let target = target_for(platform, kind, public_id)?;
+    let Some(value) = clipboard.read()? else {
+        bail!("The clipboard holds no text. Click the site's own Copy button for the key, then call this again.");
+    };
+    if let Err(why) = expect.check(value.trimmed()) {
+        // Not stored, and the clipboard is left as it was: it may be something else the user copied.
+        bail!("What is on the clipboard does not look like this key ({why}). Nothing was stored. Copy the key again with the site's own Copy button.");
+    }
+    let item = keep(root, store, target, &value, "clipboard")?;
+    let cleared = clipboard.clear().is_ok();
+    Ok(json!({
+        "ok": true,
+        "stored": item.target,
+        "platform": item.platform,
+        "kind": item.kind,
+        "public_id": item.public_id,
+        "clipboard": if cleared { "cleared" } else { "could not be cleared: ask the user to copy something else over it" },
+        "said": "Stored in Windows Credential Manager on this PC. The value was not shared with you.",
+    }))
+}
+
+/* ------------------------------------------------------------ the app's side of the tools */
+
+/// A "Your turn" card a setup chat raises (`handoff`).
+#[derive(Debug, Clone, Serialize)]
+pub struct Handoff {
+    pub id: String,
+    pub chat: String,
+    pub platform: Option<String>,
+    pub step: Option<String>,
+    pub instructions: String,
+    /// The agent waits for Done or Cancel.
+    pub wait: bool,
+}
+/// The app's own masked dialog (`secret_prompt`).
+#[derive(Debug, Clone, Serialize)]
+pub struct SecretAsk {
+    pub id: String,
+    pub chat: String,
+    pub platform: String,
+    pub kind: String,
+    pub purpose: String,
+}
+
+/// What only the app can do: show cards and dialogs in the Socials view, read
+/// the accounts Publish uses, run Connect.
+pub trait Host: Sync {
+    /// The platform's route and connected accounts (names and expiry only).
+    fn platform_status(&self, platform: &str) -> Result<Value>;
+    /// A checklist step changed: the view reads it again.
+    fn checklist_changed(&self, platform: &str);
+    /// Show a "Your turn" card; with `wait`, block until Done ("done") or Cancel ("cancelled").
+    fn handoff(&self, card: &Handoff) -> Result<&'static str>;
+    /// Run the app's own Connect (the platform's sign-in page); the token stays in Credential Manager.
+    fn connect(&self, platform: &str) -> Result<Value>;
+    /// Show the masked dialog and wait for the user's value (None: cancelled).
+    fn prompt_secret(&self, ask: &SecretAsk) -> Result<Option<Sensitive>>;
+    /// An item was stored: the view lists it.
+    fn stored(&self, item: &Stored);
+    /// The chat's message ended: its open cards and dialogs close as cancelled.
+    fn cancel(&self, chat: &str);
+}
+
+fn s<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args[key].as_str().map(str::trim).filter(|v| !v.is_empty())
+}
+fn need<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
+    s(args, key).with_context(|| format!("Pass {key}."))
+}
+fn platform_arg(args: &Value) -> Result<&str> {
+    let p = need(args, "platform")?;
+    ensure!(valid_platform(p), "Choose youtube, linkedin, instagram or tiktok.");
+    Ok(p)
+}
+fn short(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+fn call_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(now_ms());
+    format!("{:x}{:08x}", now_ms(), h.finish() as u32)
+}
+
+fn kb() -> Result<PathBuf> {
+    kb_root().context("The setup knowledge base is not on this computer yet. Use the platforms' own documentation, and say so.")
+}
+
+fn kb_index() -> Result<Value> {
+    let k = kb()?;
+    let index = kb_file(&k, "", "index")?.and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    let mut platforms = serde_json::Map::new();
+    for p in PLATFORMS {
+        let have: Vec<&str> = FILES.iter().filter(|(_, n)| k.join(p).join(n).is_file()).map(|(key, _)| *key).collect();
+        platforms.insert(p.into(), json!({"files": have, "verified_at": socials::verified_at(&k, p)}));
+    }
+    Ok(json!({"ok": true, "readme": kb_file(&k, "", "readme")?, "index": index, "platforms": platforms,
+        "note": "Read a file with kb_read(platform, file). Files: playbook (guided steps), manual (do it yourself), explainer (why), ui-notes, errors, changelog, facts."}))
+}
+
+fn kb_read(args: &Value) -> Result<Value> {
+    let k = kb()?;
+    let platform = s(args, "platform").unwrap_or("");
+    let file = need(args, "file")?;
+    let text = kb_file(&k, platform, file)?;
+    Ok(match text {
+        Some(t) => json!({"ok": true, "platform": platform, "file": file, "text": short(&t, 200_000)}),
+        None => json!({"ok": false, "message": format!("There is no {file} for {} yet.", if platform.is_empty() { "the knowledge base" } else { platform })}),
+    })
+}
+
+fn kb_search(args: &Value) -> Result<Value> {
+    let k = kb()?;
+    let q = need(args, "q")?.to_lowercase();
+    let terms: Vec<&str> = q.split_whitespace().collect();
+    ensure!(!terms.is_empty() && q.len() <= 200, "Search for a few words.");
+    let only = s(args, "platform");
+    let mut hits = Vec::new();
+    let mut files: Vec<(String, String, Option<String>)> = Vec::new();
+    if only.is_none() {
+        files.push((String::new(), "readme".into(), kb_file(&k, "", "readme")?));
+    }
+    for p in PLATFORMS.iter().filter(|p| only.is_none_or(|o| o == **p)) {
+        for (key, _) in FILES {
+            files.push((p.to_string(), key.to_string(), kb_file(&k, p, key)?));
+        }
+    }
+    for (platform, file, text) in files {
+        let Some(text) = text else { continue };
+        for (i, line) in text.lines().enumerate() {
+            let low = line.to_lowercase();
+            if terms.iter().all(|t| low.contains(t)) {
+                hits.push(json!({"platform": platform, "file": file, "line": i + 1, "text": short(line.trim(), 300)}));
+                if hits.len() >= 40 {
+                    return Ok(json!({"ok": true, "hits": hits, "more": true}));
+                }
+            }
+        }
+    }
+    Ok(json!({"ok": true, "hits": hits}))
+}
+
+fn drift(root: &Path, chat: &SetupChat, args: &Value) -> Result<Value> {
+    let platform = platform_arg(args)?;
+    let observed = need(args, "observed")?;
+    ensure!(observed.chars().count() <= 2000, "Keep the report under 2000 characters.");
+    let dir = socials::workspace(root, &chat.id)?.join("drift");
+    fs::create_dir_all(&dir)?;
+    let report = json!({
+        "platform": platform,
+        "step": s(args, "step"),
+        "observed": observed,
+        "expected": s(args, "expected").map(|e| short(e, 2000)),
+        "url": s(args, "url").map(|u| short(u, 500)),
+        "at_ms": now_ms(),
+        "app_version": env!("CARGO_PKG_VERSION"),
+    });
+    let name = format!("drift-{}-{}.json", platform, now_ms());
+    rw_core::project::write(&dir.join(&name), &report)?;
+    Ok(json!({"ok": true, "saved": format!("drift/{name}"), "said": "Saved for the next knowledge-base update. Keep personal details (names, emails, handles) out of drift reports."}))
+}
+
+/// Answer one setup tool call.
+pub fn dispatch(root: &Path, chat: &SetupChat, host: &dyn Host, store: &dyn SecretStore, clipboard: &mut dyn Clipboard, command: &str, args: &Value) -> Result<Value> {
+    match command {
+        "kb_index" => kb_index(),
+        "kb_read" => kb_read(args),
+        "kb_search" => kb_search(args),
+        "platform_status" => {
+            let p = platform_arg(args)?;
+            let mut status = host.platform_status(p)?;
+            let guide = socials::guide(p)?;
+            status["checklist"] = json!(guide.steps.iter().map(|st| json!({"step": st.id, "text": st.text, "who": st.who, "state": guide.checks.get(&st.id).map(|c| c.state.as_str()).unwrap_or("todo")})).collect::<Vec<_>>());
+            status["stored"] = json!(stored(root).into_iter().filter(|x| x.platform == p).map(|x| json!({"kind": x.kind, "name": x.target, "stored_ms": x.stored_ms})).collect::<Vec<_>>());
+            status["verified_at"] = json!(guide.verified_at);
+            status["ok"] = json!(true);
+            Ok(status)
+        }
+        "checklist_set" => {
+            let p = platform_arg(args)?;
+            let id = socials::set_check(root, p, need(args, "step")?, need(args, "state")?, s(args, "note").unwrap_or(""))?;
+            host.checklist_changed(p);
+            Ok(json!({"ok": true, "step": id}))
+        }
+        "handoff" => {
+            let instructions = need(args, "instructions")?;
+            ensure!(instructions.chars().count() <= 1200, "Keep the instructions under 1200 characters.");
+            let platform = s(args, "platform").map(str::to_owned);
+            if let Some(p) = &platform {
+                ensure!(valid_platform(p), "Choose youtube, linkedin, instagram or tiktok.");
+            }
+            let card = Handoff { id: call_id(), chat: chat.id.clone(), platform, step: s(args, "step").map(|v| short(v, 200)), instructions: instructions.to_owned(), wait: args["wait"].as_bool().unwrap_or(true) };
+            let answer = host.handoff(&card)?;
+            Ok(json!({"ok": true, "answer": answer, "said": match answer {
+                "done" => "The user pressed Done.",
+                "cancelled" => "The user cancelled this step. Ask in the chat what they would like to do.",
+                _ => "The card is showing; carry on.",
+            }}))
+        }
+        "connect_start" => {
+            let p = platform_arg(args)?;
+            let mut out = host.connect(p)?;
+            out["ok"] = json!(true);
+            out["said"] = json!("Connected. The sign-in token stays in Windows Credential Manager; it is not shared with you.");
+            Ok(out)
+        }
+        "secret_capture_clipboard" => {
+            let p = platform_arg(args)?;
+            let expect: Expect = match &args["expect"] {
+                Value::Null => Expect::default(),
+                v => serde_json::from_value(v.clone()).context("expect takes prefix, min_length, max_length and charset.")?,
+            };
+            capture(root, clipboard, store, p, need(args, "kind")?, &expect, s(args, "public_id")).inspect(|_| {
+                if let Some(item) = stored(root).into_iter().filter(|x| x.platform == p).max_by_key(|x| x.stored_ms) {
+                    host.stored(&item);
+                }
+            })
+        }
+        "secret_prompt" => {
+            let p = platform_arg(args)?;
+            let kind = need(args, "kind")?;
+            let target = target_for(p, kind, s(args, "public_id"))?;
+            let ask = SecretAsk { id: call_id(), chat: chat.id.clone(), platform: p.into(), kind: kind.into(), purpose: short(need(args, "purpose")?, 400) };
+            match host.prompt_secret(&ask)? {
+                None => Ok(json!({"ok": false, "answer": "cancelled", "said": "The user closed the dialog. Nothing was stored."})),
+                Some(value) => {
+                    ensure!(!value.trimmed().is_empty() && !value.trimmed().chars().any(char::is_control), "The dialog was empty. Nothing was stored.");
+                    let item = keep(root, store, target, &value, "dialog")?;
+                    host.stored(&item);
+                    Ok(json!({"ok": true, "stored": item.target, "said": "Stored in Windows Credential Manager on this PC. The value was not shared with you."}))
+                }
+            }
+        }
+        "kb_report_drift" => drift(root, chat, args),
+        other => bail!("{other} is not a setup tool."),
+    }
+}
+
+#[derive(Deserialize)]
+struct Call {
+    id: String,
+    command: String,
+    #[serde(default)]
+    args: Value,
+}
+
+/// Answer the setup tools' calls in `channel` until `stop` is set.
+pub fn serve(channel: &Path, root: &Path, chat: &SetupChat, host: &dyn Host, store: &dyn SecretStore, clipboard: &mut dyn Clipboard, stop: &AtomicBool) {
+    let request = channel.join("setup-request.json");
+    let result = channel.join("setup-result.json");
+    while !stop.load(Ordering::Acquire) {
+        let Ok(bytes) = fs::read(&request) else {
+            std::thread::sleep(Duration::from_millis(80));
+            continue;
+        };
+        let _ = fs::remove_file(&request);
+        let Ok(call) = serde_json::from_slice::<Call>(&bytes) else { continue };
+        let mut answer = if TOOLS.contains(&call.command.as_str()) {
+            dispatch(root, chat, host, store, clipboard, &call.command, &call.args).unwrap_or_else(|e| json!({"ok": false, "message": e.to_string()}))
+        } else {
+            json!({"ok": false, "message": "That is not a setup tool."})
+        };
+        redact_value(&mut answer);
+        let reply = json!({"id": call.id, "result": answer});
+        let written = (|| -> Result<()> {
+            let mut f = tempfile::NamedTempFile::new_in(channel)?;
+            serde_json::to_writer(&mut f, &reply)?;
+            f.flush()?;
+            f.persist_noclobber(&result).map_err(|e| e.error)?;
+            Ok(())
+        })();
+        if written.is_err() {
+            std::thread::sleep(Duration::from_millis(80));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// A value shaped like a key, made up for the test.
+    const VALUE: &str = "fixture-0123456789abcdef-not-a-real-key";
+    const PROMPTED: &str = "fixture-typed-in-the-dialog-42";
+
+    struct FakeClipboard(Option<String>, bool);
+    impl Clipboard for FakeClipboard {
+        fn read(&mut self) -> Result<Option<Sensitive>> {
+            Ok(self.0.clone().map(Sensitive::new))
+        }
+        fn clear(&mut self) -> Result<()> {
+            self.0 = None;
+            self.1 = true;
+            Ok(())
+        }
+    }
+    #[derive(Default)]
+    struct FakeStore(Mutex<Vec<(String, String)>>);
+    impl SecretStore for FakeStore {
+        fn put(&self, target: &Target, value: &str) -> Result<String> {
+            let name = match target {
+                Target::Build { platform, .. } => format!("Reelwright/build/{platform}-client-secret"),
+                Target::Setup { platform, kind } => format!("DeloresAI/Reelwright/Publishing/v1/setup-{platform}-{kind}"),
+            };
+            self.0.lock().unwrap().push((name.clone(), value.to_owned()));
+            Ok(name)
+        }
+        fn remove(&self, target: &str) -> Result<()> {
+            self.0.lock().unwrap().retain(|(n, _)| n != target);
+            Ok(())
+        }
+    }
+    /// Everything the app would show or log, as text.
+    #[derive(Default)]
+    struct FakeHost(Mutex<Vec<String>>);
+    impl Host for FakeHost {
+        fn platform_status(&self, platform: &str) -> Result<Value> {
+            Ok(json!({"platform": platform}))
+        }
+        fn checklist_changed(&self, platform: &str) {
+            self.0.lock().unwrap().push(platform.to_owned());
+        }
+        fn handoff(&self, card: &Handoff) -> Result<&'static str> {
+            self.0.lock().unwrap().push(serde_json::to_string(card)?);
+            Ok("done")
+        }
+        fn connect(&self, platform: &str) -> Result<Value> {
+            Ok(json!({"platform": platform, "account": "Test channel"}))
+        }
+        fn prompt_secret(&self, ask: &SecretAsk) -> Result<Option<Sensitive>> {
+            self.0.lock().unwrap().push(serde_json::to_string(ask)?);
+            Ok(Some(Sensitive::new(PROMPTED.to_owned())))
+        }
+        fn stored(&self, item: &Stored) {
+            self.0.lock().unwrap().push(serde_json::to_string(item).unwrap());
+        }
+        fn cancel(&self, chat: &str) {
+            self.0.lock().unwrap().push(chat.to_owned());
+        }
+    }
+    fn chat() -> SetupChat {
+        SetupChat { id: "setup-test-1".into(), platform: Some("linkedin".into()), title: "Set up LinkedIn".into(), provider: "claude".into(), created_ms: 1, archived: false, turns: 0, last_ms: 1 }
+    }
+
+    /// The clipboard path end to end, as the agent sees it: the call goes in
+    /// through the MCP channel and only the stored item's name comes back. The
+    /// value reaches Credential Manager and nothing else: not the tool answer,
+    /// the app's events, the list of stored items, a turn record or an event.
+    #[test]
+    fn a_captured_value_never_reaches_the_agent_or_the_logs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Setup");
+        let channel = tmp.path().join("channel");
+        fs::create_dir_all(&channel).unwrap();
+        let (host, store, stop) = (FakeHost::default(), FakeStore::default(), AtomicBool::new(false));
+        let mut clipboard = FakeClipboard(Some(format!("  {VALUE}\n")), false);
+        let call = json!({"id": "c1", "command": "secret_capture_clipboard", "args": {
+            "platform": "linkedin", "kind": "client_secret", "public_id": "fixture-app-id",
+            "expect": {"prefix": "fixture-", "min_length": 20, "charset": "printable"}}});
+        fs::write(channel.join("setup-request.json"), call.to_string()).unwrap();
+        let answer = std::thread::scope(|s| {
+            let serving = s.spawn(|| serve(&channel, &root, &chat(), &host, &store, &mut clipboard, &stop));
+            let path = channel.join("setup-result.json");
+            let start = std::time::Instant::now();
+            while !path.exists() && start.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let text = fs::read_to_string(&path).unwrap();
+            stop.store(true, Ordering::Release);
+            serving.join().unwrap();
+            text
+        });
+        // Stored, under the agreed target, bound to the public app ID; the clipboard is empty.
+        assert_eq!(store.0.lock().unwrap().as_slice(), [("Reelwright/build/linkedin-client-secret".to_owned(), VALUE.to_owned())]);
+        assert!(clipboard.1 && clipboard.0.is_none());
+        let reply: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(reply["result"]["stored"], "Reelwright/build/linkedin-client-secret");
+        assert_eq!(reply["result"]["clipboard"], "cleared");
+        // Nowhere else.
+        assert!(!answer.contains(VALUE), "the tool answer holds the value");
+        assert!(host.0.lock().unwrap().iter().all(|line| !line.contains(VALUE)), "an app event holds the value");
+        assert!(!fs::read_to_string(root.join("stored.json")).unwrap().contains(VALUE), "the stored list holds the value");
+        assert_eq!(stored(&root)[0].public_id.as_deref(), Some("fixture-app-id"));
+        // Should the value turn up in a message or a step anyway, it is redacted before it is recorded or shown.
+        let mut event = json!({"event": "message", "text": format!("I see {VALUE} on the page"), "nested": [VALUE]});
+        redact_value(&mut event);
+        assert!(!event.to_string().contains(VALUE));
+        let mut turn = crate::harness::Turn { request_id: "r1".into(), chat: String::new(), provider: "claude".into(), text: format!("my key is {VALUE}"), reply: VALUE.into(), status: "done".into(), detail: String::new(), started_ms: 1, version: None, artifacts: vec![] };
+        let place = crate::socials::SetupPlace { folder: tmp.path().into(), platform: None, args: vec![] };
+        crate::harness::Place::redact_turn(&place, &mut turn);
+        assert!(!serde_json::to_string(&turn).unwrap().contains(VALUE));
+    }
+
+    /// A copy that does not match the expected format is refused: nothing is
+    /// stored, the clipboard is left alone, and the refusal never quotes it.
+    #[test]
+    fn a_wrong_copy_is_refused_without_quoting_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (host, store) = (FakeHost::default(), FakeStore::default());
+        let mut clipboard = FakeClipboard(Some("Dear team, see attached notes".into()), false);
+        let args = json!({"platform": "instagram", "kind": "api_key", "expect": {"prefix": "fixture-"}});
+        let err = dispatch(tmp.path(), &chat(), &host, &store, &mut clipboard, "secret_capture_clipboard", &args).unwrap_err().to_string();
+        assert!(!err.contains("Dear team") && err.contains("Nothing was stored"));
+        assert!(store.0.lock().unwrap().is_empty() && !clipboard.1);
+        // Account sign-ins come only from Connect.
+        let grant = json!({"platform": "youtube", "kind": "refresh_token"});
+        assert!(dispatch(tmp.path(), &chat(), &host, &store, &mut clipboard, "secret_capture_clipboard", &grant).is_err());
+    }
+
+    /// The masked dialog's value goes to Credential Manager only.
+    #[test]
+    fn a_prompted_value_never_reaches_the_agent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (host, store) = (FakeHost::default(), FakeStore::default());
+        let mut clipboard = FakeClipboard(None, false);
+        let args = json!({"platform": "tiktok", "kind": "password", "purpose": "Choose a password for your new TikTok account"});
+        let out = dispatch(tmp.path(), &chat(), &host, &store, &mut clipboard, "secret_prompt", &args).unwrap();
+        assert_eq!(out["stored"], "DeloresAI/Reelwright/Publishing/v1/setup-tiktok-password");
+        assert!(!out.to_string().contains(PROMPTED));
+        assert!(host.0.lock().unwrap().iter().all(|line| !line.contains(PROMPTED)));
+        assert_eq!(store.0.lock().unwrap()[0].1, PROMPTED);
+        assert_eq!(redact(&format!("typed {PROMPTED}")), "typed [stored secret]");
+    }
+}

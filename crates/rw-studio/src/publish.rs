@@ -320,7 +320,7 @@ impl Desk {
         accounts
             .into_iter()
             .find(|a| a.platform == platform && id.is_none_or(|id| a.id == id))
-            .ok_or_else(|| StudioError::new("publish", "That account is not connected", "Reelwright has no connected account for this destination.", "Connect it in Accounts, then review again."))
+            .ok_or_else(|| StudioError::new("publish", "That account is not connected", "Reelwright has no connected account for this destination.", "Connect it in Socials, then review again."))
     }
 
     pub fn accounts(&self) -> Result<Vec<AccountView>, StudioError> {
@@ -336,7 +336,7 @@ impl Desk {
             let (id, card) = b.review(&film, draft, &account).map_err(|e| StudioError::new("publish", "This card cannot be made", plain(&e), "Fix what it says, then review again. Nothing was sent."))?;
             let route = match account.api_availability(now()) {
                 "available" => format!("Uploads through {}'s official API as {}, after you press Publish.", name(request.platform), account.display),
-                "reconnect_required" => "Reconnect LinkedIn in Tools > Accounts, then review again.".into(),
+                "reconnect_required" => "Reconnect LinkedIn in Socials, then review again.".into(),
                 other => format!("Cannot upload yet: {}.", other.replace('_', " ")),
             };
             Ok(Card {

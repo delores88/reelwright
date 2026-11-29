@@ -118,6 +118,7 @@ export default function TitleBar() {
   const title = () => {
     if (ui.view === "library") return { b: "Library", rest: lib.data ? ` · ${activeFilms()} film${activeFilms() === 1 ? "" : "s"}` : "" };
     if (ui.view === "machines") return { b: "Machines", rest: "" };
+    if (ui.view === "socials") return { b: "Socials", rest: " · accounts and setup" };
     if (!film.path) return { b: "No film open", rest: "" };
     return { b: film.name, rest: film.cut ? ` · ${film.cut}` : "" };
   };

@@ -6,7 +6,7 @@ import { createEffect, createRoot } from "solid-js";
 import { createStore, produce } from "solid-js/store";
 import type { ReviewPolicies } from "../engine";
 
-export type View = "studio" | "library" | "machines";
+export type View = "studio" | "library" | "machines" | "socials";
 export type Mode = "auto" | "manual";
 export type DockId =
   | "director"
@@ -91,7 +91,7 @@ const DEFAULTS: UiState = {
   collapsed: [],
   rowOrder: [...ROW_DOCKS],
   locked: false,
-  directorWidth: { studio: 440, library: 366, machines: 440 },
+  directorWidth: { studio: 440, library: 366, machines: 440, socials: 440 },
   directorSide: "right",
   rowHeight: 246,
   libraryView: "grid",

@@ -495,6 +495,7 @@ fn perform(
     prompt: String,
     protocol: &mut Protocol,
     provider: &str,
+    redact: &dyn Fn(&mut Value),
     mut emit: impl FnMut(&Value) -> Result<()>,
 ) -> Result<()> {
     let stdout = {
@@ -525,7 +526,8 @@ fn perform(
             break;
         }
         ensure!(bytes <= 1024 * 1024, "Provider event exceeded 1 MiB.");
-        let event: Value = serde_json::from_slice(&line).context("Invalid provider event.")?;
+        let mut event: Value = serde_json::from_slice(&line).context("Invalid provider event.")?;
+        redact(&mut event);
         ensure!(
             event["provider"] == provider,
             "Received an event for a different provider."
@@ -548,12 +550,117 @@ fn perform(
     Ok(())
 }
 
+/// What differs between where a chat works: a film folder (film chats) or a
+/// setup workspace (`crate::socials` setup chats). The turn itself, its record
+/// format, Stop, approvals and resume are the same for both.
+pub(crate) trait Place {
+    /// The folder the provider works in (its working directory).
+    fn folder(&self) -> &Path;
+    /// The words on the running line before the provider answers.
+    fn opening(&self) -> &'static str;
+    /// Get the folder ready and return the prompt for this message.
+    fn prepare(&mut self, req: &Request) -> Result<String>;
+    /// Harness options beyond provider, mode, folder, resume, model, effort and title.
+    fn args(&self) -> Vec<OsString> {
+        Vec::new()
+    }
+    fn env(&self) -> std::collections::BTreeMap<OsString, OsString>;
+    /// A film whose Claude chats run live (crate::live); setup chats never do.
+    fn live_film(&self) -> Option<&Path> {
+        None
+    }
+    /// After the provider has finished: what the turn made.
+    fn finish(&mut self, _turn: &mut Turn) {}
+    /// Hide stored secrets in an event before it is recorded or shown (setup chats).
+    fn redact(&self, _event: &mut Value) {}
+    /// Hide stored secrets in a turn record before it is saved.
+    fn redact_turn(&self, _turn: &mut Turn) {}
+}
+
+struct FilmPlace<'a> {
+    dir: &'a Path,
+    film: &'a Path,
+    ordinary: PathBuf,
+    kit: &'a Toolkit,
+    before: Option<Inventory>,
+}
+impl Place for FilmPlace<'_> {
+    fn folder(&self) -> &Path {
+        &self.ordinary
+    }
+    fn opening(&self) -> &'static str {
+        "Opening film"
+    }
+    fn prepare(&mut self, req: &Request) -> Result<String> {
+        let film = self.film;
+        creative_files::prepare(film)?;
+        let _ = baseline(self.dir, film)?;
+        let attached = rw_agents::attachments::prepare(film, &req.attachments)?;
+        self.before = Some(creative_artifacts::inventory(film)?);
+        Ok(format!(
+            "Film tools and example argument lists: {}\nComposer attachments: {}\nComposer preference: {}\nFor deliverables, optionally write out/artifacts.json with an artifacts array containing project-relative path and title in display order. Other generated files are also visible in Studio.\n\nUser:\n{}",
+            serde_json::to_string(self.kit)?,
+            serde_json::to_string(&attached)?,
+            req.behavior
+                .as_deref()
+                .unwrap_or("ask_before_large_changes"),
+            req.text
+        ))
+    }
+    fn env(&self) -> std::collections::BTreeMap<OsString, OsString> {
+        let mut env = rw_agents::harness::environment();
+        env.extend(self.kit.env.iter().map(|(k, v)| (k.into(), v.into())));
+        env
+    }
+    fn live_film(&self) -> Option<&Path> {
+        Some(self.film)
+    }
+    fn finish(&mut self, t: &mut Turn) {
+        let film = self.film;
+        let Some(before) = self.before.take() else { return };
+        match creative_artifacts::list(film, &before) {
+            Ok(items) => {
+                t.artifacts = items
+                    .into_iter()
+                    .filter(|a| a.changed)
+                    .map(|a| a.path)
+                    .collect()
+            }
+            Err(e) => t
+                .detail
+                .push_str(&format!(" Could not list changed artifacts: {e}")),
+        }
+        match creative_files::snapshot(film, &t.request_id) {
+            Ok(v) => t.version = Some(v.turn_id),
+            Err(e) => {
+                if t.status == "done" {
+                    t.status = "failed".into();
+                }
+                t.detail
+                    .push_str(&format!(" Could not save the output version: {e}"));
+            }
+        }
+    }
+}
+
 pub fn send(
     dir: &Path,
     film: &Path,
     exe: &Path,
     kit: &Toolkit,
     req: Request,
+    emit: impl Fn(Value),
+) -> Result<Turn> {
+    let mut place = FilmPlace { dir, film, ordinary: PathBuf::from(library::display(film)), kit, before: None };
+    run(dir, exe, req, &mut place, emit)
+}
+
+/// One message in a chat, wherever it works: the shared turn engine.
+pub(crate) fn run(
+    dir: &Path,
+    exe: &Path,
+    req: Request,
+    place: &mut dyn Place,
     emit: impl Fn(Value),
 ) -> Result<Turn> {
     ensure!(
@@ -575,7 +682,7 @@ pub fn send(
         "Invalid request ID."
     );
     ensure!(valid_chat(&req.chat), "That chat does not exist.");
-    let ordinary = PathBuf::from(library::display(film));
+    let ordinary = place.folder().to_path_buf();
     let _lock = lock(dir)?;
     let mut records = history(dir)?;
     let signature = format!("{:x}", Sha256::digest(serde_json::to_vec(&req)?));
@@ -622,7 +729,7 @@ pub fn send(
         view: Active {
             request_id: req.request_id.clone(),
             chat: req.chat.clone(),
-            activity: "Opening film".into(),
+            activity: place.opening().into(),
             reply: String::new(),
             approvals: vec![],
         },
@@ -634,19 +741,7 @@ pub fn send(
         .unwrap()
         .insert(dir.into(), Arc::clone(&live));
     let _lease = Lease(dir);
-    creative_files::prepare(film)?;
-    let _ = baseline(dir, film)?;
-    let attached = rw_agents::attachments::prepare(film, &req.attachments)?;
-    let before = creative_artifacts::inventory(film)?;
-    let prompt = format!(
-        "Film tools and example argument lists: {}\nComposer attachments: {}\nComposer preference: {}\nFor deliverables, optionally write out/artifacts.json with an artifacts array containing project-relative path and title in display order. Other generated files are also visible in Studio.\n\nUser:\n{}",
-        serde_json::to_string(kit)?,
-        serde_json::to_string(&attached)?,
-        req.behavior
-            .as_deref()
-            .unwrap_or("ask_before_large_changes"),
-        req.text
-    );
+    let prompt = place.prepare(&req)?;
     let mut args: Vec<OsString> = [
         "harness",
         "--provider",
@@ -675,8 +770,10 @@ pub fn send(
     if let Some(title) = &title {
         args.extend(["--title".into(), title.clone().into()]);
     }
-    let mut env = rw_agents::harness::environment();
-    env.extend(kit.env.iter().map(|(k, v)| (k.into(), v.into())));
+    args.extend(place.args());
+    let env = place.env();
+    let mut turn = turn;
+    place.redact_turn(&mut turn);
     records.push(Record {
         turn,
         signature,
@@ -699,8 +796,8 @@ pub fn send(
     };
     // Claude chats run live (0.5.2): an interactive Claude Code session with Remote Control on, so
     // the chat is on the user's phone while it works. RW_LIVE_CLAUDE=0 uses the one-shot runner.
-    let live_claude = req.provider == "claude" && req.mode == "bypass" && std::env::var_os("RW_LIVE_CLAUDE").is_none_or(|v| v != "0");
-    let result = if live_claude {
+    let live_film = place.live_film().map(Path::to_path_buf).filter(|_| req.provider == "claude" && req.mode == "bypass" && std::env::var_os("RW_LIVE_CLAUDE").is_none_or(|v| v != "0"));
+    let result = if let Some(film) = &live_film {
         let start = crate::live::Start {
             dir,
             film,
@@ -721,7 +818,7 @@ pub fn send(
             Ok(())
         })
     } else {
-        perform(&live, exe, &args, &ordinary, &env, prompt, &mut protocol, &req.provider, &mut on_event)
+        perform(&live, exe, &args, &ordinary, &env, prompt, &mut protocol, &req.provider, &|e| place.redact(e), &mut on_event)
     };
     let mut l = live.lock().unwrap();
     // On protocol errors dispose of the adapter and descendants before reading outputs.
@@ -741,28 +838,8 @@ pub fn send(
         ("done".into(), String::new())
     };
     drop(l);
-    match creative_artifacts::list(film, &before) {
-        Ok(items) => {
-            t.artifacts = items
-                .into_iter()
-                .filter(|a| a.changed)
-                .map(|a| a.path)
-                .collect()
-        }
-        Err(e) => t
-            .detail
-            .push_str(&format!(" Could not list changed artifacts: {e}")),
-    }
-    match creative_files::snapshot(film, &req.request_id) {
-        Ok(v) => t.version = Some(v.turn_id),
-        Err(e) => {
-            if t.status == "done" {
-                t.status = "failed".into();
-            }
-            t.detail
-                .push_str(&format!(" Could not save the output version: {e}"));
-        }
-    }
+    place.finish(t);
+    place.redact_turn(t);
     let result = t.clone();
     save(dir, &records)?;
     drop(_lease);

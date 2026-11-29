@@ -16,9 +16,8 @@ import { createEffect, createRoot, createSignal, For, on, Show } from "solid-js"
 import { createStore, produce } from "solid-js/store";
 import { asError, type BridgeError } from "../bridge";
 import { bytesText, s4, type AccountView, type Card, type Exported, type Outcome, type Pending, type Platform, type PlatformRow, type PublishRequest, type Visibility } from "../engine/slice4";
-import { Modal } from "../shell/dialogs";
 import { film } from "../state/film";
-import { accountsOpen, setAccountsOpen } from "../state/slice4";
+import { openSocials } from "../state/socialsNav";
 import { I } from "../ui/icons";
 import { draftFor } from "../state/posttext";
 import { PostTextPanel } from "./PostText";
@@ -110,11 +109,12 @@ export function forgetCards() {
 const cardsNow = () => pub.dests.filter((d) => d.film === film.path);
 // Another film opened (with the dock open or not): the cards were for the one before.
 createRoot(() => createEffect(on(() => film.path, (now, before) => void (before !== undefined && now !== before && forgetCards()))));
-const rowOf = (p: Platform) => pub.platforms.find((r) => r.platform === p);
+export const rowOf = (p: Platform) => pub.platforms.find((r) => r.platform === p);
 const nameOf = (p: Platform) => rowOf(p)?.name ?? p;
-const accountOf = (p: Platform) => pub.accounts.find((a) => a.platform === p && a.availability === "available") ?? pub.accounts.find((a) => a.platform === p);
+export const accountOf = (p: Platform) => pub.accounts.find((a) => a.platform === p && a.availability === "available") ?? pub.accounts.find((a) => a.platform === p);
 
-async function connect(p: Platform) {
+/** Connect (the Socials view's button): the platform's own sign-in page; the account joins the one list Publish reads. */
+export async function connect(p: Platform) {
   setPub(produce((s) => {
     s.connecting = p;
     delete s.connectError[p];
@@ -128,7 +128,7 @@ async function connect(p: Platform) {
     setPub("connecting", null);
   }
 }
-async function disconnect(a: AccountView) {
+export async function disconnect(a: AccountView) {
   try {
     await s4.disconnect(a.platform, a.id);
     setPub("accounts", (list) => list.filter((x) => !(x.platform === a.platform && x.id === a.id)));
@@ -351,6 +351,7 @@ function ReviewCard(props: { d: Dest }) {
           <div class="pcf">
             <span class="faint">Nothing has left this computer. Publish sends this exact file of {d().filmName}.</span>
             <span class="grow" />
+            <HandLink p={d().platform} />
             <button type="button" class="pbn" data-action="publish" disabled={d().state === "working" || c().account.availability !== "available" || stale(d())} onClick={() => void publishCard(d())}>
               <Show when={d().state === "working"} fallback={<I n="publish" s="s" />}>
                 <I n="spin" s="s" />
@@ -442,6 +443,9 @@ function ExportCard(props: { d: Dest }) {
       </div>
       <Show when={d().error}>{(e) => <Callout error={e()} />}</Show>
       <div class="pcf">
+        <button type="button" class="lnk" data-action="manual" onClick={() => openSocials(d().platform, "manual")}>
+          Do it myself: posting by hand on {nameOf(d().platform)}
+        </button>
         <span class="grow" />
         <Show
           when={d().exported}
@@ -548,6 +552,79 @@ function PendingList() {
   );
 }
 
+/** A destination chip's second line: the account it posts through, or what it needs. */
+function chipWords(p: Platform): string {
+  if (rowOf(p)?.route !== "api") return "export";
+  const a = accountOf(p);
+  if (!a) return "not connected";
+  return a.availability === "available" ? `as ${a.display}` : "needs action";
+}
+
+/** "How to post this by hand": the platform's Do it myself guide in the Socials view. */
+function HandLink(props: { p: Platform }) {
+  return (
+    <button type="button" class="lnk phand" data-action="manual" title={`What Reelwright does for ${nameOf(props.p)}, step by step, to do it yourself`} onClick={() => openSocials(props.p, "manual")}>
+      How to post this by hand
+    </button>
+  );
+}
+
+/**
+ * Each chosen destination's account, as the Socials view shows it (one account list for both):
+ * the account a post goes through, and Connect or Fix, which open Socials on that platform.
+ */
+function DestAccounts() {
+  return (
+    <div class="paccs">
+      <For each={pub.selected}>
+        {(p) => {
+          const a = () => accountOf(p);
+          const api = () => rowOf(p)?.route === "api";
+          return (
+            <div class="pacc" data-platform={p}>
+              <b>{nameOf(p)}</b>
+              <Show
+                when={api()}
+                fallback={
+                  <>
+                    <span class="faint ell">export, then post on {nameOf(p)}'s own page</span>
+                    <button type="button" class="lnk" onClick={() => openSocials(p, "manual")}>
+                      Do it myself
+                    </button>
+                  </>
+                }
+              >
+                <Show
+                  when={a()}
+                  fallback={
+                    <>
+                      <span class="faint ell">not connected</span>
+                      <button type="button" class="lnk" data-action="connect" onClick={() => openSocials(p, "guided")}>
+                        Connect
+                      </button>
+                    </>
+                  }
+                >
+                  {(acc) => (
+                    <>
+                      <span class="ell">
+                        {acc().availability === "available" ? `posts as ${acc().display}` : acc().health}
+                      </span>
+                      <button type="button" class="lnk" data-action={acc().availability === "available" ? "account" : "fix"} onClick={() => openSocials(p, "guided")}>
+                        {acc().availability === "available" ? "Change in Socials" : "Fix"}
+                      </button>
+                    </>
+                  )}
+                </Show>
+              </Show>
+            </div>
+          );
+        }}
+      </For>
+    </div>
+  );
+}
+
 /** The Publish dock: destinations, the text, the platform's own choices, then a card per destination. */
 export function PublishPanel() {
   const choose = (p: Platform) => setPub("selected", (s) => (s.includes(p) ? s.filter((x) => x !== p) : [...s, p]));
@@ -563,16 +640,17 @@ export function PublishPanel() {
             {(r) => (
               <button type="button" class="pchip" classList={{ on: pub.selected.includes(r.platform) }} data-platform={r.platform} onClick={() => choose(r.platform)} title={r.note}>
                 {r.name}
-                <small>{r.route === "api" ? (accountOf(r.platform) ? "connected" : "not connected") : "export"}</small>
+                <small>{chipWords(r.platform)}</small>
               </button>
             )}
           </For>
           <span class="grow" />
-          <button type="button" class="tbn" onClick={() => setAccountsOpen(true)}>
+          <button type="button" class="tbn" onClick={() => openSocials()}>
             <I n="user" s="s" />
-            Accounts
+            Socials
           </button>
         </div>
+        <DestAccounts />
         <div class="pform">
           <input class="pubin" placeholder={`Title (${film.name})`} value={pub.title} onInput={(e) => setPub("title", e.currentTarget.value)} aria-label="Title" />
           <textarea class="pubin" rows={2} placeholder="Description" value={pub.caption} onInput={(e) => setPub("caption", e.currentTarget.value)} aria-label="Description" />
@@ -640,7 +718,8 @@ export function PublishPanel() {
                         <div class="pcf">
                           <span class="faint">Connect an account to publish here, or export instead.</span>
                           <span class="grow" />
-                          <button type="button" class="tbn ol" onClick={() => setAccountsOpen(true)}>
+                          <HandLink p={d.platform} />
+                          <button type="button" class="tbn ol" onClick={() => openSocials(d.platform, "guided")}>
                             Connect {nameOf(d.platform)}
                           </button>
                         </div>
@@ -660,93 +739,3 @@ export function PublishPanel() {
     </div>
   );
 }
-
-/** Accounts (Tools > Accounts): one row per platform and connected account. */
-export function AccountsDialog() {
-  const [, setTick] = createSignal(0);
-  void loadAccounts();
-  return (
-    <Modal
-      title="Accounts"
-      sub="where your films can be published"
-      width={640}
-      onClose={() => {
-        if (pub.connecting) void s4.connectCancel();
-        setAccountsOpen(false);
-      }}
-      foot={
-        <>
-          <span class="faint">Reelwright never sees your password. Sign-in tokens stay in Windows Credential Manager.</span>
-          <span class="grow" />
-          <button type="button" class="pbn big" onClick={() => setAccountsOpen(false)}>
-            Done
-          </button>
-        </>
-      }
-    >
-      <Show when={pub.error}>{(e) => <Callout error={e()} />}</Show>
-      <div class="accl">
-        <For each={pub.platforms}>
-          {(r) => {
-            const mine = () => pub.accounts.filter((a) => a.platform === r.platform);
-            return (
-              <div class="accr" data-platform={r.platform} data-route={r.route} data-awaiting={r.awaiting ? "" : undefined}>
-                <div class="accn">
-                  <b>{r.name}</b>
-                  <small class="faint">{r.note}</small>
-                </div>
-                <div class="acca">
-                  <For each={mine()}>
-                    {(a) => (
-                      <div class="acc1">
-                        <span class="dot" classList={{ ok: a.availability === "available", wait: a.availability !== "available" }} />
-                        <span>
-                          <b>{a.display}</b> <span class="faint">· {a.health}</span>
-                          <Show when={a.platform === "linkedin"}>
-                            <br />
-                            <small class="faint">Sign-in expiry {new Date(a.expires_unix * 1000).toLocaleString()}</small>
-                          </Show>
-                        </span>
-                        <button type="button" class="tbn pl" onClick={() => void disconnect(a).then(() => setTick((n) => n + 1))}>
-                          Disconnect
-                        </button>
-                      </div>
-                    )}
-                  </For>
-                  <Show
-                    when={r.route === "api"}
-                    fallback={<span class="faint">{r.awaiting ? "Guided export for now" : "Export only"}</span>}
-                  >
-                    <Show
-                      when={pub.connecting === r.platform}
-                      fallback={
-                        <button type="button" class="tbn ol" data-action="connect" disabled={!!pub.connecting} onClick={() => void connect(r.platform)}>
-                          {mine().length && r.platform === "linkedin" ? "Reconnect LinkedIn" : mine().length ? "Connect another" : `Connect ${r.name}`}
-                        </button>
-                      }
-                    >
-                      <span class="faint">
-                        <I n="spin" s="s" /> Waiting for you on {r.name}'s sign-in page in your browser…
-                      </span>
-                      <button type="button" class="tbn pl" onClick={() => void s4.connectCancel()}>
-                        Cancel
-                      </button>
-                    </Show>
-                  </Show>
-                </div>
-                <Show when={pub.connectError[r.platform]}>{(e) => <Callout error={e()} tone="" />}</Show>
-              </div>
-            );
-          }}
-        </For>
-      </div>
-      <p class="faint">Uploads follow each platform's rules and may need you for codes or checks. Nothing posts until you press Publish on its review card.</p>
-    </Modal>
-  );
-}
-
-export const AccountsHost = () => (
-  <Show when={accountsOpen()}>
-    <AccountsDialog />
-  </Show>
-);

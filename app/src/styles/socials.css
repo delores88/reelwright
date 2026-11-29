@@ -1,0 +1,81 @@
+/* The Socials view (socials/Socials.tsx): two panes like the Studio docks, on
+ * the shell's light and charcoal tokens only. Cards that need the user are
+ * blue (--hl-*), never yellow. */
+.socials { flex: 1 1 0; display: flex; gap: var(--sp-2); min-width: 0; min-height: 0; padding-bottom: var(--sp-2); }
+.socials .dock { min-height: 0; overflow: hidden; }
+.socleft { width: 340px; }
+.socright { min-width: 0; }
+.socright .dh .t { background: none; }
+
+.socl { display: flex; flex-direction: column; gap: 2px; padding: 0 var(--sp-2) var(--sp-2); flex: none; }
+.socr { display: flex; align-items: center; gap: var(--sp-3); min-height: 52px; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-ctl); text-align: left; color: var(--text); }
+.socr:hover:not(.on) { background: var(--fill-hover); }
+.socr.on { background: var(--step); }
+.socn { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 0; }
+.socn small { font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.socs { font-size: var(--fs-caption); color: var(--muted); white-space: nowrap; }
+.sdot { width: 10px; height: 10px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1.5px var(--faint); }
+.sdot[data-state="connected"] { background: var(--ok); box-shadow: none; }
+.sdot[data-state="needs"] { background: linear-gradient(90deg, var(--hl-line) 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px var(--hl-line); }
+.sdot[data-state="export"] { box-shadow: inset 0 0 0 1.5px var(--muted); background: var(--step2); }
+
+.socacc { display: flex; flex-direction: column; min-height: 0; flex: 1 1 0; border-top: 1px solid var(--hair); }
+.socab { display: flex; flex-direction: column; gap: var(--sp-3); padding: 0 var(--sp-3) var(--sp-3); overflow: auto; line-height: var(--lh-body); }
+.socab > .pbn { align-self: flex-start; }
+.soca1 { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-card); background: var(--raise); }
+.soca1 small { font-size: var(--fs-caption); }
+.socab .small { font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.socsaid { color: var(--ok); }
+
+.socdoc { flex: 1 1 0; overflow: auto; padding: var(--sp-2) var(--sp-4) var(--sp-4); max-width: 860px; line-height: var(--lh-body); }
+.soclead { color: var(--muted); margin: var(--sp-1) 0 var(--sp-3); }
+.soclead .lnk { color: var(--accent); }
+
+.socguided { flex: 1 1 0; display: flex; min-height: 0; gap: var(--sp-2); }
+.socgl { width: 360px; flex: none; overflow: auto; padding: var(--sp-2) var(--sp-3) var(--sp-3); border-right: 1px solid var(--hair); }
+.socgl:only-child { width: auto; flex: 1 1 0; border-right: 0; max-width: 860px; }
+.socgc { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.sockh { display: flex; flex-direction: column; gap: 2px; margin-bottom: var(--sp-2); }
+.sockh small { font-size: var(--fs-caption); }
+.sockw { padding: var(--sp-2) var(--sp-3); border-radius: var(--r-card); background: var(--hl-soft); color: var(--hl-text); margin: 0 0 var(--sp-2); }
+.socst { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.socst li { display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-2); border-radius: var(--r-ctl); line-height: var(--lh-body); }
+.socst li:hover { background: var(--fill-hover); }
+.socst li[data-state="done"] > .grow { color: var(--muted); }
+.sckb { width: 20px; height: 20px; flex: none; border-radius: 5px; display: flex; align-items: center; justify-content: center; box-shadow: inset 0 0 0 1.5px var(--stroke-ctl); color: var(--faint); margin-top: 1px; }
+li[data-state="done"] .sckb { background: var(--ok); color: var(--on-accent); box-shadow: none; }
+li[data-state="blocked"] .sckb { box-shadow: inset 0 0 0 1.5px var(--hl-line); color: var(--hl-text); }
+.scwho { flex: none; font-size: var(--fs-caption); line-height: 18px; padding: 0 6px; border-radius: 9px; background: var(--step); color: var(--muted); }
+.scwho[data-who="you"] { background: var(--hl-soft); color: var(--hl-text); }
+.scwho[data-who="app"] { background: var(--accent-soft); color: var(--accent); }
+
+@media (max-width: 900px) {
+  .socleft { width: 260px; }
+  .socgl { width: 280px; }
+}
+
+/* Publish (studio/Publish.tsx): each destination's account from the Socials view, and the manual links. */
+.paccs { display: flex; flex-direction: column; gap: 2px; margin: var(--sp-1) 0; }
+.pacc { display: flex; align-items: center; gap: var(--sp-2); min-height: 24px; font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.pacc b { flex: none; min-width: 68px; }
+.pacc .ell { min-width: 0; }
+.pacc .lnk, .phand, .pcf .lnk { color: var(--accent); font-size: var(--fs-caption); white-space: nowrap; }
+
+/* A setup chat (socials/SetupChat.tsx): the film chat's own parts and composer, in the Guided setup tab. */
+.setchat { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.setch { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3) var(--sp-1); flex: none; }
+.setch .selb { max-width: 60%; }
+.setchat .comp textarea.txt { width: 100%; resize: none; color: var(--text); background: none; border: 0; outline: none; font: inherit; line-height: var(--lh-body); display: block; }
+.setcerr { margin: 0 var(--sp-3) var(--sp-2); }
+.setchat .act .md p { margin: 0; }
+
+/* "Your turn" cards and stored items (setup tools). Cards that need the user are blue, never yellow. */
+.socturns { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3) 0; flex: none; }
+.socturn { border-radius: var(--r-card); background: var(--hl-soft); color: var(--hl-text); box-shadow: inset 0 0 0 1px var(--hl-line); padding: var(--sp-3); line-height: var(--lh-body); }
+.socturn .sth { display: flex; align-items: center; gap: var(--sp-2); }
+.socturn p { margin: var(--sp-2) 0; color: var(--text); white-space: pre-wrap; }
+.socturn .stf { display: flex; align-items: center; gap: var(--sp-2); }
+.socturn .faint { color: inherit; opacity: .75; }
+.socstored { display: flex; flex-direction: column; gap: 2px; }
+.socsi { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2); border-radius: var(--r-ctl); background: var(--raise); }
+.socsi small { font-size: var(--fs-caption); }
