@@ -14,6 +14,7 @@ import { connect, disconnect, loadAccounts, pub } from "../studio/Publish";
 import { defaultTab, expiryText, guideState, loadGuide, SOCIAL_NAMES, statusOf, tick } from "../state/socials";
 import { setSocialsNav, socialsNav, type SocialsTab } from "../state/socialsNav";
 import Markdown from "../ui/Markdown";
+import SetupChat from "./SetupChat";
 import { I } from "../ui/icons";
 
 const TABS: { id: SocialsTab; label: string }[] = [
@@ -207,9 +208,6 @@ function GuideText(props: { text: string | null | undefined; lead?: JSX.Element 
   );
 }
 
-/** Set by the setup-chat build (state/setup.ts); the Guided setup tab shows it beside the checklist. */
-export const slots: { chat: (() => JSX.Element) | null; cards: (() => JSX.Element) | null } = { chat: null, cards: null };
-
 function Tabs(props: { p: Social }) {
   const g = () => guideState.guides[props.p];
   const st = () => statusOf(props.p);
@@ -229,7 +227,6 @@ function Tabs(props: { p: Social }) {
         </button>
       </div>
       <Show when={guideState.errors[props.p]}>{(e) => <Callout title={e().title} detail={e().detail} fix={e().fix} />}</Show>
-      {slots.cards?.()}
       <Switch>
         <Match when={tab() === "manual"}>
           <GuideText
@@ -260,7 +257,9 @@ function Tabs(props: { p: Social }) {
               </Show>
               <Checklist p={props.p} />
             </div>
-            <Show when={slots.chat}>{(c) => <div class="socgc">{c()()}</div>}</Show>
+            <div class="socgc">
+              <SetupChat platform={props.p} />
+            </div>
           </div>
         </Match>
       </Switch>

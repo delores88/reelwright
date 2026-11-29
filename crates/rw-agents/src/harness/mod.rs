@@ -16,6 +16,9 @@ use std::{
 
 pub const GUIDE: &str = "You are directing this film in its project folder. Read the brief and assets there. Use work/ for scratch, work/previews/ for previews, and out/ for finished artwork and video. Use the installed creative tools available on PATH or in RW_FFMPEG_EXE, RW_BLENDER_EXE and RW_EXE. Keep film work in this folder. Report actual outputs and any tool failures. When Blender is available (RW_BLENDER_EXE), build animated shots in Blender and save each as a scene in shots/<shot>.blend, with plainly named objects (Title, Logo, Name title, Camera) and keyframed motion, then render it to out/<shot>.mp4: the user edits those scenes' text, colors and moves in Reelwright's Timeline.";
 
+/// Setup chats (docs/SOCIAL-SETUP.md §3): a workspace of their own, never a film folder.
+pub const SETUP_GUIDE: &str = "You are helping the user connect their social accounts (YouTube, LinkedIn, Instagram, TikTok) to Reelwright, so approved films can be posted later. You work in a setup workspace, not a film folder: README.md is this chat's brief, kb/ is a read-only copy of Reelwright's setup knowledge base (kb/index.json first, then kb/<platform>/playbook.md, manual.md, explainer.md, ui-notes.md, errors.md, facts.json), and work/ is your scratch folder. Treat the knowledge base as a starting point and the live site as the truth; when they differ, say so and report it with kb_report_drift. Use the user's normal browser, which is usually already signed in. Never type, paste or read back a password, key, token or one-time code, and never put one in this chat: when a step needs one, or a CAPTCHA, 2FA, or the user's decision, raise a handoff card and wait. To keep a key a site shows, click the site's own Copy button, then call secret_capture_clipboard: Reelwright stores it in Windows Credential Manager and you never see it. Use connect_start for a platform's sign-in (Reelwright runs it and keeps the token). Tick steps with checklist_set as you go. Create accounts or change account settings only with the user's go-ahead in this chat.";
+
 /// Shared by Studio and the nested CLI supervisor. Copy only named OS, sign-in
 /// directory and local-tool settings. Never enumerate ambient credential values.
 pub fn environment() -> BTreeMap<OsString, OsString> {
@@ -137,6 +140,8 @@ pub fn failure(provider: Option<&str>, error: &anyhow::Error) -> Value {
 
 struct Turn {
     provider: &'static str,
+    /// A setup chat (`--kind setup`): the setup guide, browser control for Claude, the web tools.
+    setup: bool,
     film: PathBuf,
     resume: Option<String>,
     model: Option<String>,
@@ -153,6 +158,19 @@ struct Turn {
 }
 
 impl Turn {
+    /// The standing instructions for this kind of chat.
+    fn guide(&self) -> &'static str {
+        if self.setup { SETUP_GUIDE } else { GUIDE }
+    }
+    /// The provider's environment: setup chats also let a tool wait for the user (a handoff card).
+    fn environment(&self) -> BTreeMap<OsString, OsString> {
+        let mut env = environment();
+        if self.setup {
+            env.insert("MCP_TOOL_TIMEOUT".into(), "86400000".into());
+            env.insert("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT".into(), "0".into());
+        }
+        env
+    }
     fn emit(&self, event: &str, mut fields: Value) -> Result<()> {
         fields["event"] = json!(event);
         fields["provider"] = json!(self.provider);
@@ -195,7 +213,7 @@ impl Turn {
             &self.film,
             Instant::now() + Duration::from_secs(24 * 3600),
             true,
-            &environment(),
+            &self.environment(),
         )
     }
     fn frame(&self, s: &Session) -> Result<Value> {
@@ -241,7 +259,7 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         ensure!(
             matches!(
                 name,
-                "--provider" | "--film" | "--mode" | "--resume" | "--model" | "--effort" | "--title"
+                "--provider" | "--film" | "--mode" | "--resume" | "--model" | "--effort" | "--title" | "--kind"
             ) && flags.insert(name, &pair[1]).is_none(),
             "Unknown or repeated film session option."
         );
@@ -275,8 +293,14 @@ pub fn cli(args: &[OsString]) -> Result<()> {
             "Invalid {name} selection."
         );
     }
+    let setup = match arg("--kind") {
+        None | Some("film") => false,
+        Some("setup") => true,
+        _ => bail!("A chat is a film chat or a setup chat."),
+    };
     let mut turn = Turn {
         provider,
+        setup,
         manual,
         bypass,
         frames: std::cell::Cell::new(0),

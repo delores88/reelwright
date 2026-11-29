@@ -22,10 +22,22 @@ fn arguments(turn: &Turn) -> Vec<OsString> {
         "--mcp-config",
         r#"{"mcpServers":{}}"#,
         "--append-system-prompt",
-        GUIDE,
+        turn.guide(),
     ]
     .map(OsString::from)
     .to_vec();
+    if turn.setup {
+        // Setup chats get Claude Code's browser integration (Claude in Chrome) instead of
+        // --no-chrome, and the web tools to check the platforms' live pages. Film chats keep
+        // --no-chrome and the film tool list.
+        for a in args.iter_mut() {
+            if a == "--no-chrome" {
+                *a = "--chrome".into();
+            } else if a == "Bash,PowerShell,Read,Edit,Write,Glob,Grep" {
+                *a = "Bash,PowerShell,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch".into();
+            }
+        }
+    }
     if turn.bypass {
         // The user chose to bypass all permissions, as Claude Code itself allows: no approval prompts,
         // and no permission requests routed to the host at all, so the session never waits on one.
@@ -67,6 +79,8 @@ fn request(turn: &mut Turn, s: &Session, frame: &Value) -> Result<()> {
             "Read" | "Edit" | "Write" | "Glob" | "Grep" => {
                 Some(serde_json::to_string(&r["input"])?)
             }
+            // Setup chats: the browser, the web tools and the setup tools ask like any other step.
+            _ if turn.setup && !tool.is_empty() => Some(format!("{tool} {}", serde_json::to_string(&r["input"])?)),
             _ => None,
         };
         let allow = if let Some(c) = command {

@@ -117,7 +117,7 @@ pub(super) fn run(ui: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
         let _ = s.rpc_checked(5, "thread/name/set", json!({"threadId": thread, "name": format!("Reelwright · {title}")}), &mut || ui.check());
     }
     let mut params =
-        json!({"threadId":thread,"input":[{"type":"text","text":format!("{GUIDE}\n\n{prompt}")}]});
+        json!({"threadId":thread,"input":[{"type":"text","text":format!("{}\n\n{prompt}", ui.guide())}]});
     if let Some(policy) = policy {
         params["sandboxPolicy"] = policy;
     }

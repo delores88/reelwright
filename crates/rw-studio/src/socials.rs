@@ -305,3 +305,294 @@ pub fn set_check(root: &Path, platform: &str, step: &str, state: &str, note: &st
     rw_core::project::write(&checklist_path(root), &all)?;
     Ok(id)
 }
+
+/* ------------------------------------------------------------ setup chats (§3) */
+
+/// A setup chat as the Socials view lists it. Setup chats are kept in
+/// `Setup\chats.json` and work in `Setup\<id>\`, never in a film folder, so the
+/// Library, Studio and Navigator (which read film folders and their
+/// `film-sessions` journals) never list them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetupChat {
+    pub id: String,
+    /// The platform it was started for ("Set up Instagram"); None for "Ask about setup".
+    pub platform: Option<String>,
+    pub title: String,
+    /// The AI it was started with; a chat keeps one AI.
+    pub provider: String,
+    pub created_ms: u64,
+    #[serde(default)]
+    pub archived: bool,
+    /// From the turn record: how many messages, and when it was last used.
+    #[serde(default)]
+    pub turns: usize,
+    #[serde(default)]
+    pub last_ms: u64,
+}
+
+fn index_path(root: &Path) -> PathBuf {
+    root.join("chats.json")
+}
+fn load_index(root: &Path) -> Vec<SetupChat> {
+    read_text(&index_path(root)).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+fn save_index(root: &Path, chats: &[SetupChat]) -> Result<()> {
+    fs::create_dir_all(root)?;
+    rw_core::project::write(&index_path(root), &chats)
+}
+
+fn valid_id(id: &str) -> bool {
+    id.starts_with("setup-") && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// A setup chat's workspace: the provider's working folder.
+pub fn workspace(root: &Path, id: &str) -> Result<PathBuf> {
+    ensure!(valid_id(id), "That setup chat does not exist.");
+    Ok(root.join(id))
+}
+/// A setup chat's turn record (the same format as film chats' turns.json).
+pub fn journal(root: &Path, id: &str) -> Result<PathBuf> {
+    Ok(workspace(root, id)?.join(".chat"))
+}
+
+/// The setup chats, newest first (archived ones included, marked).
+pub fn list(root: &Path) -> Vec<SetupChat> {
+    let mut chats = load_index(root);
+    for c in &mut chats {
+        if let Ok(dir) = journal(root, &c.id)
+            && let Ok(st) = crate::harness::state(&dir)
+        {
+            c.turns = st.turns.len();
+            c.last_ms = st.turns.iter().map(|t| t.started_ms).max().unwrap_or(c.created_ms);
+        }
+        c.last_ms = c.last_ms.max(c.created_ms);
+    }
+    chats.sort_by(|a, b| b.last_ms.cmp(&a.last_ms));
+    chats
+}
+
+fn new_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(now_ms());
+    h.write_u32(std::process::id());
+    format!("setup-{:x}-{:06x}", now_ms(), h.finish() & 0xff_ffff)
+}
+
+/// Copy the knowledge base into a workspace as read-only files (the agent reads it; nobody edits the copy).
+fn copy_kb(from: &Path, to: &Path) -> Result<()> {
+    if to.exists() {
+        for entry in walk(to) {
+            if let Ok(meta) = fs::metadata(&entry) {
+                let mut perms = meta.permissions();
+                #[allow(clippy::permissions_set_readonly_false)]
+                perms.set_readonly(false);
+                let _ = fs::set_permissions(&entry, perms);
+            }
+        }
+        fs::remove_dir_all(to)?;
+    }
+    for entry in walk(from) {
+        let rel = entry.strip_prefix(from)?;
+        let dest = to.join(rel);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(&entry, &dest)?;
+        let mut perms = fs::metadata(&dest)?.permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&dest, perms)?;
+    }
+    Ok(())
+}
+/// Files under a folder (no links followed), at most a few levels deep.
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut todo = vec![(dir.to_path_buf(), 0)];
+    while let Some((d, depth)) = todo.pop() {
+        let Ok(entries) = fs::read_dir(&d) else { continue };
+        for e in entries.flatten() {
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_dir() && depth < 4 {
+                todo.push((e.path(), depth + 1));
+            } else if kind.is_file() {
+                out.push(e.path());
+            }
+        }
+    }
+    out
+}
+
+fn platform_name(p: &str) -> &'static str {
+    match p {
+        "youtube" => "YouTube",
+        "linkedin" => "LinkedIn",
+        "instagram" => "Instagram",
+        "tiktok" => "TikTok",
+        _ => "the platform",
+    }
+}
+
+fn brief(platform: Option<&str>, kb: Option<&Path>) -> String {
+    let mut s = String::from(
+        "# Setup chat brief\n\nThis chat helps the user connect their social accounts to Reelwright. It is a setup chat, not a film chat: it works only in this folder.\n\n- `kb/`: a read-only copy of Reelwright's setup knowledge base. Start with `kb/README.md` and `kb/index.json`.\n- `work/`: your scratch folder.\n\nThe knowledge base is a starting point; the live site is the truth. Never type, paste or repeat a password, key, token or code, and never put one in the chat: raise a handoff card for the user instead, and use secret_capture_clipboard after clicking a site's own Copy button.\n",
+    );
+    match platform {
+        Some(p) => {
+            s.push_str(&format!(
+                "\n## This chat: set up {name}\n\nFollow `kb/{p}/playbook.md` step by step and tick each step with checklist_set. If the user would rather do it by hand, `kb/{p}/manual.md` has the do-it-yourself steps and `kb/{p}/explainer.md` explains why.\n",
+                name = platform_name(p)
+            ));
+            if let Some(playbook) = kb.and_then(|k| kb_file(k, p, "playbook").ok().flatten()) {
+                s.push_str("\n### The playbook, as of this chat's start\n\n");
+                s.push_str(&playbook);
+                s.push('\n');
+            } else {
+                s.push_str("\nThere is no playbook for this platform yet: read the platform's own documentation and say what you found.\n");
+            }
+        }
+        None => s.push_str("\n## This chat: questions about setup\n\nAnswer from the knowledge base first, then the platforms' own pages.\n"),
+    }
+    s
+}
+
+/// Start a setup chat: its workspace (README brief, a read-only copy of the
+/// knowledge base, `work/`) and its row in `chats.json`.
+pub fn create(root: &Path, platform: Option<&str>, provider: &str) -> Result<SetupChat> {
+    ensure!(matches!(provider, "claude" | "codex"), "Choose Claude or Codex.");
+    if let Some(p) = platform {
+        ensure!(valid_platform(p), "Choose youtube, linkedin, instagram or tiktok.");
+    }
+    let id = new_id();
+    let ws = workspace(root, &id)?;
+    fs::create_dir_all(ws.join("work"))?;
+    fs::create_dir_all(journal(root, &id)?)?;
+    let kb = kb_root();
+    if let Some(k) = &kb {
+        copy_kb(k, &ws.join("kb"))?;
+    }
+    fs::write(ws.join("README.md"), brief(platform, kb.as_deref()))?;
+    let chat = SetupChat {
+        id,
+        platform: platform.map(str::to_owned),
+        title: platform.map(|p| format!("Set up {}", platform_name(p))).unwrap_or_else(|| "Ask about setup".into()),
+        provider: provider.to_owned(),
+        created_ms: now_ms(),
+        archived: false,
+        turns: 0,
+        last_ms: now_ms(),
+    };
+    let mut all = load_index(root);
+    all.push(chat.clone());
+    save_index(root, &all)?;
+    Ok(chat)
+}
+
+fn update(root: &Path, id: &str, change: impl FnOnce(&mut SetupChat)) -> Result<()> {
+    let mut all = load_index(root);
+    let chat = all.iter_mut().find(|c| c.id == id).context("That setup chat does not exist.")?;
+    change(chat);
+    save_index(root, &all)
+}
+pub fn rename(root: &Path, id: &str, title: &str) -> Result<()> {
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    ensure!(!title.is_empty() && title.chars().count() <= 80, "Use a name of 1 to 80 characters.");
+    update(root, id, |c| c.title = title)
+}
+pub fn archive(root: &Path, id: &str, on: bool) -> Result<()> {
+    update(root, id, |c| c.archived = on)
+}
+pub fn get(root: &Path, id: &str) -> Result<SetupChat> {
+    load_index(root).into_iter().find(|c| c.id == id).context("That setup chat does not exist.")
+}
+
+/// A setup chat's workspace as the shared turn engine sees it.
+pub(crate) struct SetupPlace {
+    pub(crate) folder: PathBuf,
+    pub(crate) platform: Option<String>,
+    pub(crate) args: Vec<std::ffi::OsString>,
+}
+impl crate::harness::Place for SetupPlace {
+    fn folder(&self) -> &Path {
+        &self.folder
+    }
+    fn opening(&self) -> &'static str {
+        "Opening the setup workspace"
+    }
+    fn prepare(&mut self, req: &crate::harness::Request) -> Result<String> {
+        // The knowledge base may have been updated since the chat started: refresh the copy.
+        if let Some(k) = kb_root() {
+            let _ = copy_kb(&k, &self.folder.join("kb"));
+        }
+        fs::create_dir_all(self.folder.join("work"))?;
+        let attached = rw_agents::attachments::prepare(&self.folder, &req.attachments)?;
+        Ok(format!(
+            "Setup chat{}. Read README.md in this folder first.\nComposer attachments: {}\n\nUser:\n{}",
+            self.platform.as_deref().map(|p| format!(" for {}", platform_name(p))).unwrap_or_default(),
+            serde_json::to_string(&attached)?,
+            req.text
+        ))
+    }
+    fn args(&self) -> Vec<std::ffi::OsString> {
+        let mut a: Vec<std::ffi::OsString> = vec!["--kind".into(), "setup".into()];
+        a.extend(self.args.iter().cloned());
+        a
+    }
+    fn env(&self) -> BTreeMap<std::ffi::OsString, std::ffi::OsString> {
+        rw_agents::harness::environment()
+    }
+}
+
+/// Send one message in a setup chat, with the same turn engine, record format,
+/// modes, Stop and resume as a film chat.
+pub fn send(root: &Path, id: &str, exe: &Path, mut req: crate::harness::Request, emit: impl Fn(Value)) -> Result<crate::harness::Turn> {
+    let chat = get(root, id)?;
+    ensure!(!chat.archived, "This setup chat is archived. Unarchive it to carry on.");
+    req.chat = String::new();
+    let mut place = SetupPlace { folder: workspace(root, id)?, platform: chat.platform, args: Vec::new() };
+    crate::harness::run(&journal(root, id)?, exe, req, &mut place, emit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn record(chat: &str, text: &str, ms: u64) -> Value {
+        json!({"turn":{"request_id":format!("r{ms}"),"chat":chat,"provider":"claude","text":text,"reply":"ok","status":"done","detail":"","started_ms":ms,"version":null,"artifacts":[]},"signature":"","session":null})
+    }
+
+    /// Setup chats live in their own store and workspace: a film's chat list
+    /// never shows one, and the setup list never shows a film chat.
+    #[test]
+    fn setup_chats_stay_out_of_film_chat_lists() {
+        let tmp = tempfile::tempdir().unwrap();
+        let setup_root = tmp.path().join("Setup");
+        let film_journal = tmp.path().join("film-sessions").join("film-1");
+        fs::create_dir_all(&film_journal).unwrap();
+        fs::write(film_journal.join("turns.json"), serde_json::to_vec(&json!([record("", "Make the launch ad", 1)])).unwrap()).unwrap();
+
+        let chat = create(&setup_root, Some("instagram"), "claude").unwrap();
+        let ws = workspace(&setup_root, &chat.id).unwrap();
+        assert!(ws.starts_with(&setup_root) && ws.join("README.md").is_file() && ws.join("work").is_dir());
+        let j = journal(&setup_root, &chat.id).unwrap();
+        fs::write(j.join("turns.json"), serde_json::to_vec(&json!([record("", "Set me up on Instagram", 2)])).unwrap()).unwrap();
+
+        // The film's chats: only its own.
+        let film = crate::harness::state(&film_journal).unwrap();
+        assert_eq!(film.chats.len(), 1);
+        assert!(film.turns.iter().all(|t| t.text == "Make the launch ad"));
+
+        // The setup chats: only the setup chat, with its message counted.
+        let setup = list(&setup_root);
+        assert_eq!(setup.len(), 1);
+        assert_eq!((setup[0].id.as_str(), setup[0].turns, setup[0].title.as_str()), (chat.id.as_str(), 1, "Set up Instagram"));
+        let st = crate::harness::state(&j).unwrap();
+        assert!(st.turns.iter().all(|t| t.text == "Set me up on Instagram"));
+
+        // A setup chat id can never name a film's folder or leave the setup store.
+        assert!(workspace(&setup_root, "../film-sessions").is_err() && workspace(&setup_root, "film-1").is_err());
+        archive(&setup_root, &chat.id, true).unwrap();
+        assert!(list(&setup_root)[0].archived);
+    }
+}
