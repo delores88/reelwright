@@ -23,8 +23,8 @@ pub use project::manual_export;
 mod grants;
 mod vault;
 use vault::Secret;
-pub use vault::youtube_registration_present;
 use vault::{Vault, WindowsVault, grant_key};
+pub use vault::{linkedin_registration_present, youtube_registration_present};
 mod transport;
 use transport::{Http, Transport};
 #[allow(dead_code)]

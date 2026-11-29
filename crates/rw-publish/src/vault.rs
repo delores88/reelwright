@@ -21,6 +21,9 @@ pub(crate) trait Vault: Send {
     fn youtube_client_secret(&self, _client_id: &str) -> Result<Option<Secret>> {
         Ok(None)
     }
+    fn linkedin_client_secret(&self, _client_id: &str) -> Result<Option<Secret>> {
+        Ok(None)
+    }
     fn put(&self, key: &str, value: &Secret) -> Result<()>;
     fn remove(&self, key: &str) -> Result<()>;
 }
@@ -77,6 +80,21 @@ impl Entry {
         Ok(unsafe { std::slice::from_raw_parts((*self.0).CredentialBlob, len) })
     }
 
+    fn desktop_secret(&self) -> Result<Secret> {
+        // Windows Credential Manager stores a manually entered password as UTF-16LE.
+        let bytes = self.blob()?;
+        ensure!(bytes.len() % 2 == 0, "invalid desktop client registration");
+        let wide = Zeroizing::new(
+            bytes
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect::<Vec<_>>(),
+        );
+        let text = String::from_utf16(&wide)
+            .map_err(|_| anyhow::anyhow!("invalid desktop client registration"))?;
+        Secret::from_native_oauth(text)
+    }
+
     fn registered_for(&self, client_id: &str) -> bool {
         let user = unsafe { (*self.0).UserName };
         // CredReadW supplies a NUL-terminated username. Stop at the first mismatch,
@@ -91,10 +109,15 @@ impl Entry {
 }
 
 fn youtube_credential() -> Result<Option<Entry>> {
-    let name: Vec<u16> = "Reelwright/build/youtube-client-secret"
-        .encode_utf16()
-        .chain([0])
-        .collect();
+    build_credential("Reelwright/build/youtube-client-secret")
+}
+
+fn linkedin_credential() -> Result<Option<Entry>> {
+    build_credential("Reelwright/build/linkedin-client-secret")
+}
+
+fn build_credential(target: &str) -> Result<Option<Entry>> {
+    let name: Vec<u16> = target.encode_utf16().chain([0]).collect();
     Entry::read(&name)
 }
 
@@ -118,6 +141,15 @@ pub fn youtube_registration_present(public_client_id: &str) -> bool {
         |id| stored_registration_present(youtube_credential()?.as_ref(), id),
         embedded_youtube_registration,
     )
+}
+
+/// Whether Windows Credential Manager holds a registration for this exact
+/// public LinkedIn client ID. Only the username and blob metadata are checked.
+pub fn linkedin_registration_present(public_client_id: &str) -> bool {
+    crate::oauth::valid_public_client_id(public_client_id)
+        && linkedin_credential()
+            .and_then(|entry| stored_registration_present(entry.as_ref(), public_client_id))
+            .unwrap_or(false)
 }
 
 fn registration_present_with<'a>(
@@ -220,19 +252,19 @@ impl Vault for WindowsVault {
                 None => Ok(None),
             };
         };
-        // Windows Credential Manager stores a manually entered password as UTF-16LE.
-        let bytes = entry.blob()?;
-        ensure!(bytes.len() % 2 == 0, "invalid desktop client registration");
-        let wide = Zeroizing::new(
-            bytes
-                .chunks_exact(2)
-                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-                .collect::<Vec<_>>(),
-        );
-        let text = String::from_utf16(&wide)
-            .map_err(|_| anyhow::anyhow!("invalid desktop client registration"))?;
-        Ok(Some(Secret::from_native_oauth(text)?))
+        Ok(Some(entry.desktop_secret()?))
     }
+
+    fn linkedin_client_secret(&self, client_id: &str) -> Result<Option<Secret>> {
+        if !crate::oauth::valid_public_client_id(client_id) {
+            return Ok(None);
+        }
+        linkedin_credential()?
+            .filter(|entry| entry.registered_for(client_id))
+            .map(|entry| entry.desktop_secret())
+            .transpose()
+    }
+
     fn put(&self, key: &str, value: &Secret) -> Result<()> {
         let mut name = target(key)?;
         let data = value.0.as_bytes();

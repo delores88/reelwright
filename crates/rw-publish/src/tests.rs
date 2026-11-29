@@ -15,6 +15,12 @@ struct FakeVault(
     Arc<Mutex<Option<String>>>,
 );
 impl Vault for FakeVault {
+    fn linkedin_client_secret(&self, client_id: &str) -> Result<Option<Secret>> {
+        if client_id == "fixture-linkedin-client" {
+            return Ok(Some(Secret::from_native_oauth("fixture-linkedin-parameter".into())?));
+        }
+        Ok(None)
+    }
     fn youtube_client_secret(&self, client_id: &str) -> Result<Option<Secret>> {
         if client_id == "fixture-client" {
             return Ok(Some(Secret::from_native_oauth("fixture-google-parameter".into())?));
@@ -556,6 +562,78 @@ fn linkedin_native_grant_uses_returned_lifetime_and_requires_reconnect_before_up
     assert!(refused.to_string().contains("Reconnect LinkedIn"));
     assert!(f.host.history(&member)?.is_empty());
     assert_eq!(f.wire.calls.lock().unwrap().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn linkedin_local_authorization_binds_the_callback_secret_and_member() -> Result<()> {
+    const CLIENT: &str = "fixture-linkedin-client";
+    const CALLBACK: &str = "http://localhost:47613/";
+    fn start(client: &str) -> Result<(oauth::Authorization, Url)> {
+        let auth = oauth::Authorization::begin_linkedin_local(client)?;
+        let state = auth.authorization_url().query_pairs()
+            .find(|(key, _)| key == "state").unwrap().1.into_owned();
+        assert!(!state.is_empty());
+        let mut reply = auth.callback_url().clone();
+        reply.query_pairs_mut().append_pair("state", &state).append_pair("code", "fixture-code");
+        Ok((auth, reply))
+    }
+
+    let f = Fixture::new(Platform::Linkedin)?;
+    let (auth, mut wrong_host) = start(CLIENT)?;
+    wrong_host.set_host(Some("127.0.0.1"))?;
+    assert!(f.host.finish_connect(auth, &wrong_host, true).is_err());
+    let (auth, mut wrong_state) = start(CLIENT)?;
+    wrong_state.set_query(Some("code=fixture-code&state=wrong"));
+    assert!(f.host.finish_connect(auth, &wrong_state, true).is_err());
+    let (auth, reply) = start("different-registration")?;
+    assert!(f.host.finish_connect(auth, &reply, true).is_err());
+    assert!(f.wire.calls.lock().unwrap().is_empty());
+
+    let (auth, reply) = start(CLIENT)?;
+    f.wire.step(Method::POST, "/oauth/v2/accessToken", false, 401, &[],
+        json!({"error":"invalid_client", "error_description":"fixture-private-description"}));
+    let declined = f.host.finish_connect(auth, &reply, true).unwrap_err().to_string();
+    assert_eq!(declined, "LinkedIn token endpoint returned HTTP 401 (invalid_client)");
+
+    let (auth, reply) = start(CLIENT)?;
+    {
+        let browser = auth.authorization_url();
+        assert_eq!(browser.origin().ascii_serialization(), "https://www.linkedin.com");
+        assert_eq!(browser.path(), "/oauth/v2/authorization");
+        let query: BTreeMap<_, _> = browser.query_pairs().collect();
+        assert_eq!(query.len(), 5);
+        assert_eq!(query["redirect_uri"], CALLBACK);
+        assert_eq!(query["response_type"], "code");
+        assert_eq!(query["scope"], "openid profile w_member_social");
+        assert_eq!(query["client_id"], CLIENT);
+        assert!(query.contains_key("state"));
+    }
+    f.wire.step(Method::POST, "/oauth/v2/accessToken", false, 200, &[],
+        json!({"access_token":"dummy-test-bearer", "expires_in":3600}));
+    f.wire.step(Method::GET, "/v2/userinfo", true, 200, &[],
+        json!({"sub":"verified-member", "name":"Fixture Member"}));
+    let before = now();
+    let member = f.host.finish_connect(auth, &reply, true)?;
+    assert_eq!(member.id, "verified-member");
+    assert_eq!(member.display, "Fixture Member");
+    assert_eq!(member.kind, AccountKind::Member);
+    assert!((before + 3600..=now() + 3600).contains(&member.grant_expires_unix));
+    let metadata = serde_json::to_string(&f.host.accounts()?)?;
+    assert!(metadata.contains("verified-member"));
+    assert!(!metadata.contains("fixture-linkedin-parameter") && !metadata.contains("dummy-test-bearer"));
+
+    let calls = f.wire.calls.lock().unwrap();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[1].0, "https://www.linkedin.com/oauth/v2/accessToken");
+    let form: BTreeMap<_, _> = url::form_urlencoded::parse(&calls[1].2).collect();
+    assert_eq!(form.len(), 5);
+    assert_eq!(form["grant_type"], "authorization_code");
+    assert_eq!(form["client_id"], CLIENT);
+    assert_eq!(form["redirect_uri"], CALLBACK);
+    assert!(form["code"] == "fixture-code" && form["client_secret"] == "fixture-linkedin-parameter");
+    assert_eq!(calls[2].0, "https://api.linkedin.com/v2/userinfo");
+    assert!(calls[2].2.is_empty());
     Ok(())
 }
 

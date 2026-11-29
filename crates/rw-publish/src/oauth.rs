@@ -17,6 +17,8 @@ const GOOGLE: &[&str] = &[
     "https://www.googleapis.com/auth/youtube.readonly",
 ];
 const LINKEDIN: &[&str] = &["openid", "profile", "w_member_social"];
+/// Port in the registered redirect URI for the local LinkedIn client.
+pub const LINKEDIN_LOCAL_PORT: u16 = 47613;
 
 pub(crate) fn valid_public_client_id(id: &str) -> bool {
     (1..256).contains(&id.len())
@@ -25,49 +27,72 @@ pub(crate) fn valid_public_client_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
 }
 
+enum ClientAuthentication {
+    NativePkce(Zeroizing<String>),
+    LinkedinLocal,
+}
+
 pub struct Authorization {
     platform: Platform,
     public_client_id: String,
     callback: Url,
     state: String,
-    verifier: Zeroizing<String>,
+    client_auth: ClientAuthentication,
     url: Url,
     deadline: Instant,
 }
 impl Authorization {
     /// Pass the port of the native host's already-bound IPv4 loopback listener.
     pub fn begin(platform: Platform, public_client_id: &str, port: u16) -> Result<Self> {
-        ensure!(
-            port > 0 && valid_public_client_id(public_client_id),
-            "invalid registered public client or callback port"
-        );
-        let (start, scopes) = match platform {
-            Platform::Youtube => ("https://accounts.google.com/o/oauth2/v2/auth", GOOGLE),
-            Platform::Linkedin => (
-                "https://www.linkedin.com/oauth/native-pkce/authorization",
-                LINKEDIN,
-            ),
-            _ => anyhow::bail!("no registered native OAuth adapter for this platform"),
-        };
+        ensure!(port > 0, "invalid registered callback port");
         let callback = Url::parse(&format!("http://127.0.0.1:{port}/"))?;
-        let state = Uuid::new_v4().simple().to_string();
         let verifier = Zeroizing::new(format!(
             "{}{}",
             Uuid::new_v4().simple(),
             Uuid::new_v4().simple()
         ));
+        Self::start(
+            platform, public_client_id, callback, ClientAuthentication::NativePkce(verifier),
+        )
+    }
+
+    /// Standard authorization for a LinkedIn client registered on this machine.
+    pub fn begin_linkedin_local(public_client_id: &str) -> Result<Self> {
+        let callback = Url::parse(&format!("http://localhost:{LINKEDIN_LOCAL_PORT}/"))?;
+        Self::start(
+            Platform::Linkedin, public_client_id, callback, ClientAuthentication::LinkedinLocal,
+        )
+    }
+
+    fn start(
+        platform: Platform,
+        public_client_id: &str,
+        callback: Url,
+        client_auth: ClientAuthentication,
+    ) -> Result<Self> {
+        ensure!(valid_public_client_id(public_client_id), "invalid registered public client");
+        let (start, scopes) = match (platform, &client_auth) {
+            (Platform::Youtube, ClientAuthentication::NativePkce(_)) =>
+                ("https://accounts.google.com/o/oauth2/v2/auth", GOOGLE),
+            (Platform::Linkedin, ClientAuthentication::NativePkce(_)) =>
+                ("https://www.linkedin.com/oauth/native-pkce/authorization", LINKEDIN),
+            (Platform::Linkedin, ClientAuthentication::LinkedinLocal) =>
+                ("https://www.linkedin.com/oauth/v2/authorization", LINKEDIN),
+            _ => anyhow::bail!("no registered OAuth adapter for this platform"),
+        };
+        let state = Uuid::new_v4().simple().to_string();
         let mut url = Url::parse(start)?;
         url.query_pairs_mut()
             .append_pair("response_type", "code")
             .append_pair("client_id", public_client_id)
             .append_pair("redirect_uri", callback.as_str())
             .append_pair("scope", &scopes.join(" "))
-            .append_pair("state", &state)
-            .append_pair("code_challenge_method", "S256")
-            .append_pair(
-                "code_challenge",
-                &URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
-            );
+            .append_pair("state", &state);
+        if let ClientAuthentication::NativePkce(verifier) = &client_auth {
+            url.query_pairs_mut()
+                .append_pair("code_challenge_method", "S256")
+                .append_pair("code_challenge", &URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())));
+        }
         if platform == Platform::Youtube {
             url.query_pairs_mut().append_pair("access_type", "offline");
         }
@@ -76,13 +101,17 @@ impl Authorization {
             public_client_id: public_client_id.into(),
             callback,
             state,
-            verifier,
+            client_auth,
             url,
             deadline: Instant::now() + Duration::from_secs(600),
         })
     }
     pub fn authorization_url(&self) -> &Url {
         &self.url
+    }
+    /// The exact redirect URI also submitted when redeeming the authorization code.
+    pub fn callback_url(&self) -> &Url {
+        &self.callback
     }
     fn code(&self, callback: &Url) -> Result<Zeroizing<String>> {
         ensure!(
@@ -195,8 +224,17 @@ impl Host {
         form.append_pair("grant_type", "authorization_code")
             .append_pair("code", &code)
             .append_pair("redirect_uri", auth.callback.as_str())
-            .append_pair("client_id", &auth.public_client_id)
-            .append_pair("code_verifier", &auth.verifier);
+            .append_pair("client_id", &auth.public_client_id);
+        match &auth.client_auth {
+            ClientAuthentication::NativePkce(verifier) => {
+                form.append_pair("code_verifier", verifier);
+            }
+            ClientAuthentication::LinkedinLocal => {
+                let credential = self.vault.linkedin_client_secret(&auth.public_client_id)?
+                    .context("LinkedIn's local client registration is unavailable or does not match")?;
+                form.append_pair("client_secret", &credential.0);
+            }
+        }
         if auth.platform == Platform::Youtube {
             self.add_google_client_secret(&mut form, &auth.public_client_id)?;
         }
@@ -214,12 +252,25 @@ impl Host {
         )?;
         if auth.platform == Platform::Youtube {
             check_google_token_response(&r)?;
+        } else if matches!(auth.client_auth, ClientAuthentication::LinkedinLocal)
+            && !(200..300).contains(&r.status)
+        {
+            let body = r.json().unwrap_or_default();
+            let reason = match body["error"].as_str() {
+                Some("invalid_client") => " (invalid_client)",
+                Some("invalid_grant") => " (invalid_grant)",
+                Some("invalid_redirect_uri") => " (invalid_redirect_uri)",
+                Some("invalid_request") => " (invalid_request)",
+                Some("unauthorized_client") => " (unauthorized_client)",
+                _ => "",
+            };
+            anyhow::bail!("LinkedIn token endpoint returned HTTP {}{reason}", r.status);
         } else {
             r.success()?;
         }
         let bytes = Zeroizing::new(r.body);
-        let grant: Received =
-            serde_json::from_slice(&bytes).context("invalid official OAuth grant")?;
+        let grant: Received = serde_json::from_slice(&bytes)
+            .map_err(|_| anyhow::anyhow!("invalid official OAuth grant"))?;
         ensure!(
             grant.is_bearer(auth.platform) && grant.expires_in > 0,
             "unsupported or expired grant"
