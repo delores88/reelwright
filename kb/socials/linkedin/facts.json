@@ -1,0 +1,177 @@
+[
+  {
+    "id": "linkedin.oauth_authorize",
+    "value": "Standard 3-legged flow: GET https://www.linkedin.com/oauth/v2/authorization with response_type=code, client_id, redirect_uri (must match a registered Redirect URL), state (CSRF), scope (URL-encoded, space-delimited). Members accept all requested scopes together.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.oauth_token",
+    "value": "POST https://www.linkedin.com/oauth/v2/accessToken (x-www-form-urlencoded): grant_type=authorization_code, code, client_id, client_secret, redirect_uri, all required. Never put the secret in a URL. The authorization code lives 30 minutes. Needs the secret, so the standard flow needs the DeloresAI relay.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.redirect_rules",
+    "value": "Redirect URLs are set on the app's Auth tab. The page says to add them via HTTPS; they must be absolute; query parameters are ignored when matching; a '#' makes the URL invalid. CONFLICT: LinkedIn's own sample app registers http://localhost:8080/login. Whether plain-http loopback works in production on the standard flow is undocumented; use the relay's https URL.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.native_pkce",
+    "value": "Native PKCE is not self-serve. LinkedIn enables it per app after you 'reach out to your point of contact at LinkedIn'; there is no public form. Authorization: GET https://www.linkedin.com/oauth/native-pkce/authorization with response_type=code, client_id, redirect_uri, state (required), scope, code_challenge (base64url SHA-256), code_challenge_method=S256. Token: POST /oauth/v2/accessToken with grant_type, code, redirect_uri, client_id, code_verifier and no secret. Redirects are loopback only (http://127.0.0.1:<port> or http://[::1]:<port>, random port), opened in the system browser.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow-native",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.pkce_openid_refused",
+    "value": "Observed in Reelwright's own test (recorded in spikes/linkedin/RESULT.md; not stated in LinkedIn's docs): during a real development sign-in on 2026-11-28 with native PKCE, LinkedIn showed 'Open ID permission is not supported for PKCE flows'. Requesting openid/profile on the PKCE flow fails; member identity must come another way, or the standard flow (relay) must be used.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow-native",
+    "verified_at": "2026-11-29",
+    "confidence": "observed"
+  },
+  {
+    "id": "linkedin.open_products",
+    "value": "Self-serve products (Products tab, no approval): Sign In with LinkedIn using OpenID Connect (openid, profile, email; userinfo at GET https://api.linkedin.com/v2/userinfo, member id in 'sub') and Share on LinkedIn (w_member_social). Most other permissions need LinkedIn approval.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/shared/authentication/getting-access",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.access_token_ttl",
+    "value": "Access tokens last 60 days (expires_in 5184000). Allow at least 1000 characters for storage.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.refresh_tokens",
+    "value": "Programmatic refresh tokens are for approved partners only (the docs word it 'a limited set of partners' and 'all approved MDP partners'). They last 365 days without resetting; the refresh call also needs client_secret. Self-serve apps renew by sending the member through the browser flow again, which skips the consent screen only if the member is still logged in and the token hasn't expired.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/shared/authentication/programmatic-refresh-tokens",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.scope_change",
+    "value": "Requesting a different scope set from the one granted invalidates all previous access tokens; members must authorize again.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.version_headers",
+    "value": "Every call to https://api.linkedin.com/rest/ needs 'Linkedin-Version: YYYYMM' and 'X-Restli-Protocol-Version: 2.0.0'; there is no default version. Versions ship monthly and are supported for at least a year. Active today: 202601 to 202611; newest 202611 (sunset 2027-11-16); 202511 sunset 2026-11-16.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/marketing/integrations/migrations",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.videos_initialize",
+    "value": "POST https://api.linkedin.com/rest/videos?action=initializeUpload with {initializeUploadRequest: {owner: urn:li:person:<id> or urn:li:organization:<id>, fileSizeBytes, uploadCaptions (default false), uploadThumbnail (default false)}}. Returns value.video (urn:li:video:...), uploadInstructions[] (uploadUrl, firstByte, lastByte), uploadToken, uploadUrlsExpireAt.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/videos-api",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.videos_upload_parts",
+    "value": "Upload each 4 MB part (bytes firstByte-lastByte) with PUT application/octet-stream to its uploadUrl; save each response's ETag in order.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/videos-api",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.videos_finalize",
+    "value": "POST https://api.linkedin.com/rest/videos?action=finalizeUpload with {finalizeUploadRequest: {video, uploadToken, uploadedPartIds: [ETags in order]}}; 200 OK on success.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/videos-api",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.videos_status",
+    "value": "GET https://api.linkedin.com/rest/videos/<url-encoded urn:li:video:...> (or BATCH_GET). status: WAITING_UPLOAD, PROCESSING, AVAILABLE, PROCESSING_FAILED (with processingFailureReason). Post only when AVAILABLE.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/videos-api",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.videos_permissions",
+    "value": "The Videos API lists w_member_social, w_organization_social, rw_ads and r_ads. For a member-owned video the caller must be that member; for a Page-owned video the caller needs ADMIN or DSC rights, else 403. No page states outright that a Share-on-LinkedIn-only app may call /rest/videos; the Share on LinkedIn page still documents the legacy /v2/assets + /v2/ugcPosts path.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/videos-api",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.posts_create",
+    "value": "POST https://api.linkedin.com/rest/posts with {author, commentary, visibility: 'PUBLIC', distribution: {feedDistribution: 'MAIN_FEED', targetEntities: [], thirdPartyDistributionChannels: []}, content: {media: {title, id: 'urn:li:video:...'}}, lifecycleState: 'PUBLISHED', isReshareDisabledByAuthor: false}. 201 Created; the x-restli-id header holds urn:li:share:... or urn:li:ugcPost:.... w_member_social posts as the member; w_organization_social posts as a Page (member must be ADMINISTRATOR, CONTENT_ADMIN or DIRECT_SPONSORED_CONTENT_POSTER).",
+    "source": "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.post_url",
+    "value": "Post URL: https://www.linkedin.com/feed/update/<post URN>/. The docs show this only for urn:li:ugcPost URNs; using it for urn:li:share is a reasonable but undocumented assumption.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.api_video_specs",
+    "value": "Videos API: MP4, 3 seconds to 30 minutes, 75 KB to 500 MB. CONFLICT: the fileSizeBytes field says the maximum is 5 GB. Cap at 500 MB. One English caption file (SRT) per video; optional thumbnail.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/videos-api",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.manual_video_specs",
+    "value": "Posting by hand: 75 KB to 5 GB; 3 seconds (desktop) or 2 seconds (mobile) to 15 minutes; 256x144 to 4096x2304; aspect ratio 1:2.4 to 2.4:1; 10-60 fps; 192 kbps to 30 Mbps. Many formats including MP4, MOV, WEBM, MKV.",
+    "source": "https://www.linkedin.com/help/linkedin/answer/a548372",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.rate_limits",
+    "value": "Limits apply per app and per member per app over 24 hours, resetting at midnight UTC; 429 when exceeded. Standard limits are not published; the app's Analytics tab shows them for endpoints used that day. The Share on LinkedIn page lists 150 requests per member and 100,000 per app per day.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/shared/api-guide/concepts/rate-limits",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.community_management",
+    "value": "Posting as a Company Page needs the Community Management API (w_organization_social and related scopes). Only LinkedIn-approved developers; registered legal organizations; commercial use; verified business email; a super admin of the associated Page must verify the app. Development tier (default): 500 calls per app and 100 per member per day, built within 12 months; Standard tier needs a further application with screencast and test credentials. A rejected app can't reapply.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/marketing/community-management-app-review",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.cm_separate_app",
+    "value": "The Community Management API must be the only product on its app. An app that already has Share on LinkedIn or Sign In can't request it; create a separate app for the same company Page.",
+    "source": "https://learn.microsoft.com/en-us/linkedin/shared/linkedin-api-partner-support-guide",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.app_page_association",
+    "value": "Every developer app is associated with a LinkedIn Page; the Page super admin has 30 days to verify it (My apps > app > Settings > Verify > Generate URL). The association is permanent.",
+    "source": "https://www.linkedin.com/help/linkedin/answer/a548360/associate-an-app-with-a-linkedin-page?lang=en",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.revoke_by_member",
+    "value": "Member removes an app: Me > Settings & Privacy > Data privacy > Other applications > 'Permitted Services' > Change > Remove. The app may keep data it already received.",
+    "source": "https://www.linkedin.com/help/linkedin/answer/a519947/third-party-applications-data-use",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "linkedin.manual_post",
+    "value": "Desktop: share box on the homepage > Video icon > Upload from computer > (thumbnail, captions) > Next > dropdown by your name sets Visibility and Comment control > optional text > Post.",
+    "source": "https://www.linkedin.com/help/linkedin/answer/a7494039",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  }
+]
