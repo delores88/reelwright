@@ -37,7 +37,8 @@ import { jobFor } from "../state/jobs";
 import { selectedFilms } from "../state/library";
 import { closeReview, openAudio, openBoard, openReview, openStageArea, review } from "../state/review";
 import type { MenuItem } from "./overlay";
-import { checkEngine, runHardwareCheck, setAccountsOpen, setSetup } from "../state/slice4";
+import { checkEngine, runHardwareCheck, setSetup } from "../state/slice4";
+import { openSocials } from "../state/socialsNav";
 import { act, nextStep } from "../state/updates";
 import { checkAi, setOnboardingOpen } from "../state/onboarding";
 import { setReportOpen } from "./report";
@@ -123,6 +124,7 @@ export const COMMANDS: Record<string, Command> = {
   "view.studio": { label: "Studio", accel: "Ctrl+1", icon: "studio", run: () => show("studio"), checked: () => ui.view === "studio" },
   "view.library2": { label: "Library", accel: "Ctrl+2", icon: "library", run: () => show("library"), checked: () => ui.view === "library" },
   "view.machines": { label: "Machines", accel: "Ctrl+3", icon: "machines", run: () => show("machines"), checked: () => ui.view === "machines" },
+  "view.socials": { label: "Socials", accel: "Ctrl+4", icon: "globe", run: () => openSocials(), checked: () => ui.view === "socials" },
   "view.light": { label: "Light", icon: "sun", run: () => setUi("theme", "light"), checked: () => ui.theme === "light" },
   "view.dark": { label: "Dark (charcoal)", icon: "moon", run: () => setUi("theme", "dark"), checked: () => ui.theme === "dark" },
   "view.theme": { label: "Switch light and dark", accel: "Ctrl+Shift+L", run: () => setUi("theme", ui.theme === "dark" ? "light" : "dark") },
@@ -174,7 +176,7 @@ export const COMMANDS: Record<string, Command> = {
   "tools.recorder": { label: "Record a clip", accel: "Ctrl+Shift+R", icon: "rec", run: toggleRecording },
   "tools.recorderDock": { label: "Recorder dock", icon: "mic2", run: () => toggleDock("recorder"), checked: () => isOpen("recorder") },
   "tools.dictate": { label: "Dictate into the composer", accel: "Ctrl+Shift+M", icon: "mic", run: () => void pending.dictate() },
-  "tools.accounts": { label: "Accounts...", icon: "user", run: () => setAccountsOpen(true) },
+  "tools.accounts": { label: "Socials and accounts", icon: "user", run: () => openSocials() },
   "tools.engine": {
     label: "Get the film engine...",
     icon: "download",
@@ -221,7 +223,7 @@ COMMANDS["dock.recorder"].accel = undefined;
 export const MENUS: { name: string; items: string[] }[] = [
   { name: "File", items: ["film.new", "view.library", "film.open", "-", "film.projects", "film.chats", "film.phone", "-", "film.reveal", "library.add", "library.location", "-", "film.export", "-", "film.close", "app.exit"] },
   { name: "Edit", items: ["edit.undo", "edit.redo", "-", "edit.cut", "edit.copy", "edit.paste", "edit.all", "-", "edit.note", "edit.ask", "edit.palette"] },
-  { name: "View", items: ["view.studio", "view.library2", "view.machines", "view.animate", "view.navigator", "-", "view.script", "view.board", "view.audio", "view.music", "view.cut", "-", "view.light", "view.dark", "view.theme"] },
+  { name: "View", items: ["view.studio", "view.library2", "view.machines", "view.socials", "view.animate", "view.navigator", "-", "view.script", "view.board", "view.audio", "view.music", "view.cut", "-", "view.light", "view.dark", "view.theme"] },
   {
     name: "Docks",
     items: ["dock.director", "dock.notes", "dock.issues", "-", "dock.scenes", "dock.contents", "dock.effects", "dock.mixer", "dock.look", "dock.export", "dock.assets", "-", "dock.jobs", "dock.recorder", "dock.accounts", "-", "dock.projects", "dock.details", "-", "docks.side", "docks.lock", "docks.reset"],

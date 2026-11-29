@@ -1,5 +1,5 @@
 // Reelwright's window: the title strip with the menu bar, one workspace
-// (Studio, Library or Machines) in the body, the status bar, and the one
+// (Studio, Library, Machines or Socials) in the body, the status bar, and the one
 // menu or popover that may be open. Light by default; charcoal dark is one
 // click away and remembered (state/ui.ts).
 import { createEffect, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
@@ -28,7 +28,7 @@ import { setUi, ui } from "./state/ui";
 import { recorder, stopRecording } from "./studio/recorder-state";
 import Setup from "./screens/Setup";
 import { HardwareDialog } from "./screens/Hardware";
-import { AccountsHost } from "./studio/Publish";
+import Socials from "./socials/Socials";
 import { checkEngine, hardware, setup } from "./state/slice4";
 import { startUpdates } from "./state/updates";
 import { watchOpinions } from "./state/opinion";
@@ -144,7 +144,7 @@ export default function App() {
     <div class="win">
       <TitleBar />
       <div class="body">
-        <Show when={!setup.open && ui.view !== "library"}>
+        <Show when={!setup.open && ui.view !== "library" && ui.view !== "socials"}>
           <Navigator />
         </Show>
         <Switch>
@@ -156,6 +156,9 @@ export default function App() {
           </Match>
           <Match when={ui.view === "library"}>
             <LibraryView />
+          </Match>
+          <Match when={ui.view === "socials"}>
+            <Socials />
           </Match>
           <Match when={ui.view === "machines"}>
             <SideDirector>
@@ -175,7 +178,6 @@ export default function App() {
       <AnimationEditor />
       <ChatsManager />
       <Dialogs />
-      <AccountsHost />
       <Show when={hardware.open}>
         <HardwareDialog />
       </Show>

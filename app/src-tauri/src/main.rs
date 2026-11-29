@@ -28,6 +28,7 @@ mod onboarding;
 mod opinion;
 mod report;
 mod slice4;
+mod socials;
 mod sound;
 mod studio;
 mod update_helper;
@@ -931,6 +932,8 @@ fn main() {
             slice4::publish_export,
             slice4::publish_requirements,
             slice4::publish_open,
+            socials::socials_guide,
+            socials::socials_check,
             update_action,
             update_auto_check,
             onboarding::ai_programs,

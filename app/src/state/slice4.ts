@@ -1,6 +1,5 @@
 // State for slice 4's screens: the first-launch "Get the film engine" step,
-// the Hardware check and the Accounts dialog.
-import { createSignal } from "solid-js";
+// and the Hardware check. Accounts live in the Socials view (state/socialsNav.ts).
 import { createStore } from "solid-js/store";
 import { asError, type BridgeError } from "../bridge";
 import { s4, type HardwareVerdict, type SetupProgress, type SetupStatus } from "../engine/slice4";
@@ -78,6 +77,3 @@ export async function runHardwareCheck() {
   }
 }
 
-/* ---------------------------------------------------------------- accounts dialog */
-
-export const [accountsOpen, setAccountsOpen] = createSignal(false);
