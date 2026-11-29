@@ -730,10 +730,21 @@ struct Call {
     command: String,
     #[serde(default)]
     args: Value,
+    /// The message's token (`RW_SETUP_TOKEN`), which rw-agent-mcp got from the app.
+    #[serde(default)]
+    token: String,
 }
 
-/// Answer the setup tools' calls in `channel` until `stop` is set.
-pub fn serve(channel: &Path, root: &Path, chat: &SetupChat, host: &dyn Host, store: &dyn SecretStore, clipboard: &mut dyn Clipboard, stop: &AtomicBool) {
+/// Equal, in time that does not depend on where they differ.
+fn same_token(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// Answer the setup tools' calls in `channel` until `stop` is set. A request
+/// without this message's `token` is dropped unanswered: only the rw-agent-mcp
+/// the app started for this message can call the tools.
+#[allow(clippy::too_many_arguments)]
+pub fn serve(channel: &Path, token: &str, root: &Path, chat: &SetupChat, host: &dyn Host, store: &dyn SecretStore, clipboard: &mut dyn Clipboard, stop: &AtomicBool) {
     let request = channel.join("setup-request.json");
     let result = channel.join("setup-result.json");
     let mut message = Message::default();
@@ -745,6 +756,9 @@ pub fn serve(channel: &Path, root: &Path, chat: &SetupChat, host: &dyn Host, sto
         };
         let _ = fs::remove_file(&request);
         let Ok(call) = serde_json::from_slice::<Call>(&bytes) else { continue };
+        if token.is_empty() || !same_token(&call.token, token) {
+            continue;
+        }
         let mut answer = if TOOLS.contains(&call.command.as_str()) {
             dispatch(root, chat, host, store, clipboard, &mut message, &call.command, &call.args).unwrap_or_else(|e| json!({"ok": false, "message": e.to_string()}))
         } else {
@@ -845,11 +859,11 @@ mod tests {
         fs::create_dir_all(&channel).unwrap();
         let (host, store, stop) = (FakeHost::default(), FakeStore::default(), AtomicBool::new(false));
         let mut clipboard = FakeClipboard(Some(format!("  {VALUE}\n")), false);
-        let call = json!({"id": "c1", "command": "secret_capture_clipboard", "args": {
+        let call = json!({"id": "c1", "token": "fixture-token", "command": "secret_capture_clipboard", "args": {
             "platform": "linkedin", "kind": "client_secret", "public_id": "fixture-app-id"}});
         fs::write(channel.join("setup-request.json"), call.to_string()).unwrap();
         let answer = std::thread::scope(|s| {
-            let serving = s.spawn(|| serve(&channel, &root, &chat(), &host, &store, &mut clipboard, &stop));
+            let serving = s.spawn(|| serve(&channel, "fixture-token", &root, &chat(), &host, &store, &mut clipboard, &stop));
             let path = channel.join("setup-result.json");
             let start = std::time::Instant::now();
             while !path.exists() && start.elapsed() < Duration::from_secs(10) {
@@ -876,7 +890,7 @@ mod tests {
         redact_value(&mut event);
         assert!(!event.to_string().contains(VALUE));
         let mut turn = crate::harness::Turn { request_id: "r1".into(), chat: String::new(), provider: "claude".into(), text: format!("my key is {VALUE}"), reply: VALUE.into(), status: "done".into(), detail: String::new(), started_ms: 1, version: None, artifacts: vec![] };
-        let place = crate::socials::SetupPlace { folder: tmp.path().into(), platform: None, args: vec![] };
+        let place = crate::socials::SetupPlace { folder: tmp.path().into(), platform: None, args: vec![], token: None };
         crate::harness::Place::redact_turn(&place, &mut turn);
         assert!(!serde_json::to_string(&turn).unwrap().contains(VALUE));
     }

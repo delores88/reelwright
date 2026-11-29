@@ -84,6 +84,7 @@ pub(super) fn run(ui: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
         let mut config = vec![
             format!("mcp_servers.reelwright.command={}", serde_json::to_string(&engine)?),
             format!("mcp_servers.reelwright.args={}", json!(["mcp", "--setup-channel", channel])),
+            format!("mcp_servers.reelwright.env={{RW_SETUP_TOKEN={}}}", serde_json::to_string(&ui.setup_token())?),
             format!("mcp_servers.reelwright.enabled_tools={}", json!(SETUP_TOOLS)),
             "mcp_servers.reelwright.tool_timeout_sec=86400".to_owned(),
         ];

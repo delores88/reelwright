@@ -174,6 +174,11 @@ pub const SETUP_TOOLS: [&str; 10] = [
 ];
 
 impl Turn {
+    /// The setup channel's token from the app (RW_SETUP_TOKEN): passed to rw-agent-mcp's own
+    /// environment through the MCP server config, never into the provider's (or its shells') environment.
+    fn setup_token(&self) -> String {
+        std::env::var("RW_SETUP_TOKEN").unwrap_or_default()
+    }
     /// A setup chat's tool server: rw-agent-mcp beside this program (or RW_AGENT_MCP_EXE) and the channel.
     /// None for film chats, and when this install has no rw-agent-mcp.exe.
     fn setup_engine(&self) -> Option<(PathBuf, &Path)> {

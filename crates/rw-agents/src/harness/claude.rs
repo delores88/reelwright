@@ -41,7 +41,8 @@ fn arguments(turn: &Turn) -> Vec<OsString> {
         // connect_start opens the sign-in page only after the user's Confirm on a card, and
         // replacing a stored registration or secret needs the same.
         if let Some((engine, channel)) = turn.setup_engine() {
-            let config = json!({"mcpServers":{"reelwright":{"command":engine,"args":["mcp","--setup-channel",channel],"timeout":86_400_000}}});
+            let config = json!({"mcpServers":{"reelwright":{"command":engine,"args":["mcp","--setup-channel",channel],
+                "env":{"RW_SETUP_TOKEN":turn.setup_token()},"timeout":86_400_000}}});
             if let Some(at) = args.iter().position(|a| a == r#"{"mcpServers":{}}"#) {
                 args[at] = config.to_string().into();
             }

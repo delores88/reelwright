@@ -511,6 +511,8 @@ pub(crate) struct SetupPlace {
     pub(crate) folder: PathBuf,
     pub(crate) platform: Option<String>,
     pub(crate) args: Vec<std::ffi::OsString>,
+    /// This message's setup-channel token (`RW_SETUP_TOKEN`): only requests carrying it are answered.
+    pub(crate) token: Option<String>,
 }
 impl crate::harness::Place for SetupPlace {
     fn folder(&self) -> &Path {
@@ -539,7 +541,12 @@ impl crate::harness::Place for SetupPlace {
         a
     }
     fn env(&self) -> BTreeMap<std::ffi::OsString, std::ffi::OsString> {
-        rw_agents::harness::environment()
+        let mut env = rw_agents::harness::environment();
+        if let Some(token) = &self.token {
+            // The harness hands it to rw-agent-mcp's own environment only, never to the AI's shell.
+            env.insert("RW_SETUP_TOKEN".into(), token.into());
+        }
+        env
     }
     fn redact(&self, event: &mut Value) {
         crate::setup_tools::redact_value(event);
@@ -558,24 +565,65 @@ pub fn send(root: &Path, id: &str, exe: &Path, mut req: crate::harness::Request,
     let chat = get(root, id)?;
     ensure!(!chat.archived, "This setup chat is archived. Unarchive it to carry on.");
     req.chat = String::new();
-    // One channel per message, outside the workspace.
+    // One channel per message, outside the workspace, readable by this user
+    // only, and a random token every request through it must carry.
     let channel = tempfile::Builder::new().prefix("rw-setup-").tempdir()?;
+    private_dir(channel.path())?;
+    let token = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
     let mut place = SetupPlace {
         folder: workspace(root, id)?,
         platform: chat.platform.clone(),
         args: vec!["--setup-channel".into(), channel.path().as_os_str().to_owned()],
+        token: Some(token.clone()),
     };
     let stop = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|scope| {
         scope.spawn(|| {
             let mut clipboard = crate::setup_tools::WindowsClipboard;
-            crate::setup_tools::serve(channel.path(), root, &chat, host, &crate::setup_tools::Vault, &mut clipboard, &stop);
+            crate::setup_tools::serve(channel.path(), &token, root, &chat, host, &crate::setup_tools::Vault, &mut clipboard, &stop);
         });
         let result = crate::harness::run(&journal(root, id)?, exe, req, &mut place, emit);
         stop.store(true, std::sync::atomic::Ordering::Release);
         host.cancel(&chat.id);
         result
     })
+}
+
+/// Give `dir` a protected DACL that grants the current user full control and
+/// no one else anything (files made inside inherit it).
+fn private_dir(dir: &Path) -> Result<()> {
+    use windows::{
+        Win32::{
+            Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree},
+            Security::{
+                Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
+                DACL_SECURITY_INFORMATION, GetTokenInformation, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SetFileSecurityW, TOKEN_QUERY, TOKEN_USER, TokenUser,
+            },
+            System::Threading::{GetCurrentProcess, OpenProcessToken},
+        },
+        core::{HSTRING, PWSTR},
+    };
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
+        let mut len = 0u32;
+        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
+        let mut buf = vec![0u64; (len as usize).div_ceil(8).max(1)];
+        let read = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr().cast()), len, &mut len);
+        let _ = CloseHandle(token);
+        read?;
+        let user = &*(buf.as_ptr() as *const TOKEN_USER);
+        let mut sid = PWSTR::null();
+        ConvertSidToStringSidW(user.User.Sid, &mut sid)?;
+        let sddl = HSTRING::from(format!("D:P(A;OICI;FA;;;{})", sid.to_string().unwrap_or_default()));
+        LocalFree(Some(HLOCAL(sid.0.cast())));
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(&sddl, SDDL_REVISION_1, &mut sd, None)?;
+        let set = SetFileSecurityW(&HSTRING::from(dir.as_os_str()), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, sd);
+        LocalFree(Some(HLOCAL(sd.0)));
+        ensure!(set.as_bool(), "The setup channel could not be made private.");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

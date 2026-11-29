@@ -153,7 +153,9 @@ impl ScriptEngine {
         let request = channel.join("setup-request.json");
         let result = channel.join("setup-result.json");
         let mut file = tempfile::NamedTempFile::new_in(channel)?;
-        serde_json::to_writer(&mut file, &json!({"id": id, "command": name, "args": serde_json::to_value(args)?}))?;
+        // The app answers only requests carrying the token it gave this server (RW_SETUP_TOKEN).
+        let token = std::env::var("RW_SETUP_TOKEN").unwrap_or_default();
+        serde_json::to_writer(&mut file, &json!({"id": id, "token": token, "command": name, "args": serde_json::to_value(args)?}))?;
         file.flush()?;
         file.persist_noclobber(&request).context("another setup call is still waiting")?;
         loop {
