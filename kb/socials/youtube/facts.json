@@ -1,0 +1,205 @@
+[
+  {
+    "id": "youtube.oauth_endpoints",
+    "value": "Authorization: https://accounts.google.com/o/oauth2/v2/auth (HTTPS only). Token exchange and refresh: https://oauth2.googleapis.com/token. Revocation: https://oauth2.googleapis.com/revoke.",
+    "source": "https://developers.google.com/identity/protocols/oauth2/native-app",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.oauth_loopback_redirect",
+    "value": "Desktop apps (Windows, macOS, Linux) use a loopback redirect, http://127.0.0.1:<port> or http://[::1]:<port>, with the app listening on a random free port. 'localhost' is allowed but Google warns it may cause firewall problems. Loopback is deprecated only for Android, Chrome app and iOS client types.",
+    "source": "https://developers.google.com/identity/protocols/oauth2/native-app",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.oauth_custom_scheme_oob",
+    "value": "Custom URI schemes are no longer supported (app-impersonation risk). The manual copy/paste (out-of-band) flow is gone: blocked for new use 2022-02-28 and for all clients 2023-01-31.",
+    "source": "https://developers.google.com/identity/protocols/oauth2/resources/oob-migration",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.oauth_pkce",
+    "value": "Google says to always use PKCE. code_challenge_method is S256 (recommended) or plain, and defaults to plain if omitted, so send S256 explicitly.",
+    "source": "https://developers.google.com/identity/protocols/oauth2/native-app",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.oauth_client_secret",
+    "value": "Desktop apps are public clients that cannot keep secrets confidential. client_secret is marked Optional in the token exchange; PKCE is the protection. No relay is needed for YouTube.",
+    "source": "https://developers.google.com/identity/protocols/oauth2/native-app",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.oauth_refresh_token_returned",
+    "value": "Refresh tokens are always returned for installed applications. The desktop guide does not document access_type; access_type=offline and prompt=consent are documented in the web-server guide (prompt=consent forces a new refresh token).",
+    "source": "https://developers.google.com/identity/protocols/oauth2/native-app",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.oauth_system_browser",
+    "value": "The consent page must open in the system browser; an embedded browser gets the error disallowed_useragent. Incremental authorization is not supported for installed apps.",
+    "source": "https://developers.google.com/identity/protocols/oauth2/native-app",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.scopes",
+    "value": "videos.insert accepts any one of: https://www.googleapis.com/auth/youtube.upload, .../youtube, .../youtubepartner, .../youtube.force-ssl. Use youtube.upload (consent text: 'Manage your YouTube videos'). youtube.readonly lets the app read the channel name. No core YouTube scope is on Google's restricted list. Official pages do not label youtube.upload as sensitive; the Cloud Console's label decides.",
+    "source": "https://developers.google.com/youtube/v3/docs/videos/insert",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.access_token_lifetime",
+    "value": "Access tokens typically expire after about 1 hour; expires_in gives the remaining seconds. Refresh with grant_type=refresh_token at the token endpoint.",
+    "source": "https://developers.google.com/api-client-library/dotnet/guide/aaa_oauth",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.refresh_token_expiry",
+    "value": "A refresh token has no fixed lifetime but stops working if: the user revokes access; it is unused for 6 months; the user changes password and the token has Gmail scopes; the account passes the live refresh-token limit (100 per Google Account per OAuth client; the oldest is invalidated); or an admin restricts the service. The app then gets invalid_grant and the user must Connect again.",
+    "source": "https://developers.google.com/identity/protocols/oauth2",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.testing_status",
+    "value": "While the OAuth consent screen is in 'Testing' with External user type: only listed test users (up to 100) can sign in, and their authorization including refresh tokens expires 7 days after consent. 'In production' lifts both limits.",
+    "source": "https://support.google.com/cloud/answer/15549945",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.unverified_app_cap",
+    "value": "An app that requests sensitive or restricted scopes without completed verification shows the 'unverified app' screen and is capped at 100 new users in total after that screen first appears.",
+    "source": "https://support.google.com/cloud/answer/7454865",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.oauth_verification",
+    "value": "Sensitive-scope verification needs a justification per scope, a demo video (uploaded to YouTube as Unlisted) showing the consent flow, a privacy policy on the app's domain, and authorized domains verified in Google Search Console.",
+    "source": "https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.unverified_projects_public",
+    "value": "CHANGED 2026-11-02: videos uploaded from unverified API projects are no longer restricted to private viewing. The 2020-07-28 private-until-audit rule is gone. If privacyStatus is not set, uploads default to public (some account settings may still default to private), so always send status.privacyStatus explicitly.",
+    "source": "https://developers.google.com/youtube/v3/revision_history",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.upload_quota",
+    "value": "CHANGED: videos.insert costs 1 unit in its own 'Video Uploads' quota bucket, with a default of 100 calls per day per Cloud project (shared by all users of the app). History: about 1600 units until 2025-12-04, about 100 units from then, and separate buckets since 2026-06-01. Other methods share a default 10,000 units per day. Quotas reset at midnight Pacific Time.",
+    "source": "https://developers.google.com/youtube/v3/docs/videos/insert",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.default_quota",
+    "value": "Default daily allocation: 100 search.list calls, 100 videos.insert calls, and 10,000 units for all other methods combined. Google says defaults may change.",
+    "source": "https://developers.google.com/youtube/v3/determine_quota_cost",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.audit_quota_extension",
+    "value": "Quota above the default requires a compliance audit, requested through the YouTube API Services Audit and Quota Extension Form (https://support.google.com/youtube/contact/yt_api_form). No audit is needed to upload public or unlisted videos within the default quota.",
+    "source": "https://developers.google.com/youtube/v3/guides/quota_and_compliance_audits",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.resumable_initiate",
+    "value": "Upload step 1: POST https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status with the video resource as JSON. Headers: Authorization: Bearer <token>; Content-Type: application/json; charset=UTF-8; X-Upload-Content-Length: <bytes>; X-Upload-Content-Type: video/* or application/octet-stream. A 200 response has the session URI in the Location header.",
+    "source": "https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.resumable_upload_resume",
+    "value": "Step 2: PUT the bytes to the session URI; 201 Created returns the video resource. To check progress, send an empty PUT with 'Content-Range: bytes */TOTAL'; 308 Resume Incomplete returns a Range header (no Range = nothing received). Resume with 'Content-Range: bytes FIRST-LAST/TOTAL'. Retry 500/502/503/504 and dropped connections with exponential backoff; 404 means the session expired, so start over.",
+    "source": "https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.thumbnails_set",
+    "value": "Custom thumbnail: POST https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=<id>; about 50 units from the shared pool; JPEG or PNG up to 50 MB (raised from 2 MB on 2026-09-14). Works for Shorts once processing succeeded (2026-11-03). Returns 403 if the channel can't use custom thumbnails (needs phone verification).",
+    "source": "https://developers.google.com/youtube/v3/docs/thumbnails/set",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.file_limits",
+    "value": "API: max file 256 GB; media MIME types video/* or application/octet-stream. YouTube: max 256 GB or 12 hours, whichever is less. Videos up to 15 minutes are allowed by default; longer videos need a verified account.",
+    "source": "https://support.google.com/youtube/answer/71673",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.phone_verification",
+    "value": "Verification is at youtube.com/verify (code by text or voice call). It unlocks uploads longer than 15 minutes, custom thumbnails, live streaming and appeals. Status: youtube.com/account_features, or YouTube Studio > Settings > Channel > Feature eligibility.",
+    "source": "https://support.google.com/youtube/answer/171664",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.channel_required",
+    "value": "Uploading requires a YouTube channel. Without one the API returns youtubeSignupRequired (HTTP 401). Create one: profile picture > Settings > Add or manage channel(s) > Create a channel.",
+    "source": "https://support.google.com/youtube/answer/1646861",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.metadata_limits",
+    "value": "snippet.title at most 100 characters; snippet.description at most 5000 bytes; tags at most 500 characters in total. Since 2026-10-15, made-for-kids fields change only when sent. Since 2026-11-16, paidProductPlacementDetails.hasPaidProductPlacement no longer defaults to false, so set it explicitly. Send status.selfDeclaredMadeForKids explicitly (the Studio flow requires an audience choice).",
+    "source": "https://developers.google.com/youtube/v3/docs/videos",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.shorts",
+    "value": "For standard channels, videos uploaded after 2024-10-15 that are square or vertical and up to 3 minutes long are classified as Shorts. Use a wider ratio such as 16:9 to stay long-form. No #Shorts hashtag requirement is stated.",
+    "source": "https://support.google.com/youtube/answer/15424877?hl=en",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.channel_upload_limit",
+    "value": "Each channel has its own daily upload limit (error uploadLimitExceeded, HTTP 400). YouTube publishes no number; verified channels get higher limits.",
+    "source": "https://developers.google.com/youtube/v3/docs/errors",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.video_url",
+    "value": "The insert response's id is the video ID; the watch URL is https://www.youtube.com/watch?v=<id> (Shorts also open at https://www.youtube.com/shorts/<id>). These URL patterns are long-standing but were not re-read on an official page today.",
+    "source": "https://developers.google.com/youtube/v3/docs/videos",
+    "verified_at": "2026-11-29",
+    "confidence": "observed"
+  },
+  {
+    "id": "youtube.revoke_by_user",
+    "value": "A user removes an app's access at myaccount.google.com/linkedapps: Access to your Google Account > the app > See details > Remove access > Confirm.",
+    "source": "https://support.google.com/accounts/answer/13533235?hl=en",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  },
+  {
+    "id": "youtube.manual_upload",
+    "value": "YouTube Studio: CREATE > Upload videos > select file(s) (up to 15 at once) > Details (title up to 100 chars, description up to 5000) > Audience (made for kids yes/no, required) > Checks > Visibility (Save or publish: Private, Unlisted, Public; or Schedule) > SAVE. Closing the window before choosing visibility leaves the video private.",
+    "source": "https://support.google.com/youtube/answer/57407?hl=en",
+    "verified_at": "2026-11-29",
+    "confidence": "documented"
+  }
+]
