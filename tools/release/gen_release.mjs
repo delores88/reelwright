@@ -767,6 +767,7 @@ const NEWS = {
   "0.5.9": [
     "Open View > Socials (Ctrl+4) for the YouTube, LinkedIn, Instagram and TikTok guides. Follow the checklist, read the manual or start a setup chat with your own Claude or Codex. Publish shows the selected account and links back to its guide.",
     "LinkedIn personal-feed posting is available on the registration owner's PC with the matching local app secret and member sign-in. Other PCs use guided export. Public YouTube and Instagram installs also offer a manual upload. TikTok remains export only.",
+    "When a connected YouTube channel needs a fresh access token, Reelwright uses the saved Google grant and checks that it still belongs to the same channel.",
     "Setup chats ask before opening a sign-in page or replacing a saved credential. Reelwright keeps captured secrets in Windows Credential Manager and returns only item names to the chat. Claude asks before shell commands. Codex may run trusted read-only commands without asking.",
     "Claude Director turns can run for up to two hours. An extra-usage notice no longer ends a turn that can continue.",
   ],

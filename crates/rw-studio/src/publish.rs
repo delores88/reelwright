@@ -66,10 +66,15 @@ fn sign_in_client(platform: Platform) -> Option<String> {
     }
 }
 
-/// Instagram tokens last 60 days and can be renewed once a day old: renew in
-/// the last 30 days. Only Instagram is renewed here.
+/// Google can issue new access after its short-lived token expires. Instagram
+/// can renew its long-lived token only while it is still valid.
 fn renewal_due(a: &Account, now: i64) -> bool {
-    a.platform == Platform::Instagram && (1..=30 * 86_400).contains(&a.grant_expires_unix.saturating_sub(now))
+    let remaining = a.grant_expires_unix.saturating_sub(now);
+    match a.platform {
+        Platform::Youtube => remaining <= 0,
+        Platform::Instagram => (1..=30 * 86_400).contains(&remaining),
+        _ => false,
+    }
 }
 
 /// Whether this copy can complete Google's desktop sign-in: a public client id
@@ -252,7 +257,7 @@ pub trait Backend {
     fn history(&self, account: &Account) -> anyhow::Result<Vec<Value>>;
     fn connect(&mut self, auth: rw_publish::oauth::Authorization, callback: &url::Url) -> anyhow::Result<Account>;
     fn disconnect(&self, account: &Account) -> anyhow::Result<()>;
-    /// Renew a sign-in that renews in place (Instagram's long-lived token).
+    /// Renew a supported provider's access in place.
     fn refresh(&self, account: &Account) -> anyhow::Result<Account> {
         Ok(account.clone())
     }
@@ -305,7 +310,11 @@ impl Backend for Native {
         self.host.disconnect(account)
     }
     fn refresh(&self, account: &Account) -> anyhow::Result<Account> {
-        self.host.refresh_instagram(account)
+        match account.platform {
+            Platform::Youtube => self.host.refresh_youtube(account),
+            Platform::Instagram => self.host.refresh_instagram(account),
+            _ => anyhow::bail!("This platform requires a new sign-in"),
+        }
     }
     fn grant_values(&self) -> Vec<zeroize::Zeroizing<String>> {
         self.host.grant_values_for_redaction()
@@ -364,8 +373,8 @@ impl Desk {
         sender.send(Box::new(move |b| { let _ = reply.send(b.and_then(work)); })).map_err(|_| gone())?;
         answer.recv().map_err(|_| gone())?
     }
-    /// The connected accounts, with any Instagram token in its renewal window
-    /// renewed first. A failed renewal keeps the current grant (it is still valid).
+    /// Refresh due accounts before reporting their availability. On failure
+    /// the original expiry still applies, so expired access stays unavailable.
     fn connected(backend: &dyn Backend) -> anyhow::Result<Vec<Account>> {
         let now = now();
         Ok(backend
@@ -865,8 +874,11 @@ mod tests {
 
     /// A scripted host: real rw-publish checks of the film (preview), and
     /// outcomes the test chooses. No network, no Credential Manager.
+    #[derive(Default)]
     struct Scripted {
         accounts: Vec<Account>,
+        renewed: Option<Account>,
+        refresh_calls: Arc<Mutex<Vec<String>>>,
         tickets: HashMap<String, (std::path::PathBuf, Draft, String)>,
         next: Arc<Mutex<Vec<anyhow::Result<Value>>>>,
         history: Arc<Mutex<Vec<Value>>>,
@@ -877,6 +889,10 @@ mod tests {
     impl Backend for Scripted {
         fn accounts(&self) -> anyhow::Result<Vec<Account>> {
             Ok(self.accounts.clone())
+        }
+        fn refresh(&self, account: &Account) -> anyhow::Result<Account> {
+            self.refresh_calls.lock().unwrap().push(account.id.clone());
+            self.renewed.as_ref().filter(|a| a.id == account.id).cloned().ok_or_else(|| anyhow::anyhow!("renewal refused"))
         }
         fn review(&mut self, film: &Path, draft: Draft, _: &Account) -> anyhow::Result<(String, Value)> {
             let checked = rw_publish::preview(film, &draft)?;
@@ -943,9 +959,30 @@ mod tests {
         let reconciled = Arc::new(Mutex::new(Vec::new()));
         let (next, seen, flag) = (Arc::new(Mutex::new(next)), Arc::clone(&reconciled), Arc::clone(&broken));
         let open: Opener = Box::new(move || {
-            Ok(Box::new(Scripted { accounts: vec![sample_account(Platform::Youtube, "UCfixture01", "Delores Films")], tickets: HashMap::new(), next, history, reconciled: seen, broken: flag }) as Box<dyn Backend>)
+            Ok(Box::new(Scripted { accounts: vec![sample_account(Platform::Youtube, "UCfixture01", "Delores Films")], next, history, reconciled: seen, broken: flag, ..Scripted::default() }) as Box<dyn Backend>)
         });
         (Desk::with(open), reconciled, broken)
+    }
+
+    #[test]
+    fn accounts_renews_expired_youtube_access_and_keeps_a_refused_grant_unavailable() {
+        let renewed = sample_account(Platform::Youtube, "UCrenew", "Renewable channel");
+        let mut expired = renewed.clone();
+        expired.grant_expires_unix = now() - 1;
+        let mut refused = sample_account(Platform::Youtube, "UCrefused", "Reconnect channel");
+        refused.grant_expires_unix = expired.grant_expires_unix;
+        let fresh = sample_account(Platform::Youtube, "UCfresh", "Current channel");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let refresh_calls = calls.clone();
+        let desk = Desk::with(Box::new(move || Ok(Box::new(Scripted {
+            accounts: vec![expired, refused, fresh],
+            renewed: Some(renewed),
+            refresh_calls,
+            ..Scripted::default()
+        }))));
+        let rows = desk.accounts().unwrap();
+        assert_eq!(rows.iter().map(|a| a.availability).collect::<Vec<_>>(), ["available", "sign_in_required", "available"]);
+        assert_eq!(*calls.lock().unwrap(), ["UCrenew", "UCrefused"]);
     }
 
     /// S10 review (P1): the click failed and the records could not be read.

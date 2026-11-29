@@ -89,7 +89,7 @@ DeloresAI charges no model, compute or API fee. Local compute is the user's own 
 
 Social publishing uses these routes.
 
-- **YouTube.** Guided export is available on a clean install. With a configured Google desktop registration, Connect reads the channel using `youtube.readonly`. Review your visibility, audience and disclosure choices before clicking Publish to send the video using `youtube.upload`.
+- **YouTube.** Guided export is available on a clean install. With a configured Google desktop registration, Connect reads the channel using `youtube.readonly`. Reelwright uses the saved grant to renew access with Google when needed and verifies the channel again. Review your visibility, audience and disclosure choices before clicking Publish to send the video using `youtube.upload`.
 - **LinkedIn.** Guided export prepares an H.264 MP4, AAC audio and your caption for manual upload. Direct posting to a personal feed requires the registration owner’s local secret matching the public client ID and a member grant. Review the account and audience before publishing. Company Page posting is unavailable.
 - **Instagram.** A clean install opens **Do it myself**. Direct Reels need a local app registration with publishing access and an eligible Creator or Business account. Personal accounts upload manually. Direct byte upload with Instagram Login is unconfirmed. The alternate URL route stops before sending because this release has no video host.
 - **Other sites.** TikTok, Facebook Pages, X and Vimeo use manual export. The film and caption are saved in `publishing\manual`. You submit them in the site’s own composer.
