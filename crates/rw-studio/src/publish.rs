@@ -556,9 +556,31 @@ impl Desk {
         } else {
             0
         };
-        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, bind_port))
-            .map_err(|e| StudioError::io("Opening a local address for the sign-in reply", &e))?;
+        let taken = |e: &std::io::Error| {
+            if matches!(e.kind(), std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied) {
+                StudioError::new(
+                    "publish",
+                    "The sign-in could not start",
+                    format!("Port {bind_port} on this PC, where {}'s sign-in reply comes back, is in use by another program or reserved by Windows. Nothing was opened.", name(platform)),
+                    "Close the program using it (or restart the PC), then press Connect again.",
+                )
+            } else {
+                StudioError::io("Opening a local address for the sign-in reply", e)
+            }
+        };
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, bind_port)).map_err(|e| taken(&e))?;
         let port = listener.local_addr().map_err(|e| StudioError::io("Opening a local address for the sign-in reply", &e))?.port();
+        // LinkedIn and Instagram reply to http://localhost:<port>, which the browser may
+        // reach on [::1] as well as 127.0.0.1: listen on both, on the same port. A PC
+        // without IPv6 has only 127.0.0.1 for localhost; a taken port fails plainly.
+        let mut listeners = vec![listener];
+        if bind_port != 0 {
+            match TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, port)) {
+                Ok(v6) => listeners.push(v6),
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied) => return Err(taken(&e)),
+                Err(_) => {}
+            }
+        }
         let auth = if local_linkedin {
             rw_publish::oauth::Authorization::begin_linkedin_local(client)
         } else if platform == Platform::Instagram {
@@ -567,7 +589,7 @@ impl Desk {
             rw_publish::oauth::Authorization::begin(platform, client, port)
         }.map_err(|e| refused("The sign-in could not start", &e))?;
         open(auth.authorization_url().as_str())?;
-        let callback = wait_for_reply(&listener, &auth, cancel)?;
+        let callback = wait_for_reply(&listeners, &auth, cancel)?;
         self.host(move |b| {
             let account = b.connect(auth, &callback).map_err(|e| StudioError::new("publish", "The account was not connected", plain(&e), "Try Connect again."))?;
             Ok(account_view(&account))
@@ -715,8 +737,11 @@ fn read_callback(stream: &std::net::TcpStream, expected: &url::Url, state: &str)
     (host_matches && matches_state && has_result).then_some(callback)
 }
 
-fn wait_for_reply(listener: &TcpListener, auth: &rw_publish::oauth::Authorization, cancel: &AtomicBool) -> Result<url::Url, StudioError> {
-    listener.set_nonblocking(true).map_err(|e| StudioError::io("Waiting for the sign-in reply", &e))?;
+/// Wait for the sign-in reply on any of `listeners` (127.0.0.1, and [::1] for a localhost redirect).
+fn wait_for_reply(listeners: &[TcpListener], auth: &rw_publish::oauth::Authorization, cancel: &AtomicBool) -> Result<url::Url, StudioError> {
+    for listener in listeners {
+        listener.set_nonblocking(true).map_err(|e| StudioError::io("Waiting for the sign-in reply", &e))?;
+    }
     let deadline = Instant::now() + Duration::from_secs(600);
     let gone = |detail: &str| StudioError::new("publish", "The sign-in did not finish", detail.to_owned(), "Press Connect to try again.");
     let state = auth.authorization_url().query_pairs().find(|(k, _)| k == "state")
@@ -728,20 +753,27 @@ fn wait_for_reply(listener: &TcpListener, auth: &rw_publish::oauth::Authorizatio
         if Instant::now() > deadline {
             return Err(gone("No reply came back within ten minutes."));
         }
-        match listener.accept() {
-            Ok((mut stream, _)) => {
-                let _ = stream.set_nonblocking(false);
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                let Some(callback) = read_callback(&stream, auth.callback_url(), &state) else {
-                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                    continue;
-                };
-                let body = "<!doctype html><meta charset=utf-8><title>Reelwright</title><script>history.replaceState(null,'','/')</script><p>You can close this tab and go back to Reelwright.";
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-                return Ok(callback);
+        let mut waited = true;
+        for listener in listeners {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    waited = false;
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    let Some(callback) = read_callback(&stream, auth.callback_url(), &state) else {
+                        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        continue;
+                    };
+                    let body = "<!doctype html><meta charset=utf-8><title>Reelwright</title><script>history.replaceState(null,'','/')</script><p>You can close this tab and go back to Reelwright.";
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    return Ok(callback);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(StudioError::io("Waiting for the sign-in reply", &e)),
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(100)),
-            Err(e) => return Err(StudioError::io("Waiting for the sign-in reply", &e)),
+        }
+        if waited {
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 }
