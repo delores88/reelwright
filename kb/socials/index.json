@@ -1,0 +1,104 @@
+{
+  "kb": "socials",
+  "version": 1,
+  "updated_at": "2026-11-29",
+  "stale_after_days": 45,
+  "start_here": "README.md",
+  "platforms": [
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "verified_at": "2026-11-29",
+      "connect": "available",
+      "relay_needed": false,
+      "files": {
+        "facts": "youtube/facts.json",
+        "playbook": "youtube/playbook.md",
+        "ui_notes": "youtube/ui-notes.md",
+        "errors": "youtube/errors.md",
+        "changelog": "youtube/changelog.md",
+        "manual": "youtube/manual.md",
+        "explainer": "youtube/explainer.md"
+      },
+      "sources": [
+        "https://developers.google.com/youtube/v3/docs/videos/insert",
+        "https://developers.google.com/youtube/v3/revision_history",
+        "https://developers.google.com/identity/protocols/oauth2/native-app"
+      ]
+    },
+    {
+      "id": "linkedin",
+      "name": "LinkedIn",
+      "verified_at": "2026-11-29",
+      "connect": "guided_export_only",
+      "relay_needed": true,
+      "files": {
+        "facts": "linkedin/facts.json",
+        "playbook": "linkedin/playbook.md",
+        "ui_notes": "linkedin/ui-notes.md",
+        "errors": "linkedin/errors.md",
+        "changelog": "linkedin/changelog.md",
+        "manual": "linkedin/manual.md",
+        "explainer": "linkedin/explainer.md"
+      },
+      "sources": [
+        "https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow",
+        "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/videos-api",
+        "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api"
+      ]
+    },
+    {
+      "id": "instagram",
+      "name": "Instagram",
+      "verified_at": "2026-11-29",
+      "connect": "not_yet",
+      "relay_needed": true,
+      "files": {
+        "facts": "instagram/facts.json",
+        "playbook": "instagram/playbook.md",
+        "ui_notes": "instagram/ui-notes.md",
+        "errors": "instagram/errors.md",
+        "changelog": "instagram/changelog.md",
+        "manual": "instagram/manual.md",
+        "explainer": "instagram/explainer.md"
+      },
+      "sources": [
+        "https://developers.facebook.com/docs/instagram-platform/content-publishing/",
+        "https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login",
+        "https://help.instagram.com/502981923235522"
+      ]
+    },
+    {
+      "id": "tiktok",
+      "name": "TikTok",
+      "verified_at": "2026-11-29",
+      "connect": "not_yet",
+      "relay_needed": true,
+      "files": {
+        "facts": "tiktok/facts.json",
+        "playbook": "tiktok/playbook.md",
+        "ui_notes": "tiktok/ui-notes.md",
+        "errors": "tiktok/errors.md",
+        "changelog": "tiktok/changelog.md",
+        "manual": "tiktok/manual.md",
+        "explainer": "tiktok/explainer.md"
+      },
+      "sources": [
+        "https://developers.tiktok.com/doc/content-sharing-guidelines",
+        "https://developers.tiktok.com/docs/en/login-kit-desktop",
+        "https://developers.tiktok.com/docs/en/content-posting-api-reference-direct-post"
+      ]
+    }
+  ],
+  "schema": {
+    "facts.json": "Array of {id, value, source, verified_at, confidence}. id is '<platform>.<snake_case>'. value is a paraphrase, never long quoted doc text. source is the exact official URL that supports it. verified_at is an ISO date (YYYY-MM-DD). confidence is 'documented' (the provider's docs say so) or 'observed' (seen during a real setup or test, and the value says where). Doc conflicts are written into value with the word CONFLICT.",
+    "playbook.md": "Agent-facing guided setup. Every step is tagged [agent], [you] (passwords, 2FA, CAPTCHAs, user decisions) or [app] (Reelwright's own OAuth Connect or secret storage). Ends with 'Developer side (DeloresAI, done once)'.",
+    "ui-notes.md": "Menu paths and labels on the provider's site as read on verified_at, each with a source; anything not confirmed is marked Unconfirmed.",
+    "errors.md": "Known API and setup errors, meaning and fix.",
+    "changelog.md": "Dated entries of what changed and why, with links.",
+    "manual.md": "Plain-language how-to for doing everything by hand with no AI, including 'What Reelwright does when you click Post'.",
+    "explainer.md": "Short, friendly explanation of why things work as they do (OAuth, account types, reviews, limits, what is stored).",
+    "connect": "Connect status in current releases: available, guided_export_only or not_yet. The app's platform_status is the live truth.",
+    "staleness": "If today minus a platform's verified_at exceeds stale_after_days, show 'Instructions may be out of date' and check the live docs first."
+  }
+}
