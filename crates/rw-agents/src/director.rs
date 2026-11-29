@@ -455,6 +455,11 @@ impl InputHandler for Handler<'_> {
     fn stage(&self) -> &'static str {
         "director"
     }
+    /// A Director turn builds and renders whole films, so it gets the long budget; the
+    /// user's Stop ends it sooner. (The 180 s default is for short script stages.)
+    fn provider_timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(2 * 60 * 60)
+    }
     fn draft_director(&self) -> bool {
         self.reviewed_draft_revision.is_some()
     }
