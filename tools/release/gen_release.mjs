@@ -559,6 +559,12 @@ m.models = [
 if (!blender) console.warn("component-inventory.json has no Blender entry");
 m.executableDownloads = [
   { url: ffmpeg.files[0].url, sha256: ffmpeg.files[0].sha256, purpose: "ffmpeg with x264 for local encoding (a separate program, never linked)" },
+  // Machines > Install Blender (0.5.6): downloaded and run on the render helper, per user (crates/rw-bridge/assets/install_blender.ps1).
+  {
+    url: "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.5/blender-4.5.10-windows-x64.msi",
+    sha256: "38a3f6eed2da970ed14721f8312a8187487a35bb69a1f88bffaadb4e0612c957",
+    purpose: "Blender 4.5.10 Windows installer for Machines > Install Blender, downloaded and installed per user on a render helper after its SHA-256 and Blender Foundation signature check (other official Blender mirrors serve the same file)",
+  },
 ];
 const suggestedDiskMb = Math.ceil(fs.statSync(installerOut).size / 1e6) + 4000 + 3000;
 // Order keys the way the Marketplace guide lists them; JSON key order is not significant.
@@ -771,9 +777,22 @@ const NEWS = {
     "Setup chats ask before opening a sign-in page or replacing a saved credential. Reelwright keeps captured secrets in Windows Credential Manager and returns only item names to the chat. Claude asks before shell commands. Codex may run trusted read-only commands without asking.",
     "Claude Director turns can run for up to two hours. An extra-usage notice no longer ends a turn that can continue.",
   ],
+  "0.6.0": [
+    "Footage the player couldn't open now plays: ProRes, DNxHR, CineForm, HEVC, 10-bit and 4:2:2 H.264 (Sony XAVC S-I, for example), MXF and MPEG-TS play through a preview copy Reelwright makes on your PC, and the status bar says while it's being made. Edits and renders always use the original.",
+    "Finish saves masters: next to Save as a new version, choose H.264, HEVC 10-bit, ProRes 422 HQ, ProRes 4444 (keeps transparency) or DNxHR HQX. Masters keep 10-bit color and uncompressed sound.",
+    "Sony S-Log3 footage is recognised from the XML file the camera writes beside each clip, shown in normal color, and converted to Rec.709 when you save (Look > Log footage, on by default for those clips; pick it there if the XML wasn't copied).",
+    "The film's chats know about camera and pro footage: they keep 10-bit through an edit, convert S-Log3 the same way, and deliver a ProRes 422 HQ master next to the MP4 when the sources are 10-bit or you ask for one.",
+    "Fixed: saving a sound-only change to a ProRes clip failed.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
+  "0.6.0": [
+    "Camera RAW (BRAW, R3D, ARRIRAW) isn't supported yet: export ProRes or DNxHR from your camera's software first.",
+    "The first play of long 4K ProRes or DNxHR footage waits while its preview is made, roughly half a minute per minute of 4K60 footage on a 16-core PC; after that it plays at once.",
+    "The S-Log3 conversion is technical (Rec.709 with a soft highlight roll-off), not a creative look. S-Log2 and other makers' log profiles aren't recognised yet.",
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+  ],
   "0.5.7": [
     "Editable animation needs a separate Blender installation (free, blender.org). For an older shot rendered straight to video, ask the chat to rebuild it as an editable Blender shot.",
     "Text, color, glow and camera settings are fixed values for now; Transform properties take keyframes.",

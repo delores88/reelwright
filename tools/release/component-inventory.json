@@ -97,6 +97,10 @@
     "chatgpt.com": "contacted by the user's own Codex program, which Reelwright starts to write scripts and run the Director chat, when signed in with ChatGPT (main host; that program's full host list is set by OpenAI)",
     "auth.openai.com": "sign-in and token refresh by the user's own Codex program (set by OpenAI)",
     "api.openai.com": "contacted by the user's own Codex program (set by OpenAI)",
-    "us.aws.cdn.hf.co": "Hugging Face download redirect for the narrator model, measured 2026-11-25 with a HEAD request from this PC (huggingface.co 302 -> us.aws.cdn.hf.co 200, 2,959,055,504 bytes); the CDN host is region-dependent"
+    "us.aws.cdn.hf.co": "Hugging Face download redirect for the narrator model, measured 2026-11-25 with a HEAD request from this PC (huggingface.co 302 -> us.aws.cdn.hf.co 200, 2,959,055,504 bytes); the CDN host is region-dependent",
+    "ftp.halifax.rwth-aachen.de": "Blender 4.5.10 Windows installer for Machines > Install Blender, downloaded on the render helper, not on this PC (crates/rw-bridge/assets/install_blender.ps1); checked against a pinned SHA-256 and Blender Foundation's signature before it runs",
+    "mirrors.dotsrc.org": "Blender 4.5.10 Windows installer for Machines > Install Blender, downloaded on the render helper, not on this PC (crates/rw-bridge/assets/install_blender.ps1); checked against a pinned SHA-256 and Blender Foundation's signature before it runs",
+    "ftp.nluug.nl": "Blender 4.5.10 Windows installer for Machines > Install Blender, downloaded on the render helper, not on this PC (crates/rw-bridge/assets/install_blender.ps1); checked against a pinned SHA-256 and Blender Foundation's signature before it runs",
+    "mirror.freedif.org": "Blender 4.5.10 Windows installer for Machines > Install Blender, downloaded on the render helper, not on this PC (crates/rw-bridge/assets/install_blender.ps1); checked against a pinned SHA-256 and Blender Foundation's signature before it runs"
   }
 }
