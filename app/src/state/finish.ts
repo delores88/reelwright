@@ -4,7 +4,7 @@
 // 1 + x/2, saturation 1 + x, warmth scales red up and blue down by 12% at full.
 import { createEffect, createRoot, on } from "solid-js";
 import { createStore } from "solid-js/store";
-import { inTauri, isPreview, mediaUrl, studio } from "../engine";
+import { inTauri, isPreview, mediaUrl, studio, type LogProfile } from "../engine";
 import { film } from "./film";
 import { loadMade } from "./assets";
 import { sessionClip } from "../studio/player-state";
@@ -21,6 +21,8 @@ export interface Edits {
   fade_in: number;
   fade_out: number;
   loudness: number | null;
+  /** Convert log footage to normal Rec.709 color first (rw_studio::logfootage). */
+  log: LogProfile | null;
 }
 /** A title, text or logo over the picture (0.5.3). Times are on the clip; size 1 is the default. */
 export interface UiLayer {
@@ -48,7 +50,12 @@ export const FORMATS: { id: Format; label: string; note: string }[] = [
 ];
 const LOOK = { exposure: 0, contrast: 0, saturation: 0, warmth: 0 };
 const SOUND = { gain_db: 0, mute: false, fade_in: 0, fade_out: 0, loudness: null as number | null };
-const NONE: Edits = { start: null, end: null, ...LOOK, ...SOUND };
+const NONE: Edits = { start: null, end: null, ...LOOK, ...SOUND, log: null };
+export const LOGS: { id: LogProfile | null; label: string }[] = [
+  { id: null, label: "Not log (normal color)" },
+  { id: "slog3_cine", label: "S-Log3 / S-Gamut3.Cine" },
+  { id: "slog3", label: "S-Log3 / S-Gamut3" },
+];
 
 export const [fin, setFin] = createStore<{ edits: Edits; format: Format; levels: number[]; busy: boolean; pct: number; note: string | null; clip: string | null; layers: UiLayer[]; sel: string | null; size: { w: number; h: number } }>({
   edits: { ...NONE },
@@ -97,7 +104,7 @@ export const lookChanged = () => fin.edits.exposure !== 0 || fin.edits.contrast 
 export const soundChanged = () => fin.edits.gain_db !== 0 || fin.edits.mute || fin.edits.fade_in > 0 || fin.edits.fade_out > 0 || fin.edits.loudness !== null;
 export const trimmed = () => fin.edits.start !== null || fin.edits.end !== null;
 // Saving a master of an unchanged clip is a change of its own.
-export const anyChange = () => lookChanged() || soundChanged() || trimmed() || shown().length > 0 || fin.format !== "h264";
+export const anyChange = () => lookChanged() || soundChanged() || trimmed() || shown().length > 0 || fin.format !== "h264" || fin.edits.log !== null;
 
 export const resetLook = () => setFin("edits", { ...LOOK });
 export const resetSound = () => setFin("edits", { ...SOUND });
@@ -185,6 +192,11 @@ createRoot(() => {
       if (key === fin.clip) return;
       setFin({ clip: key, edits: { ...NONE }, levels: [], note: null, pct: 0, layers: [], sel: null });
       if (!c || (!inTauri() && !isPreview())) return;
+      // Log footage (from its camera sidecar) is converted to normal color by default.
+      void studio
+        .harnessMedia(c.film, c.path)
+        .then((m) => fin.clip === key && m.log && setFin("edits", "log", m.log))
+        .catch(() => {});
       void studio
         .clipLevels(c.film, c.path)
         .then((l) => fin.clip === key && setFin("levels", l))

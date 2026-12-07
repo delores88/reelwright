@@ -103,7 +103,9 @@ pub async fn harness_media(app: tauri::AppHandle, path: String, file: String) ->
         if made {
             let _ = app.emit("preview-ready", serde_json::json!({ "file": file }));
         }
-        rw_studio::media::reference(&shown).ok_or_else(|| StudioError::refused("That file can't be previewed here."))
+        let mut found = rw_studio::media::reference(&shown).ok_or_else(|| StudioError::refused("That file can't be previewed here."))?;
+        found.log = rw_studio::logfootage::detect(&original);
+        Ok(found)
     })
     .await
 }

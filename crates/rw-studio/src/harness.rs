@@ -651,6 +651,10 @@ pub fn send(
     req: Request,
     emit: impl Fn(Value),
 ) -> Result<Turn> {
+    // The chat converts log footage with the same LUTs the Studio uses (the GUIDE names them).
+    for log in [crate::logfootage::Log::Slog3Cine, crate::logfootage::Log::Slog3] {
+        let _ = crate::logfootage::lut_file(&film.join("work").join(".luts"), log);
+    }
     let mut place = FilmPlace { dir, film, ordinary: PathBuf::from(library::display(film)), kit, before: None };
     run(dir, exe, req, &mut place, emit)
 }

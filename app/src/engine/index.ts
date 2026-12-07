@@ -344,7 +344,10 @@ export interface MediaRef {
   path: string;
   bytes: number;
   modified_ms: number;
+  /** Log footage recognised from its camera sidecar (0.6.0): Look converts it by default. */
+  log?: LogProfile | null;
 }
+export type LogProfile = "slog3_cine" | "slog3";
 export interface FilmMedia {
   film: MediaRef | null;
   scenes: { id: string; video: MediaRef | null }[];

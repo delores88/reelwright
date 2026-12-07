@@ -327,3 +327,5 @@
 /* Finish: what Save makes (0.6.0). */
 .ffmt { display: flex; align-items: center; gap: 6px; font-size: var(--fs-caption); }
 .ffmt select { max-width: 220px; }
+.flog { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: var(--fs-caption); }
+.flog select { max-width: 190px; }

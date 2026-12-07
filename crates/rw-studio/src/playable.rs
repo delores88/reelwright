@@ -40,7 +40,9 @@ pub fn playable(ext: &str, p: &Probe) -> bool {
 }
 
 /// Whether each version of a file plays as it is, so a file is described by ffmpeg once.
-static PLAYS: LazyLock<Mutex<HashMap<(PathBuf, u64, u64), bool>>> = LazyLock::new(Mutex::default);
+/// A file at one version: its path, length and change time.
+type Version = (PathBuf, u64, u64);
+static PLAYS: LazyLock<Mutex<HashMap<Version, bool>>> = LazyLock::new(Mutex::default);
 /// One preview is made at a time.
 static MAKING: Mutex<()> = Mutex::new(());
 
@@ -50,7 +52,7 @@ fn hex12(text: &str) -> String {
 
 /// The preview's name: the file's own name (made safe), a tag for which file it is, and a tag
 /// for which version of it, so an older preview of the same file can be found and removed.
-fn names(film: &Path, file: &Path, len: u64, mtime: u64) -> (String, String) {
+fn names(film: &Path, file: &Path, len: u64, mtime: u64, log: Option<crate::logfootage::Log>) -> (String, String) {
     let stem: String = file
         .file_stem()
         .and_then(|s| s.to_str())
@@ -61,7 +63,7 @@ fn names(film: &Path, file: &Path, len: u64, mtime: u64) -> (String, String) {
         .collect();
     let rel = file.strip_prefix(film).unwrap_or(file).to_string_lossy().replace('\\', "/");
     let which = format!("{stem}-{}", &hex12(&rel)[..6]);
-    let version = hex12(&format!("{rel}|{len}|{mtime}"));
+    let version = hex12(&format!("{rel}|{len}|{mtime}|{log:?}"));
     (which.clone(), format!("{which}-{version}.mp4"))
 }
 
@@ -77,11 +79,13 @@ pub fn for_player(ffmpeg: Option<&Path>, film: &Path, file: &Path, making: impl 
     let meta = std::fs::metadata(file).with_context(|| format!("{} is missing", file.display()))?;
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
     let key = (file.to_path_buf(), meta.len(), mtime);
-    if PLAYS.lock().unwrap().get(&key) == Some(&true) {
+    // Log footage always gets a preview, in normal color, even when its codec would play.
+    let log = crate::logfootage::detect(file);
+    if log.is_none() && PLAYS.lock().unwrap().get(&key) == Some(&true) {
         return Ok(file.to_path_buf());
     }
     let dir = film.join("work").join(".previews");
-    let (which, name) = names(film, file, meta.len(), mtime);
+    let (which, name) = names(film, file, meta.len(), mtime, log);
     let out = dir.join(&name);
     if out.is_file() {
         return Ok(out);
@@ -89,7 +93,7 @@ pub fn for_player(ffmpeg: Option<&Path>, film: &Path, file: &Path, making: impl 
     let probe = finish::probe(ffmpeg, file)?;
     let plays = playable(&ext, &probe);
     PLAYS.lock().unwrap().insert(key, plays);
-    if plays {
+    if plays && log.is_none() {
         return Ok(file.to_path_buf());
     }
     let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
@@ -99,7 +103,11 @@ pub fn for_player(ffmpeg: Option<&Path>, film: &Path, file: &Path, making: impl 
     making(&probe);
     std::fs::create_dir_all(&dir)?;
     let part = dir.join(format!("{which}.part.mp4"));
-    let result = finish::command(ffmpeg).args(arguments(file, &part, probe.audio)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).output();
+    let lut = match log {
+        Some(log) => Some(crate::logfootage::lut_file(&film.join("work").join(".luts"), log)?),
+        None => None,
+    };
+    let result = finish::command(ffmpeg).args(arguments(file, &part, probe.audio, lut.as_deref())).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).output();
     let output = result.context("ffmpeg could not be started")?;
     if !output.status.success() {
         let _ = std::fs::remove_file(&part);
@@ -121,10 +129,16 @@ pub fn for_player(ffmpeg: Option<&Path>, film: &Path, file: &Path, making: impl 
 
 /// The preview: H.264 4:2:0 up to 1920 px wide at the clip's own frame rate, AAC stereo, with
 /// the index up front so the player can start before the whole file is read.
-pub fn arguments(input: &Path, output: &Path, audio: bool) -> Vec<String> {
+pub fn arguments(input: &Path, output: &Path, audio: bool, lut: Option<&Path>) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-v", "error", "-i"].map(String::from).to_vec();
     a.push(input.to_string_lossy().into_owned());
-    a.extend(["-map", "0:v:0", "-vf", "scale='min(1920,iw)':-2:flags=bicubic,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22"].map(String::from));
+    let scale = "scale='min(1920,iw)':-2:flags=bicubic,format=yuv420p";
+    let vf = match lut {
+        Some(lut) => format!("{},{scale}", crate::logfootage::filter(lut)),
+        None => scale.to_owned(),
+    };
+    a.extend(["-map".into(), "0:v:0".into(), "-vf".into(), vf]);
+    a.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"].map(String::from));
     if audio {
         a.extend(["-map", "0:a:0", "-c:a", "aac", "-b:a", "160k", "-ac", "2"].map(String::from));
     }
@@ -161,16 +175,20 @@ mod tests {
     #[test]
     fn previews_are_named_for_the_file_and_its_version() {
         let film = Path::new("C:/films/Ad");
-        let (which, name) = names(film, &film.join("assets/A cam 01.mov"), 100, 5);
+        let (which, name) = names(film, &film.join("assets/A cam 01.mov"), 100, 5, None);
         assert!(which.starts_with("A_cam_01-") && name.starts_with(&format!("{which}-")) && name.ends_with(".mp4"));
-        let (which2, name2) = names(film, &film.join("assets/A cam 01.mov"), 100, 6);
+        let (which2, name2) = names(film, &film.join("assets/A cam 01.mov"), 100, 6, None);
         assert_eq!(which, which2);
         assert_ne!(name, name2);
         // The same name in another folder is another file.
-        assert_ne!(names(film, &film.join("out/A cam 01.mov"), 100, 5).0, which);
-        let a = arguments(Path::new("in.mov"), Path::new("p.mp4"), true).join(" ");
+        assert_ne!(names(film, &film.join("out/A cam 01.mov"), 100, 5, None).0, which);
+        // Recognised log footage is another preview of the same file.
+        assert_ne!(names(film, &film.join("assets/A cam 01.mov"), 100, 5, Some(crate::logfootage::Log::Slog3Cine)).1, name);
+        let a = arguments(Path::new("in.mov"), Path::new("p.mp4"), true, None).join(" ");
         assert!(a.contains("-c:v libx264") && a.contains("format=yuv420p") && a.contains("-c:a aac") && a.contains("+faststart"), "{a}");
-        assert!(!arguments(Path::new("in.mov"), Path::new("p.mp4"), false).join(" ").contains("0:a:0"));
+        assert!(!arguments(Path::new("in.mov"), Path::new("p.mp4"), false, None).join(" ").contains("0:a:0"));
+        let l = arguments(Path::new("in.mp4"), Path::new("p.mp4"), true, Some(Path::new("x.cube"))).join(" ");
+        assert!(l.contains("-vf lut3d=file='x.cube':interp=tetrahedral,scale="), "{l}");
     }
 }
 

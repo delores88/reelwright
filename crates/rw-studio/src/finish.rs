@@ -36,6 +36,11 @@ pub struct Edits {
     pub layers: Vec<Layer>,
     /// What the new version is saved as: an H.264 delivery file (the default) or a master.
     pub format: Format,
+    /// Convert log footage (Sony S-Log3) to normal Rec.709 color first (rw_studio::logfootage).
+    pub log: Option<crate::logfootage::Log>,
+    /// The conversion's LUT file, written by `render` for `log`.
+    #[serde(skip)]
+    pub lut: Option<PathBuf>,
 }
 
 /// The file a new version is saved as. H.264 is for watching and posting; the others are
@@ -280,6 +285,10 @@ pub fn levels(ffmpeg: &Path, input: &Path) -> Result<Vec<u8>> {
 
 fn video_filter(e: &Edits) -> Option<String> {
     let mut f = Vec::new();
+    // Log footage becomes normal color before the look is applied on top.
+    if let Some(lut) = &e.lut {
+        f.push(crate::logfootage::filter(lut));
+    }
     let k = 2f64.powf(e.exposure.clamp(-1.0, 1.0));
     if (k - 1.0).abs() > 1e-3 {
         f.push(format!("colorchannelmixer=rr={k:.4}:gg={k:.4}:bb={k:.4}"));
@@ -396,6 +405,11 @@ pub fn render(ffmpeg: &Path, film: &Path, input: &Path, e: &Edits, mut progress:
     let p = probe(ffmpeg, input)?;
     let output = version_path(input, e.format.extension());
     let tmp = tempfile::tempdir()?;
+    let mut e = e.clone();
+    if let Some(log) = e.log {
+        e.lut = Some(crate::logfootage::lut_file(tmp.path(), log)?);
+    }
+    let e = &e;
     let mut layers = Vec::new();
     for (i, l) in e.layers.iter().enumerate() {
         let path = match (&l.png, &l.file) {
@@ -500,6 +514,11 @@ mod tests {
         // The same delivery format with nothing changed is still nothing to do.
         assert!(arguments(Path::new("in.mp4"), Path::new("o.mp4"), &Edits::default(), &h264, &[]).is_err());
         assert_eq!(serde_json::from_str::<Format>("\"prores_hq\"").unwrap(), Format::ProresHq);
+        // Log footage is converted to Rec.709 first, before the look, and that counts as a change.
+        let slog = Edits { log: Some(crate::logfootage::Log::Slog3Cine), lut: Some(PathBuf::from("C:/t/x.cube")), exposure: 0.2, ..Default::default() };
+        let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &slog, &h264, &[]).unwrap().join(" ");
+        assert!(a.contains("-vf lut3d=file='C\\:/t/x.cube':interp=tetrahedral,colorchannelmixer"), "{a}");
+        assert_eq!(serde_json::from_str::<Edits>(r#"{"log":"slog3_cine"}"#).unwrap().log, Some(crate::logfootage::Log::Slog3Cine));
         assert_eq!(serde_json::from_str::<Edits>("{}").unwrap().format, Format::H264);
     }
 }

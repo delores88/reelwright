@@ -7,7 +7,8 @@ import { made } from "../state/assets";
 import { menuAt } from "../shell/overlay";
 import { animAt, anchor, layerPng } from "./layerDraw";
 import { film } from "../state/film";
-import { addLayer, anyChange, clearTrim, fin, FORMATS, levelAt, lookChanged, lookFilter, previewVolume, removeLayer, resetLook, resetSound, saveVersion, selLayer, setFin, setIn, setOut, soundChanged, trimmed, updateLayer, warmScale, type Format, type UiLayer } from "../state/finish";
+import type { LogProfile } from "../engine";
+import { addLayer, anyChange, clearTrim, fin, FORMATS, levelAt, LOGS, lookChanged, lookFilter, previewVolume, removeLayer, resetLook, resetSound, saveVersion, selLayer, setFin, setIn, setOut, soundChanged, trimmed, updateLayer, warmScale, type Format, type UiLayer } from "../state/finish";
 import { sessionClip } from "./player-state";
 import { I } from "../ui/icons";
 
@@ -92,6 +93,12 @@ export function SessionLook() {
   return (
     <div class="fdock" data-session-look>
       <Show when={sessionClip()} fallback={<div class="faint fempty">Play one of the film's clips to adjust its look.</div>}>
+        <label class="flog" title="Log footage looks flat and grey until it's converted to normal color. Reelwright recognises Sony S-Log3 from the camera's XML file beside the clip; pick it here if the XML wasn't copied. The player already shows recognised log clips in normal color; the conversion is applied when you save.">
+          <span>Log footage</span>
+          <select value={fin.edits.log ?? ""} onChange={(e) => setFin("edits", "log", (e.currentTarget.value || null) as LogProfile | null)} aria-label="Log footage">
+            <For each={LOGS}>{(l) => <option value={l.id ?? ""}>{l.label}</option>}</For>
+          </select>
+        </label>
         <Slider label="Exposure" value={fin.edits.exposure} min={-1} max={1} step={0.01} show={(v) => `${v > 0 ? "+" : ""}${v.toFixed(2)} EV`} onInput={(v) => setFin("edits", "exposure", v)} />
         <Slider label="Contrast" value={fin.edits.contrast} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setFin("edits", "contrast", v)} />
         <Slider label="Saturation" value={fin.edits.saturation} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setFin("edits", "saturation", v)} />

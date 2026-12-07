@@ -196,6 +196,9 @@ pub struct MediaRef {
     pub bytes: u64,
     /// Changes when the file changes, so the player and posters can bust caches.
     pub modified_ms: u64,
+    /// The clip is log footage (Sony S-Log3, from its camera sidecar): Look converts it by default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log: Option<crate::logfootage::Log>,
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct SceneMedia {
@@ -209,6 +212,7 @@ fn media_ref(path: &Path) -> Option<MediaRef> {
         path: library::display(path),
         bytes: meta.len(),
         modified_ms: meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64),
+        log: None,
     })
 }
 
