@@ -82,6 +82,7 @@ pub async fn harness_reveal(
 /// checked to sit inside the film folder, so any image, clip or track previews in the app.
 #[tauri::command]
 pub async fn harness_media(app: tauri::AppHandle, path: String, file: String) -> Result<rw_studio::media::MediaRef, StudioError> {
+    use tauri::Emitter;
     let library = library_root(&app)?;
     blocking(move || {
         let film = intake::film_dir(&library, &path)?;
@@ -89,7 +90,20 @@ pub async fn harness_media(app: tauri::AppHandle, path: String, file: String) ->
         if file.is_empty() || rel.is_absolute() || rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
             return Err(StudioError::refused("That file is not in this film."));
         }
-        rw_studio::media::reference(&film.join(rel)).ok_or_else(|| StudioError::refused("That file can't be previewed here."))
+        let original = film.join(rel);
+        // Footage and masters the player can't open (ProRes, DNxHR, 10-bit or 4:2:2 H.264, MXF...)
+        // play from a preview copy (rw_studio::playable); everything else reads the original.
+        let ffmpeg = ffmpeg_for(&app, &film).ok();
+        let mut made = false;
+        let shown = rw_studio::playable::for_player(ffmpeg.as_deref(), &film, &original, |p| {
+            made = true;
+            let _ = app.emit("preview-making", serde_json::json!({ "file": file, "codec": p.vcodec, "pix_fmt": p.pix_fmt }));
+        })
+        .map_err(|e| StudioError::refused(e.to_string()))?;
+        if made {
+            let _ = app.emit("preview-ready", serde_json::json!({ "file": file }));
+        }
+        rw_studio::media::reference(&shown).ok_or_else(|| StudioError::refused("That file can't be previewed here."))
     })
     .await
 }

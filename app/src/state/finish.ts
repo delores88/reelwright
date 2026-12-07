@@ -37,12 +37,22 @@ export interface UiLayer {
   opacity: number;
   hidden: boolean;
 }
+/** What Save makes (rw_studio::finish::Format): an H.264 file for watching and posting, or a master. */
+export type Format = "h264" | "hevc10" | "prores_hq" | "prores_4444" | "dnxhr_hqx";
+export const FORMATS: { id: Format; label: string; note: string }[] = [
+  { id: "h264", label: "H.264 (MP4)", note: "For watching and posting. Keeps 10-bit 4:2:2 when the clip has it." },
+  { id: "hevc10", label: "HEVC 10-bit (MP4)", note: "Smaller files at high quality, 10-bit." },
+  { id: "prores_hq", label: "ProRes 422 HQ master (MOV)", note: "10-bit 4:2:2 with uncompressed sound, for grading, archiving or another editor." },
+  { id: "prores_4444", label: "ProRes 4444 master (MOV)", note: "10-bit 4:4:4, keeps transparency, uncompressed sound." },
+  { id: "dnxhr_hqx", label: "DNxHR HQX master (MOV)", note: "10-bit 4:2:2 for Avid and Resolve workflows, uncompressed sound." },
+];
 const LOOK = { exposure: 0, contrast: 0, saturation: 0, warmth: 0 };
 const SOUND = { gain_db: 0, mute: false, fade_in: 0, fade_out: 0, loudness: null as number | null };
 const NONE: Edits = { start: null, end: null, ...LOOK, ...SOUND };
 
-export const [fin, setFin] = createStore<{ edits: Edits; levels: number[]; busy: boolean; pct: number; note: string | null; clip: string | null; layers: UiLayer[]; sel: string | null; size: { w: number; h: number } }>({
+export const [fin, setFin] = createStore<{ edits: Edits; format: Format; levels: number[]; busy: boolean; pct: number; note: string | null; clip: string | null; layers: UiLayer[]; sel: string | null; size: { w: number; h: number } }>({
   edits: { ...NONE },
+  format: "h264",
   levels: [],
   busy: false,
   pct: 0,
@@ -86,7 +96,8 @@ const shown = () => fin.layers.filter((l) => !l.hidden && l.end > l.start && (l.
 export const lookChanged = () => fin.edits.exposure !== 0 || fin.edits.contrast !== 0 || fin.edits.saturation !== 0 || fin.edits.warmth !== 0;
 export const soundChanged = () => fin.edits.gain_db !== 0 || fin.edits.mute || fin.edits.fade_in > 0 || fin.edits.fade_out > 0 || fin.edits.loudness !== null;
 export const trimmed = () => fin.edits.start !== null || fin.edits.end !== null;
-export const anyChange = () => lookChanged() || soundChanged() || trimmed() || shown().length > 0;
+// Saving a master of an unchanged clip is a change of its own.
+export const anyChange = () => lookChanged() || soundChanged() || trimmed() || shown().length > 0 || fin.format !== "h264";
 
 export const resetLook = () => setFin("edits", { ...LOOK });
 export const resetSound = () => setFin("edits", { ...SOUND });
@@ -137,11 +148,12 @@ export async function saveVersion(): Promise<string | null> {
         layers.push({ file: l.file, x, y, w, h, start: l.start, end: l.end, anim: l.anim, opacity: l.opacity });
       } else layers.push({ png: layerPng(l, W, H), start: l.start, end: l.end, anim: l.anim, opacity: 1 });
     }
-    const rel = await studio.finishClip(film.path, c.path, { ...fin.edits, layers });
+    const rel = await studio.finishClip(film.path, c.path, { ...fin.edits, layers, format: fin.format });
     await loadMade(film.path);
     const m = await import("../studio/SessionClips");
     await m.playClip({ path: rel, title: rel.split("/").pop() ?? rel, kind: "video", bytes: 0, modified_ms: Date.now(), pinned: false, final_artifact: false, changed: true, order: null });
-    setFin("note", `Saved as ${rel}. The original is untouched.`);
+    const kind = FORMATS.find((f) => f.id === fin.format)?.label ?? "";
+    setFin("note", `Saved as ${rel}${fin.format === "h264" ? "" : `, a ${kind}`}. The original is untouched.`);
     return rel;
   } catch (e) {
     setFin("note", (e as { detail?: string; title?: string }).detail ?? (e as { title?: string }).title ?? "The new version could not be saved.");

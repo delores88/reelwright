@@ -34,6 +34,78 @@ pub struct Edits {
     pub loudness: Option<f64>,
     /// Titles, text and logos over the picture, bottom first.
     pub layers: Vec<Layer>,
+    /// What the new version is saved as: an H.264 delivery file (the default) or a master.
+    pub format: Format,
+}
+
+/// The file a new version is saved as. H.264 is for watching and posting; the others are
+/// masters for grading, archiving or another editor, at full chroma and 10-bit depth.
+#[derive(Deserialize, Serialize, Default, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Format {
+    /// H.264 in MP4, keeping the source's chroma and bit depth where H.264 can (4:2:0, 4:2:2 or 4:4:4; 8 or 10-bit).
+    #[default]
+    H264,
+    /// HEVC (H.265) 10-bit in MP4, at the source's chroma.
+    Hevc10,
+    /// Apple ProRes 422 HQ: 10-bit 4:2:2 in a QuickTime MOV with 24-bit PCM sound.
+    ProresHq,
+    /// Apple ProRes 4444: 10-bit 4:4:4, with the source's alpha channel when it has one, MOV with PCM.
+    Prores4444,
+    /// Avid DNxHR HQX: 10-bit 4:2:2 in a MOV with 24-bit PCM sound.
+    DnxhrHqx,
+}
+
+impl Format {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Format::H264 | Format::Hevc10 => "mp4",
+            Format::ProresHq | Format::Prores4444 | Format::DnxhrHqx => "mov",
+        }
+    }
+    /// A master keeps uncompressed sound; the delivery formats use AAC.
+    fn master(self) -> bool {
+        self.extension() == "mov"
+    }
+    /// Whether the source's picture can be kept as it is (no picture change asked for):
+    /// only into the same delivery codec. A master is always encoded, so it is exactly the
+    /// format asked for (a ProRes source may be another ProRes flavour).
+    fn can_copy(self, vcodec: Option<&str>) -> bool {
+        match self {
+            Format::H264 => vcodec == Some("h264"),
+            Format::Hevc10 => vcodec == Some("hevc"),
+            _ => false,
+        }
+    }
+    fn video_args(self, pix: Option<&str>) -> Vec<String> {
+        let pix = pix.unwrap_or("yuv420p");
+        let chroma = if pix.starts_with("yuv444") || pix.starts_with("yuva444") || pix.starts_with("gbr") || pix.starts_with("rgb") {
+            "444"
+        } else if pix.starts_with("yuv422") || pix.starts_with("yuva422") {
+            "422"
+        } else {
+            "420"
+        };
+        let alpha = ["yuva", "rgba", "argb", "bgra", "abgr", "gbrap"].iter().any(|a| pix.starts_with(a));
+        let v: Vec<String> = match self {
+            Format::H264 => {
+                let keep = ["yuv420p", "yuv422p", "yuv444p", "yuv420p10le", "yuv422p10le", "yuv444p10le"];
+                let pix = if keep.contains(&pix) { pix } else { "yuv420p" };
+                ["-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", pix].map(String::from).to_vec()
+            }
+            Format::Hevc10 => {
+                let pix = format!("yuv{chroma}p10le");
+                ["-c:v", "libx265", "-preset", "medium", "-crf", "16", "-x265-params", "log-level=error", "-tag:v", "hvc1", "-pix_fmt", &pix].map(String::from).to_vec()
+            }
+            Format::ProresHq => ["-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0", "-pix_fmt", "yuv422p10le"].map(String::from).to_vec(),
+            Format::Prores4444 => {
+                let pix = if alpha { "yuva444p10le" } else { "yuv444p10le" };
+                ["-c:v", "prores_ks", "-profile:v", "4", "-vendor", "apl0", "-pix_fmt", pix].map(String::from).to_vec()
+            }
+            Format::DnxhrHqx => ["-c:v", "dnxhd", "-profile:v", "dnxhr_hqx", "-pix_fmt", "yuv422p10le"].map(String::from).to_vec(),
+        };
+        v
+    }
 }
 
 /// One layer over the picture. A title or text layer arrives as a full-frame transparent PNG the
@@ -112,7 +184,7 @@ fn layer_graph(e: &Edits, start: f64, seconds: f64) -> String {
     g
 }
 
-fn command(ffmpeg: &Path) -> Command {
+pub(crate) fn command(ffmpeg: &Path) -> Command {
     let mut c = Command::new(ffmpeg);
     #[cfg(windows)]
     c.creation_flags(NO_WINDOW);
@@ -124,6 +196,10 @@ fn command(ffmpeg: &Path) -> Command {
 pub struct Probe {
     pub seconds: f64,
     pub pix_fmt: Option<String>,
+    /// The picture's codec as ffmpeg names it: "h264", "hevc", "prores", "dnxhd", ...
+    pub vcodec: Option<String>,
+    /// The first sound stream's codec: "aac", "pcm_s24le", ...
+    pub acodec: Option<String>,
     pub audio: bool,
 }
 
@@ -140,6 +216,7 @@ fn parse_probe(text: &str) -> Probe {
         }
         if l.starts_with("Stream #") && l.contains("Video:") && p.pix_fmt.is_none() {
             let after = l.split("Video:").nth(1).unwrap_or("");
+            p.vcodec = after.split_whitespace().next().map(|c| c.trim_end_matches(',').to_owned());
             // "h264 (High 4:2:2) (avc1 / ...), yuv422p10le(tv, bt709, progressive), 3840x2160, ..."
             p.pix_fmt = after
                 .split(", ")
@@ -148,6 +225,10 @@ fn parse_probe(text: &str) -> Probe {
                 .map(str::to_owned);
         }
         if l.starts_with("Stream #") && l.contains("Audio:") {
+            if !p.audio {
+                let after = l.split("Audio:").nth(1).unwrap_or("");
+                p.acodec = after.split_whitespace().next().map(|c| c.trim_end_matches(',').to_owned());
+            }
             p.audio = true;
         }
     }
@@ -232,8 +313,9 @@ fn audio_filter(e: &Edits, seconds: f64) -> Option<String> {
     (!f.is_empty()).then(|| f.join(","))
 }
 
-/// The next free name for a new version of `input` in its folder: <stem>-edit-N.mp4.
-pub fn version_path(input: &Path) -> PathBuf {
+/// The next free name for a new version of `input` in its folder: <stem>-edit-N.<ext>
+/// (mp4 for delivery files, mov for masters).
+pub fn version_path(input: &Path, ext: &str) -> PathBuf {
     let dir = input.parent().unwrap_or(Path::new("."));
     let stem = input.file_stem().and_then(|s| s.to_str()).unwrap_or("clip");
     // Versions of a version count on from the original's name.
@@ -241,7 +323,7 @@ pub fn version_path(input: &Path) -> PathBuf {
         Some((b, n)) if n.chars().all(|c| c.is_ascii_digit()) => b,
         _ => stem,
     };
-    (1..).map(|n| dir.join(format!("{base}-edit-{n}.mp4"))).find(|p| !p.exists()).unwrap()
+    (1..).map(|n| dir.join(format!("{base}-edit-{n}.{ext}"))).find(|p| !p.exists()).unwrap()
 }
 
 /// The ffmpeg arguments for a new version (separate so they can be checked without ffmpeg).
@@ -253,7 +335,12 @@ pub fn arguments(input: &Path, output: &Path, e: &Edits, p: &Probe, layers: &[Pa
     let seconds = end - start;
     let vf = video_filter(e);
     let af = if e.mute { None } else { audio_filter(e, seconds) };
-    ensure!(trimmed || vf.is_some() || af.is_some() || (e.mute && p.audio) || !e.layers.is_empty(), "Nothing has changed yet: trim it, add a layer, or change its look or sound first.");
+    // Saving in another format is a change of its own (a ProRes master of an H.264 clip, say).
+    let converting = !e.format.can_copy(p.vcodec.as_deref());
+    ensure!(
+        trimmed || vf.is_some() || af.is_some() || (e.mute && p.audio) || !e.layers.is_empty() || converting,
+        "Nothing has changed yet: trim it, add a layer, change its look or sound, or pick another format."
+    );
     ensure!(layers.len() == e.layers.len(), "A layer's picture is missing.");
     let mut a: Vec<String> = vec!["-hide_banner".into(), "-y".into(), "-nostats".into(), "-progress".into(), "pipe:1".into()];
     if start > 0.0 {
@@ -275,20 +362,27 @@ pub fn arguments(input: &Path, output: &Path, e: &Edits, p: &Probe, layers: &[Pa
     if p.audio && !e.mute {
         a.extend(["-map".into(), "0:a:0?".into()]);
     }
-    if vf.is_none() && !trimmed && !graph {
+    if vf.is_none() && !trimmed && !graph && !converting {
         a.extend(["-c:v".into(), "copy".into()]);
     } else {
         if let (Some(vf), false) = (vf, graph) {
             a.extend(["-vf".into(), vf]);
         }
-        let keep = ["yuv420p", "yuv422p", "yuv444p", "yuv420p10le", "yuv422p10le", "yuv444p10le"];
-        let pix = p.pix_fmt.as_deref().filter(|f| keep.contains(f)).unwrap_or("yuv420p");
-        a.extend(["-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", pix].map(String::from));
+        a.extend(e.format.video_args(p.pix_fmt.as_deref()));
     }
     if p.audio && !e.mute {
+        // A master keeps its sound uncompressed (24-bit PCM, 48 kHz); delivery files use AAC.
+        let (codec, rate): (&[&str], &[&str]) = if e.format.master() {
+            (&["-c:a", "pcm_s24le"], &["-ar", "48000"])
+        } else {
+            (&["-c:a", "aac"], &["-b:a", "320k"])
+        };
         match af {
-            Some(af) => a.extend(["-af".into(), af, "-c:a".into(), "aac".into(), "-b:a".into(), "320k".into()]),
-            None if trimmed => a.extend(["-c:a", "aac", "-b:a", "320k"].map(String::from)),
+            Some(af) => {
+                a.extend(["-af".into(), af]);
+                a.extend(codec.iter().chain(rate).map(|s| s.to_string()));
+            }
+            None if trimmed || converting => a.extend(codec.iter().chain(rate).map(|s| s.to_string())),
             None => a.extend(["-c:a".into(), "copy".into()]),
         }
     }
@@ -300,7 +394,7 @@ pub fn arguments(input: &Path, output: &Path, e: &Edits, p: &Probe, layers: &[Pa
 /// Returns the new file's path.
 pub fn render(ffmpeg: &Path, film: &Path, input: &Path, e: &Edits, mut progress: impl FnMut(u8)) -> Result<PathBuf> {
     let p = probe(ffmpeg, input)?;
-    let output = version_path(input);
+    let output = version_path(input, e.format.extension());
     let tmp = tempfile::tempdir()?;
     let mut layers = Vec::new();
     for (i, l) in e.layers.iter().enumerate() {
@@ -353,7 +447,7 @@ mod tests {
     fn reads_ffmpeg_and_builds_a_version() {
         let text = "Input #0, mov,mp4\n  Duration: 00:00:59.55, start: 0.000000, bitrate: 46000 kb/s\n  Stream #0:0[0x1](und): Video: h264 (High 4:2:2) (avc1 / 0x31637661), yuv422p10le(tv, bt709, progressive), 3840x2160, 45000 kb/s, 60 fps\n  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 320 kb/s\n";
         let p = parse_probe(text);
-        assert_eq!(p, Probe { seconds: 59.55, pix_fmt: Some("yuv422p10le".into()), audio: true });
+        assert_eq!(p, Probe { seconds: 59.55, pix_fmt: Some("yuv422p10le".into()), vcodec: Some("h264".into()), acodec: Some("aac".into()), audio: true });
         let e = Edits { start: Some(2.0), end: Some(30.0), exposure: 0.5, warmth: 1.0, gain_db: -3.0, fade_out: 1.0, loudness: Some(-14.0), ..Default::default() };
         let a = arguments(Path::new("in.mp4"), Path::new("out.mp4"), &e, &p, &[]).unwrap().join(" ");
         assert!(a.contains("-ss 2.000 -i in.mp4 -t 28.000"), "{a}");
@@ -374,12 +468,65 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("ad-edit-1.mp4");
         std::fs::write(&src, b"x").unwrap();
-        assert_eq!(version_path(&src).file_name().unwrap(), "ad-edit-2.mp4");
+        assert_eq!(version_path(&src, "mp4").file_name().unwrap(), "ad-edit-2.mp4");
+        assert_eq!(version_path(&src, "mov").file_name().unwrap(), "ad-edit-1.mov");
+    }
+
+    #[test]
+    fn masters_are_encoded_in_their_own_codec_and_container() {
+        let prores = Probe { seconds: 10.0, pix_fmt: Some("yuv422p10le".into()), vcodec: Some("prores".into()), acodec: Some("pcm_s24le".into()), audio: true };
+        // A ProRes source with only a sound change is encoded, not copied: MP4 can't carry ProRes.
+        let h = arguments(Path::new("in.mov"), Path::new("o.mp4"), &Edits { gain_db: 2.0, ..Default::default() }, &prores, &[]).unwrap().join(" ");
+        assert!(h.contains("-c:v libx264") && h.contains("-pix_fmt yuv422p10le") && h.contains("-c:a aac") && !h.contains("-c:v copy"), "{h}");
+        // Saving as a master is a change of its own, and each master is its own codec, depth and chroma,
+        // with uncompressed 24-bit sound in a MOV.
+        for (f, codec, pix) in [
+            (Format::ProresHq, "-c:v prores_ks -profile:v 3", "yuv422p10le"),
+            (Format::Prores4444, "-c:v prores_ks -profile:v 4", "yuv444p10le"),
+            (Format::DnxhrHqx, "-c:v dnxhd -profile:v dnxhr_hqx", "yuv422p10le"),
+            (Format::Hevc10, "-c:v libx265", "yuv422p10le"),
+        ] {
+            let a = arguments(Path::new("in.mov"), Path::new("o"), &Edits { format: f, ..Default::default() }, &prores, &[]).unwrap().join(" ");
+            assert!(a.contains(codec) && a.contains(&format!("-pix_fmt {pix}")), "{f:?}: {a}");
+            assert_eq!(a.contains("-c:a pcm_s24le -ar 48000"), f.extension() == "mov", "{f:?}: {a}");
+        }
+        // ProRes 4444 keeps an alpha channel; HEVC follows the source's chroma.
+        let alpha = Probe { pix_fmt: Some("yuva444p10le".into()), ..Probe { seconds: 10.0, audio: false, ..Default::default() } };
+        let a = arguments(Path::new("in.mov"), Path::new("o"), &Edits { format: Format::Prores4444, ..Default::default() }, &alpha, &[]).unwrap().join(" ");
+        assert!(a.contains("-pix_fmt yuva444p10le"), "{a}");
+        let h264 = Probe { seconds: 10.0, pix_fmt: Some("yuv420p".into()), vcodec: Some("h264".into()), acodec: Some("aac".into()), audio: true };
+        let a = arguments(Path::new("in.mp4"), Path::new("o"), &Edits { format: Format::Hevc10, ..Default::default() }, &h264, &[]).unwrap().join(" ");
+        assert!(a.contains("-pix_fmt yuv420p10le") && a.contains("-tag:v hvc1"), "{a}");
+        // The same delivery format with nothing changed is still nothing to do.
+        assert!(arguments(Path::new("in.mp4"), Path::new("o.mp4"), &Edits::default(), &h264, &[]).is_err());
+        assert_eq!(serde_json::from_str::<Format>("\"prores_hq\"").unwrap(), Format::ProresHq);
+        assert_eq!(serde_json::from_str::<Edits>("{}").unwrap().format, Format::H264);
     }
 }
 
 #[cfg(test)]
 mod real {
+    /// RW_FFMPEG=<ffmpeg> RW_CLIP=<a video> cargo test -p rw-studio real_masters -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_masters() {
+        use super::Format;
+        let ff = std::path::PathBuf::from(std::env::var("RW_FFMPEG").unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("clip.mov");
+        std::fs::copy(std::env::var("RW_CLIP").unwrap(), &src).unwrap();
+        let source = super::probe(&ff, &src).unwrap();
+        println!("source {:?} {:?} {:.2}s", source.vcodec, source.pix_fmt, source.seconds);
+        for f in [Format::H264, Format::Hevc10, Format::ProresHq, Format::Prores4444, Format::DnxhrHqx] {
+            let e = super::Edits { start: Some(0.5), end: Some(2.5), warmth: 0.3, format: f, ..Default::default() };
+            let t = std::time::Instant::now();
+            let out = super::render(&ff, dir.path(), &src, &e, |_| {}).unwrap();
+            let p = super::probe(&ff, &out).unwrap();
+            println!("{f:?}: {} {:?} {:?} {:.2}s audio {} in {:.1}s", out.file_name().unwrap().to_string_lossy(), p.vcodec, p.pix_fmt, p.seconds, p.audio, t.elapsed().as_secs_f64());
+            assert!((p.seconds - 2.0).abs() < 0.2, "{f:?}");
+            assert_eq!(out.extension().unwrap(), f.extension());
+        }
+    }
     /// RW_FFMPEG=<ffmpeg> RW_CLIP=<a video> cargo test -p rw-studio real_finish -- --ignored --nocapture
     #[test]
     #[ignore]

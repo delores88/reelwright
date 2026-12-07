@@ -323,3 +323,7 @@
 .axh-r { position: absolute; left: 50%; top: -26px; width: 11px; height: 11px; margin-left: -6px; border-radius: 50%; background: var(--rw-accent-bright); border: 1.5px solid #001a33; cursor: grab; }
 .axh-r::after { content: ""; position: absolute; left: 4px; top: 11px; width: 1px; height: 14px; background: var(--rw-accent-bright); }
 .axdirty { color: var(--accent); font-size: var(--fs-caption); }
+
+/* Finish: what Save makes (0.6.0). */
+.ffmt { display: flex; align-items: center; gap: 6px; font-size: var(--fs-caption); }
+.ffmt select { max-width: 220px; }

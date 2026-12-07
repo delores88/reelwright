@@ -7,7 +7,7 @@ import { made } from "../state/assets";
 import { menuAt } from "../shell/overlay";
 import { animAt, anchor, layerPng } from "./layerDraw";
 import { film } from "../state/film";
-import { addLayer, anyChange, clearTrim, fin, levelAt, lookChanged, lookFilter, previewVolume, removeLayer, resetLook, resetSound, saveVersion, selLayer, setFin, setIn, setOut, soundChanged, trimmed, updateLayer, warmScale, type UiLayer } from "../state/finish";
+import { addLayer, anyChange, clearTrim, fin, FORMATS, levelAt, lookChanged, lookFilter, previewVolume, removeLayer, resetLook, resetSound, saveVersion, selLayer, setFin, setIn, setOut, soundChanged, trimmed, updateLayer, warmScale, type Format, type UiLayer } from "../state/finish";
 import { sessionClip } from "./player-state";
 import { I } from "../ui/icons";
 
@@ -69,6 +69,12 @@ export function FinishBar() {
           </button>
         </Show>
       </div>
+      <label class="ffmt" title={FORMATS.find((f) => f.id === fin.format)?.note}>
+        <span class="faint">Save as</span>
+        <select value={fin.format} disabled={fin.busy} onChange={(e) => setFin("format", e.currentTarget.value as Format)} aria-label="Format of the new version">
+          <For each={FORMATS}>{(f) => <option value={f.id}>{f.label}</option>}</For>
+        </select>
+      </label>
       <button type="button" class="pbn fsave" disabled={!anyChange() || fin.busy} onClick={() => void saveVersion()}>
         <I n={fin.busy ? "spin" : "check"} s="s" />
         {fin.busy ? `Saving… ${fin.pct}%` : "Save as a new version"}

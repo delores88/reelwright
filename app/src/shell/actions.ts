@@ -26,6 +26,20 @@ export const [notice, setNotice] = createSignal<{ text: string; tone: "info" | "
 let noticeTimer = 0;
 /** The status bar's recent notices, oldest first (Help > Send a report offers them, redacted). */
 export const recentNotices: { at: number; text: string }[] = [];
+// Footage and masters the player can't open play from a preview copy (0.6.0, rw_studio::playable).
+// Making one can take a while for long 4K footage, so the status bar says so until it's ready.
+const CODECS: Record<string, string> = { prores: "ProRes", dnxhd: "DNxHR", cfhd: "CineForm", h264: "H.264", hevc: "HEVC" };
+if (inTauri()) {
+  void import("@tauri-apps/api/event").then(({ listen }) => {
+    void listen<{ file: string; codec: string | null; pix_fmt: string | null }>("preview-making", (e) => {
+      const name = e.payload.file.split("/").pop() ?? e.payload.file;
+      const what = [CODECS[e.payload.codec ?? ""] ?? e.payload.codec, e.payload.pix_fmt?.includes("10") ? "10-bit" : null].filter(Boolean).join(" ");
+      window.clearTimeout(noticeTimer);
+      setNotice({ text: `Making a playable preview of ${name}${what ? ` (${what})` : ""}. Edits and renders use the original.`, tone: "info" });
+    });
+    void listen("preview-ready", () => tell("Preview ready. Edits and renders still use the original."));
+  });
+}
 export function tell(text: string, tone: "info" | "stub" = "info") {
   recentNotices.push({ at: Date.now(), text });
   if (recentNotices.length > 40) recentNotices.splice(0, recentNotices.length - 40);
