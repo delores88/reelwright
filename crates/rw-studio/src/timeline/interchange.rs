@@ -1416,35 +1416,62 @@ pub(super) fn timecode_tag(line: &str) -> Option<String> {
     (parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))).then(|| tc.to_owned())
 }
 
-/// Where a file's own timecode starts, in frames at the edit's rate: the start timecode its
-/// camera wrote, counted at the file's rate.
+/// Where a file's own time starts, in frames at the edit's rate, for OTIO and FCPXML (times in
+/// seconds): its camera's start timecode counted at the file's own rate. A rate within 0.01 of
+/// the edit's is the edit's (ffmpeg prints 23.976 as 23.98).
 fn media_start(m: &Media, rate: Rate) -> Option<i64> {
-    let own = m.fps.filter(|f| *f > 0.0).map(Rate::of).unwrap_or(rate);
+    let own = m.fps.filter(|f| *f > 0.0 && (f - rate.fps()).abs() >= 0.01).map(Rate::of).unwrap_or(rate);
     let frames = tc_frames(m.timecode.as_deref()?, own, false)?;
-    Some(if own.timebase() == rate.timebase() { frames } else { rate.frames(own.seconds(frames)) })
+    Some(rate.frames(own.seconds(frames)))
 }
 
-/// A source's start timecode in frames at the edit's rate (0 when it has none), for exports:
-/// other editors read source times in the file's own timecode.
+/// A file's start timecode as an EDL writes it: the same label (hours, minutes, seconds,
+/// frames) counted at the edit's rate, since an EDL has one rate for all its timecode.
+fn media_label(m: &Media, rate: Rate) -> Option<i64> {
+    tc_frames(m.timecode.as_deref()?, rate, false)
+}
+
+/// A source's start in frames at the edit's rate (0 when it has no timecode), for OTIO and
+/// FCPXML exports: other editors read source times in the file's own time.
 fn start_of(probed: &Probed, source: &str, rate: Rate) -> i64 {
     probed.get(source).and_then(|m| media_start(m, rate)).unwrap_or(0)
 }
 
-/// Where an EDL source's own timecode starts (frames at the edit's rate), given the source times
-/// the EDL plays from it (`used`, in and out). The camera's start timecode when ffmpeg reports
-/// one. Otherwise the times count from the file's start when they fit in it, or with nothing
-/// known when they are under an hour; else the file is taken to start at the earliest one.
-fn edl_source_start(m: Option<&Media>, used: &[(i64, i64)], rate: Rate, hour: i64) -> i64 {
-    if let Some(start) = m.and_then(|m| media_start(m, rate)) {
-        return start;
-    }
+/// A source's start timecode label in frames at the edit's rate (0 when it has none), for EDLs.
+fn label_of(probed: &Probed, source: &str, rate: Rate) -> i64 {
+    probed.get(source).and_then(|m| media_label(m, rate)).unwrap_or(0)
+}
+
+/// Where an EDL source's times start (frames at the edit's rate), given the source times the EDL
+/// plays from it (`used`, in and out, read as the camera's timecode is: drop-frame or not).
+/// - The camera's start timecode, when ffmpeg reports one and the times are at or after it; or
+///   a day earlier when they wrap past midnight and then fit in the file.
+/// - Else 0 when the times fit in the file counted from its start (an EDL from a tool that
+///   ignores timecode), or, with the file's length unknown, when they are under an hour.
+/// - Else the earliest time used: the file is taken to start there.
+fn edl_source_start(m: Option<&Media>, used: &[(i64, i64)], rate: Rate) -> i64 {
+    let df = m.and_then(|m| m.timecode.as_deref()).is_some_and(|tc| tc.contains(';'));
+    let hour = tc_frames("01:00:00:00", rate, df).unwrap_or(1).max(1);
     let first = used.iter().map(|u| u.0).min().unwrap_or(0);
     let last = used.iter().map(|u| u.1).max().unwrap_or(0);
-    let fits = match m.filter(|m| m.seconds > 0.0) {
-        Some(m) => last <= rate.frames(m.seconds) + 1,
-        None => first < hour,
+    let len = m.filter(|m| m.seconds > 0.0).map(|m| rate.frames(m.seconds));
+    // The used times, counted from `start`, are in the file.
+    let fits = |start: i64| {
+        first >= start
+            && match len {
+                Some(len) => last - start <= len + 1,
+                None => first - start < hour,
+            }
     };
-    if fits { 0 } else { first }
+    if let Some(start) = m.and_then(|m| media_label(m, rate)) {
+        if first >= start {
+            return start;
+        }
+        if fits(start - 24 * hour) {
+            return start - 24 * hour;
+        }
+    }
+    if fits(0) { 0 } else { first }
 }
 
 /// The edit's first video track as a CMX 3600 EDL. Clip names and whole file paths are in
@@ -1464,7 +1491,7 @@ pub fn write_edl(film: &Path, t: &Timeline, name: &str, probed: &Probed) -> Stri
         // An EDL dissolve starts at the cut, so the clip before ends where this one starts.
         let rec_in = seg.at;
         let rec_out = segs.get(k + 1).filter(|next| next.into.is_some() && next.clip().is_some() && next.at < seg.end).map(|next| next.at).unwrap_or(seg.end);
-        let src_in = rate.frames(c.src_in) + start_of(probed, &c.source, rate);
+        let src_in = rate.frames(c.src_in) + label_of(probed, &c.source, rate);
         // The source side spans the media played: at 2x, twice the record length (M2 gives the speed).
         let src_out = src_in + ((rec_out - rec_in) as f64 * c.speed).round() as i64;
         let line = |n: i64, reel: &str, how: &str, a: i64, b: i64, c: i64, d: i64| format!("{n:03}  {reel:<8} V     {how:<8} {} {} {} {}\n", tc(a), tc(b), tc(c), tc(d));
@@ -1475,7 +1502,7 @@ pub fn write_edl(film: &Path, t: &Timeline, name: &str, probed: &Probed) -> Stri
                 let from = (k > 0).then(|| &segs[k - 1]).filter(|p| p.clip().is_some() && p.end > seg.at);
                 match from.and_then(|p| p.clip().map(|pc| (p, pc))) {
                     Some((p, pc)) => {
-                        let at = rate.frames(pc.src_in) + start_of(probed, &pc.source, rate) + ((seg.at - p.at) as f64 * pc.speed).round() as i64;
+                        let at = rate.frames(pc.src_in) + label_of(probed, &pc.source, rate) + ((seg.at - p.at) as f64 * pc.speed).round() as i64;
                         s.push_str(&line(n, "AX", "C", at, at, rec_in, rec_in));
                     }
                     None => s.push_str(&line(n, "BL", "C", 0, 0, rec_in, rec_in)),
@@ -1519,23 +1546,30 @@ fn edl_source(film: &Path, name: &str, path: Option<&str>) -> String {
 }
 
 /// Read a CMX 3600 EDL's video events. `fps` is the edit's rate when the EDL doesn't say (a
-/// "* FPS:" comment anywhere does). `probe` tells each file's start timecode.
+/// "* FPS:" comment anywhere does; a drop-frame header means 29.97 or 59.94). `probe` tells each
+/// file's start timecode.
 pub fn read_edl(film: &Path, text: &str, fps: f64, probe: impl Fn(&Path) -> Option<Media>) -> Result<Timeline> {
-    let mut fps = fps;
-    for line in text.lines() {
-        if let Some(f) = line.trim().strip_prefix("* FPS:").and_then(|f| f.trim().parse::<f64>().ok()) {
-            fps = f;
+    let drop = text.lines().any(|l| l.trim().eq_ignore_ascii_case("FCM: DROP FRAME"));
+    let said = text.lines().filter_map(|l| l.trim().strip_prefix("* FPS:").and_then(|f| f.trim().parse::<f64>().ok())).next_back();
+    let fps = match said {
+        Some(f) => f,
+        // Drop-frame timecode exists only at 29.97 and 59.94.
+        None if drop && !Rate::of(fps).ntsc() => {
+            if fps > 45.0 { 59.94 } else { 29.97 }
         }
-    }
+        None => fps,
+    };
     let t = Timeline { fps: Rate::of(fps).label(), tracks: Vec::new(), ..Timeline::default() };
     let rate = t.rate();
-    let drop = text.lines().any(|l| l.trim().eq_ignore_ascii_case("FCM: DROP FRAME"));
     struct Event {
         reel: String,
         how: String,
         /// A dissolve or wipe's length in frames ("D    030").
         dur: Option<i64>,
-        tcs: [i64; 4],
+        /// Source in and out as written: they are read in the file's own timecode, below.
+        src: [String; 2],
+        /// Record in and out, in frames.
+        rec: [i64; 2],
         from_name: Option<String>,
         to_name: Option<String>,
         file: Option<String>,
@@ -1567,12 +1601,14 @@ pub fn read_edl(film: &Path, text: &str, fps: f64, probe: impl Fn(&Path) -> Opti
         if words.len() < 8 || !words[0].chars().all(|c| c.is_ascii_digit()) {
             continue;
         }
-        let tcs: Vec<i64> = words[words.len() - 4..].iter().filter_map(|w| tc_frames(w, rate, drop)).collect();
-        if tcs.len() != 4 {
+        let tcs = &words[words.len() - 4..];
+        let (Some(rec_in), Some(rec_out)) = (tc_frames(tcs[2], rate, drop), tc_frames(tcs[3], rate, drop)) else { continue };
+        if tcs[..2].iter().any(|w| tc_frames(w, rate, drop).is_none()) {
             continue;
         }
         let dur = (words.len() >= 9).then(|| words[4].parse::<i64>().ok()).flatten();
-        let event = Event { reel: words[1].to_owned(), how: words[3].to_owned(), dur, tcs: [tcs[0], tcs[1], tcs[2], tcs[3]], from_name: None, to_name: None, file: None, speed: None };
+        let src = [tcs[0].to_owned(), tcs[1].to_owned()];
+        let event = Event { reel: words[1].to_owned(), how: words[3].to_owned(), dur, src, rec: [rec_in, rec_out], from_name: None, to_name: None, file: None, speed: None };
         // Only picture: the track field names V (V, B, AA/V ...).
         if !words[2].contains('V') && words[2] != "B" {
             continue;
@@ -1583,9 +1619,13 @@ pub fn read_edl(film: &Path, text: &str, fps: f64, probe: impl Fn(&Path) -> Opti
         }
     }
     // The record side starts at the edit's start. Resolve and Premiere start theirs at
-    // 01:00:00:00, so the whole hours before the first event are taken off.
+    // 01:00:00:00, so the whole hours before the first event are taken off; or, when the first
+    // event is more than ten minutes past the hour (bars and a slate before the hour), all the
+    // time before it.
     let hour = tc_frames("01:00:00:00", rate, drop).unwrap_or(1).max(1);
-    let rec_start = events.iter().flat_map(|(_, list)| list.iter()).map(|e| e.tcs[2]).min().map(|f| f / hour * hour).unwrap_or(0);
+    let ten = tc_frames("00:10:00:00", rate, drop).unwrap_or(1);
+    let first = events.iter().flat_map(|(_, list)| list.iter()).map(|e| e.rec[0]).min().unwrap_or(0);
+    let rec_start = if first - first / hour * hour > ten { first } else { first / hour * hour };
     // The picture events, each with the file it plays.
     let played: Vec<(Vec<Event>, String)> = events
         .into_iter()
@@ -1599,20 +1639,25 @@ pub fn read_edl(film: &Path, text: &str, fps: f64, probe: impl Fn(&Path) -> Opti
             Some((list, source))
         })
         .collect();
-    // The source side is in each file's own timecode (a camera's, often the time of day).
-    let mut starts: HashMap<String, i64> = HashMap::new();
+    // The source side is in each file's own timecode (a camera's, often the time of day), read
+    // as drop-frame when it says so (`;`), or when the header does and the camera's own timecode,
+    // if known, is drop-frame too. Each file's start, and whether to read its times drop-frame.
+    let mut starts: HashMap<String, (i64, bool)> = HashMap::new();
     for (_, source) in &played {
         if !starts.contains_key(source) {
-            let used: Vec<(i64, i64)> = played.iter().filter(|(_, s)| s == source).filter_map(|(list, _)| list.last()).map(|e| (e.tcs[0], e.tcs[1])).collect();
-            let start = edl_source_start(probe(&source_path(film, source)).as_ref(), &used, rate, hour);
-            starts.insert(source.clone(), start);
+            let media = probe(&source_path(film, source));
+            let df = drop && media.as_ref().and_then(|m| m.timecode.as_deref()).is_none_or(|tc| tc.contains(';'));
+            let frames = |w: &str| tc_frames(w, rate, df).unwrap_or(0);
+            let used: Vec<(i64, i64)> = played.iter().filter(|(_, s)| s == source).filter_map(|(list, _)| list.last()).map(|e| (frames(&e.src[0]), frames(&e.src[1]))).collect();
+            starts.insert(source.clone(), (edl_source_start(media.as_ref(), &used, rate), df));
         }
     }
     let mut items: Vec<Pending> = Vec::new();
     for (list, source) in played {
         let Some(to) = list.last() else { continue };
-        let [src_in, _src_out, rec_in, rec_out] = to.tcs;
-        let (src_in, rec_in, rec_out) = (src_in - starts[&source], rec_in - rec_start, rec_out - rec_start);
+        let (start, df) = starts[&source];
+        let src_in = tc_frames(&to.src[0], rate, df).unwrap_or(0) - start;
+        let (rec_in, rec_out) = (to.rec[0] - rec_start, to.rec[1] - rec_start);
         let speed = to.speed.filter(|s| *s > 0.0).unwrap_or(1.0);
         let mut p = Pending { item: Item::Clip(new_clip(source)), at: rec_in as f64, end: rec_out as f64, src: src_in as f64, speed };
         if to.how.starts_with('D') && list.len() == 2 {

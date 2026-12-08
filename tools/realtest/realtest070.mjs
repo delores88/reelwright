@@ -493,9 +493,22 @@ await step("Preview: render the edit and play it in the player", async () => {
     if (!p0) await page.waitForTimeout(250);
   }
   assert(p0, "no video is playing in the player after the render");
+  // A file that was just written loads and seeks to the playhead first; give that up to 3 s,
+  // then the picture must keep real-time speed (a stutter fails here, a slow start does not).
+  const t0 = Date.now();
+  let q = p0;
+  while (Date.now() - t0 < 3000) {
+    await page.waitForTimeout(100);
+    q = await playing();
+    if (!q || q.t > p0.t + 0.05) break;
+  }
+  assert(q && q.t > p0.t + 0.05, `the player did not start moving within 3 s (${p0.t.toFixed(2)} s, then ${q ? q.t.toFixed(2) : "stopped"})`);
+  const startMs = Date.now() - t0;
+  const w0 = Date.now();
   await page.waitForTimeout(1000);
   const p1 = await playing();
-  assert(p1 && p1.t > p0.t + 0.3, `the player is not moving on (${p0.t.toFixed(2)} s, then ${p1 ? p1.t.toFixed(2) : "stopped"})`);
+  const wall = (Date.now() - w0) / 1000;
+  assert(p1 && p1.t - q.t > 0.8 * wall, `the player is not keeping up (${p1 ? (p1.t - q.t).toFixed(2) : "stopped"} s of video in ${wall.toFixed(2)} s)`);
   assert(p1.w > 0, "the player has no picture");
   if (REAL) {
     near(p1.d, length, 0.5, "the playing video's length (the edit's)");
@@ -504,7 +517,7 @@ await step("Preview: render the edit and play it in the player", async () => {
     assert(made.length, `no preview render in ${dir}`);
     previewFile = made.map((f) => path.join(dir, f)).sort((x, y) => fs.statSync(y).mtimeMs - fs.statSync(x).mtimeMs)[0];
   }
-  return `playing ${p0.t.toFixed(2)} → ${p1.t.toFixed(2)} s of ${p1.d.toFixed(2)} s (the edit is ${length.toFixed(2)} s), ${p1.w} px wide`;
+  return `started moving in ${startMs} ms, then ${(p1.t - q.t).toFixed(2)} s of video in ${wall.toFixed(2)} s; at ${p1.t.toFixed(2)} of ${p1.d.toFixed(2)} s (the edit is ${length.toFixed(2)} s), ${p1.w} px wide`;
 });
 
 await step(`frame ${ODD} of the preview render is not black`, async () => {
