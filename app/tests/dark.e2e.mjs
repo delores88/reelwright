@@ -111,16 +111,18 @@ function measure([roots, dark]) {
   /** What is behind an element's content: its background and its ancestors', composited; image says a background image is in the way.
    *  An ancestor that lets things spill out of it counts only where its box covers the middle of the element: a ruler tick is a
    *  1 px line, and its label sits beside it, not on it. One that scrolls or clips always counts: what is scrolled out of view
-   *  shows on it once scrolled back. */
+   *  shows on it once scrolled back, inside its box, so the ancestors above it are asked about the nearest point of that box
+   *  (a word scrolled below a short Transcript dock's text shows on the dock once scrolled back, not on the window). */
   const behind = (el, box = el.getBoundingClientRect()) => {
     const layers = [];
     let image = false;
-    const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
+    let [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
     for (let e = el; e; e = e.parentElement) {
       const cs = getComputedStyle(e);
       const b = e.getBoundingClientRect();
       const spills = cs.overflowX === "visible" && cs.overflowY === "visible";
       if (spills && e !== document.body && e !== document.documentElement && (x < b.left || x > b.right || y < b.top || y > b.bottom)) continue;
+      if (!spills) [x, y] = [Math.min(Math.max(x, b.left), b.right), Math.min(Math.max(y, b.top), b.bottom)];
       if (cs.backgroundImage !== "none") image = true;
       const bg = parse(cs.backgroundColor);
       if (bg.a > 0) layers.push(bg);
@@ -204,7 +206,11 @@ async function audit(page, what, roots, shot) {
 }
 /** Clicks an item on the edit; alone (Alt) picks it without its linked sound. */
 async function clickClip(page, id, alone = false) {
-  const b = await page.locator(`[data-item="${id}"]`).first().boundingBox();
+  // As a person would: the clip brought into view first. With the stage's 160 px floor the Edit band can be at its
+  // least height (one whole track), and the clip may sit below it in the tracks or in the docks under the player.
+  const clip = page.locator(`[data-item="${id}"]`).first();
+  await clip.scrollIntoViewIfNeeded();
+  const b = await clip.boundingBox();
   assert(b, `${id} is not on screen`);
   if (alone) await page.keyboard.down("Alt");
   await page.mouse.click(b.x + b.width / 2, b.y + b.height - 6);
