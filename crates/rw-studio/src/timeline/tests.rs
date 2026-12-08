@@ -269,6 +269,92 @@ fn new_edits_start_from_the_chats_clips_or_the_assets() {
     assert_eq!(source_name(film, Path::new("D:/elsewhere/x.mov")), "D:/elsewhere/x.mov");
 }
 
+/// A new edit's audio tracks are named by what is on them (docs/TIMELINE.md section 3), so a
+/// stems export finds dialogue, music and effects; ids stay A1, A2, ...
+#[test]
+fn new_edits_name_audio_tracks_by_what_is_on_them() {
+    let tracks = |t: &Timeline| t.tracks.iter().map(|tr| format!("{} {}", tr.id, tr.name)).collect::<Vec<_>>();
+    let placed = |t: &Timeline| {
+        let mut out = Vec::new();
+        for tr in t.tracks.iter().filter(|tr| tr.id != "V1") {
+            for i in &tr.items {
+                if let Item::Clip(c) = i {
+                    out.push(format!("{} {} {}", tr.id, c.source, c.at));
+                }
+            }
+        }
+        out
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let seconds = [("A.mov", 4.0), ("bed.wav", 20.0), ("hit.wav", 2.0), ("vocals.wav", 8.0), ("door.wav", 1.0), ("song.wav", 10.0), ("voice.wav", 3.0)];
+    for f in ["out/shot-1.mp4", "assets/A.mov", "assets/bed.wav", "assets/effects/hit.wav", "assets/music/vocals.wav", "assets/sfx/door.wav", "assets/song.wav", "assets/voice.wav"] {
+        std::fs::create_dir_all(film.join(f).parent().unwrap()).unwrap();
+        std::fs::write(film.join(f), b"x").unwrap();
+    }
+    let probe = |p: &Path| -> Option<Media> {
+        let name = p.file_name()?.to_str()?;
+        let video = name.ends_with(".mov") || name.ends_with(".mp4");
+        let seconds = seconds.iter().find(|(n, _)| *n == name).map_or(2.0, |(_, s)| *s);
+        Some(Media { seconds, width: 1280, height: 720, fps: Some(25.0), video, audio: true, ..Default::default() })
+    };
+    // From the chat's clips: their own sound is dialogue.
+    let t = starting(film, Start::Clips, probe);
+    assert_eq!(tracks(&t), ["V1 V1", "A1 Dialogue"]);
+    assert_eq!(placed(&t), ["A1 out/shot-1.mp4 0"]);
+    validate(&t).unwrap();
+    // From the assets, before they are indexed: audio files are music, unless they are in an
+    // effects or sfx folder.
+    let t = starting(film, Start::Assets, probe);
+    assert_eq!(tracks(&t), ["V1 V1", "A1 Dialogue", "A2 Music", "A3 Effects"]);
+    validate(&t).unwrap();
+    // Once the index has heard speech in a file, it is dialogue; the music folder stays music
+    // (sung words); a transcript that failed says nothing. Every file keeps its place: one after
+    // another in name order, as before.
+    let row = |file: &str, status: &str, words: Value| json!({ "file": file, "kind": "audio", "transcript": { "status": status, "language": "en-US", "words": words } });
+    let said = json!([{ "text": "Hello", "start_ms": 100, "end_ms": 400 }]);
+    let index = json!({ "version": 1, "assets": [
+        row("assets/voice.wav", "ready", said.clone()),
+        row("assets/music/vocals.wav", "ready", said.clone()),
+        row("assets/song.wav", "no_speech", json!([])),
+        row("assets/bed.wav", "unavailable", json!([])),
+        row("assets/sfx/door.wav", "ready", said),
+    ] });
+    std::fs::write(film.join("asset-index.json"), index.to_string()).unwrap();
+    let t = starting(film, Start::Assets, probe);
+    assert_eq!(tracks(&t), ["V1 V1", "A1 Dialogue", "A2 Dialogue", "A3 Music", "A4 Effects"]);
+    assert_eq!(
+        placed(&t),
+        [
+            "A1 assets/A.mov 0",
+            "A2 assets/voice.wav 41",
+            "A3 assets/bed.wav 0",
+            "A3 assets/music/vocals.wav 22",
+            "A3 assets/song.wav 31",
+            "A4 assets/effects/hit.wav 20",
+            "A4 assets/sfx/door.wav 30",
+        ]
+    );
+    validate(&t).unwrap();
+    // One song is one Music track, as before (same id, same place).
+    std::fs::remove_dir_all(film.join("assets")).unwrap();
+    std::fs::create_dir_all(film.join("assets")).unwrap();
+    std::fs::write(film.join("assets/song.wav"), b"x").unwrap();
+    let t = starting(film, Start::Assets, probe);
+    assert_eq!(tracks(&t), ["V1 V1", "A1 Dialogue", "A2 Music"]);
+    assert_eq!(placed(&t), ["A2 assets/song.wav 0"]);
+    // Effects alone are one Effects track, also A2.
+    std::fs::remove_file(film.join("assets/song.wav")).unwrap();
+    std::fs::create_dir_all(film.join("assets/sfx")).unwrap();
+    std::fs::write(film.join("assets/sfx/door.wav"), b"x").unwrap();
+    let t = starting(film, Start::Assets, probe);
+    assert_eq!(tracks(&t), ["V1 V1", "A1 Dialogue", "A2 Effects"]);
+    assert_eq!(placed(&t), ["A2 assets/sfx/door.wav 0"]);
+    validate(&t).unwrap();
+    // An empty edit has nothing on its tracks to name them by.
+    assert_eq!(tracks(&starting(film, Start::Empty, probe)), ["V1 V1", "A1 A1"]);
+}
+
 #[test]
 fn reads_ffmpegs_description_of_a_source() {
     let text = "Input #0, mov,mp4\n  Duration: 00:01:02.50, start: 0.000000, bitrate: 1 kb/s\n  Stream #0:0[0x1](und): Video: h264 (High 4:2:2) (avc1 / 0x31637661), yuv422p10le(tv, bt709, progressive), 3840x2160 [SAR 1:1 DAR 16:9], 45000 kb/s, 29.97 fps, 29.97 tbr, 30k tbn (default)\n  Stream #0:1[0x2](und): Audio: aac (LC), 48000 Hz, stereo, fltp, 320 kb/s\n";

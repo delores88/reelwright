@@ -14,7 +14,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _, se
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Component, Path, PathBuf},
     sync::{LazyLock, Mutex},
     time::SystemTime,
@@ -1023,7 +1023,9 @@ pub fn starting(film: &Path, from: Start, probe: impl Fn(&Path) -> Option<Media>
         }));
         at += frames;
     }
-    let mut music = Vec::new();
+    // Audio files keep their places (one after another, in name order) on a track per kind.
+    let speech = heard_speech(film);
+    let mut audio: [Vec<Item>; 3] = Default::default();
     let mut at2 = 0i64;
     for a in audios {
         let Some(m) = probe(&film.join(&a)).filter(|m| m.audio && m.seconds > 0.0) else { continue };
@@ -1032,7 +1034,7 @@ pub fn starting(film: &Path, from: Start, probe: impl Fn(&Path) -> Option<Media>
             continue;
         }
         n += 1;
-        music.push(Item::Clip(Clip {
+        audio[audio_kind(&a, &speech)].push(Item::Clip(Clip {
             id: format!("c{n}"),
             source: a,
             src_in: 0.0,
@@ -1049,13 +1051,53 @@ pub fn starting(film: &Path, from: Start, probe: impl Fn(&Path) -> Option<Media>
         at2 += frames;
     }
     t.tracks[0].items = video;
+    // Audio tracks are named by what is on them, so a stems export finds dialogue, music and
+    // effects. A1 has the clips' own sound.
+    t.tracks[1].name = AUDIO_TRACKS[0].into();
     t.tracks[1].items = sound;
-    if !music.is_empty() {
-        let mut a2 = Track::new("A2", TrackKind::Audio);
-        a2.items = music;
-        t.tracks.push(a2);
+    for (name, items) in AUDIO_TRACKS.into_iter().zip(audio) {
+        if !items.is_empty() {
+            let mut track = Track::new(&format!("A{}", t.tracks.len()), TrackKind::Audio);
+            track.name = name.into();
+            track.items = items;
+            t.tracks.push(track);
+        }
     }
     t
+}
+
+/// A new edit's audio track names, in track order (docs/TIMELINE.md section 3).
+const AUDIO_TRACKS: [&str; 3] = ["Dialogue", "Music", "Effects"];
+
+/// Which of `AUDIO_TRACKS` an audio file from the assets goes on. Its folder under `assets/`
+/// decides first: `music` (the asset index's music role) is Music, `effects` or `sfx` is
+/// Effects. Otherwise it is Dialogue if the asset index heard speech in it, else Music.
+fn audio_kind(source: &str, speech: &HashSet<String>) -> usize {
+    let parts: Vec<&str> = source.split('/').collect();
+    let folder = if parts.len() > 2 { parts[1].to_ascii_lowercase() } else { String::new() };
+    match folder.as_str() {
+        "music" => 1,
+        "effects" | "sfx" => 2,
+        _ if speech.contains(source) => 0,
+        _ => 1,
+    }
+}
+
+/// The asset files the asset index (`asset-index.json`, written by `rw_core::assets`) heard
+/// speech in: a transcript with at least one word. No index, or one that can't be read, is none.
+fn heard_speech(film: &Path) -> HashSet<String> {
+    let path = film.join("asset-index.json");
+    let index: Value = match std::fs::metadata(&path) {
+        Ok(m) if m.is_file() && m.len() <= 64 << 20 => std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default(),
+        _ => Value::Null,
+    };
+    index["assets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| crate::transcript::words_from_row(row).is_ok_and(|w| !w.is_empty()))
+        .filter_map(|row| row["file"].as_str().map(str::to_owned))
+        .collect()
 }
 
 /// Start a new edit (any edit already there is kept as a version, so Undo brings it back).
