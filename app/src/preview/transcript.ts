@@ -297,7 +297,7 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
     });
   switch (cmd) {
     case "timeline_get":
-      return done(() => (has(path) ? { timeline: structuredClone(editOf(path).tl), revision: rev(editOf(path).tl) } : { timeline: null, revision: null }), 60);
+      return done(() => (has(path) ? { timeline: structuredClone(editOf(path).tl), revision: rev(editOf(path).tl) } : { timeline: null, revision: "" }), 60);
     case "timeline_undo":
       return done(() => {
         const e = editOf(path);

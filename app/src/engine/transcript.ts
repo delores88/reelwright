@@ -58,8 +58,10 @@ export interface Timeline {
   markers?: { at: number; name: string; color: string }[];
 }
 export interface TimelineAt {
+  /** null when the film has no edit yet. */
   timeline: Timeline | null;
-  revision: string | null;
+  /** SHA-256 of the file's bytes; "" when the film has no edit yet. */
+  revision: string;
 }
 export interface CutResult {
   timeline: Timeline;
