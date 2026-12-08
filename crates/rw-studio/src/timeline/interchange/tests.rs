@@ -212,6 +212,122 @@ fn exports_write_the_camera_s_timecode_and_read_back_to_the_frame() {
     assert_eq!(shots(&read_otio(film, &otio).unwrap()), shots(&t));
 }
 
+/// One EDL event playing `file` (a film asset).
+fn edl_of(header: &str, events: &[(&str, &str, &str, &str, &str)]) -> String {
+    let mut s = format!("TITLE: T\n{header}\n\n");
+    for (n, (file, a, b, c, d)) in events.iter().enumerate() {
+        s.push_str(&format!("{:03}  AX       V     C        {a} {b} {c} {d}\n* SOURCE FILE: C:/films/demo/assets/{file}\n\n", n + 1));
+    }
+    s
+}
+
+#[test]
+fn an_edl_that_counts_from_the_file_s_start_still_imports_when_the_camera_wrote_timecode() {
+    let film = Path::new("C:/films/demo");
+    // A tool that ignores camera timecode (and Reelwright before it read timecode) writes source
+    // times from the file's start: they are before the camera's start, and fit in the file.
+    let edl = edl_of("FCM: NON-DROP FRAME", &[("A.mov", "00:00:02:12", "00:00:08:18", "00:00:00:00", "00:00:06:06")]);
+    let t = read_edl(film, &edl, 24.0, |_| Some(camera("14:22:08:00", 24.0))).unwrap();
+    assert_eq!(shots(&t), vec![("assets/A.mov".to_owned(), 0, 60, 210)]);
+    crate::timeline::validate(&t).unwrap();
+    // Time-of-day timecode past midnight: the camera started at 23:59:50:00.
+    let edl = edl_of("FCM: NON-DROP FRAME", &[("A.mov", "00:00:05:00", "00:00:07:00", "00:00:00:00", "00:00:02:00")]);
+    let t = read_edl(film, &edl, 24.0, |_| Some(camera("23:59:50:00", 24.0))).unwrap();
+    assert_eq!(shots(&t), vec![("assets/A.mov".to_owned(), 0, 360, 408)]);
+}
+
+#[test]
+fn a_file_at_another_rate_keeps_its_timecode_in_each_format() {
+    let film = Path::new("C:/films/demo");
+    // EDL timecode is a label: a 25 fps file whose timecode starts at 10:00:00:00, played from its
+    // first frame in a 29.97 edit, is written as 10:00:00:00 (not 36 s earlier).
+    let rate = Rate::of(29.97);
+    let mut v1 = Track::new("V1", TrackKind::Video);
+    v1.items = vec![Item::Clip(clip("a", "assets/A.mov", 0, 150, 0, rate))];
+    let t = Timeline { fps: 29.97, tracks: vec![v1], ..Timeline::default() };
+    let mut probed = Probed::new();
+    probed.insert("assets/A.mov".into(), camera("10:00:00:00", 25.0));
+    let edl = write(film, &t, Kind::Edl, &probed);
+    assert!(edl.contains("001  AX       V     C        10:00:00:00 10:00:05:00 00:00:00:00 00:00:05:00\n"), "{edl}");
+    // And read back: 10:00:01:12 is 1 s and 12 frames into the file.
+    let edl = edl_of("FCM: NON-DROP FRAME", &[("A.mov", "10:00:01:12", "10:00:03:12", "00:00:00:00", "00:00:02:00")]);
+    let back = read_edl(film, &edl, 29.97, |_| Some(camera("10:00:00:00", 25.0))).unwrap();
+    assert_eq!(shots(&back), vec![("assets/A.mov".to_owned(), 0, 42, 102)]);
+
+    // OTIO and FCPXML times are seconds: a 24.000 fps file whose timecode starts at 01:00:00:00
+    // starts 3600 s into its own time, in a 23.976 edit too (one frame's rounding allowed).
+    let rate = Rate::of(23.976);
+    let mut v1 = Track::new("V1", TrackKind::Video);
+    v1.items = vec![Item::Clip(clip("a", "assets/A.mov", 0, 48, 0, rate))];
+    let t = Timeline { fps: 23.976, tracks: vec![v1], ..Timeline::default() };
+    let mut probed = Probed::new();
+    probed.insert("assets/A.mov".into(), camera("01:00:00:00", 24.0));
+    let frame = 1.0 / rate.fps();
+    let fcp = write(film, &t, Kind::Fcpxml, &probed);
+    let asset = fcp.split("<asset ").nth(1).unwrap();
+    let start = fcp_seconds(asset.split("start=\"").nth(1).and_then(|s| s.split('"').next()));
+    assert!((start - 3600.0).abs() < frame, "FCPXML asset start {start} s");
+    let otio: Value = serde_json::from_str(&write(film, &t, Kind::Otio, &probed)).unwrap();
+    let at = &otio["tracks"]["children"][0]["children"][0]["media_reference"]["available_range"]["start_time"];
+    let start = at["value"].as_f64().unwrap() / at["rate"].as_f64().unwrap();
+    assert!((start - 3600.0).abs() < frame, "OTIO available range start {start} s");
+}
+
+#[test]
+fn a_drop_frame_edl_reads_a_non_drop_camera_s_times_as_non_drop() {
+    let film = Path::new("C:/films/demo");
+    // The record side is drop-frame (the header, and ';'); the source side is the camera's own
+    // non-drop timecode.
+    let edl = edl_of("FCM: DROP FRAME", &[("A001.mov", "01:00:05:00", "01:00:10:00", "01:00:00;00", "01:00:05;00")]);
+    let t = read_edl(film, &edl, 29.97, |_| Some(camera("01:00:00:00", 29.97))).unwrap();
+    assert_eq!(shots(&t), vec![("assets/A001.mov".to_owned(), 0, 150, 300)]);
+}
+
+#[test]
+fn an_edl_that_starts_before_the_hour_starts_at_its_first_event() {
+    let film = Path::new("C:/films/demo");
+    // Bars from 00:58:00:00, the programme at 01:00:00:00.
+    let edl = edl_of(
+        "FCM: NON-DROP FRAME",
+        &[("bars.mov", "00:00:00:00", "00:02:00:00", "00:58:00:00", "01:00:00:00"), ("A.mov", "00:00:00:00", "00:00:05:00", "01:00:00:00", "01:00:05:00")],
+    );
+    let t = read_edl(film, &edl, 30.0, |_| None).unwrap();
+    assert_eq!(shots(&t), vec![("assets/bars.mov".to_owned(), 0, 0, 3600), ("assets/A.mov".to_owned(), 3600, 0, 150)]);
+}
+
+#[test]
+fn a_film_name_that_is_a_prefix_of_a_non_ascii_name_does_not_panic() {
+    // "Rene" is 13 bytes into "C:/Films/René/a.mov", inside the "é".
+    assert_eq!(source_name(Path::new(r"\\?\C:\Films\Rene"), Path::new(r"C:\Films\René\a.mov")), "C:/Films/René/a.mov");
+    assert_eq!(source_name(Path::new(r"\\?\C:\Films\René"), Path::new(r"C:\Films\René\assets\a.mov")), "assets/a.mov");
+}
+
+#[test]
+fn a_drop_frame_camera_s_timecode_round_trips_and_reads_from_a_drop_frame_edl() {
+    let film = Path::new("C:/films/demo");
+    let df = |_: &Path| Some(camera("01:00:00;00", 29.97));
+    // Reelwright writes it frame-exact in non-drop digits, and reads its own EDL back to the frame.
+    let t = two_shots(29.97);
+    let probed = probe_sources(film, &t, df);
+    let edl = write(film, &t, Kind::Edl, &probed);
+    assert!(edl.contains("FCM: NON-DROP FRAME\n"), "{edl}");
+    assert_eq!(shots(&read_edl(film, &edl, 29.97, df).unwrap()), shots(&t));
+    // An editor's drop-frame EDL: a minute past the camera's start is 1800 frames (01:01:00;00
+    // and ;01 are dropped), with `;` or, under the header, plain `:`.
+    for src in [["01:01:00;02", "01:01:02;02"], ["01:01:00:02", "01:01:02:02"]] {
+        let edl = edl_of("FCM: DROP FRAME", &[("A001.mov", src[0], src[1], "01:00:00;00", "01:00:02;00")]);
+        assert_eq!(shots(&read_edl(film, &edl, 29.97, df).unwrap()), vec![("assets/A001.mov".to_owned(), 0, 1800, 1860)], "{src:?}");
+    }
+}
+
+#[test]
+fn a_drop_frame_edl_with_no_rate_is_29_97_or_59_94() {
+    let film = Path::new("C:/films/demo");
+    let edl = edl_of("FCM: DROP FRAME", &[("A.mov", "00:00:00;00", "00:00:01;00", "00:00:00;00", "00:00:01;00")]);
+    assert_eq!(read_edl(film, &edl, 30.0, |_| None).unwrap().fps, 29.97);
+    assert_eq!(read_edl(film, &edl, 60.0, |_| None).unwrap().fps, 59.94);
+}
+
 /// With real ffmpeg: files with and without camera timecode, in a film opened as the Library does.
 /// RW_FFMPEG=<ffmpeg.exe> cargo test -p rw-studio --lib timeline::interchange::tests::real -- --ignored
 mod real {

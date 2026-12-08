@@ -1042,7 +1042,8 @@ pub fn source_name(film: &Path, path: &Path) -> String {
     let norm = |p: &Path| plain_path(p).to_string_lossy().replace('\\', "/");
     let (f, p) = (norm(film), norm(path));
     let f = f.trim_end_matches('/');
-    if p.len() > f.len() + 1 && p[..f.len()].eq_ignore_ascii_case(f) && p.as_bytes()[f.len()] == b'/' {
+    // Bytes, not a str slice: the film's length may fall inside a character of the path.
+    if p.len() > f.len() + 1 && p.as_bytes()[..f.len()].eq_ignore_ascii_case(f.as_bytes()) && p.as_bytes()[f.len()] == b'/' {
         p[f.len() + 1..].to_owned()
     } else {
         p
