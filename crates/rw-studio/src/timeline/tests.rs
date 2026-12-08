@@ -442,6 +442,100 @@ fn sample(fps: f64) -> Timeline {
     t
 }
 
+/// 0.8.0: a clip's color, sound and motion effects reach the render with what
+/// `finish::prepare` found for it, on the source's frames, and Finish's speed never doubles the
+/// clip's own.
+#[test]
+fn clip_effects_render_with_what_prepare_found() {
+    use crate::effects::Ready;
+    let e = render::edits("c1", json!({ "color": { "lut": "assets/Film.cube" }, "audio": { "cleanup": 0.4 }, "motion": { "stabilize": 0.5, "speed": 2.0, "smooth": true } }).as_object().unwrap()).unwrap();
+    assert_eq!((e.color.lut.as_deref(), e.audio.cleanup, e.motion.stabilize), (Some("assets/Film.cube"), 0.4, 0.5));
+    assert_eq!((e.motion.speed, e.motion.smooth), (1.0, false));
+
+    let scratch = tempfile::tempdir().unwrap();
+    let film = Path::new("C:/films/demo");
+    let fonts = Fonts { regular: None, semibold: None, bold: None };
+    let mut t = sample(29.97);
+    for track in &mut t.tracks {
+        for item in &mut track.items {
+            match item {
+                // C (2x, its exposure from before) gets a LUT, stabilizing and a speed of its own in Fix.
+                Item::Clip(c) if c.id == "c" => {
+                    c.effects.insert("color".into(), json!({ "lut": "assets/Film.cube" }));
+                    c.effects.insert("motion".into(), json!({ "stabilize": 0.6, "speed": 3.0 }));
+                }
+                Item::Clip(c) if c.id == "cs" => {
+                    c.effects.insert("audio".into(), json!({ "cleanup": 0.5 }));
+                }
+                // A blur box on A from 3 to 4 s of its source; A starts at 2.002 s of it.
+                Item::Clip(c) if c.id == "a" => {
+                    c.effects.insert("motion".into(), json!({ "blur": [{ "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2, "start": 3.0, "end": 4.0, "strength": 1.0 }] }));
+                }
+                _ => {}
+            }
+        }
+    }
+    let ready = HashMap::from([
+        ("c".to_owned(), Ready { look_lut: Some(film.join("assets/Film.cube")), transforms: Some(film.join("work/.stabilize/k.trf")), ..Default::default() }),
+        ("cs".to_owned(), Ready { noise_floor: Some(-41.0), ..Default::default() }),
+    ]);
+    let g = render::graph_ready(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), &ready).unwrap();
+    let f = &g.filter;
+    // The look right after the trim, before the clip's own 2x (and no 3x from Fix), the frame rate and the scale.
+    assert!(
+        f.contains("setpts=PTS-STARTPTS,colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892,lut3d=file=C\\\\:/films/demo/assets/Film.cube:interp=tetrahedral,format=pix_fmts=yuv444p|yuv422p|yuv420p,vidstabtransform=input=C\\\\:/films/demo/work/.stabilize/k.trf:smoothing=26:optzoom=1:interpol=bicubic,unsharp=5:5:0.3:3:3:0.15,setpts=PTS/2,fps=30000/1001,trim=end_frame=45,scale="),
+        "{f}"
+    );
+    assert!(!f.contains("setpts=PTS/3") && !f.contains("minterpolate"), "{f}");
+    // The sound's cleanup at its measured floor.
+    assert!(f.contains("afftdn=nr=21:nf=-41"), "{f}");
+    // The blur box counts from A's in point: 3-4 s of the source is 0.998-1.998 s of the clip.
+    assert!(f.contains("enable='between(t,0.998,1.998)'"), "{f}");
+    // Without prepare's findings: no LUT, and stabilizing falls back to deshake.
+    let bare = render::graph(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path()).unwrap().filter;
+    assert!(!bare.contains("Film.cube") && bare.contains("deshake=rx=32:ry=32:edge=mirror") && bare.contains("afftdn=nr=21:nf=-50"), "{bare}");
+}
+
+/// The graphics card: previews whenever it works, finals only when asked and only for an 8-bit
+/// 4:2:0 picture as H.264 or HEVC (TIMELINE.md section 3).
+#[test]
+fn the_card_takes_previews_and_asked_for_4_2_0_finals() {
+    let scratch = tempfile::tempdir().unwrap();
+    let film = Path::new("C:/films/demo");
+    let fonts = Fonts { regular: None, semibold: None, bold: None };
+    let t = sample(29.97);
+    let g = |q, f| render::graph(film, &t, q, f, &media(), &fonts, scratch.path()).unwrap();
+    let (preview, h264, hevc, prores) = (g(Quality::Preview, Format::H264), g(Quality::Final, Format::H264), g(Quality::Final, Format::Hevc10), g(Quality::Final, Format::ProresHq));
+    assert_eq!(render::card_encoder(&preview, Quality::Preview, Format::H264, false), Some("h264_nvenc"));
+    assert_eq!(render::card_encoder(&h264, Quality::Final, Format::H264, false), None);
+    assert_eq!(render::card_encoder(&h264, Quality::Final, Format::H264, true), Some("h264_nvenc"));
+    // HEVC is composed in 10-bit 4:2:0 and goes to the card as Main 10 when asked; a master
+    // (4:2:2 ProRes) stays on the processor.
+    assert_eq!((hevc.pix_fmt, render::card_encoder(&hevc, Quality::Final, Format::Hevc10, true)), ("yuv420p10le", Some("hevc_nvenc")));
+    assert_eq!(render::card_encoder(&hevc, Quality::Final, Format::Hevc10, false), None);
+    assert_eq!((prores.pix_fmt, render::card_encoder(&prores, Quality::Final, Format::ProresHq, true)), ("yuv422p10le", None));
+    let dnx = g(Quality::Final, Format::DnxhrHqx);
+    assert_eq!(render::card_encoder(&dnx, Quality::Final, Format::DnxhrHqx, true), None);
+    let hevc_args = render::arguments_on(&hevc, Quality::Final, Format::Hevc10, 48000, Path::new("g.txt"), Path::new("o.mp4"), true).join(" ");
+    assert!(hevc_args.contains("-c:v hevc_nvenc") && hevc_args.contains("-pix_fmt p010le") && !hevc_args.contains("libx265"), "{hevc_args}");
+    let hevc_cpu = render::arguments_on(&hevc, Quality::Final, Format::Hevc10, 48000, Path::new("g.txt"), Path::new("o.mp4"), false).join(" ");
+    assert!(hevc_cpu.contains("libx265") && !hevc_cpu.contains("nvenc"), "{hevc_cpu}");
+    let mut ten = t.clone();
+    if let Item::Clip(c) = &mut ten.tracks[0].items[0] {
+        c.source = "assets/ten.mov".into();
+    }
+    let ten = render::graph(film, &ten, Quality::Final, Format::H264, &media(), &fonts, scratch.path()).unwrap();
+    assert_eq!(render::card_encoder(&ten, Quality::Final, Format::H264, true), None);
+    let args = |g: &render::Graph, q, card| render::arguments_on(g, q, Format::H264, 48000, Path::new("g.txt"), Path::new("o.mp4"), card).join(" ");
+    let p = args(&preview, Quality::Preview, true);
+    assert!(p.contains("-c:v h264_nvenc -preset p4 -rc vbr -cq 23 -b:v 0 -pix_fmt yuv420p -c:a aac") && !p.contains("libx264"), "{p}");
+    let f = args(&h264, Quality::Final, true);
+    assert!(f.contains("-c:v h264_nvenc -preset p5 -tune hq -rc vbr -cq 17") && f.contains("-c:a aac -b:a 320k") && !f.contains("libx264"), "{f}");
+    // Without the card, as before.
+    assert_eq!(args(&h264, Quality::Final, false), render::arguments(&h264, Quality::Final, Format::H264, 48000, Path::new("g.txt"), Path::new("o.mp4")).join(" "));
+    assert!(args(&h264, Quality::Final, false).contains("-c:v libx264 -preset medium -crf 16"));
+}
+
 #[test]
 fn render_builds_one_filter_graph() {
     let scratch = tempfile::tempdir().unwrap();
@@ -461,9 +555,11 @@ fn render_builds_one_filter_graph() {
     // B's in point counts from its first timestamp, for its picture and its sound.
     assert!(f.contains("movie=C\\\\:/films/demo/assets/B.mov:seek_point=1.001:dec_threads=2,trim=start=2.401:duration=5.005,"), "{f}");
     assert!(f.contains("amovie=C\\\\:/films/demo/assets/B.mov:seek_point=1.001:dec_threads=2,atrim=start=2.401:duration=5.005,asetpts=PTS-STARTPTS,"), "{f}");
-    // C plays at 2x: twice the source per frame, its look from Finish's builder.
-    assert!(f.contains("trim=start=0:duration=3.003,tpad=stop_mode=clone:stop=1,setpts=PTS-STARTPTS,setpts=PTS/2,fps=30000/1001,trim=end_frame=45"), "{f}");
-    assert!(f.contains("colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892"), "{f}");
+    // C plays at 2x: twice the source per frame. Its look (exposure, from Finish's builder)
+    // neither stabilizes nor blurs, so it comes after the speed, the frame rate and the scale,
+    // at the edit's size and rate, as in 0.7.0.
+    assert!(f.contains("trim=start=0:duration=3.003,tpad=stop_mode=clone:stop=1,setpts=PTS-STARTPTS,setpts=PTS/2,fps=30000/1001,trim=end_frame=45,scale="), "{f}");
+    assert!(f.contains(":force_original_aspect_ratio=decrease,setsar=1,colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892,format=yuva420p,pad="), "{f}");
     assert!(f.contains("setpts=PTS-STARTPTS+400["), "{f}");
     assert!(f.contains(":eof_action=pass:enable='between(t,13.329983,14.831483)'"), "{f}");
     // The title is drawn like Finish's Layers, from text files, sliding in.
@@ -523,6 +619,27 @@ fn render_builds_one_filter_graph() {
     assert!(e.detail.contains("assets/gone.mov"), "{e:?}");
     assert_eq!(render::output_for(Path::new("C:/nowhere"), &t, Quality::Final, Format::ProresHq).unwrap(), "out/timeline-1.mov");
     assert!(render::output_for(Path::new("C:/nowhere"), &t, Quality::Preview, Format::H264).unwrap().starts_with("edit/previews/preview-"));
+}
+
+/// A preview is named for the edit and for the LUT files its clips use as they are now: a LUT
+/// changed under the same name makes a new preview; the same files give the same name.
+#[test]
+fn a_changed_lut_file_makes_a_new_preview() {
+    let film = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(film.path().join("assets")).unwrap();
+    let cube = film.path().join("assets/Film.cube");
+    std::fs::write(&cube, "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n").unwrap();
+    let mut t = sample(29.97);
+    let name = |t: &Timeline| render::output_for(film.path(), t, Quality::Preview, Format::H264).unwrap();
+    let plain = name(&t);
+    if let Item::Clip(c) = &mut t.tracks[0].items[0] {
+        c.effects.insert("color".into(), json!({ "lut": "assets/Film.cube" }));
+    }
+    let with_lut = name(&t);
+    assert_ne!(plain, with_lut);
+    assert_eq!(name(&t), with_lut, "the same files gave another name");
+    std::fs::write(&cube, "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n0.5 0.5 0.5\n").unwrap();
+    assert_ne!(name(&t), with_lut, "the LUT changed and the preview kept its name");
 }
 
 /// Every clip on every track (or the first video track) as frames: (track, source, at, in, out, dissolve).
@@ -1047,7 +1164,7 @@ mod real {
         let mut v2 = Track::new("V2", TrackKind::Video);
         v2.items = vec![Item::Title(Title { id: "hi".into(), text: "Hello".into(), sub: String::new(), style: "title".into(), pos: "mc".into(), at: 0.0, duration: 2.0, anim: "none".into(), extra: Map::new() })];
         t.tracks.insert(1, v2);
-        let rel = render::render_in(&scratch, &ff, &film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
+        let rel = render::render_in(&scratch, &ff, &film, &t, Quality::Final, Format::H264, false, |_| {}).unwrap();
         let out = film.join(rel);
         let corner = (0, 0, 40, 40);
         let (converted, plain) = (color(&ff, &out, 15, corner), color(&ff, &out, 45, corner));

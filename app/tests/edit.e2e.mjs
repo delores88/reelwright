@@ -610,6 +610,94 @@ await check("Render final uses Finish's format list (ProRes 422 HQ)", async () =
   return (await page.locator(".ednote").innerText()).trim();
 });
 
+await check("Render menu: Use the graphics card is ticked there and sent as gpu with the final", async () => {
+  const row = () => page.locator('.pop [role="menuitem"]', { hasText: "Use the graphics card" });
+  const renders = async () => (await calls(page)).filter((c) => c.cmd === "timeline_render");
+  const renderH264 = async () => {
+    const n = (await renders()).length;
+    await page.locator(".edhb button", { hasText: "Render" }).click();
+    await page.locator(".pop >> text=H.264 (MP4)").first().click();
+    await page.waitForFunction((n) => window.__rwPreview.timelineCalls().filter((c) => c.cmd === "timeline_render").length > n, n, { timeout: 5000 });
+    await page.waitForFunction(() => !document.querySelector(".edhb button[disabled]") && /Rendered to out\//.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: 5000 });
+    return (await renders()).at(-1).args;
+  };
+  const kept = () => page.evaluate(() => localStorage.getItem("rw.useCard"));
+  // A fresh profile: not ticked, and a final goes without the card.
+  await page.locator(".edhb button", { hasText: "Render" }).click();
+  await row().waitFor({ timeout: 3000 });
+  assert((await row().locator(".ck").count()) === 0, "ticked on a fresh profile");
+  await page.keyboard.press("Escape");
+  const off = await renderH264();
+  assert(off.gpu === false, `unticked final: ${JSON.stringify(off)}`);
+  // Ticked in the menu: kept between runs, shown ticked, and the next final asks for the card.
+  await page.locator(".edhb button", { hasText: "Render" }).click();
+  await row().click();
+  assert((await kept()) === "1", `rw.useCard is ${await kept()}`);
+  await page.locator(".edhb button", { hasText: "Render" }).click();
+  await row().waitFor();
+  assert((await row().locator(".ck").count()) === 1, "not shown ticked after ticking");
+  await page.screenshot({ path: join(SHOTS, "edit-render-card.png") });
+  await page.keyboard.press("Escape");
+  const on = await renderH264();
+  assert(on.gpu === true && on.quality === "final" && on.format === "h264", `ticked final: ${JSON.stringify(on)}`);
+  // A preview never sends it: the engine puts previews on the card by itself.
+  const n = (await renders()).length;
+  await page.locator(".edhb button", { hasText: "Preview" }).click();
+  await page.waitForFunction((n) => window.__rwPreview.timelineCalls().filter((c) => c.cmd === "timeline_render").length > n, n, { timeout: 5000 });
+  const pre = (await renders()).at(-1).args;
+  assert(pre.quality === "preview" && pre.gpu === false, `preview: ${JSON.stringify(pre)}`);
+  await page.waitForFunction(() => !document.querySelector(".edhb button[disabled]"), null, { timeout: 5000 });
+  // Unticked again.
+  await page.locator(".edhb button", { hasText: "Render" }).click();
+  await row().click();
+  assert((await kept()) === "0", `rw.useCard is ${await kept()} after unticking`);
+  const again = await renderH264();
+  assert(again.gpu === false, `unticked again: ${JSON.stringify(again)}`);
+  return `gpu ${off.gpu} -> ${on.gpu} -> ${again.gpu}; preview ${pre.gpu}; ${join(SHOTS, "edit-render-card.png")}`;
+});
+
+await check("Render menu: no card option where the card doesn't work (?gpu=0)", async () => {
+  const { page: g, errors: e5 } = await open("?gpu=0");
+  await g.waitForSelector('[data-item="clip-1"]');
+  await g.locator(".edhb button", { hasText: "Render" }).click();
+  await g.locator(".pop >> text=H.264 (MP4)").first().waitFor();
+  await g.waitForTimeout(600);
+  const n = await g.locator('.pop [role="menuitem"]', { hasText: "Use the graphics card" }).count();
+  await g.close();
+  assert(e5.length === 0, e5.join(" | "));
+  assert(n === 0, "the option is shown without a working card");
+});
+
+await check("Finish's Use the graphics card and the Render menu are one choice", async () => {
+  const f = await browser.newPage({ viewport: { width: 1700, height: 1100 } });
+  const e6 = [];
+  f.on("pageerror", (e) => e6.push(String(e)));
+  await f.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }));
+  await f.addInitScript(() => {
+    localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: "light", view: "studio", mode: "manual", onboarded: true, open: { auto: ["director", "edit"], manual: ["edit", "mixer"] } }));
+    if (!sessionStorage.getItem("ticked")) {
+      sessionStorage.setItem("ticked", "1");
+      localStorage.setItem("rw.useCard", "1");
+    }
+  });
+  // A chat's film with a clip in the player (?chats=1&clip=1): the Mixer shows Finish's checkbox.
+  await f.goto(URL0 + "?chats=1&clip=1");
+  const box = f.locator("[data-session-mixer] label.pp-check input[type=checkbox]");
+  await box.waitFor({ timeout: 15000 });
+  assert(await box.isChecked(), "Finish's box isn't ticked with the choice on");
+  await box.uncheck();
+  assert((await f.evaluate(() => localStorage.getItem("rw.useCard"))) === "0", "unticking in Finish wasn't kept");
+  await f.locator(".edhb button", { hasText: "Render" }).click();
+  const row = f.locator('.pop [role="menuitem"]', { hasText: "Use the graphics card" });
+  await row.waitFor({ timeout: 3000 });
+  assert((await row.locator(".ck").count()) === 0, "the Render menu still shows it ticked after Finish unticked it");
+  await row.click();
+  assert(await box.isChecked(), "ticking in the Render menu didn't tick Finish's box");
+  await f.close();
+  assert(e6.length === 0, e6.join(" | "));
+  return "Finish unticked -> menu unticked; menu ticked -> Finish ticked";
+});
+
 await check("Export OTIO, FCPXML, Premiere XML and EDL; Import the OTIO back", async () => {
   for (const label of ["OpenTimelineIO", "FCPXML for Final Cut Pro", "XML for Premiere Pro", "EDL (CMX 3600"]) {
     await page.locator(".edhb button", { hasText: "Export" }).click();

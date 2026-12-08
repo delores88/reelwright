@@ -244,6 +244,46 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
   return undefined;
 }
 
+/** The stem a track's name puts it in, as effects::stems::role does. */
+function stemRole(track: string): string | null {
+  const words = track.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const any = (list: string[]) => words.some((w) => list.includes(w));
+  if (any(["dialogue", "dialog", "dia", "dx", "voice", "voices", "vo", "voiceover", "narration", "narrator", "speech", "interview"])) return "dialogue";
+  if (any(["music", "mx", "score", "song", "songs"])) return "music";
+  if (any(["effects", "effect", "fx", "sfx", "foley", "ambience", "ambient", "atmos", "atmosphere"])) return "effects";
+  return null;
+}
+
+/**
+ * The stems the film's edit gives, as film_stems_plan does (effects::stems::plan): each audio
+ * track with sound goes to the stem its name says, or is its own; none without an edit.
+ */
+export function stemsPlan(path: string): { stems: { name: string; tracks: string[] }[]; seconds: number; sample_rate: number } | null {
+  const tl = filmOf(path).tl;
+  if (!tl) return null;
+  const stems: { name: string; tracks: string[] }[] = ["dialogue", "music", "effects"].map((name) => ({ name, tracks: [] }));
+  let seconds = 0;
+  for (const t of tl.tracks) {
+    const name = t.name || t.id;
+    let sound = false;
+    for (const i of t.items) {
+      const len = i.kind === "clip" ? (i.out - i.in) / (i.speed > 0 ? i.speed : 1) : (i as { duration?: number }).duration ?? 0;
+      seconds = Math.max(seconds, i.at + Math.max(0, len));
+      if (t.kind === "audio" && !t.muted && i.kind === "clip" && !i.muted && i.out > i.in && !(i.effects as { mute?: boolean })?.mute) sound = true;
+    }
+    if (!sound) continue;
+    const role = stemRole(name);
+    if (role) stems.find((s) => s.name === role)!.tracks.push(name);
+    else {
+      let n = name.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 40) || "track";
+      while (stems.some((s) => s.name.toLowerCase() === n.toLowerCase())) n += "_";
+      stems.push({ name: n, tracks: [name] });
+    }
+  }
+  const kept = stems.filter((s) => s.tracks.length);
+  return kept.length ? { stems: kept, seconds, sample_rate: tl.sample_rate || 48000 } : null;
+}
+
 /** For the headless checks (via window.__rwPreview). */
 export const hooks = {
   /** The film's edit as the pretend disk holds it now. */
