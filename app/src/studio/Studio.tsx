@@ -9,6 +9,7 @@ import Gutter from "../shell/Gutter";
 import { I } from "../ui/icons";
 import DirectorDock from "./Director";
 import { ROW_PARTS, ROW_WIDTHS } from "./Docks";
+import { EditDock } from "./Edit";
 import { PlayerBar, Stage } from "./Player";
 import ReviewScript from "./ReviewScript";
 import ReviewBoard from "./ReviewBoard";
@@ -74,6 +75,13 @@ export default function Studio() {
               <ReviewCut />
             </Match>
           </Switch>
+        </Show>
+        {/* The Edit dock (0.7.0): the film's multi-track timeline, a full-width band under the player. */}
+        <Show when={isOpen("edit")}>
+          <Gutter dir="h" onDrag={(dy) => setUi("editHeight", (h) => Math.max(190, Math.min(720, h - dy)))} title="Drag to resize the edit" />
+          <div class="editwrap" style={{ height: `min(${ui.editHeight}px, max(190px, calc(100vh - 420px)))` }}>
+            <EditDock />
+          </div>
         </Show>
         <Show when={askRelease()}>
           <div class="relq">

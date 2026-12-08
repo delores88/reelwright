@@ -1,0 +1,714 @@
+//! Rendering an edit (docs/TIMELINE.md section 4): one ffmpeg filter graph. Each clip is trimmed
+//! (`-ss` to seek fast, then `trim`/`atrim` to the frame), retimed (`setpts`, `atempo`), given its
+//! effects with the filter builders Finish uses, and placed at its time over a black canvas of the
+//! edit's size (`overlay` with `enable`); clips joined by a dissolve are one `xfade` run. Titles
+//! (drawn like Finish's Layers) and images are overlays too. Audio clips are `adelay`ed and
+//! `amix`ed over silence. The result is encoded like Finish: H.264 for the preview and delivery,
+//! or the chosen master format. Renders read the original files.
+use super::{Clip, Image, Item, Media, Rate, Timeline, Title, TrackKind, is_image, source_path, validate};
+use crate::{
+    StudioError,
+    finish::{self, Edits, Format},
+};
+use anyhow::{Context, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::{
+    collections::HashMap,
+    fmt::Write as _,
+    io::{BufRead, BufReader, Read},
+    path::{Path, PathBuf},
+    process::Stdio,
+};
+
+/// A quick look for the player, or the finished film.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Quality {
+    /// 960 pixels wide, encoded fast: what the player shows.
+    Preview,
+    /// Full size in the chosen format, saved to `out/`.
+    Final,
+}
+
+/// The preview's width.
+pub const PREVIEW_WIDTH: u32 = 960;
+
+/// Everything ffmpeg needs for one render.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Graph {
+    /// Each input's options and `-i` path, in input order.
+    pub inputs: Vec<Vec<String>>,
+    /// The filter graph, ending in `[vout]` and `[aout]`.
+    pub filter: String,
+    /// Text files the graph's titles read (drawtext `textfile`), to write before ffmpeg starts.
+    pub files: Vec<(PathBuf, String)>,
+    /// The render's length in seconds.
+    pub seconds: f64,
+    /// The picture's size.
+    pub width: u32,
+    pub height: u32,
+    /// The pixel format the picture is composed and encoded in.
+    pub pix_fmt: &'static str,
+}
+
+/// How deep the picture is composed: 8-bit 4:2:0 for previews and 8-bit sources, 10-bit for
+/// masters and 10-bit sources.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Depth {
+    /// The canvas and output format.
+    pix: &'static str,
+    /// Each layer's format (with alpha).
+    layer: &'static str,
+    /// overlay's `format`.
+    overlay: &'static str,
+}
+
+fn depth(quality: Quality, format: Format, ten_bit_sources: bool) -> Depth {
+    let d = |pix, layer, overlay| Depth { pix, layer, overlay };
+    match (quality, format) {
+        (Quality::Preview, _) => d("yuv420p", "yuva420p", "yuv420"),
+        (_, Format::H264) if !ten_bit_sources => d("yuv420p", "yuva420p", "yuv420"),
+        (_, Format::H264 | Format::Hevc10) => d("yuv420p10le", "yuva420p10le", "yuv420p10"),
+        (_, Format::ProresHq | Format::DnxhrHqx) => d("yuv422p10le", "yuva422p10le", "yuv422p10"),
+        (_, Format::Prores4444) => d("yuv444p10le", "yuva444p10le", "yuv444p10"),
+    }
+}
+
+/// A path as a filter option value: forward slashes, `:` and `'` escaped, in quotes.
+fn quoted(p: &Path) -> String {
+    let p = p.to_string_lossy().replace('\\', "/").replace(':', "\\:").replace('\'', "\\'");
+    format!("'{p}'")
+}
+
+fn num(v: f64) -> String {
+    let s = format!("{v:.6}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.is_empty() || s == "-0" { "0".into() } else { s.to_owned() }
+}
+
+/// The effects Finish knows, as its `Edits` (unknown keys are for later modules and ignored here).
+pub fn edits(id: &str, effects: &Map<String, Value>) -> Result<Edits, StudioError> {
+    const KNOWN: &[&str] = &["exposure", "contrast", "saturation", "warmth", "log", "gain_db", "fade_in", "fade_out", "loudness"];
+    let known: Map<String, Value> = effects.iter().filter(|(k, v)| KNOWN.contains(&k.as_str()) && !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect();
+    serde_json::from_value(Value::Object(known)).map_err(|e| {
+        StudioError::new("timeline", "The edit can't be used as it is", format!("Clip {id}'s effects: {e}"), "Fix that clip's effects, then try again.")
+    })
+}
+
+/// `atempo` steps for a speed (each step between 0.5 and 2).
+fn atempo(speed: f64) -> Vec<String> {
+    let mut s = speed;
+    let mut f = Vec::new();
+    while s > 2.0 + 1e-9 {
+        f.push("atempo=2".to_owned());
+        s /= 2.0;
+    }
+    while s < 0.5 - 1e-9 {
+        f.push("atempo=0.5".to_owned());
+        s /= 0.5;
+    }
+    if (s - 1.0).abs() > 1e-6 {
+        f.push(format!("atempo={}", num(s)));
+    }
+    f
+}
+
+/// The fonts titles are drawn in: Segoe UI as the Studio draws them, or Arial.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fonts {
+    pub regular: Option<PathBuf>,
+    pub semibold: Option<PathBuf>,
+    pub bold: Option<PathBuf>,
+}
+
+impl Fonts {
+    /// The Windows fonts folder's Segoe UI (Arial if it isn't there).
+    pub fn system() -> Fonts {
+        let dir = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("Fonts");
+        let pick = |names: &[&str]| names.iter().map(|n| dir.join(n)).find(|p| p.is_file());
+        Fonts { regular: pick(&["segoeui.ttf", "arial.ttf"]), semibold: pick(&["seguisb.ttf", "segoeui.ttf", "arialbd.ttf"]), bold: pick(&["segoeuib.ttf", "arialbd.ttf"]) }
+    }
+    fn option(font: &Option<PathBuf>) -> String {
+        match font {
+            Some(p) => format!("fontfile={}", quoted(p)),
+            None => "font=Sans".into(),
+        }
+    }
+}
+
+/// A text's width at a font size, estimated from Segoe UI's letter widths (for the name title's
+/// box only; text positions themselves use ffmpeg's measured width).
+fn text_width(text: &str, size: f64) -> f64 {
+    text.chars()
+        .map(|c| match c {
+            ' ' => 0.27,
+            'i' | 'l' | 'j' | '.' | ',' | ':' | ';' | '!' | '|' | '\'' | 'I' => 0.26,
+            'f' | 't' | 'r' => 0.37,
+            'm' | 'w' => 0.84,
+            'M' | 'W' => 0.94,
+            c if c.is_uppercase() => 0.66,
+            _ => 0.55,
+        })
+        .sum::<f64>()
+        * size
+}
+
+/// Where a box sits for a 9-grid position inside safe margins (layerDraw.ts `anchor`).
+fn anchor(pos: &str, w: f64, h: f64, bw: f64, bh: f64) -> (f64, f64) {
+    let (mx, my) = (w * 0.05, h * 0.07);
+    let b = pos.as_bytes();
+    let row = b.first().copied().unwrap_or(b'b');
+    let col = b.get(1).copied().unwrap_or(b'c');
+    let x = match col {
+        b'l' => mx,
+        b'r' => w - mx - bw,
+        _ => (w - bw) / 2.0,
+    };
+    let y = match row {
+        b't' => my,
+        b'b' => h - my - bh,
+        _ => (h - bh) / 2.0,
+    };
+    (x, y)
+}
+
+struct Builder<'a> {
+    film: &'a Path,
+    scratch: &'a Path,
+    rate: Rate,
+    sample_rate: u32,
+    /// The picture's size and its scale from the edit's pixels.
+    w: u32,
+    h: u32,
+    k: f64,
+    depth: Depth,
+    media: &'a HashMap<String, Media>,
+    fonts: &'a Fonts,
+    inputs: Vec<Vec<String>>,
+    chains: Vec<String>,
+    files: Vec<(PathBuf, String)>,
+    luts: HashMap<&'static str, PathBuf>,
+    labels: usize,
+}
+
+impl Builder<'_> {
+    fn label(&mut self, tag: &str) -> String {
+        self.labels += 1;
+        format!("{tag}{}", self.labels)
+    }
+    fn fps(&self) -> String {
+        format!("{}/{}", self.rate.num, self.rate.den)
+    }
+    /// A timeline time in whole frames.
+    fn f(&self, seconds: f64) -> i64 {
+        self.rate.frames(seconds)
+    }
+    fn secs(&self, frames: i64) -> String {
+        num(self.rate.seconds(frames))
+    }
+    fn input(&mut self, args: Vec<String>) -> usize {
+        self.inputs.push(args);
+        self.inputs.len() - 1
+    }
+    fn media(&self, c: &Clip) -> Result<&Media, StudioError> {
+        self.media.get(&c.source).ok_or_else(|| missing(&c.id, &c.source))
+    }
+
+    /// The source frames a clip shows: from its in point for as long as it lasts on the timeline.
+    fn clip_input(&mut self, c: &Clip, frames: i64) -> usize {
+        let path = source_path(self.film, &c.source).to_string_lossy().into_owned();
+        let src_len = self.rate.seconds(frames) * c.speed;
+        if is_image(&c.source) {
+            self.input(vec!["-loop".into(), "1".into(), "-framerate".into(), self.fps(), "-t".into(), num(src_len + 1.0), "-i".into(), path])
+        } else {
+            self.input(vec!["-ss".into(), num(c.src_in), "-t".into(), num(src_len + 1.0), "-i".into(), path])
+        }
+    }
+
+    fn look(&mut self, c: &Clip) -> Result<Option<String>, StudioError> {
+        let mut e = edits(&c.id, &c.effects)?;
+        if let Some(log) = e.log {
+            let lut = match self.luts.get(log.label()) {
+                Some(p) => p.clone(),
+                None => {
+                    let p = crate::logfootage::lut_file(self.scratch, log).map_err(|err| failed(err.to_string()))?;
+                    self.luts.insert(log.label(), p.clone());
+                    p
+                }
+            };
+            e.lut = Some(lut);
+        }
+        Ok(finish::video_filter(&e))
+    }
+
+    /// One video clip as a stream starting at 0, `frames` long, at the canvas size with alpha
+    /// around the picture.
+    fn video_clip(&mut self, c: &Clip, frames: i64, fade_in: Option<i64>) -> Result<String, StudioError> {
+        let n = self.clip_input(c, frames);
+        let src_len = self.rate.seconds(frames) * c.speed;
+        let mut f = vec![format!("trim=duration={}", num(src_len)), "setpts=PTS-STARTPTS".to_owned()];
+        if (c.speed - 1.0).abs() > 1e-6 {
+            f.push(format!("setpts=PTS/{}", num(c.speed)));
+        }
+        f.push(format!("fps={}", self.fps()));
+        f.push(format!("trim=end_frame={frames}"));
+        f.push(format!("scale={}:{}:force_original_aspect_ratio=decrease", self.w, self.h));
+        f.push("setsar=1".into());
+        if let Some(look) = self.look(c)? {
+            f.push(look);
+        }
+        f.push(format!("format={}", self.depth.layer));
+        f.push(format!("pad={}:{}:(ow-iw)/2:(oh-ih)/2:color=black@0", self.w, self.h));
+        if let Some(d) = fade_in {
+            f.push(format!("fade=t=in:st=0:d={}:alpha=1", self.secs(d)));
+        }
+        let out = self.label("v");
+        self.chains.push(format!("[{n}:v]{}[{out}]", f.join(",")));
+        Ok(out)
+    }
+
+    /// Put a stream that starts at 0 onto the picture at `at` frames, for `frames`, its top left at x, y.
+    fn place(&mut self, base: String, layer: String, at: i64, frames: i64, (x, y): (String, String)) -> String {
+        let moved = self.label("p");
+        self.chains.push(format!("[{layer}]setpts=PTS-STARTPTS+{at}[{moved}]"));
+        let out = self.label("c");
+        self.chains.push(format!(
+            "[{base}][{moved}]overlay=x={x}:y={y}:format={}:eof_action=pass:enable='between(t,{},{})'[{out}]",
+            self.depth.overlay,
+            self.secs(at),
+            self.secs(at + frames)
+        ));
+        out
+    }
+
+    /// A run of clips joined by dissolves, as one stream from the first clip's start.
+    fn run(&mut self, run: &[(&Clip, i64, i64)], fade_in: Option<i64>) -> Result<String, StudioError> {
+        let (first, start, frames) = run[0];
+        let mut acc = self.video_clip(first, frames, fade_in)?;
+        let mut acc_end = start + frames;
+        for &(c, at, frames) in &run[1..] {
+            let overlap = (acc_end - at).max(0);
+            let d = overlap.min(self.f(c.transition_in.as_ref().map(|t| t.duration).unwrap_or(0.0))).min(frames).max(1);
+            let next = self.video_clip(c, frames, None)?;
+            let out = self.label("x");
+            let kind = c.transition_in.as_ref().map(|t| xfade_name(&t.kind)).unwrap_or("fade");
+            self.chains.push(format!("[{acc}][{next}]xfade=transition={kind}:duration={}:offset={}[{out}]", self.secs(d), self.secs(at - start)));
+            acc = out;
+            acc_end = at + frames;
+        }
+        Ok(acc)
+    }
+
+    fn title(&mut self, t: &Title, frames: i64) -> String {
+        let (w, h) = (self.w as f64, self.h as f64);
+        let size = t.extra.get("size").and_then(Value::as_f64).filter(|s| *s > 0.05 && *s < 20.0).unwrap_or(1.0);
+        let dur = self.secs(frames);
+        let mut f = vec![format!("color=c=black@0:s={}x{}:r={}:d={dur}", self.w, self.h, self.fps()), "format=rgba".to_owned()];
+        let k = self.files.len();
+        let text = |this: &mut Self, s: &str, font: &Option<PathBuf>, px: f64, color: &str, x: String, base: f64, shadow: bool| {
+            let file = this.scratch.join(format!("title-{k}-{}.txt", this.files.len()));
+            this.files.push((file.clone(), s.to_owned()));
+            let mut d = format!(
+                "drawtext={}:textfile={}:expansion=none:fontsize={}:fontcolor={color}:x={x}:y={}-ascent",
+                Fonts::option(font),
+                quoted(&file),
+                num(px.round().max(1.0)),
+                num(base.round())
+            );
+            if shadow {
+                d.push_str(&format!(":shadowcolor=black@0.5:shadowx=0:shadowy={}", num((h * 0.004).round().max(1.0))));
+            }
+            d
+        };
+        if t.style == "lower" {
+            let (name, sub) = (h * 0.045 * size, h * 0.028 * size);
+            let (pad, bar) = (h * 0.02 * size, h * 0.007 * size);
+            let bw = text_width(&t.text, name).max(if t.sub.is_empty() { 0.0 } else { text_width(&t.sub, sub) }) + pad * 2.2 + bar;
+            let bh = pad * 2.0 + name * 1.12 + if t.sub.is_empty() { 0.0 } else { sub * 1.45 };
+            let (x, y) = anchor(&t.pos, w, h, bw, bh);
+            let r = |v: f64| num(v.round());
+            f.push(format!("drawbox=x={}:y={}:w={}:h={}:color=0x080f26@0.84:t=fill:replace=1", r(x), r(y), r(bw), r(bh)));
+            f.push(format!("drawbox=x={}:y={}:w={}:h={}:color=0x39ecff:t=fill:replace=1", r(x), r(y), r(bar.max(1.0)), r(bh / 2.0)));
+            f.push(format!("drawbox=x={}:y={}:w={}:h={}:color=0x2b8bff:t=fill:replace=1", r(x), r(y + bh / 2.0), r(bar.max(1.0)), r(bh - (bh / 2.0).round())));
+            let tx = r(x + bar + pad * 1.1);
+            let fonts = self.fonts.clone();
+            f.push(text(self, &t.text, &fonts.semibold, name, "0xf3f6ff", tx.clone(), y + pad + name * 0.92, false));
+            if !t.sub.is_empty() {
+                f.push(text(self, &t.sub, &fonts.regular, sub, "0xa9b8e0", tx, y + pad + name * 1.12 + sub * 1.15, false));
+            }
+        } else {
+            let big = t.style == "title";
+            let px = h * if big { 0.085 } else { 0.05 } * size;
+            let sub = h * 0.034 * size;
+            let all: Vec<&str> = t.text.split('\n').collect();
+            let lines: Vec<&str> = if all.len() == 1 { all } else { all.into_iter().filter(|l| !l.is_empty()).collect() };
+            let lh = px * 1.12;
+            let with_sub = big && !t.sub.is_empty();
+            let bh = lh * lines.len() as f64 + if with_sub { sub * 1.6 } else { 0.0 };
+            // The box's width cancels out of every alignment (each line is placed by its measured width).
+            let (x, y) = anchor(&t.pos, w, h, 0.0, bh);
+            let col = t.pos.as_bytes().get(1).copied().unwrap_or(b'c');
+            let place = |left: f64| match col {
+                b'l' => num(left.round()),
+                b'r' => format!("{}-text_w", num(left.round())),
+                _ => format!("{}-text_w/2", num(left.round())),
+            };
+            let anchor_x = match col {
+                b'l' => x,
+                b'r' => x,
+                _ => w / 2.0,
+            };
+            let fonts = self.fonts.clone();
+            let font = if big { fonts.bold.clone() } else { fonts.semibold.clone() };
+            for (i, line) in lines.iter().enumerate() {
+                if line.is_empty() {
+                    continue;
+                }
+                f.push(text(self, line, &font, px, "white", place(anchor_x), y + lh * i as f64 + px * 0.9, true));
+            }
+            if with_sub {
+                f.push(text(self, &t.sub, &fonts.regular, sub, "0xdfe7ff", place(anchor_x), y + lh * lines.len() as f64 + sub * 1.2, true));
+            }
+        }
+        let anim = (0.4f64).min((self.rate.seconds(frames) / 2.0).max(0.01));
+        if t.anim != "none" {
+            let end = (self.rate.seconds(frames) - anim).max(0.0);
+            f.push(format!("fade=t=in:st=0:d={}:alpha=1,fade=t=out:st={}:d={}:alpha=1", num(anim), num(end), num(anim)));
+        }
+        let out = self.label("t");
+        self.chains.push(format!("{}[{out}]", f.join(",")));
+        out
+    }
+
+    /// An image as a stream starting at 0, and where its top left goes.
+    fn image(&mut self, i: &Image, frames: i64) -> (String, (String, String)) {
+        let path = source_path(self.film, &i.source).to_string_lossy().into_owned();
+        let n = self.input(vec!["-loop".into(), "1".into(), "-framerate".into(), self.fps(), "-t".into(), num(self.rate.seconds(frames) + 1.0), "-i".into(), path]);
+        // No size given: the whole frame.
+        let (w, h) = if i.w > 0.0 && i.h > 0.0 { (i.w, i.h) } else { (self.w as f64 / self.k, self.h as f64 / self.k) };
+        let px = |v: f64| ((v * self.k).round() as i64).max(2);
+        let mut f = vec![format!("fps={}", self.fps()), format!("trim=end_frame={frames}"), format!("scale={}:{}", px(w), px(h)), "setsar=1".to_owned(), "format=rgba".to_owned()];
+        if i.opacity > 0.0 && i.opacity < 1.0 {
+            f.push(format!("colorchannelmixer=aa={}", num(i.opacity)));
+        }
+        let out = self.label("i");
+        self.chains.push(format!("[{n}:v]{}[{out}]", f.join(",")));
+        let at = |v: f64| num((v * self.k).round());
+        (out, (at(i.x), at(i.y)))
+    }
+
+    fn audio_clip(&mut self, c: &Clip, at: i64, frames: i64, fade_in: f64, fade_out: f64) -> Result<String, StudioError> {
+        let n = self.clip_input(c, frames);
+        let len = self.rate.seconds(frames);
+        let mut f = vec![format!("atrim=duration={}", num(len * c.speed)), "asetpts=PTS-STARTPTS".to_owned()];
+        f.extend(atempo(c.speed));
+        f.push(format!("aresample={}", self.sample_rate));
+        f.push(format!("aformat=sample_fmts=fltp:sample_rates={}:channel_layouts=stereo", self.sample_rate));
+        f.push(format!("atrim=duration={}", num(len)));
+        if c.volume_db.abs() > 0.01 {
+            f.push(format!("volume={}dB", num(c.volume_db.clamp(-60.0, 24.0))));
+        }
+        let e = edits(&c.id, &c.effects)?;
+        if let Some(af) = finish::audio_filter(&e, len) {
+            f.push(af);
+        }
+        if fade_in > 0.0 {
+            f.push(format!("afade=t=in:st=0:d={}", num(fade_in)));
+        }
+        if fade_out > 0.0 {
+            f.push(format!("afade=t=out:st={}:d={}", num((len - fade_out).max(0.0)), num(fade_out)));
+        }
+        let samples = (self.rate.seconds(at) * self.sample_rate as f64).round() as i64;
+        if samples > 0 {
+            f.push(format!("adelay=delays={samples}S:all=1"));
+        }
+        let out = self.label("a");
+        self.chains.push(format!("[{n}:a]{}[{out}]", f.join(",")));
+        Ok(out)
+    }
+}
+
+/// Reelwright's transition names to xfade's: a dissolve is xfade's `fade` (xfade's own
+/// `dissolve` is a grainy pixel dissolve).
+fn xfade_name(kind: &str) -> &str {
+    const XFADE: &[&str] = &[
+        "fade", "wipeleft", "wiperight", "wipeup", "wipedown", "slideleft", "slideright", "slideup", "slidedown", "circlecrop", "rectcrop", "distance",
+        "fadeblack", "fadewhite", "radial", "smoothleft", "smoothright", "smoothup", "smoothdown", "circleopen", "circleclose", "vertopen", "vertclose",
+        "horzopen", "horzclose", "pixelize", "diagtl", "diagtr", "diagbl", "diagbr", "hlslice", "hrslice", "vuslice", "vdslice", "hblur", "fadegrays",
+        "squeezeh", "squeezev", "zoomin",
+    ];
+    match kind {
+        "dissolve" | "cross_dissolve" | "crossfade" => "fade",
+        k if XFADE.contains(&k) => k,
+        _ => "fade",
+    }
+}
+
+fn missing(id: &str, source: &str) -> StudioError {
+    StudioError::new("timeline", "A clip's file is missing", format!("Clip {id} plays {source}, which ffmpeg can't open."), "Put the file back, or take the clip out of the edit.")
+}
+
+fn failed(detail: String) -> StudioError {
+    StudioError::new("render", "The edit could not be rendered", detail, "Check the edit and try again.")
+}
+
+/// The picture's size for a quality: the edit's own, or 960 pixels wide (even sizes).
+pub fn size(t: &Timeline, quality: Quality) -> (u32, u32) {
+    match quality {
+        Quality::Final => (t.width & !1, t.height & !1),
+        Quality::Preview if t.width > PREVIEW_WIDTH => (PREVIEW_WIDTH, (((PREVIEW_WIDTH as f64 * t.height as f64 / t.width as f64) / 2.0).round() as u32 * 2).max(2)),
+        Quality::Preview => (t.width & !1, t.height & !1),
+    }
+}
+
+/// Build the filter graph for an edit. `media` holds what ffmpeg said about each source the
+/// edit names (by its name in the edit); `scratch` is where LUTs and title text files go.
+pub fn graph(film: &Path, t: &Timeline, quality: Quality, format: Format, media: &HashMap<String, Media>, fonts: &Fonts, scratch: &Path) -> Result<Graph, StudioError> {
+    validate(t)?;
+    let rate = t.rate();
+    let total = rate.frames(t.duration());
+    if total < 1 {
+        return Err(StudioError::new("timeline", "The edit is empty", "There is nothing on the timeline to render.", "Add clips to the edit first."));
+    }
+    let (w, h) = size(t, quality);
+    let ten = t.tracks.iter().filter(|tr| tr.kind == TrackKind::Video && !tr.muted).flat_map(|tr| tr.items.iter()).any(|i| match i {
+        Item::Clip(c) => media.get(&c.source).and_then(|m| m.pix_fmt.as_deref()).is_some_and(|p| p.contains("10") || p.contains("12") || p.contains("16")),
+        _ => false,
+    });
+    let depth = depth(quality, format, ten);
+    let mut b = Builder {
+        film,
+        scratch,
+        rate,
+        sample_rate: t.sample_rate,
+        w,
+        h,
+        k: w as f64 / t.width as f64,
+        depth,
+        media,
+        fonts,
+        inputs: Vec::new(),
+        chains: Vec::new(),
+        files: Vec::new(),
+        luts: HashMap::new(),
+        labels: 0,
+    };
+    let seconds = rate.seconds(total);
+    b.chains.push(format!("color=c=black:s={w}x{h}:r={}:d={},format={}[base]", b.fps(), num(seconds), depth.pix));
+    let mut picture = "base".to_owned();
+    let mut sounds = Vec::new();
+    for track in t.tracks.iter().filter(|tr| !tr.muted) {
+        let mut items: Vec<&Item> = track.items.iter().filter(|i| !matches!(i, Item::Other(_))).collect();
+        items.sort_by(|a, b| a.at().total_cmp(&b.at()));
+        match track.kind {
+            TrackKind::Video => {
+                let mut i = 0;
+                while i < items.len() {
+                    let item = items[i];
+                    i += 1;
+                    let at = b.f(item.at());
+                    let frames = b.f(item.end()) - at;
+                    if frames < 1 {
+                        continue;
+                    }
+                    match item {
+                        Item::Clip(c) if c.muted => {}
+                        Item::Clip(c) => {
+                            let m = b.media(c)?;
+                            if !m.video && !is_image(&c.source) {
+                                continue;
+                            }
+                            // The clips after it that dissolve in from it make one run.
+                            let mut run = vec![(c, at, frames)];
+                            let mut end = at + frames;
+                            while let Some(Item::Clip(next)) = items.get(i) {
+                                let nat = b.f(next.at);
+                                let nframes = b.f(next.at + next.duration()) - nat;
+                                if next.muted || nframes < 1 || next.transition_in.is_none() || nat >= end || b.media(next).is_ok_and(|m| !m.video && !is_image(&next.source)) {
+                                    break;
+                                }
+                                run.push((next, nat, nframes));
+                                end = nat + nframes;
+                                i += 1;
+                            }
+                            // A transition with nothing before it to dissolve from fades in over what is beneath.
+                            let fade = c.transition_in.as_ref().map(|t| b.f(t.duration).min(frames)).filter(|d| *d > 0);
+                            let layer = if run.len() == 1 { b.video_clip(c, frames, fade)? } else { b.run(&run, fade)? };
+                            picture = b.place(picture, layer, at, end - at, ("0".into(), "0".into()));
+                        }
+                        Item::Title(x) => {
+                            let layer = b.title(x, frames);
+                            let y = if x.anim == "slide" {
+                                let s = b.rate.seconds(at);
+                                let d = (0.4f64).min((b.rate.seconds(frames) / 2.0).max(0.01));
+                                let e = b.rate.seconds(at + frames) - d;
+                                format!("'H*0.04*(1-min(1,max(0,(t-{})/{})))+H*0.04*min(1,max(0,(t-{})/{}))'", num(s), num(d), num(e), num(d))
+                            } else {
+                                "0".into()
+                            };
+                            picture = b.place(picture, layer, at, frames, ("0".into(), y));
+                        }
+                        Item::Image(x) => {
+                            let (layer, xy) = b.image(x, frames);
+                            picture = b.place(picture, layer, at, frames, xy);
+                        }
+                        Item::Other(_) => {}
+                    }
+                }
+            }
+            TrackKind::Audio => {
+                let clips: Vec<&Clip> = items.iter().filter_map(|i| if let Item::Clip(c) = i { Some(c) } else { None }).collect();
+                for (k, c) in clips.iter().enumerate() {
+                    if c.muted {
+                        continue;
+                    }
+                    let m = b.media(c)?;
+                    if !m.audio {
+                        continue;
+                    }
+                    let at = b.f(c.at);
+                    let frames = b.f(c.at + c.duration()) - at;
+                    if frames < 1 {
+                        continue;
+                    }
+                    // A dissolve on sound is a crossfade: this clip fades in over the overlap, and
+                    // the clip before fades out over it (from silence when they don't overlap).
+                    let overlap = |prev: Option<&&Clip>, next: &Clip| prev.map(|p| (b.f(p.at + p.duration()) - b.f(next.at)).max(0)).unwrap_or(0);
+                    let fade_in = c.transition_in.as_ref().map(|t| {
+                        let o = overlap(k.checked_sub(1).and_then(|j| clips.get(j)), c);
+                        if o > 0 { b.rate.seconds(o) } else { t.duration }
+                    });
+                    let fade_out = clips.get(k + 1).filter(|n| n.transition_in.is_some() && !n.muted).map(|n| overlap(Some(c), n)).filter(|o| *o > 0).map(|o| b.rate.seconds(o));
+                    sounds.push(b.audio_clip(c, at, frames, fade_in.unwrap_or(0.0).min(b.rate.seconds(frames)), fade_out.unwrap_or(0.0).min(b.rate.seconds(frames)))?);
+                }
+            }
+        }
+    }
+    b.chains.push(format!("[{picture}]format={}[vout]", depth.pix));
+    let mut mix = format!("anullsrc=r={}:cl=stereo,atrim=duration={}[silence]", t.sample_rate, num(seconds));
+    let mut ins = "[silence]".to_owned();
+    for s in &sounds {
+        let _ = write!(ins, "[{s}]");
+    }
+    let _ = write!(mix, ";{ins}amix=inputs={}:duration=first:dropout_transition=0:normalize=0[aout]", sounds.len() + 1);
+    b.chains.push(mix);
+    Ok(Graph { inputs: b.inputs, filter: b.chains.join(";\n"), files: b.files, seconds, width: w, height: h, pix_fmt: depth.pix })
+}
+
+/// The whole ffmpeg command line for a graph (its filter read from `script`).
+pub fn arguments(g: &Graph, quality: Quality, format: Format, sample_rate: u32, script: &Path, output: &Path) -> Vec<String> {
+    let mut a: Vec<String> = ["-hide_banner", "-y", "-nostats", "-progress", "pipe:1"].map(String::from).to_vec();
+    for i in &g.inputs {
+        a.extend(i.iter().cloned());
+    }
+    a.extend(["-/filter_complex".into(), script.to_string_lossy().into_owned(), "-map".into(), "[vout]".into(), "-map".into(), "[aout]".into()]);
+    match quality {
+        Quality::Preview => {
+            a.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"].map(String::from));
+        }
+        Quality::Final => {
+            a.extend(format.video_args(Some(g.pix_fmt)));
+            if format.master() {
+                a.extend(["-c:a".into(), "pcm_s24le".into()]);
+            } else {
+                a.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "320k".into()]);
+            }
+        }
+    }
+    a.extend(["-ar".into(), sample_rate.to_string(), "-t".into(), num(g.seconds), "-movflags".into(), "+faststart".into(), output.to_string_lossy().into_owned()]);
+    a
+}
+
+/// Where a render goes, film-relative: previews in `edit/previews/` (named by the edit's
+/// revision, so an unchanged edit isn't rendered twice), finals as the next `out/timeline-N`.
+pub fn output_for(film: &Path, t: &Timeline, quality: Quality, format: Format) -> Result<String, StudioError> {
+    match quality {
+        Quality::Preview => {
+            let rev = super::revision_of(&super::to_bytes(t)?);
+            Ok(format!("edit/previews/preview-{}.mp4", &rev[..16]))
+        }
+        Quality::Final => {
+            let ext = format.extension();
+            Ok((1..).map(|n| format!("out/timeline-{n}.{ext}")).find(|p| !film.join(p).exists()).expect("a free name"))
+        }
+    }
+}
+
+/// Render the edit. Calls `progress` with 0..=100; returns the output, film-relative.
+pub fn render(ffmpeg: &Path, film: &Path, t: &Timeline, quality: Quality, format: Format, mut progress: impl FnMut(u8)) -> Result<String, StudioError> {
+    validate(t)?;
+    let rel = output_for(film, t, quality, format)?;
+    let output = film.join(&rel);
+    if quality == Quality::Preview && output.is_file() {
+        progress(100);
+        return Ok(rel);
+    }
+    let mut media = HashMap::new();
+    for track in t.tracks.iter().filter(|tr| !tr.muted) {
+        for item in &track.items {
+            if let Item::Clip(c) = item
+                && !c.muted
+                && !media.contains_key(&c.source)
+            {
+                let path = source_path(film, &c.source);
+                let m = if is_image(&c.source) && path.is_file() {
+                    Some(Media { video: true, ..Default::default() })
+                } else {
+                    super::probe(ffmpeg, &path)
+                };
+                media.insert(c.source.clone(), m.ok_or_else(|| missing(&c.id, &c.source))?);
+            }
+            if let Item::Image(i) = item
+                && !source_path(film, &i.source).is_file()
+            {
+                return Err(StudioError::new("timeline", "An image's file is missing", format!("Image {} shows {}, which isn't there.", i.id, i.source), "Put the file back, or take the image out of the edit."));
+            }
+        }
+    }
+    let scratch = tempfile::tempdir().map_err(|e| StudioError::io("Making a scratch folder", &e))?;
+    let g = graph(film, t, quality, format, &media, &Fonts::system(), scratch.path())?;
+    for (path, text) in &g.files {
+        std::fs::write(path, text).map_err(|e| StudioError::io("Writing a title", &e))?;
+    }
+    let script = scratch.path().join("graph.txt");
+    std::fs::write(&script, &g.filter).map_err(|e| StudioError::io("Writing the render's filter graph", &e))?;
+    let dir = output.parent().expect("an output folder");
+    std::fs::create_dir_all(dir).map_err(|e| StudioError::io("Making the output folder", &e))?;
+    if quality == Quality::Preview {
+        // Earlier previews go (any the player still has open stay until next time).
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    let part = dir.join(format!(".rendering-{}", output.file_name().unwrap().to_string_lossy()));
+    let args = arguments(&g, quality, format, t.sample_rate, &script, &part);
+    // ffmpeg picks the muxer from the name, which still ends in its extension.
+    let mut run = || -> anyhow::Result<()> {
+        let mut child = finish::command(ffmpeg).args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("ffmpeg could not be started")?;
+        let mut err = child.stderr.take().context("no ffmpeg diagnostics")?;
+        let tail = std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = err.read_to_string(&mut s);
+            s
+        });
+        for line in BufReader::new(child.stdout.take().context("no ffmpeg progress")?).lines().map_while(Result::ok) {
+            if let Some(us) = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms=")).and_then(|v| v.trim().parse::<f64>().ok()) {
+                progress(((us / 1e6 / g.seconds) * 100.0).clamp(0.0, 99.0) as u8);
+            }
+        }
+        let status = child.wait()?;
+        let said = tail.join().unwrap_or_default();
+        if !status.success() {
+            bail!("ffmpeg stopped: {}", said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no detail"));
+        }
+        Ok(())
+    };
+    if let Err(e) = run() {
+        let _ = std::fs::remove_file(&part);
+        return Err(failed(e.to_string()));
+    }
+    std::fs::rename(&part, &output).map_err(|e| StudioError::io("Saving the render", &e))?;
+    progress(100);
+    Ok(rel)
+}

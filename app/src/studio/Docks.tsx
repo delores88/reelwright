@@ -23,12 +23,13 @@ import { RecorderPanel } from "./Recorder";
 import { PublishPanel } from "./Publish";
 import { MixerBody, mixerSub } from "./Sound";
 import { AssetsDock } from "./Assets";
+import { TranscriptDock } from "./Transcript";
 
 /* ------------------------------------------------------------ the frame */
 
 let dragging: DockId | null = null;
 
-export function DockFrame(props: { id: DockId; sub?: string; width?: number; grow?: boolean; children: JSX.Element; row?: boolean }) {
+export function DockFrame(props: { id: DockId; sub?: string; width?: number; grow?: boolean; children: JSX.Element; row?: boolean; head?: JSX.Element }) {
   const [over, setOver] = createSignal(false);
   return (
     <Show
@@ -74,6 +75,7 @@ export function DockFrame(props: { id: DockId; sub?: string; width?: number; gro
             <span class="sub">{props.sub}</span>
           </Show>
           <span class="grow" />
+          {props.head}
           <IB n="x" title={`Close ${DOCK_NAMES[props.id]} (Docks menu reopens it)`} onClick={() => setDock(props.id, false)} disabled={ui.locked} />
         </div>
         {props.children}
@@ -497,8 +499,9 @@ export const ROW_PARTS: Record<string, (w: number) => JSX.Element> = {
   look: (w) => <LookDock width={w} />,
   export: (w) => <ExportDock width={w} grow />,
   assets: (w) => <AssetsDock width={w} />,
+  transcript: (w) => <TranscriptDock width={w} />,
   jobs: (w) => <JobsDock width={w} />,
   recorder: (w) => <RecorderDock width={w} />,
   accounts: (w) => <AccountsDock width={w} />,
 };
-export const ROW_WIDTHS: Record<string, number> = { scenes: 222, contents: 248, effects: 680, mixer: 300, look: 216, export: 190, assets: 270, jobs: 380, recorder: 340, accounts: 600 };
+export const ROW_WIDTHS: Record<string, number> = { scenes: 222, contents: 248, effects: 680, mixer: 300, look: 216, export: 190, assets: 270, transcript: 560, jobs: 380, recorder: 340, accounts: 600 };

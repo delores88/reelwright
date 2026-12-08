@@ -31,6 +31,8 @@ mod slice4;
 mod socials;
 mod sound;
 mod studio;
+mod timeline;
+mod transcript;
 mod update_helper;
 mod update_storage;
 #[cfg(test)]
@@ -758,11 +760,13 @@ fn main() {
         .manage(updates::UpdateState::default())
         .manage(opinion::Opinions::default())
         .manage(report::Reports::default())
+        .manage(timeline::Timelines::default())
         .setup(|app| {
             update_helper::confirm_launch();
             // The window is made hidden: placed where it was left (or proportional to the monitor), then shown.
             window::open(app.handle());
             updates::background(app.handle().clone());
+            timeline::watch(app.handle().clone());
             Ok(())
         })
         .on_window_event(window::follow)
@@ -802,6 +806,13 @@ fn main() {
             artifacts::shot_render,
             artifacts::shot_live,
             artifacts::shot_live_close,
+            timeline::timeline_get,
+            timeline::timeline_save,
+            timeline::timeline_new,
+            timeline::timeline_render,
+            timeline::timeline_export,
+            timeline::timeline_import,
+            timeline::timeline_undo,
             this_computer,
             list_helpers,
             helper_preview,
@@ -864,6 +875,9 @@ fn main() {
             assets::assets_add_staged,
             assets::assets_remove,
             assets::tray_preferences,
+            transcript::transcript_words,
+            transcript::transcript_cut,
+            transcript::transcript_suggest,
             studio::scene_add,
             studio::scene_move,
             studio::scene_remove,

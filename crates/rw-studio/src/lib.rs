@@ -26,6 +26,7 @@
 //! - [`recorder`]: Recorder capture, trim, labels and routes (rw-record).
 //! - [`publish`]: accounts, review cards, the Publish click and reconcile (rw-publish).
 //! - [`socials`]: the Socials view: the setup knowledge base, checklists, setup chats and their tools.
+//! - [`transcript`]: edit by transcript (0.7.0): a clip's words, cutting them out of the edit, filler and pause suggestions.
 //!
 //! Errors are [`StudioError`]: fixed words for a card, never raw OS output.
 
@@ -40,6 +41,7 @@ pub mod finishing;
 pub mod hardware;
 pub mod harness;
 pub mod finish;
+pub mod timeline;
 pub mod logfootage;
 pub mod playable;
 pub mod live;
@@ -155,6 +157,7 @@ pub mod review;
 pub mod script;
 pub mod sound;
 pub mod tools;
+pub mod transcript;
 pub mod tray;
 
 use serde::Serialize;

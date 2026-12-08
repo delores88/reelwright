@@ -11,13 +11,14 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { inTauri } from "../engine";
 import { film } from "../state/film";
 import { activeFilms, lib, scan, select } from "../state/library";
-import { setUi, ui } from "../state/ui";
+import { setUi, ui, VIEW_NAMES } from "../state/ui";
 import { I } from "../ui/icons";
 import markLight from "../assets/mark-light-40.png";
 import markDark from "../assets/mark-dark-40.png";
-import { openFromLibrary, show, windowDo } from "./actions";
+import { openFromLibrary, windowDo } from "./actions";
 import { COMMANDS, MENUS, menuItems } from "./commands";
 import { closeOverlay, menuAt, overlay, type MenuItem } from "./overlay";
+import { atEdit, goEdit, goView, VIEWS } from "./nav";
 
 /** The maximize button: where it is goes to the host; whether the window is maximized and the host's hover come back. */
 function MaximizeButton() {
@@ -139,7 +140,7 @@ export default function TitleBar() {
           },
         })),
         { sep: true },
-        { label: "Open the Library", icon: "library", accel: "Ctrl+L", run: () => show("library") },
+        { label: "Open the Library", icon: "library", accel: "Ctrl+L", run: () => goView("library") },
       ],
       { width: 300 },
     );
@@ -172,11 +173,42 @@ export default function TitleBar() {
           )}
         </For>
       </nav>
+      {/* The four workspaces, always here; the one showing is marked. */}
+      <div class="vsw" role="tablist" aria-label="Workspaces">
+        <For each={VIEWS}>
+          {(v) => (
+            <button
+              type="button"
+              role="tab"
+              data-view={v.id}
+              aria-selected={ui.view === v.id}
+              aria-label={VIEW_NAMES[v.id]}
+              classList={{ on: ui.view === v.id }}
+              title={`${VIEW_NAMES[v.id]} (${COMMANDS[v.command].accel})${v.id === "studio" && !atEdit() ? ": back to the film" : ""}`}
+              onClick={() => goView(v.id)}
+            >
+              <I n={v.icon} s="s" />
+              <span>{VIEW_NAMES[v.id]}</span>
+            </button>
+          )}
+        </For>
+      </div>
       <div class="wt" data-tauri-drag-region>
-        <button type="button" class="wt-film" title="Switch film (Ctrl+L for the Library)" onClick={(e) => switcher(e.currentTarget)}>
-          <b>{title().b}</b>
-          {title().rest}
-        </button>
+        <Show
+          when={film.path && !atEdit()}
+          fallback={
+            <button type="button" class="wt-film" title="Switch film (Ctrl+L for the Library)" onClick={(e) => switcher(e.currentTarget)}>
+              <b>{title().b}</b>
+              {title().rest}
+            </button>
+          }
+        >
+          {/* Anywhere but the edit view, the open film's name takes you back to it. */}
+          <button type="button" class="wt-film wt-back" data-back title="Back to the film (Ctrl+1)" onClick={goEdit}>
+            <I n="cl" s="s" />
+            Back to <b>{film.name}</b>
+          </button>
+        </Show>
         <span data-tauri-drag-region> - Reelwright</span>
       </div>
       <div class="r" data-tauri-drag-region>

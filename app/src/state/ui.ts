@@ -7,6 +7,8 @@ import { createStore, produce } from "solid-js/store";
 import type { ReviewPolicies } from "../engine";
 
 export type View = "studio" | "library" | "machines" | "socials";
+/** What each workspace is called in the title bar's switcher and the View menu. "studio" is the edit view: the open film with its player, chat and docks. */
+export const VIEW_NAMES: Record<View, string> = { studio: "Edit", library: "Library", machines: "Machines", socials: "Socials" };
 export type Mode = "auto" | "manual";
 export type DockId =
   | "director"
@@ -19,11 +21,13 @@ export type DockId =
   | "look"
   | "export"
   | "assets"
+  | "transcript"
   | "jobs"
   | "recorder"
   | "accounts"
   | "projects"
-  | "details";
+  | "details"
+  | "edit";
 
 export const DOCK_NAMES: Record<DockId, string> = {
   director: "Director",
@@ -31,20 +35,22 @@ export const DOCK_NAMES: Record<DockId, string> = {
   issues: "Issues",
   scenes: "Scenes",
   contents: "Layers",
-  effects: "Timeline",
+  effects: "Animation timeline",
   mixer: "Audio mixer",
   look: "Look",
   export: "Export",
   assets: "Assets",
+  transcript: "Transcript",
   jobs: "Jobs",
   recorder: "Recorder",
   accounts: "Publish",
   projects: "Projects",
   details: "Details",
+  edit: "Edit timeline",
 };
 
 /** Docks that sit in the row under the player, in their default order. */
-export const ROW_DOCKS: DockId[] = ["scenes", "contents", "effects", "mixer", "look", "export", "assets", "jobs", "recorder", "accounts"];
+export const ROW_DOCKS: DockId[] = ["scenes", "contents", "effects", "mixer", "look", "export", "assets", "transcript", "jobs", "recorder", "accounts"];
 /** Docks Manual opens; Auto starts with them closed. */
 export const MANUAL_DOCKS: DockId[] = ["scenes", "contents", "effects", "mixer", "look", "export", "assets", "notes", "issues"];
 
@@ -61,6 +67,8 @@ interface UiState {
   directorWidth: Record<View, number>;
   directorSide: "right" | "left";
   rowHeight: number;
+  /** The Edit dock's height: a full-width band under the player (0.7.0). */
+  editHeight: number;
   libraryView: "grid" | "list";
   /** The Director dock's tab when Notes or Issues are stacked with it. */
   directorTab: "director" | "notes" | "issues";
@@ -78,6 +86,8 @@ interface UiState {
    * Codex are signed in, because it uses the other subscription's usage.
    */
   secondOpinion: boolean;
+  /** The film that was open, reopened at the next start (the Library opens when it is gone). */
+  lastFilm: { path: string; name: string } | null;
   /** The first-run Claude Code step was seen (it opens once; Settings > Claude Code has it after). */
   onboarded: boolean;
 }
@@ -94,10 +104,12 @@ const DEFAULTS: UiState = {
   directorWidth: { studio: 440, library: 366, machines: 440, socials: 440 },
   directorSide: "right",
   rowHeight: 246,
+  editHeight: 380,
   libraryView: "grid",
   directorTab: "director",
   reviewScript: "stop",
   secondOpinion: false,
+  lastFilm: null,
   onboarded: false,
   // The default for a new user: stop at the script and at the cut.
   reviews: { storyboard: "skip", voice: "skip", music: "skip", cut: "stop" },
@@ -175,6 +187,7 @@ export function resetDocks() {
       s.directorWidth = { ...DEFAULTS.directorWidth };
       s.directorSide = "right";
       s.rowHeight = DEFAULTS.rowHeight;
+      s.editHeight = DEFAULTS.editHeight;
       s.directorTab = "director";
     }),
   );

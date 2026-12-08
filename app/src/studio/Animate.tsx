@@ -2,7 +2,7 @@
 // After Effects. Layers on the left, the shot in a large viewer, Effect Controls on the right
 // (Transform, Text, Color and Glow, Camera, and the shot's own Motion Blur), and the timeline across
 // the bottom. Every change goes into the Blender scene and a quick preview renders into the viewer.
-import { createEffect, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { inTauri, mediaUrl, studio, type ShotObject } from "../engine";
 import { film, seek, setFilm } from "../state/film";
 import { edit, frameNow, live, liveFrame, liveRead, openShot, saveLive, selObject, setShots, shots, shotVideo, startLive } from "../state/shots";
@@ -16,6 +16,12 @@ export const [animOpen, setAnimOpen] = createSignal(false);
 export function openAnimator() {
   if (!shots.shot && shots.list[0]) void openShot(shots.list[0].path);
   setAnimOpen(true);
+}
+/** Save the shot and close the editor, back to whatever was under it. */
+export async function closeAnimator() {
+  if (!animOpen()) return;
+  await saveLive(true);
+  setAnimOpen(false);
 }
 
 const ICON: Record<string, string> = { font: "text", camera: "video", mesh: "cube", curve: "edit", empty: "grid" };
@@ -337,19 +343,32 @@ export function AnimationEditor() {
       },
     ),
   );
-  const close = async () => {
-    await saveLive(true);
-    setAnimOpen(false);
+  // Escape leaves the editor (a field being typed in, an open menu or a dialog takes it first).
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || !animOpen() || e.defaultPrevented) return;
+    if (document.querySelector(".dlg, .pop.ov")) return;
+    const t = e.target as HTMLElement;
+    e.preventDefault();
+    e.stopPropagation();
+    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return t.blur();
+    void closeAnimator();
   };
+  onMount(() => window.addEventListener("keydown", onKey, true));
+  onCleanup(() => window.removeEventListener("keydown", onKey, true));
   return (
     <Show when={animOpen()}>
       <div class="anim" role="dialog" aria-label="Animation and effects editor">
         <div class="axbar">
+          <button type="button" class="tbn pl" title="Back to the film; the shot is saved (Esc)" onClick={() => void closeAnimator()}>
+            <I n="cl" s="s" />
+            Back to {film.name || "the film"}
+          </button>
+          <span class="axsep" />
           <I n="cube" s="s" />
           <b>Animation and effects</b>
           <span class="faint">{shots.list.find((s) => s.path === shots.shot)?.name ?? "No shot open"} · Blender scene, edited live</span>
           <span class="grow" />
-          <IB n="x" title="Back to the Studio (saves the shot)" onClick={() => void close()} />
+          <IB n="x" title="Close (Esc)" onClick={() => void closeAnimator()} />
         </div>
         <div class="axlayers">
           <div class="axsec">Layers</div>

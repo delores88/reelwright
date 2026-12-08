@@ -1,0 +1,114 @@
+// The edit timeline (0.7.0): a film's multi-track edit in edit/timeline.json, edited by the film's
+// chat (plain JSON) and by the Studio through these commands. The types follow docs/TIMELINE.md
+// section 2 by hand; the commands are section 3's. Times are seconds; sources are film-relative.
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { asError } from "../bridge";
+import type { Format } from "../state/finish";
+
+export interface TlTransition {
+  type: "dissolve";
+  duration: number;
+}
+export interface TlClip {
+  id: string;
+  kind: "clip";
+  source: string;
+  in: number;
+  out: number;
+  at: number;
+  speed: number;
+  volume_db: number;
+  muted: boolean;
+  /** The id of its audio or video partner, or null. */
+  link: string | null;
+  transition_in: TlTransition | null;
+  /** Finish's names (exposure, contrast, ...) plus whatever 0.8.0 adds; unknown keys are kept. */
+  effects: Record<string, unknown>;
+}
+export interface TlTitle {
+  id: string;
+  kind: "title";
+  text: string;
+  sub: string;
+  style: "lower" | "title" | "text";
+  pos: string;
+  at: number;
+  duration: number;
+  anim: "none" | "fade" | "slide";
+}
+export interface TlImage {
+  id: string;
+  kind: "image";
+  source: string;
+  at: number;
+  duration: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  opacity: number;
+}
+export type TlItem = TlClip | TlTitle | TlImage;
+export interface TlTrack {
+  id: string;
+  kind: "video" | "audio";
+  name: string;
+  muted: boolean;
+  locked: boolean;
+  items: TlItem[];
+}
+export interface TlMarker {
+  at: number;
+  name: string;
+  color: string;
+}
+export interface Timeline {
+  version: 1;
+  fps: number;
+  width: number;
+  height: number;
+  sample_rate: number;
+  tracks: TlTrack[];
+  markers: TlMarker[];
+}
+/** The file's revision as the engine reports it; opaque, compared as is. */
+export type Revision = string | number;
+export interface TimelineDoc {
+  timeline: Timeline | null;
+  revision: Revision;
+}
+export type NewFrom = "clips" | "assets" | "empty";
+export type Interchange = "otio" | "fcpxml" | "xml" | "edl";
+
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (reason) {
+    throw asError(reason);
+  }
+}
+
+export const timeline = {
+  get: (path: string) => call<TimelineDoc>("timeline_get", { path }),
+  /** Refused with "The edit changed since you opened it" when `base` is no longer the file's revision. */
+  save: (path: string, timeline: Timeline, base: Revision) => call<{ revision: Revision }>("timeline_save", { path, timeline, base }),
+  create: (path: string, from: NewFrom) => call<TimelineDoc>("timeline_new", { path, from }),
+  /** The output path, film-relative; progress arrives as `timeline-progress`. */
+  render: (path: string, quality: "preview" | "final", format: Format) => call<string>("timeline_render", { path, quality, format }),
+  /** The written file, film-relative, in out/. */
+  export: (path: string, to: Interchange) => call<string>("timeline_export", { path, to }),
+  /** `file` is a .otio, .fcpxml, .xml or .edl inside the film. */
+  import: (path: string, file: string) => call<TimelineDoc>("timeline_import", { path, file }),
+  undo: (path: string) => call<TimelineDoc>("timeline_undo", { path }),
+  onChanged: (handler: (e: { path: string; revision: Revision }) => void): Promise<UnlistenFn> => listen<{ path: string; revision: Revision }>("timeline-changed", (m) => handler(m.payload)),
+  onProgress: (handler: (pct: number) => void): Promise<UnlistenFn> => listen<{ pct: number }>("timeline-progress", (m) => handler(m.payload.pct)),
+};
+
+/** True when a refusal is the stale-revision one (the file changed since it was read). */
+export function isStale(e: unknown): boolean {
+  const err = e as { kind?: string; title?: string; detail?: string } | null;
+  if (!err) return false;
+  if (err.kind === "stale" || err.kind === "timeline_stale" || err.kind === "stale_revision") return true;
+  return /changed since you opened it/i.test(`${err.title ?? ""} ${err.detail ?? ""}`);
+}
