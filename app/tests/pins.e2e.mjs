@@ -312,6 +312,16 @@ await check("8. Back in Auto counts the values set by hand; Let Auto choose take
   const words = (await q.innerText()).replace(/\s+/g, " ").trim();
   assert(words.includes(`Keep the ${count} settings you set by hand`), `the dialog says "${words}" for ${count} paths`);
   await page.screenshot({ path: join(SHOTS, `pins-auto-${THEME}.png`) });
+  // "Keep them": nothing is saved, every path stays.
+  const k0 = await saves();
+  await q.locator("button", { hasText: "Keep them" }).click();
+  await q.waitFor({ state: "detached", timeout: 3000 });
+  await page.waitForTimeout(400);
+  assert((await saves()) === k0, "Keep them saved the edit");
+  assert(JSON.stringify(await disk()) === JSON.stringify(before), "Keep them changed the edit");
+  await page.locator('[role="radio"]', { hasText: "MANUAL" }).click();
+  await page.locator('[role="radio"]', { hasText: "AUTO" }).click();
+  await q.waitFor({ timeout: 3000 });
   const r0 = await rev();
   const n0 = await saves();
   await q.locator("button", { hasText: "Let Auto choose" }).click();
@@ -319,12 +329,19 @@ await check("8. Back in Auto counts the values set by hand; Let Auto choose take
   assert((await saves()) - n0 === 1, `${(await saves()) - n0} saves to release everything`);
   const left = tl.tracks.flatMap((t) => t.items).filter((it) => it.effects?.set_by_hand);
   assert(!left.length, `still listed: ${left.map((i) => i.id).join(", ")}`);
-  const strip = (t) => JSON.stringify(t, (k, v) => (k === "set_by_hand" ? undefined : v));
+  // The values as they were: only the lists went (a title had no effects until its list).
+  const strip = (t) =>
+    JSON.stringify(t, function (k, v) {
+      if (k === "set_by_hand") return undefined;
+      if (k === "effects" && this.kind !== "clip" && v && Object.keys(v).every((x) => x === "set_by_hand")) return undefined;
+      return v;
+    });
   assert(strip(tl) === strip(before), "releasing changed a value");
+  assert(!("effects" in find(tl, "title-1")), `title-1 keeps effects ${JSON.stringify(find(tl, "title-1").effects)}`);
   await page.locator('[role="radio"]', { hasText: "MANUAL" }).click();
   await page.waitForTimeout(300);
   assert(!(await page.locator("[data-byhand]").count()), "a pin still shows after Let Auto choose");
-  return `"${words.slice(0, 70)}…" (${count}); one save, no paths left, every value as it was`;
+  return `"${words.slice(0, 70)}…" (${count}); Keep them left all ${count}; Let Auto choose: one save, no paths left, every value as it was`;
 });
 
 /* ------------------------------------------------------------ Finish: a clip, not the edit */

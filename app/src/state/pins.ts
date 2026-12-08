@@ -17,6 +17,15 @@ const fxOf = (it: TlItem | null | undefined): Record<string, unknown> => {
   return fx && typeof fx === "object" && !Array.isArray(fx) ? (fx as Record<string, unknown>) : {};
 };
 
+/** The timeline with an item's effects replaced: a title or an image keeps no empty effects (it had none before). */
+function putFx(tl: Timeline, it: TlItem, fx: Record<string, unknown>): Timeline {
+  const next = ops.setItem(tl, it.id, { effects: fx });
+  if (next === tl || it.kind === "clip" || Object.keys(fx).length) return next;
+  const f = ops.find(next, it.id);
+  if (f) delete (f.item as { effects?: unknown }).effects;
+  return next;
+}
+
 /** The Look, Mixer and Fix paths set by hand on what those docks show now. */
 export const handNow = createRoot(() =>
   createMemo<Set<string>>(() => {
@@ -44,9 +53,9 @@ export function letAIOn(id: string, path: string) {
   const base = committed();
   const f = base && ops.find(base, id);
   if (!base || !f) return;
-  let next = ops.setItem(base, id, { effects: withHand(fxOf(f.item), [], [path]) });
+  let next = base;
   const other = path === "item.speed" ? ops.partner(base, f.item) : null;
-  if (other && handOf(fxOf(other)).includes(path)) next = ops.setItem(next, other.id, { effects: withHand(fxOf(other), [], [path]) });
+  for (const it of [f.item, other]) if (it && handOf(fxOf(it)).includes(path)) next = putFx(next, it, withHand(fxOf(it), [], [path]));
   if (next !== base) commit(next);
 }
 
@@ -82,7 +91,7 @@ export function releaseAllHand() {
   for (const tr of base.tracks)
     for (const it of tr.items) {
       const l = handOf(fxOf(it));
-      if (l.length) next = ops.setItem(next, it.id, { effects: withHand(fxOf(it), [], l) });
+      if (l.length) next = putFx(next, it, withHand(fxOf(it), [], l));
     }
   if (next !== base) commit(next);
 }
