@@ -22,10 +22,11 @@
 .edrb { flex: none; height: 28px; padding: 0 10px; gap: 6px; font-size: var(--fs-caption); }
 .edrb:disabled { opacity: .45; }
 /* A narrow dock (the smallest window, beside the Director): Render, Export, Import and New fold into
-   More (the full row needs about 560 px with "Rendering 100%"), then Preview too (about 330 px). */
+   More (the full row needs 524 px, 568 with "Rendering 100%": 1280 px windows keep it), then Preview
+   too (about 340 px). */
 .editband > .dock { container: edband / inline-size; }
 .edhb .edmore { display: none; }
-@container edband (max-width: 600px) {
+@container edband (max-width: 568px) {
   .edhb .edfold { display: none; }
   .edhb .edmore { display: inline-flex; }
 }
