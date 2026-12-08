@@ -19,10 +19,14 @@ export function AssetsDock(props: { width: number }) {
   createEffect(on(() => film.path, (p) => (void loadAssets(p), void loadMade(p))));
   // The app's own bookkeeping files are not things the session made for the user.
   const OWN = new Set(["asset-index.json", "film.json", "state.json", "script.json", "timeline.json", "brief.md"]);
-  const madeList = () => (film.path ? (made[film.path] ?? []).filter((a) => !OWN.has(a.path)) : []);
   const open = (a: HarnessArtifact) => void previewFile(a.path, a.title || a.path, a.kind === "video" || a.kind === "image" || a.kind === "audio" ? a.kind : "text");
   const bin = () => (film.path ? bins[film.path] : undefined);
   const list = () => bin()?.index?.assets ?? [];
+  // A file dropped in the bin is also new in the film's folder: list it once, in the bin.
+  const madeList = () => {
+    const inBin = new Set(list().map((a) => a.file));
+    return (film.path ? (made[film.path] ?? []) : []).filter((a) => !OWN.has(a.path) && !inBin.has(a.path));
+  };
   const sub = () => (list().length ? `${list().length} file${list().length === 1 ? "" : "s"}` : "");
   return (
     <DockFrame id="assets" sub={sub()} width={props.width} row>
