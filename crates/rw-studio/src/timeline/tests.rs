@@ -969,4 +969,54 @@ mod real {
         assert!(color(&ff, &out, 45, (142, 84, 36, 11))[1] > 160, "the title's white text over grey");
         assert!(sound(&ff, &out, 0.5, 1.0).0 > 0.05, "the sound");
     }
+
+    /// Measuring harness for a long edit (prints, checks only the frame count): RW_MEASURE_CLIPS
+    /// (150) clips of 60 frames at 29.97, each with its sound, cut out of order from
+    /// RW_MEASURE_FILM's assets/src.mp4 (RW_MEASURE_SOURCE_SECONDS long, 600), at RW_MEASURE_SIZE
+    /// (1920x1080), RW_MEASURE_QUALITY final|preview, RW_MEASURE_FORMAT h264|hevc10. Memory is
+    /// read from outside, by following the ffmpeg processes this test starts.
+    #[test]
+    #[ignore]
+    fn measure_long_edit_from_one_source() {
+        let ff = ff();
+        let var = |k: &str| std::env::var(k).ok();
+        let film = PathBuf::from(var("RW_MEASURE_FILM").expect("RW_MEASURE_FILM"));
+        let size = var("RW_MEASURE_SIZE").unwrap_or("1920x1080".into());
+        let (w, h) = size.split_once('x').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap())).unwrap();
+        let quality = if var("RW_MEASURE_QUALITY").as_deref() == Some("preview") { Quality::Preview } else { Quality::Final };
+        let format = if var("RW_MEASURE_FORMAT").as_deref() == Some("hevc10") { Format::Hevc10 } else { Format::H264 };
+        let n: i64 = var("RW_MEASURE_CLIPS").and_then(|v| v.parse().ok()).unwrap_or(150);
+        let src_seconds: f64 = var("RW_MEASURE_SOURCE_SECONDS").and_then(|v| v.parse().ok()).unwrap_or(600.0);
+        let mut t = Timeline { fps: 29.97, width: w, height: h, ..Timeline::default() };
+        let rate = t.rate();
+        let src_frames = rate.frames(src_seconds);
+        let (mut v, mut a) = (Vec::new(), Vec::new());
+        for k in 0..n {
+            // In points spread over the whole source, out of order.
+            let from = (k * 7919) % (src_frames - 180);
+            let mut c = clip(&format!("v{k}"), "assets/src.mp4", rate.seconds(from), rate.seconds(from + 60), rate.seconds(60 * k));
+            let mut s = c.clone();
+            s.id = format!("a{k}");
+            c.link = Some(s.id.clone());
+            s.link = Some(c.id.clone());
+            v.push(Item::Clip(c));
+            a.push(Item::Clip(s));
+        }
+        t.tracks[0].items = v;
+        t.tracks[1].items = a;
+        let _ = std::fs::remove_dir_all(film.join("out"));
+        let _ = std::fs::remove_dir_all(film.join("edit"));
+        let started = std::time::Instant::now();
+        let mut first: Option<f64> = None;
+        let rel = render::render(&ff, &film, &t, quality, format, |p| {
+            if p > 0 {
+                first.get_or_insert(started.elapsed().as_secs_f64());
+            }
+        })
+        .unwrap();
+        let took = started.elapsed().as_secs_f64();
+        let frames = frame_count(&ff, &film.join(&rel));
+        println!("MEASURE {size} {quality:?} {format:?} {n} clips: rendered in {took:.1} s (first progress at {:.1} s), {frames} frames -> {rel}", first.unwrap_or(-1.0));
+        assert_eq!(frames, 60 * n as u64);
+    }
 }
