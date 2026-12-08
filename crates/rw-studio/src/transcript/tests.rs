@@ -498,7 +498,7 @@ fn a_rendered_cut_is_the_kept_time_with_picture_and_sound_in_sync() {
         o.stdout
     };
     let frames = decode(&["-map", "0:v", "-f", "rawvideo", "-pix_fmt", "gray"]);
-    let samples: Vec<i16> = decode(&["-map", "0:a", "-f", "s16le", "-ac", "1", "-ar", "48000"]).chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let samples: Vec<i16> = decode(&["-map", "0:a", "-f", "s16le", "-ac", "1", "-ar", "48000"]).as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
     let frame_count = frames.len() / (64 * 36);
     eprintln!("kept {kept:.3} s: {frame_count} frames ({:.3} s), {} samples ({:.4} s)", frame_count as f64 / 30.0, samples.len(), samples.len() as f64 / 48000.0);
     assert_eq!(frame_count, (kept * 30.0).round() as usize);
@@ -511,7 +511,7 @@ fn a_rendered_cut_is_the_kept_time_with_picture_and_sound_in_sync() {
     };
     for j in 0..frame_count {
         let u = j as f64 / 30.0;
-        let want = ((source_at(&video, u) * 30.0).round() as i64).rem_euclid(256) as i64;
+        let want = ((source_at(&video, u) * 30.0).round() as i64).rem_euclid(256);
         let got = frames[j * 64 * 36 + 18 * 64 + 32] as i64;
         assert!((got - want).abs() <= 1, "frame {j}: brightness {got}, source frame {want}");
     }
