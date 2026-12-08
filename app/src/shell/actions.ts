@@ -10,6 +10,7 @@ import { lib, scan, selectedFilms, setLib } from "../state/library";
 import { loadPrefs, stripPreamble } from "../state/prefs";
 import { isOpen, MANUAL_DOCKS, setDock, setUi, ui, type DockId, type View } from "../state/ui";
 import { pinnedIds, release } from "../state/settings";
+import { handCount, releaseAllHand } from "../state/pins";
 import { captionsFor } from "../state/film02";
 import { film02, type AspectRatio } from "../engine/film02";
 import { addParts, chat, chosenProvider, hooks, onAttachWarning, setChat, startInComposer, setFocusTick, syncMode, writerChoices, type Attachment } from "../state/chat";
@@ -97,15 +98,19 @@ export function closeCurrentFilm() {
 /* ------------------------------------------------------------ Auto and Manual */
 
 export const [askRelease, setAskRelease] = createSignal(false);
+/** What the user set by hand: the film's settings, and the values on the edit's clips and in Finish. */
+export const byHandCount = () => pinnedIds().length + handCount();
 export function setMode(mode: "auto" | "manual") {
   if (mode === ui.mode) return;
-  if (mode === "auto" && pinnedIds().length) setAskRelease(true);
+  if (mode === "auto" && byHandCount()) setAskRelease(true);
   setUi("mode", mode);
   // A Director message running now follows the switch from its next edit (S10 review).
   void syncMode();
 }
 export function releaseAll() {
   for (const id of pinnedIds()) release(id);
+  // The values stay; the film's chat may set them again.
+  releaseAllHand();
   setAskRelease(false);
 }
 /** "Switch to Manual" from a readout value: Manual, with that setting's dock open. */

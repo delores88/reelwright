@@ -57,6 +57,8 @@ export interface Edits {
   motion: MotionFx;
   /** Encode on the graphics card when it can. */
   gpu: boolean;
+  /** The paths the user set by hand (state/byhand.ts); the rest the film's chat may set. */
+  set_by_hand: string[];
 }
 /** A title, text or logo over the picture (0.5.3). Times are on the clip; size 1 is the default. */
 export interface UiLayer {
@@ -88,9 +90,22 @@ const AUDIO: AudioFx = { cleanup: 0, highpass: 0, low_db: 0, mid_db: 0, high_db:
 /** The Voice preset, the same numbers as rw_studio::effects::audio::Audio::voice, with loudness at -16 LUFS. */
 export const VOICE: AudioFx = { cleanup: 0.35, highpass: 80, low_db: -2, mid_db: 2, high_db: 3, compress: 0.5, deess: 0.3 };
 const MOTION = (): MotionFx => ({ stabilize: 0, speed: 1, smooth: false, blur: [] });
-const none = (): Edits => ({ start: null, end: null, ...LOOK, ...SOUND, log: null, color: neutralColor(), audio: { ...AUDIO }, motion: MOTION(), gpu: false });
+const none = (): Edits => ({ start: null, end: null, ...LOOK, ...SOUND, log: null, color: neutralColor(), audio: { ...AUDIO }, motion: MOTION(), gpu: false, set_by_hand: [] });
 /** Edits that change nothing (a clip as it was made). */
 export const noEdits = none;
+
+let byApp = false;
+/** A change the app makes itself (log footage found by its camera file): not one the user set by hand. */
+export function appSet(change: () => void) {
+  byApp = true;
+  try {
+    change();
+  } finally {
+    byApp = false;
+  }
+}
+/** The change being made now is the app's own (see appSet). */
+export const appSetting = () => byApp;
 export const LOGS: { id: LogProfile | null; label: string }[] = [
   { id: null, label: "Not log (normal color)" },
   { id: "slog3_cine", label: "S-Log3 / S-Gamut3.Cine" },
@@ -270,7 +285,7 @@ createRoot(() => {
       // Log footage (from its camera sidecar) is converted to normal color by default.
       void studio
         .harnessMedia(c.film, c.path)
-        .then((m) => fin.clip === key && m.log && setFin("edits", "log", m.log))
+        .then(({ log }) => fin.clip === key && log && appSet(() => setFin("edits", "log", log)))
         .catch(() => {});
       // Whether Save can encode on the graphics card (asked once per film).
       void studio
