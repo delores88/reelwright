@@ -486,10 +486,13 @@ fn edl_round_trips_the_first_video_track_to_the_frame() {
     for fps in [29.97, 23.976, 24.0] {
         let t = sample(fps);
         let text = interchange::write(film, &t, Kind::Edl, &probed());
-        assert!(text.starts_with("TITLE: demo\nFCM: NON-DROP FRAME\n"), "{text}");
+        // Nothing but TITLE and FCM before the first event (strict readers refuse anything else).
+        assert!(text.starts_with("TITLE: demo\nFCM: NON-DROP FRAME\n\n001  "), "{text}");
         if fps == 29.97 {
             assert!(text.contains("001  AX       V     C        00:00:02:00 00:00:06:15 00:00:00:00 00:00:04:15\n* FROM CLIP NAME: A.mov\n"), "{text}");
             assert!(text.contains("002  AX       V     C        00:00:06:15 00:00:06:15 00:00:04:15 00:00:04:15\n002  AX       V     D    015 00:00:01:00 00:00:06:00 00:00:04:15 00:00:09:15\n"), "{text}");
+            // C at 2x: 90 source frames over 45 record frames, and the speed in M2.
+            assert!(text.contains("003  AX       V     C        00:00:00:00 00:00:03:00 00:00:13:10 00:00:14:25\n"), "{text}");
             assert!(text.contains("M2   AX       060.0"), "{text}");
             assert!(text.contains("* SOURCE FILE: C:/films/demo/assets/B.mov"), "{text}");
         }
@@ -522,6 +525,25 @@ fn import_reads_by_extension_and_keeps_the_edit_before() {
     // The EDL carries V1 only, so that import changed the edit and the edit before is kept.
     assert!(!versions(film).is_empty());
     assert!(interchange::import(film, "../x.otio").is_err());
+}
+
+/// Writes the sample edit's exports at 29.97, 23.976 and 25 for other readers to check (the official
+/// OpenTimelineIO adapters, an editor): RW_INTERCHANGE_OUT=<folder> cargo test -p rw-studio --lib
+/// timeline::tests::writes_the_sample_exports -- --ignored
+#[test]
+#[ignore]
+fn writes_the_sample_exports() {
+    let dir = PathBuf::from(std::env::var("RW_INTERCHANGE_OUT").expect("RW_INTERCHANGE_OUT names a folder"));
+    std::fs::create_dir_all(&dir).unwrap();
+    // 25 too: the official FCPXML adapter truncates 29.97 and 23.976 to whole rates.
+    for (fps, label) in [(29.97, "2997"), (23.976, "23976"), (25.0, "25")] {
+        let t = sample(fps);
+        for kind in [Kind::Otio, Kind::Fcpxml, Kind::Xml, Kind::Edl] {
+            let name = format!("sample-{label}.{}", if kind == Kind::Xml { "premiere.xml" } else { kind.extension() });
+            std::fs::write(dir.join(&name), interchange::write(&dir, &t, kind, &probed())).unwrap();
+            println!("wrote {name}");
+        }
+    }
 }
 
 /// Real renders with ffmpeg (synthetic sources):

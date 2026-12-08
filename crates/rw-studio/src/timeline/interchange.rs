@@ -1394,10 +1394,11 @@ fn tc_frames(tc: &str, rate: Rate, drop: bool) -> Option<i64> {
 }
 
 /// The edit's first video track as a CMX 3600 EDL. Clip names and whole file paths are in
-/// comments, as Resolve and Premiere read them.
+/// comments, as Resolve and Premiere read them. The exact rate (29.97 and 30 share a timecode)
+/// rides in a comment of the first event: strict readers allow only TITLE and FCM before it.
 pub fn write_edl(film: &Path, t: &Timeline, name: &str) -> String {
     let rate = t.rate();
-    let mut s = format!("TITLE: {name}\nFCM: NON-DROP FRAME\n* FPS: {}\n\n", rate.label());
+    let mut s = format!("TITLE: {name}\nFCM: NON-DROP FRAME\n\n");
     let Some(track) = t.tracks.iter().find(|tr| tr.kind == TrackKind::Video) else { return s };
     let mut n = 0;
     let segs = segments(track, rate);
@@ -1409,7 +1410,8 @@ pub fn write_edl(film: &Path, t: &Timeline, name: &str) -> String {
         let rec_in = seg.at;
         let rec_out = segs.get(k + 1).filter(|next| next.into.is_some() && next.clip().is_some() && next.at < seg.end).map(|next| next.at).unwrap_or(seg.end);
         let src_in = rate.frames(c.src_in);
-        let src_out = src_in + rec_out - rec_in;
+        // The source side spans the media played: at 2x, twice the record length (M2 gives the speed).
+        let src_out = src_in + ((rec_out - rec_in) as f64 * c.speed).round() as i64;
         let line = |n: i64, reel: &str, how: &str, a: i64, b: i64, c: i64, d: i64| format!("{n:03}  {reel:<8} V     {how:<8} {} {} {} {}\n", tc(a), tc(b), tc(c), tc(d));
         let source = source_path(film, &c.source).to_string_lossy().replace('\\', "/");
         match seg.into {
@@ -1437,7 +1439,11 @@ pub fn write_edl(film: &Path, t: &Timeline, name: &str) -> String {
         if (c.speed - 1.0).abs() > 1e-9 {
             s.push_str(&format!("M2   AX       {:05.1}                {}\n", rate.timebase() as f64 * c.speed, tc(src_in)));
         }
-        s.push_str(&format!("* SOURCE FILE: {source}\n\n"));
+        s.push_str(&format!("* SOURCE FILE: {source}\n"));
+        if n == 1 {
+            s.push_str(&format!("* FPS: {}\n", rate.label()));
+        }
+        s.push('\n');
     }
     s
 }
@@ -1457,7 +1463,8 @@ fn edl_source(film: &Path, name: &str, path: Option<&str>) -> String {
     format!("assets/{name}")
 }
 
-/// Read a CMX 3600 EDL's video events. `fps` is the edit's rate when the EDL doesn't say.
+/// Read a CMX 3600 EDL's video events. `fps` is the edit's rate when the EDL doesn't say (a
+/// "* FPS:" comment anywhere does).
 pub fn read_edl(film: &Path, text: &str, fps: f64) -> Result<Timeline> {
     let mut fps = fps;
     for line in text.lines() {
