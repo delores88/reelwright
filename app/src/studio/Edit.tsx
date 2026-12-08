@@ -51,7 +51,7 @@ import { frameAt, levelsOf, paint, quant, wavePath } from "./edit/media";
 /* ------------------------------------------------------------ layout and local state */
 
 const HEAD = 128;
-const RULER = 28;
+const RULER = 36;
 const VH = 56;
 const AH = 44;
 const hOf = (t: TlTrack) => (t.kind === "video" ? VH : AH);
@@ -78,7 +78,9 @@ const [focusTitle, setFocusTitle] = createSignal(0);
 const tracks = () => (view.tl ? ops.shownTracks(view.tl) : []);
 const totalT = () => (view.tl ? ops.total(view.tl) : 0);
 const fpsOf = () => ops.fpsExact(view.tl?.fps ?? 30);
-const contentW = () => Math.max(viewW() - HEAD, (totalT() + Math.max(10, totalT() * 0.25)) * pps());
+/** Room past the end to drop and drag into: 10 s or a quarter of the edit, but never more than half
+    the view, so scrolling to the end of a long edit still shows its last shots. */
+const contentW = () => Math.max(viewW() - HEAD, totalT() * pps() + Math.min((viewW() - HEAD) / 2, Math.max(10, totalT() * 0.25) * pps()));
 const tracksH = () => tracks().reduce((a, t) => a + hOf(t), 0);
 const contentH = () => RULER + tracksH() + 36;
 /** The time range on screen, with a little margin. */
@@ -225,6 +227,8 @@ export function fit() {
 function onKey(e: KeyboardEvent) {
   const target = e.target as HTMLElement;
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable) return;
+  // A focused button keeps Space and Enter for itself.
+  if (target instanceof HTMLButtonElement && (e.key === " " || e.key === "Enter")) return;
   if (!tl()) return;
   if (e.key === "Escape" && drag) {
     cancelDrag();
@@ -826,6 +830,8 @@ function ItemView(props: { it: TlItem; track: TlTrack }) {
     return `Picture ${it.source}. ${where}.`;
   };
   const kindClass = () => (props.it.kind === "title" ? "k-ttl" : props.it.kind === "image" ? "k-img" : props.track.kind === "audio" ? "k-aud" : "k-vid");
+  // A long item that starts left of the view keeps its name at the view's left edge.
+  const labelPad = () => 6 + Math.max(0, Math.min(scrollX() - x(), w() - 120));
   return (
     <div
       class={`edit ${kindClass()}`}
@@ -845,7 +851,7 @@ function ItemView(props: { it: TlItem; track: TlTrack }) {
       <Show when={props.it.kind === "clip" && props.track.kind === "audio"}>
         <Wave it={props.it as TlClip} w={w()} />
       </Show>
-      <span class="edlbl">
+      <span class="edlbl" style={{ "padding-left": `${labelPad()}px` }}>
         <Show when={props.it.kind !== "clip"}>
           <I n={props.it.kind === "title" ? "title" : "image"} s="xs" />
         </Show>
@@ -1238,7 +1244,7 @@ function Body() {
     zoomTo(pps() * (e.deltaY < 0 ? 1.25 : 0.8), (scrollX() + ax) / pps(), ax);
   };
   return (
-    <div class="edtl" classList={{ [`tool-${tool()}`]: true }} tabIndex={0} ref={root} onKeyDown={onKey} aria-label="The edit's tracks">
+    <div class="edtl" classList={{ [`tool-${tool()}`]: true }} tabIndex={0} ref={root} aria-label="The edit's tracks">
       <div class="edscroll" ref={scroller} onScroll={onScroll} onWheel={onWheel} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={cancelDrag}>
         <div class="edcontent" style={{ width: `${HEAD + contentW()}px`, height: `${contentH()}px` }}>
           <div class="edrrow">
@@ -1301,7 +1307,7 @@ export function EditDock() {
   return (
     <div class="editband" classList={{ folded: isCollapsed("edit") }}>
       <DockFrame id="edit" sub={sub()} head={<HeadButtons />}>
-        <div class="ed">
+        <div class="ed" onKeyDown={onKey}>
           <Toolbar />
           <Show when={ed.note || ed.rendering}>
             <div class="ednote" role="status">

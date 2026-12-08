@@ -231,10 +231,10 @@ export const hooks = {
   /** Every accepted save: the base it carried, the revision it made, and the timeline. */
   timelineSaves: () => clone(saves),
   /**
-   * The film's chat edits the file: a new title on V2 by default (or `change` on a copy), a new
-   * revision, and the watcher's timeline-changed event.
+   * The film's chat edits the file: a new title on V2, a new revision, and the watcher's
+   * timeline-changed event (unless `silent`).
    */
-  chatEditsTimeline: (path = lastPath, text = "Added by the chat") => {
+  chatEditsTimeline: (path = lastPath, text = "Added by the chat", silent = false) => {
     const f = films[path];
     if (!f?.tl) return null;
     f.versions.push(clone(f.tl));
@@ -242,7 +242,8 @@ export const hooks = {
     const end = v2.items.reduce((m, i) => Math.max(m, i.at + (i.kind === "clip" ? (i.out - i.in) / i.speed : i.duration)), 0);
     v2.items.push({ id: "title-chat", kind: "title", text, sub: "", style: "text", pos: "tc", at: end + 1, duration: 3, anim: "fade" });
     f.rev++;
-    void emit("timeline-changed", { path, revision: f.rev });
+    // `silent`: the watcher has not noticed yet, so the dock's next save carries a stale base.
+    if (!silent) void emit("timeline-changed", { path, revision: f.rev });
     return f.rev;
   },
 };

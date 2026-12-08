@@ -34,13 +34,14 @@
 .edtl:focus-visible { box-shadow: inset 0 0 0 1px var(--hair), 0 0 0 2px var(--focus-ring); }
 .edscroll { flex: 1; min-width: 0; overflow: auto; position: relative; touch-action: none; overscroll-behavior: contain; }
 .edcontent { position: relative; }
-.edrrow { position: sticky; top: 0; z-index: 6; display: flex; height: 28px; background: var(--surf); box-shadow: 0 1px 0 var(--hair); }
+.edrrow { position: sticky; top: 0; z-index: 6; display: flex; height: 36px; background: var(--surf); box-shadow: 0 1px 0 var(--hair); }
 .edcorner { position: sticky; left: 0; z-index: 7; flex: none; width: 128px; display: flex; align-items: center; padding: 0 10px; background: var(--surf); box-shadow: 1px 0 0 var(--hair); font-family: var(--font-mono); font-size: 11px; color: var(--accent); }
 .edruler { position: relative; flex: none; height: 100%; overflow: hidden; }
 .edtick { position: absolute; bottom: 0; width: 1px; height: 4px; background: var(--faint); opacity: .7; }
 .edtick.mj { height: 9px; opacity: 1; }
-.edtick b { position: absolute; left: 4px; bottom: 7px; font-size: 11px; line-height: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.edmk { position: absolute; top: 2px; z-index: 2; display: flex; align-items: flex-start; gap: 3px; margin-left: -6px; }
+.edtick b { position: absolute; left: 4px; bottom: 6px; font-size: 11px; line-height: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* markers have the top row of the ruler to themselves; the time labels sit under them */
+.edmk { position: absolute; top: 1px; z-index: 2; display: flex; align-items: flex-start; gap: 3px; margin-left: -6px; }
 .edmk i { flex: none; width: 12px; height: 13px; background: var(--mk); clip-path: polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%); }
 .edmk em { max-width: 150px; padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, var(--mk) 24%, var(--surf)); color: var(--text); font-size: 11px; font-style: normal; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .edphh { position: absolute; bottom: 0; z-index: 3; width: 11px; height: 10px; margin-left: -5.5px; background: var(--text); clip-path: polygon(0 0, 100% 0, 100% 45%, 50% 100%, 0 45%); pointer-events: none; }
@@ -85,8 +86,10 @@
 .tool-slip .edit.k-vid, .tool-slip .edit.k-aud { cursor: grab; }
 
 /* cuts and dissolves */
-.edcut { position: absolute; top: 50%; z-index: 4; width: 14px; height: 20px; margin: -10px 0 0 -7px; border-radius: 3px; cursor: ew-resize; }
-.edcut::after { content: ""; position: absolute; inset: 4px 5px; border-radius: 2px; background: var(--text); opacity: 0; }
+/* The dissolve handle is a small tab on the top edge of a cut, so the clip edges below it stay free
+   for trimming and rolling. */
+.edcut { position: absolute; top: 0; z-index: 4; width: 16px; height: 11px; margin-left: -8px; border-radius: 0 0 4px 4px; cursor: ew-resize; }
+.edcut::after { content: ""; position: absolute; left: 4px; right: 4px; top: 0; height: 6px; border-radius: 0 0 3px 3px; background: var(--text); opacity: 0; }
 .edlane:hover .edcut::after { opacity: .5; }
 .edcut:hover::after { opacity: .9; }
 .tool-blade .edcut, .tool-title .edcut { display: none; }
@@ -98,17 +101,19 @@
   box-shadow: inset 0 0 0 1.5px var(--text); }
 
 /* playhead, snap line, marquee */
-.edph { position: absolute; top: 28px; z-index: 4; width: 1px; margin-left: -.5px; background: var(--text); pointer-events: none; }
-.edsnap { position: absolute; top: 28px; z-index: 4; width: 1px; margin-left: -.5px; background: var(--accent-fill); box-shadow: 0 0 0 1px var(--accent-soft); pointer-events: none; }
+.edph { position: absolute; top: 36px; z-index: 4; width: 1px; margin-left: -.5px; background: var(--text); pointer-events: none; }
+.edsnap { position: absolute; top: 36px; z-index: 4; width: 1px; margin-left: -.5px; background: var(--accent-fill); box-shadow: 0 0 0 1px var(--accent-soft); pointer-events: none; }
 .edmarq { position: absolute; z-index: 4; border: 1px solid var(--accent); background: var(--accent-soft); opacity: .7; pointer-events: none; }
 .edadd { position: sticky; left: 0; z-index: 5; display: flex; align-items: center; gap: var(--sp-1); width: max-content; height: 36px; padding: 0 var(--sp-2); }
 
 /* the selection's settings */
-.edins { flex: none; display: flex; align-items: center; gap: var(--sp-3); height: 40px; padding: 0 var(--sp-3); overflow-x: auto; overflow-y: hidden; font-size: var(--fs-caption); white-space: nowrap; scrollbar-width: thin; }
+/* wraps onto a second line in a narrow dock rather than hiding fields off the edge */
+.edins { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--sp-3); min-height: 40px; padding: 6px var(--sp-3); font-size: var(--fs-caption); white-space: nowrap; }
+.edins > .faint { white-space: normal; }
 .edf { flex: none; display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .edf input, .edf select { height: 26px; padding: 0 6px; border-radius: var(--r-ctl); border: 1px solid var(--stroke-ctl); background: var(--raise); color: var(--text); font: inherit; }
 .edf input.num { width: 64px; }
-.edf.wide input { width: 190px; }
+.edf.wide input { width: 160px; }
 .edf i { font-style: normal; color: var(--faint); }
 .edsrc { flex: none; display: flex; align-items: center; gap: 6px; max-width: 240px; font-weight: var(--fw-strong); color: var(--text); }
 .edro { flex: none; display: flex; align-items: center; gap: 6px; color: var(--muted); }
