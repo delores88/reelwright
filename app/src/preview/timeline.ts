@@ -1,0 +1,272 @@
+// The browser preview's answers to the edit timeline's commands (docs/TIMELINE.md section 3), so
+// the Edit dock can be driven headless before the engine side lands. Never in the app (install.ts
+// is development-only). A film's edit is kept here with its revision and versions: a save with a
+// stale base is refused like the engine refuses it, Undo restores the newest version, and the
+// headless checks can make "the chat" change the file (timeline-changed) behind the dock's back.
+//
+// URL switches: ?edit=none (the film has no edit yet), ?edit=big (240 shots, for speed checks).
+import { emit } from "@tauri-apps/api/event";
+import type { Interchange, NewFrom, Timeline, TlClip, TlItem, TlTrack } from "../engine/timeline";
+
+interface FilmEdit {
+  tl: Timeline | null;
+  rev: number;
+  versions: Timeline[];
+}
+const films: Record<string, FilmEdit> = {};
+const calls: { cmd: string; args: Record<string, unknown> }[] = [];
+const saves: { base: unknown; revision: number; timeline: Timeline }[] = [];
+const exported = new Map<string, Timeline>();
+let lastPath = "";
+
+/** The chat-made shots the sample film's edit is cut from (each plays the preview's 12-second clip). */
+const SHOTS = [
+  "out/clips/01-doors-open.mp4",
+  "out/clips/02-counter-wide.mp4",
+  "out/clips/03-shelves-reset.mp4",
+  "out/clips/04-price-labels.mp4",
+  "out/clips/05-close-up-hands.mp4",
+  "out/clips/06-first-customer.mp4",
+  "out/clips/07-checkout.mp4",
+  "out/clips/08-street-evening.mp4",
+];
+const MUSIC = "assets/music/morning-bed.wav";
+const SHOT_LEN = 12;
+const MUSIC_LEN = 150;
+
+const base = (tracks: TlTrack[], markers: Timeline["markers"] = []): Timeline => ({ version: 1, fps: 30, width: 1920, height: 1080, sample_rate: 48000, tracks, markers });
+const track = (id: string, kind: "video" | "audio", items: TlItem[] = []): TlTrack => ({ id, kind, name: id, muted: false, locked: false, items });
+const clip = (id: string, source: string, inP: number, out: number, at: number, link: string | null, extra: Partial<TlClip> = {}): TlClip => ({
+  id, kind: "clip", source, in: inP, out, at, speed: 1, volume_db: 0, muted: false, link, transition_in: null, effects: {}, ...extra,
+});
+
+/** The sample film's edit: eight shots with their sound, a dissolve, titles, a logo, a music bed and markers. */
+function sampleEdit(): Timeline {
+  // [source, in, out]; each shot is cut from its 12-second file with spare footage on both sides.
+  const cuts: [number, number, number][] = [[0, 1.0, 7.5], [1, 2.0, 8.0], [2, 1.5, 9.5], [3, 2.0, 6.5], [4, 3.0, 8.0], [5, 1.0, 9.0], [6, 2.5, 7.5], [7, 1.5, 10.0]];
+  const v: TlItem[] = [];
+  const a: TlItem[] = [];
+  let at = 0;
+  cuts.forEach(([s, i, o], n) => {
+    const id = `clip-${n + 1}`;
+    const sid = `sound-${n + 1}`;
+    // A half-second dissolve into the fourth shot: it overlaps the third by 0.5 s.
+    const dis = n === 3 ? 0.5 : 0;
+    const start = at - dis;
+    v.push(clip(id, SHOTS[s], i - dis, o, start, sid, dis ? { transition_in: { type: "dissolve", duration: dis } } : {}));
+    a.push(clip(sid, SHOTS[s], i - dis, o, start, id, dis ? { transition_in: { type: "dissolve", duration: dis }, volume_db: -3 } : { volume_db: -3 }));
+    at = start + (o - (i - dis));
+  });
+  const total = at;
+  return base(
+    [
+      track("V1", "video", v),
+      track("V2", "video", [
+        { id: "title-1", kind: "title", text: "Shelf Reset Basics", sub: "Morning routine", style: "title", pos: "mc", at: 0.5, duration: 3.5, anim: "fade" },
+        { id: "title-2", kind: "title", text: "Store lead", sub: "Morning shift", style: "lower", pos: "bl", at: 14, duration: 4, anim: "slide" },
+        { id: "image-1", kind: "image", source: "assets/logo.png", at: total - 6, duration: 6, x: 0.82, y: 0.06, w: 0.14, h: 0.08, opacity: 0.85 },
+      ]),
+      track("A1", "audio", a),
+      track("A2", "audio", [clip("music-1", MUSIC, 4, 4 + total, 0, null, { volume_db: -14 })]),
+    ],
+    [
+      { at: 0, name: "Open", color: "blue" },
+      { at: 20, name: "The reset", color: "green" },
+      { at: 38, name: "Close", color: "purple" },
+    ],
+  );
+}
+
+/** A long edit: 240 two-second shots with their sound, and the music under all of it. */
+function bigEdit(): Timeline {
+  const v: TlItem[] = [];
+  const a: TlItem[] = [];
+  for (let n = 0; n < 240; n++) {
+    const at = n * 2;
+    const inP = 1 + (n % 5);
+    v.push(clip(`clip-${n + 1}`, SHOTS[n % SHOTS.length], inP, inP + 2, at, `sound-${n + 1}`));
+    a.push(clip(`sound-${n + 1}`, SHOTS[n % SHOTS.length], inP, inP + 2, at, `clip-${n + 1}`));
+  }
+  return base([track("V1", "video", v), track("V2", "video"), track("A1", "audio", a), track("A2", "audio", [clip("music-1", MUSIC, 0, 480, 0, null, { volume_db: -14 })])], [
+    { at: 120, name: "Part two", color: "blue" },
+    { at: 300, name: "Part three", color: "green" },
+  ]);
+}
+
+function fresh(from: NewFrom | "big"): Timeline {
+  if (from === "big") return bigEdit();
+  if (from === "empty") return base([track("V1", "video"), track("A1", "audio")]);
+  if (from === "assets") {
+    // Every asset in a row, each its whole length (the shots, then the logo as a 5-second still).
+    const v: TlItem[] = [];
+    const a: TlItem[] = [];
+    SHOTS.slice(0, 4).forEach((s, n) => {
+      v.push(clip(`clip-${n + 1}`, s, 0, SHOT_LEN, n * SHOT_LEN, `sound-${n + 1}`));
+      a.push(clip(`sound-${n + 1}`, s, 0, SHOT_LEN, n * SHOT_LEN, `clip-${n + 1}`));
+    });
+    v.push({ id: "image-1", kind: "image", source: "assets/logo.png", at: 4 * SHOT_LEN, duration: 5, x: 0, y: 0, w: 1, h: 1, opacity: 1 });
+    return base([track("V1", "video", v), track("A1", "audio", a), track("A2", "audio", [clip("music-1", MUSIC, 0, MUSIC_LEN, 0, null)])]);
+  }
+  return sampleEdit();
+}
+
+function filmOf(path: string): FilmEdit {
+  lastPath = path;
+  if (!films[path]) {
+    const q = new URLSearchParams(location.search).get("edit");
+    films[path] = { tl: q === "none" ? null : fresh(q === "big" ? "big" : "clips"), rev: 1, versions: [] };
+  }
+  return films[path];
+}
+/**
+ * This mock's store, for the other preview mocks that change the edit (the Transcript panel's
+ * transcript_cut): read a film's edit, and replace it the way a save does (the old one kept for
+ * Undo, a new revision). `put` returns the new revision, or null when the film has no edit.
+ */
+export const editStore = {
+  get: (path: string): { timeline: Timeline; revision: number } | null => {
+    const f = filmOf(path);
+    return f.tl ? { timeline: clone(f.tl), revision: f.rev } : null;
+  },
+  put: (path: string, timeline: Timeline): number | null => {
+    const f = filmOf(path);
+    if (!f.tl) return null;
+    f.versions.push(clone(f.tl));
+    f.tl = clone(timeline);
+    f.rev++;
+    return f.rev;
+  },
+};
+const refuse = (title: string, detail: string, fix: string, kind = "refused") => {
+  throw { kind, title, detail, fix };
+};
+const clone = <T>(x: T): T => structuredClone(x);
+const slug = (path: string) =>
+  (path.split(/[\\/]/).pop() ?? "film")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+/** Sound levels for a source: steady speech-like shapes for the shots, a slow swell for the music. */
+function levelsFor(source: string): number[] {
+  const seed = [...source].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const len = source === MUSIC ? MUSIC_LEN : SHOT_LEN;
+  return Array.from({ length: Math.round(len / 0.05) }, (_, i) => {
+    if (source === MUSIC) return Math.round(48 + 18 * Math.sin(i / 37) + 10 * Math.sin(i / 7 + seed));
+    const word = Math.abs(Math.sin(i / (4 + (seed % 5)) + seed)) * (0.55 + 0.45 * Math.sin(i / 23 + seed));
+    return Math.round(Math.max(0, 22 + 66 * word));
+  });
+}
+const isShot = (file: string) => SHOTS.includes(file) || /^out\/edit\//.test(file) || /^out\/[^/]+-edit\.(mp4|mov)$/.test(file);
+
+export async function answer(cmd: string, args: Record<string, unknown>): Promise<unknown> {
+  const path = String(args.path ?? "");
+  switch (cmd) {
+    case "timeline_get": {
+      calls.push({ cmd, args: clone(args) });
+      const f = filmOf(path);
+      return { timeline: clone(f.tl), revision: f.rev };
+    }
+    case "timeline_save": {
+      calls.push({ cmd, args: clone(args) });
+      const f = filmOf(path);
+      if (args.base !== f.rev) refuse("The edit changed since you opened it", "Someone else (the film's chat) saved the edit after you opened it.", "It reloads with the newest version.", "stale");
+      if (f.tl) f.versions.push(clone(f.tl));
+      f.tl = clone(args.timeline as Timeline);
+      f.rev++;
+      saves.push({ base: args.base, revision: f.rev, timeline: clone(f.tl) });
+      return { revision: f.rev };
+    }
+    case "timeline_new": {
+      calls.push({ cmd, args: clone(args) });
+      const f = filmOf(path);
+      if (f.tl) f.versions.push(clone(f.tl));
+      f.tl = fresh(args.from as NewFrom);
+      f.rev++;
+      return { timeline: clone(f.tl), revision: f.rev };
+    }
+    case "timeline_undo": {
+      calls.push({ cmd, args: clone(args) });
+      const f = filmOf(path);
+      const prev = f.versions.pop();
+      if (!prev) refuse("Nothing to undo", "The edit has no earlier version.", "");
+      f.tl = prev!;
+      f.rev++;
+      return { timeline: clone(f.tl), revision: f.rev };
+    }
+    case "timeline_render": {
+      calls.push({ cmd, args: clone(args) });
+      if (!filmOf(path).tl) refuse("There is no edit to render", "The film has no edit yet.", "Start one first.");
+      for (const pct of [8, 30, 55, 80, 100]) {
+        await new Promise((r) => setTimeout(r, 90));
+        void emit("timeline-progress", { pct });
+      }
+      const master = args.format !== "h264" && args.format !== "hevc10";
+      return args.quality === "preview" ? "out/edit/preview.mp4" : `out/${slug(path)}-edit.${master ? "mov" : "mp4"}`;
+    }
+    case "timeline_export": {
+      calls.push({ cmd, args: clone(args) });
+      const f = filmOf(path);
+      if (!f.tl) refuse("There is no edit to export", "The film has no edit yet.", "Start one first.");
+      const ext: Record<Interchange, string> = { otio: "otio", fcpxml: "fcpxml", xml: "xml", edl: "edl" };
+      const file = `out/${slug(path)}-edit.${ext[args.to as Interchange]}`;
+      exported.set(file, clone(f.tl!));
+      return file;
+    }
+    case "timeline_import": {
+      calls.push({ cmd, args: clone(args) });
+      const f = filmOf(path);
+      const file = String(args.file);
+      if (!/\.(otio|fcpxml|xml|edl)$/i.test(file)) refuse("That is not a timeline file", `${file} is not .otio, .fcpxml, .xml or .edl.`, "Pick one of those.");
+      if (f.tl) f.versions.push(clone(f.tl));
+      // A file exported here comes back as it was written (an EDL keeps one video track only).
+      const back = exported.get(file);
+      f.tl = back ? clone(back) : sampleEdit();
+      if (/\.edl$/i.test(file)) f.tl.tracks = f.tl.tracks.filter((t) => t.id === "V1").map((t) => ({ ...t, items: t.items.map((i) => (i.kind === "clip" ? { ...i, link: null } : i)) }));
+      f.rev++;
+      return { timeline: clone(f.tl), revision: f.rev };
+    }
+    case "harness_media": {
+      const file = String(args.file ?? "");
+      if (isShot(file)) return { path: "/preview-clip.mp4", modified_ms: 1 };
+      return undefined;
+    }
+    case "harness_levels": {
+      const file = String(args.file ?? "");
+      if (SHOTS.includes(file) || file === MUSIC) return levelsFor(file);
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+/** For the headless checks (via window.__rwPreview). */
+export const hooks = {
+  /** The film's edit as the pretend disk holds it now. */
+  timeline: (path = lastPath) => clone(films[path]?.tl ?? null),
+  timelineRevision: (path = lastPath) => films[path]?.rev ?? null,
+  /** The film path the dock last asked about (what rw-timeline-saved events carry). */
+  timelinePath: () => lastPath,
+  /** Another writer (a transcript cut) replaces the edit, as editStore.put. */
+  putTimeline: (timeline: Timeline, path = lastPath) => editStore.put(path, timeline),
+  /** Every timeline command with its arguments, oldest first. */
+  timelineCalls: () => clone(calls),
+  /** Every accepted save: the base it carried, the revision it made, and the timeline. */
+  timelineSaves: () => clone(saves),
+  /**
+   * The film's chat edits the file: a new title on V2, a new revision, and the watcher's
+   * timeline-changed event (unless `silent`).
+   */
+  chatEditsTimeline: (path = lastPath, text = "Added by the chat", silent = false) => {
+    const f = films[path];
+    if (!f?.tl) return null;
+    f.versions.push(clone(f.tl));
+    const v2 = f.tl.tracks.find((t) => t.id === "V2") ?? f.tl.tracks.find((t) => t.kind === "video")!;
+    const end = v2.items.reduce((m, i) => Math.max(m, i.at + (i.kind === "clip" ? (i.out - i.in) / i.speed : i.duration)), 0);
+    v2.items.push({ id: "title-chat", kind: "title", text, sub: "", style: "text", pos: "tc", at: end + 1, duration: 3, anim: "fade" });
+    f.rev++;
+    // `silent`: the watcher has not noticed yet, so the dock's next save carries a stale base.
+    if (!silent) void emit("timeline-changed", { path, revision: f.rev });
+    return f.rev;
+  },
+};

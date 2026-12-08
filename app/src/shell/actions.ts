@@ -89,6 +89,8 @@ export function closeCurrentFilm() {
   closeReview();
   forgetGates();
   closeFilm();
+  // Closed on purpose: the next start opens the Library, not this film.
+  setUi("lastFilm", null);
   show("library");
 }
 

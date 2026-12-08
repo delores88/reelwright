@@ -23,6 +23,7 @@ import * as s5 from "./slice5";
 import * as snd from "./sound";
 import * as trayp from "./tray";
 import * as f02 from "./film02";
+import * as tlp from "./timeline";
 import { e3Audio, e3Board, e3Film, e3Open, isE3, loadE3 } from "./e3";
 import { draftReview, isDraftGate } from "./draft";
 import { e2eChat, e2eFilm, e2eJob, e2eMedia, e2eNotes, e2eOpen, e2eReview, isE2E, loadReceipt } from "./e2e";
@@ -514,6 +515,8 @@ export function installPreview() {
   let reviewWriteBlocked = q.has("blockreviewsave");
   // For the headless checks only (this file is never in the app): change things behind the interface's back.
   (window as { __rwPreview?: unknown }).__rwPreview = {
+    /** The edit timeline's pretend disk and calls (preview/timeline.ts). */
+    ...tlp.hooks,
     /** Another editor changes a line of the script on disk; the review on screen still shows the old one. */
     editScriptElsewhere: async (text: string, path = lastReviewed) => {
       const r = await reviewOf(path);
@@ -640,6 +643,9 @@ export function installPreview() {
         const plain = !w || (!w.model && !w.effort && w.behavior !== "do" && !w.attach.length && w.script_timeout_seconds == null);
         if (!(switchedDone.delete(String(args.path)) && plain)) writerRuns.push({ cmd, provider: String(args.provider) });
       }
+      // The edit timeline (0.7.0, preview/timeline.ts), before the clip media and levels below.
+      const edit = await tlp.answer(cmd, args);
+      if (edit !== undefined) return edit;
       const two = await f02.answer(cmd, args);
       if (two !== undefined) return two;
       const four = await s4p.answer(cmd, args);
