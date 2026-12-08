@@ -653,12 +653,14 @@ pub fn arguments(g: &Graph, quality: Quality, format: Format, sample_rate: u32, 
 
 /// The encoder a render's picture would use on the graphics card (0.8.0), or None for the
 /// processor: a preview on the card whenever it can (it's a scratch file); a final only when
-/// the user asked (`gpu`, Use the graphics card), and only for an 8-bit 4:2:0 picture saved as
-/// H.264 or HEVC. 10-bit pictures and the masters stay on the processor.
+/// the user asked (`gpu`, Use the graphics card), and only for 4:2:0: H.264 from an 8-bit
+/// picture, or HEVC, which the edit composes in 10-bit, as NVENC's Main 10 (p010). 10-bit
+/// H.264, 4:2:2 and the masters stay on the processor.
 pub fn card_encoder(g: &Graph, quality: Quality, format: Format, gpu: bool) -> Option<&'static str> {
+    let card_keeps = matches!((format, g.pix_fmt), (Format::H264, "yuv420p") | (Format::Hevc10, "yuv420p10le"));
     match quality {
         Quality::Preview => Some("h264_nvenc"),
-        Quality::Final if gpu && g.pix_fmt == "yuv420p" && gpu::args(format, Some(g.pix_fmt)).is_some() => gpu::encoder(format),
+        Quality::Final if gpu && card_keeps && gpu::args(format, Some(g.pix_fmt)).is_some() => gpu::encoder(format),
         Quality::Final => None,
     }
 }

@@ -56,8 +56,8 @@ The Studio watches `edit/timeline.json` and emits `timeline-changed { path, revi
 
 **The graphics card (0.8.0).** Nothing about the card is in `edit/timeline.json`, which is the edit itself.
 - A preview is encoded on an NVIDIA card (`h264_nvenc`) whenever the card works on this PC. If that fails, the preview is made again on the processor, without a message.
-- A final goes on the card only when `gpu` is true. The app sends `gpu` when the user has ticked Use the graphics card, the same choice Finish uses, kept between runs.
-  - It also needs an 8-bit 4:2:0 picture saved as H.264 or HEVC. An edit composed in 10-bit stays on the processor: one with 10-bit sources, or any HEVC final, which the timeline composes in 10-bit. So do the masters.
+- A final goes on the card only when `gpu` is true. The app sends `gpu` when the user has ticked Use the graphics card, one choice kept between runs, shown in Finish and in the Edit dock's Render menu.
+  - It also needs 4:2:0. H.264 goes to the card from an 8-bit picture (`h264_nvenc`); an edit with 10-bit sources is composed in 10-bit, and 10-bit H.264 stays on the processor. HEVC, always composed in 10-bit 4:2:0, goes to the card as Main 10 (`hevc_nvenc`, `p010le`). The 4:2:2 and 4:4:4 masters (ProRes, DNxHR) stay on the processor.
   - A final that fails on the card is made again on the processor, without a message.
 
 ## 4. Rendering

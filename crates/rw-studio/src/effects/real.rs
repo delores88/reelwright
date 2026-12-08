@@ -695,15 +695,16 @@ fn a_timeline_clip_gets_its_lut_cleanup_and_stabilizing() {
 }
 
 /// The edit's renders and the graphics card (docs/TIMELINE.md section 3): a preview on the card
-/// whenever it works, a final only when asked, and an HEVC final (composed in 10-bit) on the
-/// processor. x264 and x265 sign the streams they write and NVENC doesn't, so the signature
-/// says which made it.
+/// whenever it works; a final only when asked, and only for 4:2:0: H.264 from an 8-bit picture,
+/// or HEVC as NVENC's Main 10. 10-bit H.264 and the masters stay on the processor. x264 and x265
+/// sign the streams they write and NVENC doesn't, so the signature says which made it.
 #[test]
 #[ignore]
 fn the_edit_renders_on_the_card_as_asked() {
     use crate::timeline::{self, render::{self as tl, Quality}};
+    use finish::Format;
     let ff = ff();
-    if !crate::effects::gpu::works(&ff, "h264_nvenc") {
+    if !crate::effects::gpu::works(&ff, "h264_nvenc") || !crate::effects::gpu::works(&ff, "hevc_nvenc") {
         println!("no NVENC with this ffmpeg on this PC: nothing to check");
         return;
     }
@@ -711,28 +712,55 @@ fn the_edit_renders_on_the_card_as_asked() {
         "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=2", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
     ]);
-    let t = serde_json::json!({
-        "version": 1, "fps": 30, "width": 320, "height": 180, "sample_rate": 48000,
-        "tracks": [{ "id": "V1", "kind": "video", "name": "V1", "muted": false, "locked": false, "items": [{
-            "id": "v", "kind": "clip", "source": "assets/a.mp4", "in": 0.0, "out": 2.0, "at": 0.0, "speed": 1.0,
-            "volume_db": 0, "muted": false, "link": null, "transition_in": null, "effects": {},
-        }] }],
-        "markers": [],
-    });
-    let t = timeline::parse(serde_json::to_vec(&t).unwrap().as_slice()).unwrap();
-    let run = |q, f, gpu| tl::render_on(&ff, film.path(), &t, q, f, gpu, |_| {}).unwrap();
-    let preview = run(Quality::Preview, finish::Format::H264, false);
-    let cpu = run(Quality::Final, finish::Format::H264, false);
-    let card = run(Quality::Final, finish::Format::H264, true);
-    let hevc = run(Quality::Final, finish::Format::Hevc10, true);
+    // A 10-bit 4:2:2 camera file beside it.
+    let ten_file = film.path().join("assets").join("ten.mov").to_string_lossy().into_owned();
+    ffmpeg(&[
+        "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=2", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+        "-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le", "-shortest", &ten_file,
+    ]);
+    let edit = |source: &str| {
+        let t = serde_json::json!({
+            "version": 1, "fps": 30, "width": 320, "height": 180, "sample_rate": 48000,
+            "tracks": [{ "id": "V1", "kind": "video", "name": "V1", "muted": false, "locked": false, "items": [{
+                "id": "v", "kind": "clip", "source": source, "in": 0.0, "out": 2.0, "at": 0.0, "speed": 1.0,
+                "volume_db": 0, "muted": false, "link": null, "transition_in": null, "effects": {},
+            }] }],
+            "markers": [],
+        });
+        timeline::parse(serde_json::to_vec(&t).unwrap().as_slice()).unwrap()
+    };
+    let (t, ten) = (edit("assets/a.mp4"), edit("assets/ten.mov"));
+    let run = |t: &timeline::Timeline, q, f, gpu| tl::render_on(&ff, film.path(), t, q, f, gpu, |_| {}).unwrap();
+    let preview = run(&t, Quality::Preview, Format::H264, false);
+    let cpu = run(&t, Quality::Final, Format::H264, false);
+    let card = run(&t, Quality::Final, Format::H264, true);
+    let hevc_cpu = run(&t, Quality::Final, Format::Hevc10, false);
+    let hevc_card = run(&t, Quality::Final, Format::Hevc10, true);
+    let ten_h264 = run(&ten, Quality::Final, Format::H264, true);
+    let prores = run(&t, Quality::Final, Format::ProresHq, true);
     let signed = |rel: &str, by: &str| std::fs::read(film.path().join(rel)).unwrap().windows(by.len()).any(|w| w == by.as_bytes());
-    for rel in [&preview, &cpu, &card, &hevc] {
+    // The picture stream as ffmpeg describes it: codec (profile), pixel format, size...
+    let video = |rel: &str| {
+        let out = Command::new(&ff).args(["-hide_banner", "-nostdin", "-i"]).arg(film.path().join(rel)).stdin(Stdio::null()).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stderr).into_owned();
+        text.lines().find_map(|l| l.split_once("Video: ").map(|(_, v)| v.trim().to_owned())).unwrap_or_default()
+    };
+    for rel in [&preview, &cpu, &card, &hevc_cpu, &hevc_card, &ten_h264, &prores] {
         let p = finish::probe(&ff, &film.path().join(rel)).unwrap();
-        println!("{rel}: {:.2} s, {:?}, signed by x264 {}, by x265 {}", p.seconds, p.vcodec, signed(rel, "x264 - core"), signed(rel, "x265 (build"));
+        let v = video(rel);
+        println!("{rel}: {:.2} s, {}, signed by x264 {}, by x265 {}", p.seconds, v.split(", ").take(2).collect::<Vec<_>>().join(", "), signed(rel, "x264 - core"), signed(rel, "x265 (build"));
         assert!((p.seconds - 2.0).abs() < 0.05, "{rel}: {} s", p.seconds);
     }
     assert!(!signed(&preview, "x264 - core"), "the preview wasn't made on the card");
     assert!(signed(&cpu, "x264 - core"), "a final without Use the graphics card left the processor");
-    assert!(!signed(&card, "x264 - core"), "a final with Use the graphics card wasn't made on the card");
-    assert!(signed(&hevc, "x265 (build"), "an HEVC final (composed in 10-bit) left the processor");
+    assert!(!signed(&card, "x264 - core") && video(&card).starts_with("h264 "), "a final with Use the graphics card wasn't made on the card: {}", video(&card));
+    // HEVC: the processor's x265 unticked; ticked, NVENC's Main 10 in 10-bit 4:2:0.
+    assert!(signed(&hevc_cpu, "x265 (build") && video(&hevc_cpu).starts_with("hevc (Main 10)"), "unticked HEVC: {}", video(&hevc_cpu));
+    let v = video(&hevc_card);
+    assert!(!signed(&hevc_card, "x265 (build") && v.starts_with("hevc (Main 10)") && v.contains("yuv420p10le"), "ticked HEVC wasn't NVENC Main 10 4:2:0: {v}");
+    // 10-bit H.264 and a 4:2:2 master stay on the processor even when ticked.
+    let v = video(&ten_h264);
+    assert!(signed(&ten_h264, "x264 - core") && v.contains("yuv420p10le"), "10-bit H.264 left the processor: {v}");
+    let v = video(&prores);
+    assert!(v.starts_with("prores") && v.contains("yuv422p10le"), "the ProRes master: {v}");
 }

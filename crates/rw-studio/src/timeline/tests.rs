@@ -413,7 +413,7 @@ fn clip_effects_render_with_what_prepare_found() {
 /// The graphics card: previews whenever it works, finals only when asked and only for an 8-bit
 /// 4:2:0 picture as H.264 or HEVC (TIMELINE.md section 3).
 #[test]
-fn the_card_takes_previews_and_asked_for_8_bit_finals() {
+fn the_card_takes_previews_and_asked_for_4_2_0_finals() {
     let scratch = tempfile::tempdir().unwrap();
     let film = Path::new("C:/films/demo");
     let fonts = Fonts { regular: None, semibold: None, bold: None };
@@ -423,9 +423,17 @@ fn the_card_takes_previews_and_asked_for_8_bit_finals() {
     assert_eq!(render::card_encoder(&preview, Quality::Preview, Format::H264, false), Some("h264_nvenc"));
     assert_eq!(render::card_encoder(&h264, Quality::Final, Format::H264, false), None);
     assert_eq!(render::card_encoder(&h264, Quality::Final, Format::H264, true), Some("h264_nvenc"));
-    // HEVC is composed in 10-bit, and a master is a master: both stay on the processor.
-    assert_eq!((hevc.pix_fmt, render::card_encoder(&hevc, Quality::Final, Format::Hevc10, true)), ("yuv420p10le", None));
-    assert_eq!(render::card_encoder(&prores, Quality::Final, Format::ProresHq, true), None);
+    // HEVC is composed in 10-bit 4:2:0 and goes to the card as Main 10 when asked; a master
+    // (4:2:2 ProRes) stays on the processor.
+    assert_eq!((hevc.pix_fmt, render::card_encoder(&hevc, Quality::Final, Format::Hevc10, true)), ("yuv420p10le", Some("hevc_nvenc")));
+    assert_eq!(render::card_encoder(&hevc, Quality::Final, Format::Hevc10, false), None);
+    assert_eq!((prores.pix_fmt, render::card_encoder(&prores, Quality::Final, Format::ProresHq, true)), ("yuv422p10le", None));
+    let dnx = g(Quality::Final, Format::DnxhrHqx);
+    assert_eq!(render::card_encoder(&dnx, Quality::Final, Format::DnxhrHqx, true), None);
+    let hevc_args = render::arguments_on(&hevc, Quality::Final, Format::Hevc10, 48000, Path::new("g.txt"), Path::new("o.mp4"), true).join(" ");
+    assert!(hevc_args.contains("-c:v hevc_nvenc") && hevc_args.contains("-pix_fmt p010le") && !hevc_args.contains("libx265"), "{hevc_args}");
+    let hevc_cpu = render::arguments_on(&hevc, Quality::Final, Format::Hevc10, 48000, Path::new("g.txt"), Path::new("o.mp4"), false).join(" ");
+    assert!(hevc_cpu.contains("libx265") && !hevc_cpu.contains("nvenc"), "{hevc_cpu}");
     let mut ten = t.clone();
     if let Item::Clip(c) = &mut ten.tracks[0].items[0] {
         c.source = "assets/ten.mov".into();
