@@ -882,15 +882,16 @@ export function installPreview() {
         case "harness_levels":
           return Array.from({ length: 600 }, (_, i) => Math.round(55 + 30 * Math.abs(Math.sin(i / 9)) * (0.6 + 0.4 * Math.sin(i / 53))));
         // Preview only (?clip=1): the 0.8.0 pro post tools. Scopes are drawn from the player's frame
-        // (preview/scopes.ts); the graphics card is there unless ?gpu=0; the film's edit has dialogue
-        // and music stems (its LUT is in state/finish.ts, with the clip).
+        // (preview/scopes.ts); the graphics card is there unless ?gpu=0; the stems come from the
+        // pretend edit as the engine reads them (preview/timeline.ts), on any film; the clip's LUT
+        // is in state/finish.ts.
         case "harness_scopes":
           await new Promise((go) => setTimeout(go, 200));
           return previewScopes(Number((args as { at: number }).at) || 0);
         case "harness_gpu":
           return q.get("gpu") !== "0";
         case "film_stems_plan":
-          return q.get("clip") === "1" ? { stems: [{ name: "dialogue", tracks: ["Dialogue"] }, { name: "music", tracks: ["Music"] }], seconds: 42, sample_rate: 48000 } : null;
+          return tlp.stemsPlan(String((args as { path?: string }).path ?? ""));
         case "film_stems": {
           await new Promise((go) => setTimeout(go, 900));
           return ["out/stems/dialogue.wav", "out/stems/music.wav"];
