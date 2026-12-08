@@ -95,7 +95,7 @@ bindPlayer(
   () => sessionClip(),
   async (path, rel, at) => {
     const url = mediaUrl(await studio.harnessMedia(path, rel));
-    setSessionClip({ film: path, path: rel, title: "Edit preview", url, edit: true });
+    setSessionClip({ film: path, path: rel, title: "Edit preview", url, edit: true, fps: view.tl?.fps ?? 30 });
     setFilm("playhead", at);
     refreshSource();
     setTimeout(() => {

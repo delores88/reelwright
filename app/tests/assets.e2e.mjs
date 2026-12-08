@@ -107,6 +107,26 @@ await check("drop a clip and a .cube on the bin: the Scenes dock and the LUT lis
   return `heard once for ${film.split(/[\\/]/).pop()}; LUT list ${(await luts()).join(", ")}; Scenes: ${label.split("\n")[0]}, look.mp4 plays`;
 });
 
+await check("a film clip in the player keeps the film's 60 frames a second (only an edit's preview counts at the edit's rate)", async () => {
+  const video = () => page.evaluate(() => {
+    const v = [...document.querySelectorAll("video")].find((x) => x.src.includes("preview-clip.mp4"));
+    return v ? { paused: v.paused, t: v.currentTime } : null;
+  });
+  if (!(await video())?.paused) await page.locator(".pbar button.playb").click();
+  await page.waitForFunction(() => [...document.querySelectorAll("video")].find((x) => x.src.includes("preview-clip.mp4"))?.paused, null, { timeout: 5000 });
+  await page.locator('.pbar button[aria-label^="Go to start"]').click();
+  const fwd = page.locator('.pbar button[aria-label^="Forward one frame"]');
+  for (let i = 0; i < 3; i++) await fwd.click();
+  await page.waitForTimeout(200);
+  const tc = (await page.locator(".pbar .tc").innerText()).split("/")[0].trim();
+  const v = await video();
+  assert(tc === "00:00:00:03", `three frames on, the transport says ${tc}`);
+  // The video reports the time of the frame it shows (the sample clip is 30 fps): 3/60 s is
+  // within one of its frames, and three edit-rate steps (0.1 s) are not.
+  assert(Math.abs(v.t - 3 / 60) < 0.03, `the picture is at ${v.t} s, not 3/60 s`);
+  return `three frames on: ${tc}, the picture at ${v.t.toFixed(3)} s`;
+});
+
 await check("the Assets dock lists each dropped file once, in the bin", async () => {
   const names = await binNames();
   assert(names.includes("look.mp4") && names.includes("swap.cube"), `bin: ${names}`);

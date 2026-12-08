@@ -554,6 +554,43 @@ await check("Preview renders and plays the edit in the player", async () => {
   return "timeline_render(preview, h264) → the player's video is the render";
 });
 
+await check("with the edit's preview in the player, the transport counts the edit's frames: the same timecode as the Edit dock", async () => {
+  const transport = async () => (await page.locator(".pbar .tc").innerText()).split("/")[0].trim();
+  const seen = [];
+  const same = async (what) => {
+    await page.waitForTimeout(150);
+    const [a, b] = [await corner(page), await transport()];
+    seen.push(`${what} ${a}`);
+    assert(a === b, `${what}: the Edit dock says ${a}, the player ${b}`);
+    return a;
+  };
+  // The preview starts playing in the player; K stops it, so the playhead stays put.
+  await page.waitForTimeout(700);
+  await focusLanes(page);
+  await page.keyboard.press("k");
+  await page.waitForFunction(() => [...document.querySelectorAll("video")].find((v) => v.src.includes("preview-clip.mp4"))?.paused, null, { timeout: 5000 });
+  // 5 s and 21 frames at the edit's 30 fps: the instant the installed 0.7.0 showed as 05:41 in the player.
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+  for (let i = 0; i < 21; i++) await page.keyboard.press("ArrowRight");
+  const at = await same("Edit dock keys to");
+  assert(at === "00:00:05:21", `the Edit dock's playhead is ${at}, not 00:00:05:21`);
+  // The transport's own frame buttons step one of the edit's frames, and the two still agree.
+  const fwd = page.locator('.pbar button[aria-label^="Forward one frame"]');
+  const back = page.locator('.pbar button[aria-label^="Back one frame"]');
+  await fwd.click();
+  assert((await same("transport +1 frame")) === "00:00:05:22", "Forward one frame did not step one edit frame");
+  await fwd.click();
+  assert((await same("transport +1 frame")) === "00:00:05:23", "Forward one frame did not step one edit frame");
+  await back.click();
+  assert((await same("transport -1 frame")) === "00:00:05:22", "Back one frame did not step one edit frame");
+  // A click on the Edit dock's ruler, between frames.
+  const ruler = await box(page, ".edruler");
+  await page.mouse.click(ruler.x + 97, ruler.y + 14);
+  await same("ruler click");
+  return seen.join("; ");
+});
+
 await check("Render final uses Finish's format list (ProRes 422 HQ)", async () => {
   await page.locator(".edhb button", { hasText: "Render" }).click();
   const labels = await page.locator(".pop").first().innerText();

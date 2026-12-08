@@ -9,7 +9,8 @@
 // and nothing else.
 import { createSignal } from "solid-js";
 import { mediaUrl } from "../engine";
-import { film, onSeek, sceneAt, seek, setFilm } from "../state/film";
+import { film, onSeek, sceneAt, seek, setFilm, timecode } from "../state/film";
+import { fpsExact, tcAt } from "../state/editops";
 
 export interface Source {
   /** The finished film (with sound), one scene's render (picture only), or a video a film session made (0.5). */
@@ -23,9 +24,23 @@ export interface Source {
 export const [source, setSource] = createSignal<Source | null>(null);
 /**
  * A film session's video in the player (0.5): what the chat made, played like the film itself.
- * `edit` marks the Edit dock's preview render (0.7), which plays even in a film with scenes.
+ * `edit` marks the Edit dock's preview render (0.7), which plays even in a film with scenes;
+ * `fps` is that edit's rate (0.8.0), so the transport counts its frames as the Edit dock does.
  */
-export const [sessionClip, setSessionClip] = createSignal<{ film: string; path: string; title: string; url: string; edit?: boolean } | null>(null);
+export const [sessionClip, setSessionClip] = createSignal<{ film: string; path: string; title: string; url: string; edit?: boolean; fps?: number } | null>(null);
+/** The player shows the open film's edit preview. */
+const onEditPreview = () => {
+  const c = sessionClip();
+  return !!c?.edit && c.film === film.path;
+};
+/** The transport's timecode: the edit's frames while the player shows its preview, else the film's 60 a second. */
+export const clock = (t: number) => (onEditPreview() ? tcAt(sessionClip()!.fps ?? 30, t) : timecode(t));
+/** Where one frame forward (1) or back (-1) is: one of the edit's frames on its preview, else 1/60 s. */
+export function frameFrom(t: number, n: 1 | -1): number {
+  if (!onEditPreview()) return t + n / 60;
+  const r = fpsExact(sessionClip()!.fps ?? 30);
+  return (Math.round(t * r) + n) / r;
+}
 export const [playing, setPlaying] = createSignal(false);
 /** 1 for normal play, 2 or 4 after L pressed again, negative while J rewinds. */
 export const [speed, setSpeed] = createSignal(1);
