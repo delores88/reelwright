@@ -11,19 +11,13 @@
 //!   so unknown keys survive: the clip and its linked partner become pieces
 //!   that skip the removed source ranges, later items close the gap (ripple),
 //!   and audio pieces get 10 ms fades at the joins so a cut never clicks.
-//! - A save follows the contract: the revision is the SHA-256 of the file's
-//!   bytes, a stale `base` is refused, and the previous file is copied to
-//!   `edit/.versions/timeline-<n>.json` first.
-use crate::{Result, StudioError};
+//! - A cut is saved by `timeline::save`: the revision is the SHA-256 of the
+//!   file's bytes, a stale `base` is refused, and the previous file is kept in
+//!   `edit/.versions/` first.
+use crate::{Result, StudioError, timeline};
 use serde::Serialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use std::{
-    fs,
-    io::Write,
-    path::{Path, PathBuf},
-    sync::Mutex,
-};
+use std::{fs, path::Path};
 
 /// One recognised word: its text and its start and end in the source, in seconds.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -61,7 +55,6 @@ pub const PAUSE_DEFAULT: f64 = 1.0;
 pub const MIN_KEEP: f64 = 0.1;
 
 const INDEX: &str = "asset-index.json";
-const TIMELINE: &str = "edit/timeline.json";
 const MAX_JSON: u64 = 64 * 1024 * 1024;
 const MAX_RANGES: usize = 10_000;
 
@@ -603,73 +596,32 @@ pub fn cut_timeline(tl: &mut Value, item: &str, remove: &[[f64; 2]], source_fps:
 
 /* ------------------------------------------------------------ the file */
 
-/// The contract's revision: lowercase SHA-256 hex of the file's bytes.
-pub fn revision(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
-/// One read-modify-write of a timeline at a time in this process.
-static SAVING: Mutex<()> = Mutex::new(());
-
-/// The next `edit/.versions/timeline-<n>.json`: one past the highest there.
-fn next_version(dir: &Path) -> PathBuf {
-    let n = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter_map(|n| n.strip_prefix("timeline-")?.strip_suffix(".json")?.parse::<u64>().ok())
-        .max()
-        .unwrap_or(0);
-    dir.join(format!("timeline-{}.json", n + 1))
-}
-
-/// Save `timeline` over `edit/timeline.json`, which held `before` when it was
-/// read: refused when it changed since; the old bytes go to `.versions` first.
-fn save(film: &Path, before: &[u8], timeline: &Value) -> Result<String> {
-    let path = film.join(TIMELINE);
-    let edit = path.parent().expect("edit folder");
-    let stale = || StudioError::new("refused", "The edit changed since you opened it", "The chat or another window saved the timeline first.", "The edit reloads; make the cut again.");
-    if read_capped(&path, "Reading the edit")? != before {
-        return Err(stale());
-    }
-    let versions = edit.join(".versions");
-    fs::create_dir_all(&versions).map_err(|e| StudioError::io("Making the edit's versions folder", &e))?;
-    let keep = next_version(&versions);
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&keep)
-        .and_then(|mut f| f.write_all(before).and_then(|()| f.sync_all()))
-        .map_err(|e| StudioError::io("Keeping the previous edit", &e))?;
-    let mut bytes = serde_json::to_vec_pretty(timeline).expect("a JSON value serialises");
-    bytes.push(b'\n');
-    let mut temp = tempfile::NamedTempFile::new_in(edit).map_err(|e| StudioError::io("Saving the edit", &e))?;
-    temp.write_all(&bytes).and_then(|()| temp.as_file().sync_all()).map_err(|e| StudioError::io("Saving the edit", &e))?;
-    temp.persist(&path).map_err(|e| StudioError::io("Saving the edit", &e.error))?;
-    Ok(revision(&bytes))
-}
-
 /// `transcript_cut`: cut `remove` (source ranges) out of clip `item` on the
-/// film's timeline and save it. With `base`, refused when the file is no
+/// film's timeline and save it with `timeline::save`, so a cut shares the
+/// Edit dock's lock, stale check and kept versions (and the watcher does not
+/// take it for the chat's change). With `base`, refused when the file is no
 /// longer that revision. Returns `{ timeline, revision, removed, pieces }`.
 pub fn cut(film: &Path, item: &str, remove: &[[f64; 2]], base: Option<&str>) -> Result<Value> {
-    let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
-    let path = film.join(TIMELINE);
-    if !path.is_file() {
+    let opened = timeline::load(film)?;
+    let Some(before) = opened.timeline else {
         return Err(transcript_error("This film has no edit yet", "Cutting words changes the edit timeline, and the film does not have one.", "Open the Edit dock to start the edit, then try again."));
+    };
+    // Checked before the cut, so a stale window hears that rather than "no such clip".
+    if base.is_some_and(|b| b != opened.revision) {
+        return Err(StudioError::new(
+            "stale",
+            "The edit changed since you opened it",
+            "The film's chat, or another window, saved the edit after you opened it. Your change was not saved.",
+            "The edit reloads; make the cut again.",
+        ));
     }
-    let before = read_capped(&path, "Reading the edit")?;
-    if base.is_some_and(|b| b != revision(&before)) {
-        return Err(StudioError::new("refused", "The edit changed since you opened it", "The chat or another window saved the timeline first.", "The edit reloads; make the cut again."));
-    }
-    let mut timeline: Value = serde_json::from_slice(&before).map_err(|_| {
-        transcript_error("The edit could not be read", "edit/timeline.json is not valid JSON.", "Undo the last change to the edit, then try again.")
-    })?;
-    let fps = find(&timeline, item).and_then(|(t, i)| timeline["tracks"][t]["items"][i]["source"].as_str().map(str::to_owned)).and_then(|s| source_fps(film, &s));
-    let done = cut_timeline(&mut timeline, item, remove, fps)?;
-    let revision = save(film, &before, &timeline)?;
-    Ok(json!({ "timeline": timeline, "revision": revision, "removed": done.removed, "pieces": done.pieces }))
+    let unreadable = |e: serde_json::Error| transcript_error("The edit could not be cut", e.to_string(), "Undo the last change to the edit, then try again.");
+    let mut edit = serde_json::to_value(&before).map_err(unreadable)?;
+    let fps = find(&edit, item).and_then(|(t, i)| edit["tracks"][t]["items"][i]["source"].as_str().map(str::to_owned)).and_then(|s| source_fps(film, &s));
+    let done = cut_timeline(&mut edit, item, remove, fps)?;
+    let after: timeline::Timeline = serde_json::from_value(edit).map_err(unreadable)?;
+    let saved = timeline::save(film, &after, base.unwrap_or(&opened.revision))?;
+    Ok(json!({ "timeline": after, "revision": saved.revision, "removed": done.removed, "pieces": done.pieces }))
 }
 
 #[cfg(test)]

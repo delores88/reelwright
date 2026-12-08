@@ -78,7 +78,7 @@ fn notice(app: &tauri::AppHandle, path: &str, film: &Path) {
 
 /// The film's folder; its edit is watched from now on, and a change not yet reported is reported
 /// before the command reads or writes the edit.
-fn opened(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, StudioError> {
+pub(crate) fn opened(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, StudioError> {
     let film = intake::film_dir(&library_root(app)?, path)?;
     app.state::<Timelines>().watch(path, &film);
     notice(app, path, &film);

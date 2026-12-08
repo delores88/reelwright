@@ -375,13 +375,13 @@ fn film_with(tl: &Value) -> tempfile::TempDir {
 #[test]
 fn a_cut_is_saved_with_its_revision_and_the_previous_version() {
     let film = film_with(&pair(0.0, 10.0, 0.0));
-    let path = film.path().join(TIMELINE);
+    let path = timeline::file(film.path());
     let first = fs::read(&path).unwrap();
-    let r1 = revision(&first);
+    let r1 = timeline::revision_of(&first);
 
     let saved = cut(film.path(), "v", &[[0.49, 0.69]], Some(&r1)).unwrap();
     let now = fs::read(&path).unwrap();
-    assert_eq!(saved["revision"], json!(revision(&now)));
+    assert_eq!(saved["revision"], json!(timeline::revision_of(&now)));
     assert_eq!(serde_json::from_slice::<Value>(&now).unwrap(), saved["timeline"]);
     assert_eq!(fs::read(film.path().join("edit/.versions/timeline-1.json")).unwrap(), first);
     // The source's own frame rate (25 fps in the index) placed the cut: 0.49..0.69 snaps to 0.48..0.68.
@@ -390,12 +390,22 @@ fn a_cut_is_saved_with_its_revision_and_the_previous_version() {
 
     // The window still holding the first revision is refused, and nothing changes.
     let e = cut(film.path(), "v", &[[2.0, 3.0]], Some(&r1)).unwrap_err();
-    assert_eq!((e.kind, e.title.as_str()), ("refused", "The edit changed since you opened it"));
+    assert_eq!((e.kind, e.title.as_str()), ("stale", "The edit changed since you opened it"));
     assert_eq!(fs::read(&path).unwrap(), now);
+
+    // The cut is the Studio's own save: the watcher does not take it for the chat's change.
+    assert_eq!(timeline::changed_outside(film.path()), None);
 
     // The next cut keeps the one before it as version 2.
     cut(film.path(), "v-2", &[[2.0, 3.0]], saved["revision"].as_str()).unwrap();
     assert_eq!(fs::read(film.path().join("edit/.versions/timeline-2.json")).unwrap(), now);
+    assert_eq!(timeline::changed_outside(film.path()), None);
+
+    // So each Undo takes back one cut.
+    timeline::undo(film.path()).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), now);
+    timeline::undo(film.path()).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), first);
 }
 
 #[test]

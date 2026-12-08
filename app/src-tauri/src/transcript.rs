@@ -2,8 +2,8 @@
 //! `rw_studio::transcript`: a clip's words from the asset index, cutting
 //! words out of the edit timeline, and filler and pause suggestions. Films
 //! are checked by `intake::film_dir` before anything is read or written.
-use crate::studio::{blocking, library_root};
-use crate::update_storage::{ADMISSION, work};
+use crate::studio::{admitted, blocking, library_root};
+use crate::update_storage::work;
 use rw_studio::{StudioError, intake, transcript};
 use serde_json::Value;
 
@@ -22,9 +22,9 @@ pub async fn transcript_words(app: tauri::AppHandle, path: String, source: Strin
 /// changed since. Returns `{ timeline, revision, removed, pieces }`.
 #[tauri::command]
 pub async fn transcript_cut(app: tauri::AppHandle, path: String, item: String, remove: Vec<[f64; 2]>, base: Option<String>) -> StudioResult<Value> {
-    let _permit = ADMISSION.enter(work::EDIT)?;
-    let root = library_root(&app)?;
-    blocking(move || transcript::cut(&intake::film_dir(&root, &path)?, &item, &remove, base.as_deref())).await
+    // As the timeline commands: the edit is watched, and a chat change not yet reported is reported first.
+    let film = crate::timeline::opened(&app, &path)?;
+    admitted(work::EDIT, move || transcript::cut(&film, &item, &remove, base.as_deref())).await
 }
 
 /// Suggested cuts for a clip's source: `kind` is `"filler"` or `"silence"`
