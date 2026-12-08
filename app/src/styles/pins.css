@@ -8,8 +8,11 @@
 label.fsl { grid-template-columns: 74px 1fr minmax(64px, auto); }
 .fsl .fsl-v { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; }
 label.lyf:has(> .byhand) { grid-template-columns: 74px 1fr auto; }
-label.flog { justify-content: flex-start; }
-label.flog > span:first-child { margin-right: auto; }
+/* Log footage: the label and its pin on the first line, the picker under them at the dock's width
+   (the narrow Look dock has no room for all three on one line; the picker doesn't move when the
+   pin comes, as each slider keeps a column for its pin) */
+label.flog { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; }
+label.flog > select { grid-row: 2; grid-column: 1 / -1; max-width: none; }
 .pp-wl .byhand { margin-left: 2px; }
 
 /* What the app kept of the user's when the chat changed it unasked: one quiet line, no card. */
