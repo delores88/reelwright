@@ -42,12 +42,6 @@ pub struct Ready {
     pub noise_floor: Option<f64>,
 }
 
-/// A path written inside a filtergraph option: forward slashes, `:` and `'` escaped, the same
-/// as `logfootage::filter` does for its LUT.
-pub fn graph_path(p: &Path) -> String {
-    p.to_string_lossy().replace('\\', "/").replace(':', "\\:").replace('\'', "\\'")
-}
-
 /// A number for a filter option: up to 4 decimals, no trailing zeros, no "-0".
 pub(crate) fn num(v: f64) -> String {
     let s = format!("{v:.4}");
@@ -133,9 +127,6 @@ mod tests {
 
     #[test]
     fn paths_numbers_and_tool_lists() {
-        // The same escaping the log-footage LUT uses.
-        let p = Path::new(r"C:\films\it's\x.cube");
-        assert_eq!(format!("lut3d=file='{}':interp=tetrahedral", graph_path(p)), crate::logfootage::filter(p));
         assert_eq!(num(1.0), "1");
         assert_eq!(num(-0.00001), "0");
         assert_eq!(num(0.12345), "0.1235");

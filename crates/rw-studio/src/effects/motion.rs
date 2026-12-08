@@ -9,7 +9,8 @@
 //!
 //! Speed is Finish's own (a timeline clip has its own `speed`), so it isn't part of
 //! `finish::video_filter`/`audio_filter`; `finish::arguments` adds it at the end of the chain.
-use super::{graph_path, num, off};
+use super::{num, off};
+use crate::logfootage::filter_path;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -92,7 +93,7 @@ fn smoothing(stabilize: f64) -> u32 {
 /// The first pass: measure the camera's motion into `transforms`.
 pub fn detect(stabilize: f64, transforms: &Path) -> String {
     let shaky = (4.0 + 6.0 * stabilize.clamp(0.0, 1.0)).round() as u32;
-    format!("vidstabdetect=shakiness={shaky}:accuracy=15:stepsize=6:result='{}'", graph_path(transforms))
+    format!("vidstabdetect=shakiness={shaky}:accuracy=15:stepsize=6:result={}", filter_path(transforms))
 }
 
 /// Stabilizing: with the measured `transforms`, vid.stab's smoothing (zoomed just enough to hide
@@ -103,7 +104,7 @@ pub fn stabilize(stabilize: f64, transforms: Option<&Path>) -> Option<String> {
         return None;
     }
     Some(match transforms {
-        Some(t) => format!("vidstabtransform=input='{}':smoothing={}:optzoom=1:interpol=bicubic,unsharp=5:5:0.3:3:3:0.15", graph_path(t), smoothing(s)),
+        Some(t) => format!("vidstabtransform=input={}:smoothing={}:optzoom=1:interpol=bicubic,unsharp=5:5:0.3:3:3:0.15", filter_path(t), smoothing(s)),
         None => "deshake=rx=32:ry=32:edge=mirror".to_owned(),
     })
 }
@@ -161,8 +162,10 @@ mod tests {
     #[test]
     fn stabilizing_in_two_passes_or_one() {
         let t = Path::new(r"C:\film\work\.stabilize\a.trf");
-        assert_eq!(detect(0.5, t), "vidstabdetect=shakiness=7:accuracy=15:stepsize=6:result='C\\:/film/work/.stabilize/a.trf'");
-        assert_eq!(stabilize(0.5, Some(t)).unwrap(), "vidstabtransform=input='C\\:/film/work/.stabilize/a.trf':smoothing=23:optzoom=1:interpol=bicubic,unsharp=5:5:0.3:3:3:0.15");
+        assert_eq!(detect(0.5, t), "vidstabdetect=shakiness=7:accuracy=15:stepsize=6:result=C\\\\:/film/work/.stabilize/a.trf");
+        assert_eq!(stabilize(0.5, Some(t)).unwrap(), "vidstabtransform=input=C\\\\:/film/work/.stabilize/a.trf:smoothing=23:optzoom=1:interpol=bicubic,unsharp=5:5:0.3:3:3:0.15");
+        // A folder name with an apostrophe, a comma or brackets reaches vid.stab as it is.
+        assert!(detect(0.5, Path::new(r"C:\O'Brien [1], a\x.trf")).ends_with(r"result=C\\:/O\\\'Brien \[1\]\, a/x.trf"));
         assert_eq!(stabilize(1.0, None).unwrap(), "deshake=rx=32:ry=32:edge=mirror");
     }
 

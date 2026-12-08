@@ -286,7 +286,7 @@ mod tests {
         let c = Color { denoise: 0.5, sharpen: 0.4, tint: 0.2, lut: Some("assets/Film.cube".into()), ..Default::default() };
         let f = filter(&c, Some(Path::new("C:/f/assets/Film.cube"))).unwrap();
         let i = |s: &str| f.find(s).unwrap_or_else(|| panic!("{s} missing from {f}"));
-        assert!(f.starts_with("hqdn3d=4.5:3.375:6.75:5.0625,lut3d=file='C\\:/f/assets/Film.cube':interp=tetrahedral"), "{f}");
+        assert!(f.starts_with("hqdn3d=4.5:3.375:6.75:5.0625,lut3d=file=C\\\\:/f/assets/Film.cube:interp=tetrahedral"), "{f}");
         assert!(i("hqdn3d") < i("lut3d") && i("lut3d") < i("colorchannelmixer") && i("colorchannelmixer") < i("unsharp"));
         assert!(f.ends_with("unsharp=lx=5:ly=5:la=0.6:cx=5:cy=5:ca=0"), "{f}");
         let hq = filter(&Color { denoise: 1.0, denoise_hq: true, ..Default::default() }, None).unwrap();
