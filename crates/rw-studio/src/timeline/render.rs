@@ -103,6 +103,9 @@ use crate::logfootage::filter_path;
 /// decode side by side, each on its own threads.
 const DEC_THREADS: u32 = 2;
 
+/// Seconds of source a piece of a clip is read from before its first frame.
+const PRE_ROLL: f64 = 0.5;
+
 /// What a window's clips may hold, by `clip_cost`'s estimate.
 pub const WINDOW_BYTES: u64 = 1536 << 20;
 
@@ -281,12 +284,12 @@ impl Builder<'_> {
         let off = self.rate.seconds(skip) * c.speed;
         let src_fps = self.media.get(&c.source).and_then(|m| m.fps).filter(|f| *f >= 1.0).unwrap_or(24.0);
         let end = self.rate.seconds(skip + frames) * c.speed + 1.0 / src_fps;
-        // `-ss` counts the input's timestamps from where it seeks (after the file's own start
-        // time); the decoder starts at the keyframe before, whose frames `trim` drops.
-        let n = self.input(
-            ["-threads", &DEC_THREADS.to_string(), "-ss", &num(c.src_in + off), "-noaccurate_seek", "-t", &num(end - off + 1.0), "-i", &path].map(String::from).to_vec(),
-        );
-        let shift = if skip > 0 { format!("setpts=PTS+{}/TB,", num(off)) } else { String::new() };
+        // A piece is read from up to PRE_ROLL before its first frame (not before the in point),
+        // so `fps` sees the frames before it as it would whole. `-ss` seeks there exactly (after
+        // the file's own start time) and counts the input's timestamps, and `-t`, from there.
+        let lead = (off - PRE_ROLL).max(0.0);
+        let n = self.input(["-threads", &DEC_THREADS.to_string(), "-ss", &num(c.src_in + lead), "-t", &num(end - lead + 1.0), "-i", &path].map(String::from).to_vec());
+        let shift = if lead > 0.0 { format!("setpts=PTS+{}/TB,", num(lead)) } else { String::new() };
         // At the file's end the last frame has nothing after it, and `fps` would drop it; a copy of
         // it one frame later (cut off by `trim=end_frame`) keeps it.
         format!("[{n}:v]{shift}trim=start=0:end={},tpad=stop_mode=clone:stop=1", num(end))

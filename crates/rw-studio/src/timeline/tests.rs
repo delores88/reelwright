@@ -372,20 +372,20 @@ fn render_builds_a_window_graph_and_the_sound_graph() {
     // Each clip is an input, seeked to its in point and read to one source frame past its last
     // frame (and a second more): A from 2.002 s for 150 frames (5.005 s).
     let a = path("assets/A.mov");
-    assert_eq!(g.inputs[0], ["-threads", "2", "-ss", "2.002", "-noaccurate_seek", "-t", "6.038367", "-i", a.as_str()]);
-    // Its times count from the in point: frames before it (from the keyframe) are trimmed, the
-    // rest put on the edit's grid from 0, the last kept for `fps`, then sized and padded.
+    assert_eq!(g.inputs[0], ["-threads", "2", "-ss", "2.002", "-t", "6.038367", "-i", a.as_str()]);
+    // Its times count from the in point (frames before it are trimmed), put on the edit's grid
+    // from 0, the last kept for `fps`, then sized and padded.
     assert!(f.contains("\n[0:v]trim=start=0:end=5.038367,tpad=stop_mode=clone:stop=1,fps=30000/1001:start_time=0,trim=end_frame=150,scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1,format=yuva420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black@0[v1]"), "{f}");
     // B's file starts at 1.4 s; `-ss` counts from there, so it seeks to its in point as is.
     let b = path("assets/B.mov");
-    assert_eq!(g.inputs[1], ["-threads", "2", "-ss", "1.001", "-noaccurate_seek", "-t", "6.038367", "-i", b.as_str()]);
+    assert_eq!(g.inputs[1], ["-threads", "2", "-ss", "1.001", "-t", "6.038367", "-i", b.as_str()]);
     // A and B are one run: B dissolves in at 135 frames (4.5045 s) for 15 frames (0.5005 s),
     // placed from frame 0 to frame 284.
     assert!(f.contains("\n[v1][v2]xfade=transition=fade:duration=0.5005:offset=4.5045[x3]"), "{f}");
     assert!(f.contains("\n[x3]setpts=PTS-STARTPTS+0[p4];\n[base][p4]overlay=x=0:y=0:format=yuv420:eof_action=pass:enable='between(t,-0.016683,9.492817)'[c5]"), "{f}");
     // C plays at 2x: 90 source frames for 45, its look from Finish's builder.
     let c = path("assets/C.mov");
-    assert_eq!(g.inputs[2], ["-threads", "2", "-ss", "0", "-noaccurate_seek", "-t", "4.036367", "-i", c.as_str()]);
+    assert_eq!(g.inputs[2], ["-threads", "2", "-ss", "0", "-t", "4.036367", "-i", c.as_str()]);
     assert!(f.contains("\n[2:v]trim=start=0:end=3.036367,tpad=stop_mode=clone:stop=1,setpts=PTS/2,fps=30000/1001:start_time=0,trim=end_frame=45,"), "{f}");
     assert!(f.contains("colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892"), "{f}");
     assert!(f.contains("setpts=PTS-STARTPTS+400[") && f.contains(":eof_action=pass:enable='between(t,13.329983,14.831483)'"), "{f}");
@@ -398,7 +398,7 @@ fn render_builds_a_window_graph_and_the_sound_graph() {
     let names = |g: &render::Graph| g.files.iter().map(|(p, t)| (p.file_name().unwrap().to_string_lossy().into_owned(), t.clone())).collect::<Vec<_>>();
     assert_eq!(names(&g), [("title-0-0-0.txt".to_owned(), "Ada Lovelace".to_owned()), ("title-0-0-1.txt".into(), "Engineer".into())]);
     // V2's clip, from 10 frames into C.
-    assert_eq!(g.inputs[3], ["-threads", "2", "-ss", "0.333667", "-noaccurate_seek", "-t", "3.035367", "-i", c.as_str()]);
+    assert_eq!(g.inputs[3], ["-threads", "2", "-ss", "0.333667", "-t", "3.035367", "-i", c.as_str()]);
     assert_eq!(g.inputs.len(), 4);
     // The logo, one picture repeated at the edit's rate, scaled, at its place and opacity.
     assert!(f.contains("movie=C\\\\:/films/demo/assets/logo.png,loop=loop=-1:size=1,settb=expr=1001/30000,setpts=N,trim=end_frame=30,"), "{f}");
@@ -407,7 +407,7 @@ fn render_builds_a_window_graph_and_the_sound_graph() {
     assert!(f.ends_with("format=yuv420p[vout]"), "{f}");
     // The window's ffmpeg writes its frames raw.
     let w = render::window_arguments(&g, Path::new("w.txt")).join(" ");
-    assert!(w.starts_with(&format!("-hide_banner -nostats -loglevel error -threads 2 -ss 2.002 -noaccurate_seek -t 6.038367 -i {a} -threads 2")), "{w}");
+    assert!(w.starts_with(&format!("-hide_banner -nostats -loglevel error -threads 2 -ss 2.002 -t 6.038367 -i {a} -threads 2")), "{w}");
     assert!(w.ends_with("-/filter_complex w.txt -map [vout] -fps_mode passthrough -frames:v 530 -f rawvideo pipe:1"), "{w}");
 
     // Sound: each clip read in the graph, trimmed, retimed with atempo, delayed to its place in
@@ -480,11 +480,12 @@ fn render_windows_cut_clips_and_titles_on_their_own_frames() {
     let f = &g.filter;
     assert_eq!(g.frames, 470);
     assert!(f.starts_with("color=c=black:s=1920x1080:r=30000/1001,trim=end_frame=470,format=yuv420p[base]"), "{f}");
-    // A from 60 frames (2.002 s) in: seeked there, moved back to count from its in point, its
-    // first frame the one at 2.002 s, 90 frames.
+    // A from 60 frames (2.002 s) in: read from half a second before (so `fps` sees the frames
+    // before its first), moved back to count from its in point, its first frame the one at
+    // 2.002 s, 90 frames.
     let a = source_path(film, "assets/A.mov").to_string_lossy().into_owned();
-    assert_eq!(g.inputs[0], ["-threads", "2", "-ss", "4.004", "-noaccurate_seek", "-t", "4.036367", "-i", a.as_str()]);
-    assert!(f.contains("\n[0:v]setpts=PTS+2.002/TB,trim=start=0:end=5.038367,tpad=stop_mode=clone:stop=1,fps=30000/1001:start_time=2.002,trim=end_frame=90,"), "{f}");
+    assert_eq!(g.inputs[0], ["-threads", "2", "-ss", "3.504", "-t", "4.536367", "-i", a.as_str()]);
+    assert!(f.contains("\n[0:v]setpts=PTS+1.502/TB,trim=start=0:end=5.038367,tpad=stop_mode=clone:stop=1,fps=30000/1001:start_time=2.002,trim=end_frame=90,"), "{f}");
     // B still dissolves in over A's last 15 frames, now 75 frames into the window.
     assert!(f.contains("\n[v1][v2]xfade=transition=fade:duration=0.5005:offset=2.5025[x3]"), "{f}");
     assert!(f.contains("[base][p4]overlay=x=0:y=0:format=yuv420:eof_action=pass:enable='between(t,-0.016683,7.490817)'[c5]"), "{f}");
@@ -1124,7 +1125,8 @@ mod real {
         validate(&t).unwrap();
         let cut_at = |cuts: &[i64]| {
             let scratch = tempfile::tempdir().unwrap();
-            let rel = render::render_cut(scratch.path(), &ff, film, &t, Quality::Final, Format::H264, Some(cuts), |_| {}).unwrap();
+            // ProRes: each frame encoded on its own, so equal frames in are equal frames out.
+            let rel = render::render_cut(scratch.path(), &ff, film, &t, Quality::Final, Format::ProresHq, Some(cuts), |_| {}).unwrap();
             film.join(rel)
         };
         let whole = cut_at(&[]);
@@ -1137,7 +1139,7 @@ mod real {
             let out = cut_at(&cuts);
             let got = frame_md5s(&ff, &out);
             let wrong: Vec<usize> = (0..want.len().max(got.len())).filter(|f| want.get(*f) != got.get(*f)).collect();
-            println!("joins {what} {cuts:?}: {} frames, {} differ from one window", got.len(), wrong.len());
+            println!("joins {what} {cuts:?}: {} frames, {} differ from one window: {wrong:?}", got.len(), wrong.len());
             assert!(got.len() == 405 && wrong.is_empty(), "joins {what} {cuts:?}: frames {wrong:?} differ (of {})", got.len());
             // The beep starts on the flash frame (within a frame).
             let flash = rate.seconds(flash_at(&out) as i64);
