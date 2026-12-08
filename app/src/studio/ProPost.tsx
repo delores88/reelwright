@@ -11,6 +11,7 @@ import { addBlur, applyVoice, audioChanged, fin, fixChanged, gradeTables, remove
 import { cleanPoints, CURVES, dotFromPush, pchip, pushFromDot, type Curves, type Pt, type Wheel } from "../state/grade";
 import { sessionClip } from "./player-state";
 import { blurClock, onEdit, target } from "../state/clipfx";
+import { setUseCard } from "../state/card";
 import { previewStale } from "../state/edit";
 import { I } from "../ui/icons";
 import "../styles/propost.css";
@@ -607,8 +608,12 @@ export function SoundTools() {
 export function GpuOption() {
   return (
     <Show when={fin.gpuOk && (fin.format === "h264" || fin.format === "hevc10")}>
-      <label class="pp-check" title="Encodes H.264 and HEVC on an NVIDIA graphics card, often faster than the processor (a many-core processor can be as quick). 10-bit 4:2:2 clips stay on the processor, which keeps them as they are.">
-        <input type="checkbox" checked={fin.edits.gpu} disabled={fin.busy} onChange={(e) => setFin("edits", "gpu", e.currentTarget.checked)} />
+      <label class="pp-check" title="Encodes H.264 and HEVC on an NVIDIA graphics card, often faster than the processor (a many-core processor can be as quick). The edit's Render final uses it too. 10-bit 4:2:2 clips stay on the processor, which keeps them as they are.">
+        <input type="checkbox" checked={fin.edits.gpu} disabled={fin.busy} onChange={(e) => {
+            setUseCard(e.currentTarget.checked);
+            setFin("edits", "gpu", e.currentTarget.checked);
+          }}
+        />
         Use the graphics card
       </label>
     </Show>

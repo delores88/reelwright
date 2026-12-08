@@ -9,6 +9,7 @@ import { film } from "./film";
 import { loadMade, setMade } from "./assets";
 import { sessionClip } from "../studio/player-state";
 import { gradeShown, neutralColor, tables, type ColorFx } from "./grade";
+import { useCard } from "./card";
 
 /** The 0.8.0 sound tools (rw_studio::effects::audio): heard once saved. */
 export interface AudioFx {
@@ -88,7 +89,7 @@ const AUDIO: AudioFx = { cleanup: 0, highpass: 0, low_db: 0, mid_db: 0, high_db:
 /** The Voice preset, the same numbers as rw_studio::effects::audio::Audio::voice, with loudness at -16 LUFS. */
 export const VOICE: AudioFx = { cleanup: 0.35, highpass: 80, low_db: -2, mid_db: 2, high_db: 3, compress: 0.5, deess: 0.3 };
 const MOTION = (): MotionFx => ({ stabilize: 0, speed: 1, smooth: false, blur: [] });
-const none = (): Edits => ({ start: null, end: null, ...LOOK, ...SOUND, log: null, color: neutralColor(), audio: { ...AUDIO }, motion: MOTION(), gpu: false });
+const none = (): Edits => ({ start: null, end: null, ...LOOK, ...SOUND, log: null, color: neutralColor(), audio: { ...AUDIO }, motion: MOTION(), gpu: useCard() });
 /** Edits that change nothing (a clip as it was made). */
 export const noEdits = none;
 export const LOGS: { id: LogProfile | null; label: string }[] = [

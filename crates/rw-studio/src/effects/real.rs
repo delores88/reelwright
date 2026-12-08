@@ -189,6 +189,17 @@ fn stabilizing_reduces_frame_to_frame_motion() {
     // The second save of the same part reads the measurement again (no new file).
     let _ = save(film.path(), &clip, &e);
     assert_eq!(std::fs::read_dir(film.path().join("work/.stabilize")).unwrap().count(), 1);
+    // A LUT before stabilizing leaves the picture in packed RGB, which crashed vid.stab's
+    // transform (ffmpeg exited with a segmentation fault): it saves, and it's as steady.
+    let mut cube = String::from("LUT_3D_SIZE 2\n");
+    for i in 0..8 {
+        cube.push_str(&format!("{} {} {}\n", 1 - (i & 1), 1 - ((i >> 1) & 1), 1 - ((i >> 2) & 1)));
+    }
+    std::fs::write(film.path().join("assets/Invert.cube"), cube).unwrap();
+    let graded = Edits { color: Color { lut: Some("assets/Invert.cube".into()), ..Default::default() }, ..e.clone() };
+    let both = motion(&grey_frames(&save(film.path(), &clip, &graded), w, h), w, h);
+    println!("a LUT, then vid.stab: frame-to-frame motion {before:.2} -> {both:.2}");
+    assert!(both < before * 0.5, "with the LUT, vid.stab left {both:.2} of {before:.2}");
     // The one-pass fallback, for an ffmpeg without vid.stab.
     let one = film.path().join("deshake.mp4");
     let f = crate::effects::motion::stabilize(1.0, None).unwrap();
@@ -577,4 +588,151 @@ fn previews_are_made_in_the_background_after_indexing() {
     let said = String::from_utf8_lossy(&Command::new(ff()).arg("-hide_banner").arg("-i").arg(&shown).output().unwrap().stderr).to_string();
     println!("first play {:.0} ms: {} ({:?} {:?}, encoded by {})", t.elapsed().as_secs_f64() * 1000.0, shown.file_name().unwrap().to_string_lossy(), p.vcodec, p.pix_fmt, if said.contains("nvenc") { "the graphics card" } else { "the processor" });
     assert!(shown != clip && crate::playable::playable("mp4", &p) && t.elapsed().as_millis() < 1500);
+}
+
+/// A timeline clip gets what a Finish save gets: its LUT, its noise reduction (with the floor
+/// measured by `finish::prepare`) and vid.stab's stabilizing (measured once per clip).
+#[test]
+#[ignore]
+fn a_timeline_clip_gets_its_lut_cleanup_and_stabilizing() {
+    use crate::timeline::{self, render::{self as tl, Quality}};
+    // A shaky camera on a still scene, with speech-like sound: a 1 kHz tone for half of each
+    // second, and white noise at about -36 dBFS under all of it.
+    let (film, _) = film_with("shaky.mov", &[
+        "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30,trim=end_frame=1,loop=loop=179:size=1,setpts=N/30/TB",
+        "-f", "lavfi", "-i", "aevalsrc=exprs='0.5*sin(2*PI*1000*t)*gt(mod(t\\,1)\\,0.5)':s=48000:d=6",
+        "-f", "lavfi", "-i", "anoisesrc=c=white:a=0.03:r=48000:d=6:seed=7",
+        "-filter_complex", "[0:v]crop=w=560:h=300:x='40+22*sin(n*2.1)+9*sin(n*5.3)':y='30+16*sin(n*1.7)+6*sin(n*4.1)'[v];[1:a][2:a]amix=inputs=2:normalize=0[a]",
+        "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-ar", "48000",
+    ]);
+    let mut cube = String::from("TITLE \"Invert\"\nLUT_3D_SIZE 2\n");
+    for b in 0..2 {
+        for g in 0..2 {
+            for r in 0..2 {
+                cube.push_str(&format!("{} {} {}\n", 1 - r, 1 - g, 1 - b));
+            }
+        }
+    }
+    std::fs::write(film.path().join("assets/Invert.cube"), cube).unwrap();
+
+    // 1.0 to 5.0 s of it at the start of the edit, its sound linked on A1.
+    let edit = |video: serde_json::Value, sound: serde_json::Value| {
+        let clip = |id: &str, link: &str, effects: serde_json::Value| serde_json::json!({
+            "id": id, "kind": "clip", "source": "assets/shaky.mov", "in": 1.0, "out": 5.0, "at": 0.0, "speed": 1.0,
+            "volume_db": 0, "muted": false, "link": link, "transition_in": null, "effects": effects,
+        });
+        let t = serde_json::json!({
+            "version": 1, "fps": 30, "width": 560, "height": 300, "sample_rate": 48000,
+            "tracks": [
+                { "id": "V1", "kind": "video", "name": "V1", "muted": false, "locked": false, "items": [clip("v", "a", video)] },
+                { "id": "A1", "kind": "audio", "name": "A1", "muted": false, "locked": false, "items": [clip("a", "v", sound)] },
+            ],
+            "markers": [],
+        });
+        timeline::parse(serde_json::to_vec(&t).unwrap().as_slice()).unwrap()
+    };
+    let render = |t: &timeline::Timeline| {
+        let started = std::time::Instant::now();
+        let rel = tl::render(&ff(), film.path(), t, Quality::Final, finish::Format::H264, |_| {}).unwrap();
+        println!("  rendered {rel} in {:.1}s", started.elapsed().as_secs_f64());
+        film.path().join(rel)
+    };
+    let plain = render(&edit(serde_json::json!({}), serde_json::json!({})));
+    // Stabilizing zooms in (vid.stab's optzoom, about a fifth here), so the LUT is checked
+    // against the same edit stabilized without it.
+    let steady = render(&edit(serde_json::json!({ "motion": { "stabilize": 1.0 } }), serde_json::json!({})));
+    let fx = render(&edit(
+        serde_json::json!({ "color": { "lut": "assets/Invert.cube" }, "motion": { "stabilize": 1.0 } }),
+        serde_json::json!({ "audio": { "cleanup": 0.8 } }),
+    ));
+    let (p, q) = (finish::probe(&ff(), &plain).unwrap(), finish::probe(&ff(), &fx).unwrap());
+    assert!((p.seconds - 4.0).abs() < 0.05 && (q.seconds - 4.0).abs() < 0.05, "{} {}", p.seconds, q.seconds);
+
+    // The LUT: the middle of the picture is the plain render's colour inverted.
+    let mean = |f: &Path| {
+        let (px, w, h) = rgb_at(f, 2.0);
+        let mut s = [0f64; 3];
+        let mut n = 0.0;
+        for y in h * 2 / 5..h * 3 / 5 {
+            for x in w * 2 / 5..w * 3 / 5 {
+                for c in 0..3 {
+                    s[c] += px[(y * w + x) * 3 + c] as f64;
+                }
+                n += 1.0;
+            }
+        }
+        s.map(|v| v / n)
+    };
+    let (a, b) = (mean(&steady), mean(&fx));
+    println!("LUT: middle of the picture {a:.0?} stabilized, {b:.0?} stabilized with the LUT (inverted: {:.0?})", a.map(|v| 255.0 - v));
+    // The middle's mean, not single pixels: the picture went through 4:2:0 and back.
+    assert!((0..3).all(|c| (b[c] - (255.0 - a[c])).abs() < 16.0), "{a:?} -> {b:?}");
+
+    // Stabilizing: vid.stab, measured in prepare, takes out most of the shake.
+    let (w, h) = (280, 150);
+    let (shaky, steady) = (motion(&grey_frames(&plain, w, h), w, h), motion(&grey_frames(&fx, w, h), w, h));
+    let trf: Vec<_> = std::fs::read_dir(film.path().join("work/.stabilize")).map(|d| d.flatten().map(|f| f.file_name()).collect()).unwrap_or_default();
+    println!("stabilizing: frame-to-frame motion {shaky:.2} -> {steady:.2} ({:.0}% less); measured into {trf:?}", 100.0 * (1.0 - steady / shaky));
+    assert!(!trf.is_empty(), "no vid.stab measurement: the timeline didn't call prepare (or fell back to deshake)");
+    assert!(steady < shaky * 0.5, "{shaky:.2} -> {steady:.2}");
+
+    // Noise reduction: the pauses (0.1-0.4 s of each second) drop, the tone (0.6-0.9 s) stays.
+    // The edit starts at source 1.0 s, so its seconds line up with the source's.
+    let parts = |f: &Path| {
+        let s = samples(f, None);
+        let (mut quiet, mut tone) = (vec![], vec![]);
+        for sec in 1..4 {
+            let at = |t: f64| (t * 48000.0) as usize;
+            quiet.extend_from_slice(&s[at(sec as f64 + 0.1)..at(sec as f64 + 0.4)]);
+            tone.extend_from_slice(&s[at(sec as f64 + 0.6)..at(sec as f64 + 0.9)]);
+        }
+        (rms_db(&quiet), rms_db(&tone))
+    };
+    let ((q0, t0), (q1, t1)) = (parts(&plain), parts(&fx));
+    println!("noise in the pauses {q0:.1} -> {q1:.1} dB ({:.1} dB lower); the tone {t0:.1} -> {t1:.1} dB", q0 - q1);
+    assert!(q0 - q1 > 10.0, "noise fell only {:.1} dB: was the floor measured (prepare)?", q0 - q1);
+    assert!((t0 - t1).abs() < 1.5, "the tone moved: {t0:.1} -> {t1:.1}");
+}
+
+/// The edit's renders and the graphics card (docs/TIMELINE.md section 3): a preview on the card
+/// whenever it works, a final only when asked, and an HEVC final (composed in 10-bit) on the
+/// processor. x264 and x265 sign the streams they write and NVENC doesn't, so the signature
+/// says which made it.
+#[test]
+#[ignore]
+fn the_edit_renders_on_the_card_as_asked() {
+    use crate::timeline::{self, render::{self as tl, Quality}};
+    let ff = ff();
+    if !crate::effects::gpu::works(&ff, "h264_nvenc") {
+        println!("no NVENC with this ffmpeg on this PC: nothing to check");
+        return;
+    }
+    let (film, _) = film_with("a.mp4", &[
+        "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=2", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+    ]);
+    let t = serde_json::json!({
+        "version": 1, "fps": 30, "width": 320, "height": 180, "sample_rate": 48000,
+        "tracks": [{ "id": "V1", "kind": "video", "name": "V1", "muted": false, "locked": false, "items": [{
+            "id": "v", "kind": "clip", "source": "assets/a.mp4", "in": 0.0, "out": 2.0, "at": 0.0, "speed": 1.0,
+            "volume_db": 0, "muted": false, "link": null, "transition_in": null, "effects": {},
+        }] }],
+        "markers": [],
+    });
+    let t = timeline::parse(serde_json::to_vec(&t).unwrap().as_slice()).unwrap();
+    let run = |q, f, gpu| tl::render_on(&ff, film.path(), &t, q, f, gpu, |_| {}).unwrap();
+    let preview = run(Quality::Preview, finish::Format::H264, false);
+    let cpu = run(Quality::Final, finish::Format::H264, false);
+    let card = run(Quality::Final, finish::Format::H264, true);
+    let hevc = run(Quality::Final, finish::Format::Hevc10, true);
+    let signed = |rel: &str, by: &str| std::fs::read(film.path().join(rel)).unwrap().windows(by.len()).any(|w| w == by.as_bytes());
+    for rel in [&preview, &cpu, &card, &hevc] {
+        let p = finish::probe(&ff, &film.path().join(rel)).unwrap();
+        println!("{rel}: {:.2} s, {:?}, signed by x264 {}, by x265 {}", p.seconds, p.vcodec, signed(rel, "x264 - core"), signed(rel, "x265 (build"));
+        assert!((p.seconds - 2.0).abs() < 0.05, "{rel}: {} s", p.seconds);
+    }
+    assert!(!signed(&preview, "x264 - core"), "the preview wasn't made on the card");
+    assert!(signed(&cpu, "x264 - core"), "a final without Use the graphics card left the processor");
+    assert!(!signed(&card, "x264 - core"), "a final with Use the graphics card wasn't made on the card");
+    assert!(signed(&hevc, "x265 (build"), "an HEVC final (composed in 10-bit) left the processor");
 }
