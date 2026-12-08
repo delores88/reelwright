@@ -261,8 +261,14 @@ const playerReady = () =>
 /** Presses the Assets dock's refresh ("Look at the assets folder again"). */
 async function refreshAssets() {
   await dock("Assets", "[data-asset-bin]");
-  await page.locator('button[title="Look at the assets folder again"]').first().click();
+  await page.locator(tipped("button", "=", "Look at the assets folder again")).first().click();
 }
+/**
+ * A selector on an element's tooltip text. The app moves every `title` into `data-tip` as it reaches
+ * the page (shell/native.ts draws its own tooltips, in the preview too), so `[title=...]` finds
+ * nothing; `title` is matched as well for the moment before the move.
+ */
+const tipped = (sel, op, text) => `${sel}:is([data-tip${op}${JSON.stringify(text)}], [title${op}${JSON.stringify(text)}])`;
 
 /**
  * Puts one of the dropped clips in the player from the Scenes dock (its work files), as a person
@@ -275,7 +281,7 @@ async function play(key) {
   }
   const rel = MEDIA[key].asset.file;
   await dock("Scenes", '[data-dock="scenes"]');
-  const row = () => page.locator(`[data-dock="scenes"] .sclip[title^="${rel} "]`).first();
+  const row = () => page.locator(`[data-dock="scenes"] ${tipped(".sclip", "^=", `${rel} `)}`).first();
   let refreshed = false;
   for (let deadline = Date.now() + 8000; !(await row().count()); ) {
     const work = page.locator('[data-dock="scenes"] .sclip.work');
@@ -294,7 +300,7 @@ async function play(key) {
     await page.waitForTimeout(300);
   }
   await row().click();
-  await page.waitForFunction((r) => !!document.querySelector(`[data-dock="scenes"] .sclip.on[title^="${r} "]`), rel, { timeout: 10000 });
+  await page.waitForFunction((s) => !!document.querySelector(s), `[data-dock="scenes"] ${tipped(".sclip.on", "^=", `${rel} `)}`, { timeout: 10000 });
   await playerReady();
 }
 
