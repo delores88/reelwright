@@ -191,6 +191,51 @@ await check("selecting another clip shows its own effects; a chat change reloads
   return "clip-3's cleanup 0; the chat's exposure +0.50 shown";
 });
 
+/* ------------------------------------------------------------ the narrow Look dock */
+
+// Beside the Director the Look dock is 256 px wide. 0.8.0's Log footage row let the browser's own
+// picker take 168 of its 236 px, so the label broke onto two lines.
+await check("the narrow Look dock (960 px, beside the Director): Log footage on one line, its picker inside the dock with each choice whole; a choice turns Save on", async () => {
+  const p2 = await browser.newPage({ viewport: { width: 960, height: 1000 } });
+  const e2 = [];
+  p2.on("pageerror", (e) => e2.push(String(e)));
+  await p2.addInitScript((theme) => {
+    localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme, view: "studio", mode: "auto", onboarded: true, open: { auto: ["director", "look"], manual: ["director", "look"] } }));
+  }, THEME);
+  await p2.goto(`${URL0}?chats=1&clip=1`);
+  const sel = p2.locator("[data-session-look] .flog select");
+  await sel.waitFor({ timeout: 30000 });
+  const m = await p2.evaluate(() => {
+    const row = document.querySelector("[data-session-look] .flog");
+    const lab = row.querySelector("span");
+    const pick = row.querySelector("select");
+    const dock = row.closest(".dock");
+    const cs = getComputedStyle(pick);
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.font = cs.font;
+    // Room for a choice's words: the picker less its padding and its drop-down arrow (about 18 px).
+    const room = pick.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 18;
+    const widest = Math.max(...[...pick.options].map((o) => ctx.measureText(o.text).width));
+    const L = lab.getBoundingClientRect();
+    const S = pick.getBoundingClientRect();
+    const D = dock.getBoundingClientRect();
+    return { dock: Math.round(D.width), labelH: L.height, lineH: parseFloat(getComputedStyle(lab).lineHeight) || 16, picker: Math.round(S.width), inside: S.left >= D.left - 0.5 && S.right <= D.right + 0.5, room: Math.round(room), widest: Math.round(widest) };
+  });
+  assert(m.labelH < m.lineH * 1.5, `"Log footage" takes ${Math.round(m.labelH / m.lineH)} lines in the ${m.dock} px dock`);
+  assert(m.inside, `the picker reaches past the ${m.dock} px Look dock`);
+  assert(m.widest <= m.room, `the picker has ${m.room} px for its widest choice, which needs ${m.widest}`);
+  // A choice by the picker itself: the conversion is applied on Save, so Save as a new version comes on.
+  const save = p2.locator("button.fsave");
+  assert(await save.isDisabled(), "Save as a new version is on before any change");
+  await sel.selectOption({ label: "S-Log3 / S-Gamut3.Cine" });
+  await p2.waitForFunction(() => document.querySelector("button.fsave")?.disabled === false, null, { timeout: 3000 });
+  assert((await sel.inputValue()) === "slog3_cine", `the picker shows ${await sel.inputValue()}`);
+  await p2.locator("[data-session-look]").screenshot({ path: join(SHOTS, `look-narrow-${THEME}.png`) });
+  await p2.close();
+  assert(e2.length === 0, e2.join(" | "));
+  return `the dock ${m.dock} px: label on one line, picker ${m.picker} px (${m.room} px of words for a widest choice of ${m.widest}); S-Log3 picked, Save as a new version on`;
+});
+
 console.log(errors.length ? `page errors:\n${errors.join("\n")}` : "no page errors");
 await browser.close();
 if (failed || errors.length) process.exit(1);
