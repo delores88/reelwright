@@ -240,8 +240,8 @@ pub fn sign(value: &Value, key: &SigningKey, id: &str) -> Envelope {
     }
 }
 /// The source visibility Reelwright's release manifest declares
-/// (tools/release/manifest.template.json, "private": the repository is
-/// private), so the synthetic Marketplace signs what the real one will sign
+/// (tools/release/manifest.template.json, "public": the repository is
+/// public), so the synthetic Marketplace signs what the real one will sign
 /// for this product.
 pub fn release_visibility() -> &'static str {
     static VISIBILITY: OnceLock<String> = OnceLock::new();
