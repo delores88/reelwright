@@ -796,6 +796,7 @@ const NEWS = {
 const KNOWN = {
   "0.7.0": [
     "The exports are read back to the frame by the official OpenTimelineIO readers (OTIO, Premiere XML and EDL at 23.976, 25 and 29.97 fps; FCPXML at 25), but haven't been opened in DaVinci Resolve, Final Cut Pro or Premiere Pro themselves yet. The Premiere XML leaves out titles and pictures, and the EDL carries one video track.",
+    "An EDL is always written in non-drop-frame timecode, so a clip from a drop-frame camera (29.97 or 59.94) lands on the right frame, but its source timecode reads differently from the camera's.",
     "Titles in a rendered edit are drawn by ffmpeg, so their box and bar can differ slightly from the timeline's own drawing.",
     "Word times come from Windows' own speech recognizer, so a cut can land a little before or after a word. The recognizer may not write \"um\" or \"uh\" at all, so Remove filler words can find few on real footage.",
     "The Transcript dock has words for footage you added to the film, not for shots Reelwright rendered itself.",
