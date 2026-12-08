@@ -1,5 +1,6 @@
-//! Rendering an edit (docs/TIMELINE.md section 4): one ffmpeg filter graph. Each clip is trimmed
-//! (`-ss` to seek fast, then `trim`/`atrim` to the frame), retimed (`setpts`, `atempo`), given its
+//! Rendering an edit (docs/TIMELINE.md section 4): one ffmpeg filter graph. Each clip reads its
+//! file inside the graph (`movie`/`amovie` seeking to its in point, so the command line stays
+//! short however many clips there are), is trimmed to the frame (`trim`/`atrim`), retimed (`setpts`, `atempo`), given its
 //! effects with the filter builders Finish uses, and placed at its time over a black canvas of the
 //! edit's size (`overlay` with `enable`); clips joined by a dissolve are one `xfade` run. Titles
 //! (drawn like Finish's Layers) and images are overlays too. Audio clips are `adelay`ed and
@@ -37,9 +38,7 @@ pub const PREVIEW_WIDTH: u32 = 960;
 /// Everything ffmpeg needs for one render.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Graph {
-    /// Each input's options and `-i` path, in input order.
-    pub inputs: Vec<Vec<String>>,
-    /// The filter graph, ending in `[vout]` and `[aout]`.
+    /// The filter graph, ending in `[vout]` and `[aout]`. It reads every file itself.
     pub filter: String,
     /// Text files the graph's titles read (drawtext `textfile`), to write before ffmpeg starts.
     pub files: Vec<(PathBuf, String)>,
@@ -75,11 +74,12 @@ fn depth(quality: Quality, format: Format, ten_bit_sources: bool) -> Depth {
     }
 }
 
-/// A path as a filter option value: forward slashes, `:` and `'` escaped, in quotes.
-fn quoted(p: &Path) -> String {
-    let p = p.to_string_lossy().replace('\\', "/").replace(':', "\\:").replace('\'', "\\'");
-    format!("'{p}'")
-}
+use crate::logfootage::filter_path;
+
+/// Decoding threads per clip. Every clip has its own decoder, and each holds its first frames
+/// from the start of the render (overlay reads ahead), so a few threads each keep a long edit's
+/// memory down; only the clips on screen decode at any moment.
+const DEC_THREADS: u32 = 2;
 
 fn num(v: f64) -> String {
     let s = format!("{v:.6}");
@@ -131,7 +131,7 @@ impl Fonts {
     }
     fn option(font: &Option<PathBuf>) -> String {
         match font {
-            Some(p) => format!("fontfile={}", quoted(p)),
+            Some(p) => format!("fontfile={}", filter_path(p)),
             None => "font=Sans".into(),
         }
     }
@@ -185,7 +185,6 @@ struct Builder<'a> {
     depth: Depth,
     media: &'a HashMap<String, Media>,
     fonts: &'a Fonts,
-    inputs: Vec<Vec<String>>,
     chains: Vec<String>,
     files: Vec<(PathBuf, String)>,
     luts: HashMap<&'static str, PathBuf>,
@@ -207,23 +206,37 @@ impl Builder<'_> {
     fn secs(&self, frames: i64) -> String {
         num(self.rate.seconds(frames))
     }
-    fn input(&mut self, args: Vec<String>) -> usize {
-        self.inputs.push(args);
-        self.inputs.len() - 1
-    }
     fn media(&self, c: &Clip) -> Result<&Media, StudioError> {
         self.media.get(&c.source).ok_or_else(|| missing(&c.id, &c.source))
     }
 
-    /// The source frames a clip shows: from its in point for as long as it lasts on the timeline.
-    fn clip_input(&mut self, c: &Clip, frames: i64) -> usize {
-        let path = source_path(self.film, &c.source).to_string_lossy().into_owned();
-        let src_len = self.rate.seconds(frames) * c.speed;
+    /// A picture file repeated at the edit's rate, its frames numbered from 0.
+    fn still(&self, source: &str) -> String {
+        let file = filter_path(&source_path(self.film, source));
+        format!("movie={file},loop=loop=-1:size=1,settb=expr={}/{},setpts=N", self.rate.den, self.rate.num)
+    }
+
+    /// Where a clip's source starts reading: its in point after the file's own start time (the
+    /// timestamps `trim` compares against).
+    fn from(&self, c: &Clip) -> f64 {
+        self.media.get(&c.source).map(|m| m.start).unwrap_or(0.0) + c.src_in
+    }
+
+    /// The source frames a clip shows, from its in point for `len` seconds of source, starting at 0.
+    fn picture(&self, c: &Clip, len: f64) -> String {
         if is_image(&c.source) {
-            self.input(vec!["-loop".into(), "1".into(), "-framerate".into(), self.fps(), "-t".into(), num(src_len + 1.0), "-i".into(), path])
-        } else {
-            self.input(vec!["-ss".into(), num(c.src_in), "-t".into(), num(src_len + 1.0), "-i".into(), path])
+            return format!("{},trim=duration={}", self.still(&c.source), num(len));
         }
+        let file = filter_path(&source_path(self.film, &c.source));
+        // At the file's end, `movie` ends the stream at its last frame's time, and `fps` would
+        // drop that frame; a copy of it one frame later (cut off by `trim=end_frame`) keeps it.
+        format!("movie={file}:seek_point={}:dec_threads={DEC_THREADS},trim=start={}:duration={},tpad=stop_mode=clone:stop=1,setpts=PTS-STARTPTS", num(c.src_in), num(self.from(c)), num(len))
+    }
+
+    /// The sound a clip plays, from its in point for `len` seconds of source, starting at 0.
+    fn sound(&self, c: &Clip, len: f64) -> String {
+        let file = filter_path(&source_path(self.film, &c.source));
+        format!("amovie={file}:seek_point={}:dec_threads={DEC_THREADS},atrim=start={}:duration={},asetpts=PTS-STARTPTS", num(c.src_in), num(self.from(c)), num(len))
     }
 
     fn look(&mut self, c: &Clip) -> Result<Option<String>, StudioError> {
@@ -245,9 +258,8 @@ impl Builder<'_> {
     /// One video clip as a stream starting at 0, `frames` long, at the canvas size with alpha
     /// around the picture.
     fn video_clip(&mut self, c: &Clip, frames: i64, fade_in: Option<i64>) -> Result<String, StudioError> {
-        let n = self.clip_input(c, frames);
         let src_len = self.rate.seconds(frames) * c.speed;
-        let mut f = vec![format!("trim=duration={}", num(src_len)), "setpts=PTS-STARTPTS".to_owned()];
+        let mut f = vec![self.picture(c, src_len)];
         if (c.speed - 1.0).abs() > 1e-6 {
             f.push(format!("setpts=PTS/{}", num(c.speed)));
         }
@@ -264,7 +276,7 @@ impl Builder<'_> {
             f.push(format!("fade=t=in:st=0:d={}:alpha=1", self.secs(d)));
         }
         let out = self.label("v");
-        self.chains.push(format!("[{n}:v]{}[{out}]", f.join(",")));
+        self.chains.push(format!("{}[{out}]", f.join(",")));
         Ok(out)
     }
 
@@ -320,7 +332,7 @@ impl Builder<'_> {
             let mut d = format!(
                 "drawtext={}:textfile={}:expansion=none:fontsize={}:fontcolor={color}:x={x}:y={}-ascent",
                 Fonts::option(font),
-                quoted(&file),
+                filter_path(&file),
                 num(px.round().max(1.0)),
                 num(base.round())
             );
@@ -391,25 +403,22 @@ impl Builder<'_> {
 
     /// An image as a stream starting at 0, and where its top left goes.
     fn image(&mut self, i: &Image, frames: i64) -> (String, (String, String)) {
-        let path = source_path(self.film, &i.source).to_string_lossy().into_owned();
-        let n = self.input(vec!["-loop".into(), "1".into(), "-framerate".into(), self.fps(), "-t".into(), num(self.rate.seconds(frames) + 1.0), "-i".into(), path]);
         // No size given: the whole frame.
         let (w, h) = if i.w > 0.0 && i.h > 0.0 { (i.w, i.h) } else { (self.w as f64 / self.k, self.h as f64 / self.k) };
         let px = |v: f64| ((v * self.k).round() as i64).max(2);
-        let mut f = vec![format!("fps={}", self.fps()), format!("trim=end_frame={frames}"), format!("scale={}:{}", px(w), px(h)), "setsar=1".to_owned(), "format=rgba".to_owned()];
+        let mut f = vec![self.still(&i.source), format!("trim=end_frame={frames}"), format!("scale={}:{}", px(w), px(h)), "setsar=1".to_owned(), "format=rgba".to_owned()];
         if i.opacity > 0.0 && i.opacity < 1.0 {
             f.push(format!("colorchannelmixer=aa={}", num(i.opacity)));
         }
         let out = self.label("i");
-        self.chains.push(format!("[{n}:v]{}[{out}]", f.join(",")));
+        self.chains.push(format!("{}[{out}]", f.join(",")));
         let at = |v: f64| num((v * self.k).round());
         (out, (at(i.x), at(i.y)))
     }
 
     fn audio_clip(&mut self, c: &Clip, at: i64, frames: i64, fade_in: f64, fade_out: f64) -> Result<String, StudioError> {
-        let n = self.clip_input(c, frames);
         let len = self.rate.seconds(frames);
-        let mut f = vec![format!("atrim=duration={}", num(len * c.speed)), "asetpts=PTS-STARTPTS".to_owned()];
+        let mut f = vec![self.sound(c, len * c.speed)];
         f.extend(atempo(c.speed));
         f.push(format!("aresample={}", self.sample_rate));
         f.push(format!("aformat=sample_fmts=fltp:sample_rates={}:channel_layouts=stereo", self.sample_rate));
@@ -432,7 +441,7 @@ impl Builder<'_> {
             f.push(format!("adelay=delays={samples}S:all=1"));
         }
         let out = self.label("a");
-        self.chains.push(format!("[{n}:a]{}[{out}]", f.join(",")));
+        self.chains.push(format!("{}[{out}]", f.join(",")));
         Ok(out)
     }
 }
@@ -496,7 +505,6 @@ pub fn graph(film: &Path, t: &Timeline, quality: Quality, format: Format, media:
         depth,
         media,
         fonts,
-        inputs: Vec::new(),
         chains: Vec::new(),
         files: Vec::new(),
         luts: HashMap::new(),
@@ -601,15 +609,12 @@ pub fn graph(film: &Path, t: &Timeline, quality: Quality, format: Format, media:
     }
     let _ = write!(mix, ";{ins}amix=inputs={}:duration=first:dropout_transition=0:normalize=0[aout]", sounds.len() + 1);
     b.chains.push(mix);
-    Ok(Graph { inputs: b.inputs, filter: b.chains.join(";\n"), files: b.files, seconds, width: w, height: h, pix_fmt: depth.pix })
+    Ok(Graph { filter: b.chains.join(";\n"), files: b.files, seconds, width: w, height: h, pix_fmt: depth.pix })
 }
 
 /// The whole ffmpeg command line for a graph (its filter read from `script`).
 pub fn arguments(g: &Graph, quality: Quality, format: Format, sample_rate: u32, script: &Path, output: &Path) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-y", "-nostats", "-progress", "pipe:1"].map(String::from).to_vec();
-    for i in &g.inputs {
-        a.extend(i.iter().cloned());
-    }
     a.extend(["-/filter_complex".into(), script.to_string_lossy().into_owned(), "-map".into(), "[vout]".into(), "-map".into(), "[aout]".into()]);
     match quality {
         Quality::Preview => {
@@ -644,7 +649,13 @@ pub fn output_for(film: &Path, t: &Timeline, quality: Quality, format: Format) -
 }
 
 /// Render the edit. Calls `progress` with 0..=100; returns the output, film-relative.
-pub fn render(ffmpeg: &Path, film: &Path, t: &Timeline, quality: Quality, format: Format, mut progress: impl FnMut(u8)) -> Result<String, StudioError> {
+pub fn render(ffmpeg: &Path, film: &Path, t: &Timeline, quality: Quality, format: Format, progress: impl FnMut(u8)) -> Result<String, StudioError> {
+    let scratch = tempfile::tempdir().map_err(|e| StudioError::io("Making a scratch folder", &e))?;
+    render_in(scratch.path(), ffmpeg, film, t, quality, format, progress)
+}
+
+/// `render`, with the graph, title text and LUT files written to `scratch`.
+pub(crate) fn render_in(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline, quality: Quality, format: Format, mut progress: impl FnMut(u8)) -> Result<String, StudioError> {
     validate(t)?;
     let rel = output_for(film, t, quality, format)?;
     let output = film.join(&rel);
@@ -674,12 +685,11 @@ pub fn render(ffmpeg: &Path, film: &Path, t: &Timeline, quality: Quality, format
             }
         }
     }
-    let scratch = tempfile::tempdir().map_err(|e| StudioError::io("Making a scratch folder", &e))?;
-    let g = graph(film, t, quality, format, &media, &Fonts::system(), scratch.path())?;
+    let g = graph(film, t, quality, format, &media, &Fonts::system(), scratch)?;
     for (path, text) in &g.files {
         std::fs::write(path, text).map_err(|e| StudioError::io("Writing a title", &e))?;
     }
-    let script = scratch.path().join("graph.txt");
+    let script = scratch.join("graph.txt");
     std::fs::write(&script, &g.filter).map_err(|e| StudioError::io("Writing the render's filter graph", &e))?;
     let dir = output.parent().expect("an output folder");
     std::fs::create_dir_all(dir).map_err(|e| StudioError::io("Making the output folder", &e))?;

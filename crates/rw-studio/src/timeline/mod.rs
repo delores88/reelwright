@@ -796,6 +796,9 @@ pub struct Media {
     pub audio: bool,
     /// The picture's pixel format ("yuv422p10le", ...).
     pub pix_fmt: Option<String>,
+    /// When the file's timestamps start, in seconds (ffmpeg's `start:`; 0 for most files, not
+    /// for MPEG-TS or some camera files): a clip's in point counts from here.
+    pub start: f64,
 }
 
 /// Read ffmpeg's description of an input (its `-i` banner).
@@ -808,6 +811,12 @@ pub fn parse_media(text: &str) -> Media {
             let parts: Vec<f64> = t.split(':').filter_map(|x| x.trim().parse().ok()).collect();
             if parts.len() == 3 {
                 m.seconds = parts[0] * 3600.0 + parts[1] * 60.0 + parts[2];
+            }
+            if let Some(start) = rest.split(", ").find_map(|p| p.trim().strip_prefix("start: "))
+                && let Ok(start) = start.trim().parse::<f64>()
+                && start.is_finite()
+            {
+                m.start = start;
             }
         }
         if l.starts_with("Stream #") && l.contains("Video:") && !l.contains("attached pic") && !m.video {

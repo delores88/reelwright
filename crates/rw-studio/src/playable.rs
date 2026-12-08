@@ -188,7 +188,7 @@ mod tests {
         assert!(a.contains("-c:v libx264") && a.contains("format=yuv420p") && a.contains("-c:a aac") && a.contains("+faststart"), "{a}");
         assert!(!arguments(Path::new("in.mov"), Path::new("p.mp4"), false, None).join(" ").contains("0:a:0"));
         let l = arguments(Path::new("in.mp4"), Path::new("p.mp4"), true, Some(Path::new("x.cube"))).join(" ");
-        assert!(l.contains("-vf lut3d=file='x.cube':interp=tetrahedral,scale="), "{l}");
+        assert!(l.contains("-vf lut3d=file=x.cube:interp=tetrahedral,scale="), "{l}");
     }
 }
 

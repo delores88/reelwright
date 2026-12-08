@@ -517,7 +517,7 @@ mod tests {
         // Log footage is converted to Rec.709 first, before the look, and that counts as a change.
         let slog = Edits { log: Some(crate::logfootage::Log::Slog3Cine), lut: Some(PathBuf::from("C:/t/x.cube")), exposure: 0.2, ..Default::default() };
         let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &slog, &h264, &[]).unwrap().join(" ");
-        assert!(a.contains("-vf lut3d=file='C\\:/t/x.cube':interp=tetrahedral,colorchannelmixer"), "{a}");
+        assert!(a.contains("-vf lut3d=file=C\\\\:/t/x.cube:interp=tetrahedral,colorchannelmixer"), "{a}");
         assert_eq!(serde_json::from_str::<Edits>(r#"{"log":"slog3_cine"}"#).unwrap().log, Some(crate::logfootage::Log::Slog3Cine));
         assert_eq!(serde_json::from_str::<Edits>("{}").unwrap().format, Format::H264);
     }

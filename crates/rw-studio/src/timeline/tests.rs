@@ -237,8 +237,8 @@ fn new_edits_start_from_the_chats_clips_or_the_assets() {
         Some(match name.as_str() {
             "song.wav" => Media { seconds: 10.0, audio: true, ..Default::default() },
             "logo.png" => Media { video: true, width: 400, height: 200, ..Default::default() },
-            "shot-2.mp4" => Media { seconds: 3.0, width: 1280, height: 720, fps: Some(23.976), video: true, audio: false, pix_fmt: None },
-            _ => Media { seconds: 2.5, width: 1280, height: 720, fps: Some(23.976), video: true, audio: true, pix_fmt: None },
+            "shot-2.mp4" => Media { seconds: 3.0, width: 1280, height: 720, fps: Some(23.976), video: true, audio: false, ..Default::default() },
+            _ => Media { seconds: 2.5, width: 1280, height: 720, fps: Some(23.976), video: true, audio: true, ..Default::default() },
         })
     };
     let t = starting(film, Start::Clips, probe);
@@ -272,7 +272,9 @@ fn new_edits_start_from_the_chats_clips_or_the_assets() {
 #[test]
 fn reads_ffmpegs_description_of_a_source() {
     let text = "Input #0, mov,mp4\n  Duration: 00:01:02.50, start: 0.000000, bitrate: 1 kb/s\n  Stream #0:0[0x1](und): Video: h264 (High 4:2:2) (avc1 / 0x31637661), yuv422p10le(tv, bt709, progressive), 3840x2160 [SAR 1:1 DAR 16:9], 45000 kb/s, 29.97 fps, 29.97 tbr, 30k tbn (default)\n  Stream #0:1[0x2](und): Audio: aac (LC), 48000 Hz, stereo, fltp, 320 kb/s\n";
-    assert_eq!(parse_media(text), Media { seconds: 62.5, width: 3840, height: 2160, fps: Some(29.97), video: true, audio: true, pix_fmt: Some("yuv422p10le".into()) });
+    assert_eq!(parse_media(text), Media { seconds: 62.5, width: 3840, height: 2160, fps: Some(29.97), video: true, audio: true, pix_fmt: Some("yuv422p10le".into()), start: 0.0 });
+    // An MPEG-TS's timestamps start later: in points count from there.
+    assert_eq!(parse_media("  Duration: 00:00:30.03, start: 1.400000, bitrate: 9 kb/s\n").start, 1.4);
     let mp3 = "  Duration: 00:00:10.00, start: 0\n  Stream #0:0: Audio: mp3, 44100 Hz\n  Stream #0:1: Video: mjpeg (Baseline), yuvj420p(pc), 500x500, 90k tbr (attached pic)\n";
     let m = parse_media(mp3);
     assert!(m.audio && !m.video);
@@ -300,11 +302,13 @@ fn reads_ffmpegs_two_decimal_rates_as_ntsc() {
 }
 
 fn media() -> HashMap<String, Media> {
-    let v = Media { seconds: 60.0, width: 1920, height: 1080, fps: Some(29.97), video: true, audio: true, pix_fmt: Some("yuv420p".into()) };
+    let v = Media { seconds: 60.0, width: 1920, height: 1080, fps: Some(29.97), video: true, audio: true, pix_fmt: Some("yuv420p".into()), start: 0.0 };
     let mut m = HashMap::new();
     for s in ["assets/A.mov", "assets/B.mov", "assets/C.mov"] {
         m.insert(s.to_owned(), v.clone());
     }
+    // B's timestamps start at 1.4 s, as an MPEG-TS's do.
+    m.insert("assets/B.mov".into(), Media { start: 1.4, ..v.clone() });
     m.insert("assets/ten.mov".into(), Media { pix_fmt: Some("yuv422p10le".into()), ..v.clone() });
     m.insert("assets/music.wav".into(), Media { video: false, audio: true, ..Default::default() });
     m
@@ -364,23 +368,27 @@ fn render_builds_one_filter_graph() {
     assert!(f.starts_with("color=c=black:s=1920x1080:r=30000/1001:d=17.684333,format=yuv420p[base]"), "{f}");
     assert!((g.seconds - 530.0 * 1001.0 / 30000.0).abs() < 1e-9);
     // Clip A: seek to its in point, trim to the frame, normalise, place at 0.
-    assert_eq!(g.inputs[0], ["-ss", "2.002", "-t", "6.005", "-i", "C:/films/demo\\assets/A.mov"]);
-    assert!(f.contains("[0:v]trim=duration=5.005,setpts=PTS-STARTPTS,fps=30000/1001,trim=end_frame=150,scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1,format=yuva420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black@0[v1]"), "{f}");
+    // Read in the graph (no -i), the path escaped for the option and again for the graph.
+    assert!(f.contains("\nmovie=C\\\\:/films/demo/assets/A.mov:seek_point=2.002:dec_threads=2,trim=start=2.002:duration=5.005,tpad=stop_mode=clone:stop=1,setpts=PTS-STARTPTS,fps=30000/1001,trim=end_frame=150,scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1,format=yuva420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black@0[v1]"), "{f}");
     // A and B are one run: B dissolves in at 135 frames (4.5045 s) for 15 frames (0.5005 s).
     assert!(f.contains("xfade=transition=fade:duration=0.5005:offset=4.5045"), "{f}");
+    // B's in point counts from its first timestamp, for its picture and its sound.
+    assert!(f.contains("movie=C\\\\:/films/demo/assets/B.mov:seek_point=1.001:dec_threads=2,trim=start=2.401:duration=5.005,"), "{f}");
+    assert!(f.contains("amovie=C\\\\:/films/demo/assets/B.mov:seek_point=1.001:dec_threads=2,atrim=start=2.401:duration=5.005,asetpts=PTS-STARTPTS,"), "{f}");
     // C plays at 2x: twice the source per frame, its look from Finish's builder.
-    assert!(f.contains("trim=duration=3.003,setpts=PTS-STARTPTS,setpts=PTS/2,fps=30000/1001,trim=end_frame=45"), "{f}");
+    assert!(f.contains("trim=start=0:duration=3.003,tpad=stop_mode=clone:stop=1,setpts=PTS-STARTPTS,setpts=PTS/2,fps=30000/1001,trim=end_frame=45"), "{f}");
     assert!(f.contains("colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892"), "{f}");
     assert!(f.contains("setpts=PTS-STARTPTS+400["), "{f}");
     assert!(f.contains(":eof_action=pass:enable='between(t,13.329983,14.831483)'"), "{f}");
     // The title is drawn like Finish's Layers, from text files, sliding in.
     assert!(f.contains("drawbox=") && f.contains("color=0x080f26@0.84:t=fill:replace=1"), "{f}");
-    assert!(f.contains("drawtext=fontfile='C\\:/Windows/Fonts/seguisb.ttf':textfile="), "{f}");
+    assert!(f.contains("drawtext=fontfile=C\\\\:/Windows/Fonts/seguisb.ttf:textfile="), "{f}");
     assert!(f.contains("expansion=none:fontsize=49:fontcolor=0xf3f6ff"), "{f}");
     assert!(f.contains("fade=t=in:st=0:d=0.4:alpha=1"), "{f}");
     assert!(f.contains("overlay=x=0:y='H*0.04*(1-min(1,max(0,(t-1.001)/0.4)))"), "{f}");
     assert_eq!(g.files.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["Ada Lovelace", "Engineer"]);
-    // The logo, scaled, at its place and opacity.
+    // The logo, one picture repeated at the edit's rate, scaled, at its place and opacity.
+    assert!(f.contains("movie=C\\\\:/films/demo/assets/logo.png,loop=loop=-1:size=1,settb=expr=1001/30000,setpts=N,trim=end_frame=30,"), "{f}");
     assert!(f.contains("scale=180:80,setsar=1,format=rgba,colorchannelmixer=aa=0.85"), "{f}");
     assert!(f.contains("overlay=x=1700:y=40:format=yuv420"), "{f}");
     // Sound: trimmed, retimed with atempo, delayed to its place in samples, mixed over silence.
@@ -394,6 +402,7 @@ fn render_builds_one_filter_graph() {
     // Encoded like Finish: H.264 delivery, or a master's codec and depth.
     let out = Path::new("out/timeline-1.mp4");
     let a = render::arguments(&g, Quality::Final, Format::H264, 48000, Path::new("g.txt"), out).join(" ");
+    assert!(a.starts_with("-hide_banner -y -nostats -progress pipe:1 -/filter_complex g.txt -map"), "{a}");
     assert!(a.contains("-/filter_complex g.txt -map [vout] -map [aout] -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -c:a aac -b:a 320k -ar 48000 -t 17.684333"), "{a}");
     let g10 = render::graph(film, &t, Quality::Final, Format::ProresHq, &media(), &fonts, scratch.path()).unwrap();
     assert!(g10.filter.contains("format=yuva422p10le") && g10.filter.contains("format=yuv422p10"), "{}", g10.filter);
@@ -883,5 +892,81 @@ mod real {
             println!("{fps} fps: {} frames, {} wrong", got.len(), wrong.len());
             assert!(wrong.is_empty(), "{fps} fps:\n{}", wrong.join("\n"));
         }
+    }
+
+    /// A long edit (300 clips with their sound, from 2 files: what pause removal makes of one
+    /// interview) renders: the command line doesn't grow with the clips.
+    #[test]
+    #[ignore]
+    fn real_render_300_clips_from_two_sources() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        for (c, hz) in [("red", 440), ("blue", 880)] {
+            make(&ff, &film.join(format!("assets/{c}.mp4")), &["-f", "lavfi", "-i", &format!("color=c={c}:s=64x36:r=30:d=40"), "-f", "lavfi", "-i", &format!("sine=frequency={hz}:sample_rate=48000:duration=40"), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"]);
+        }
+        let mut t = Timeline { fps: 30.0, width: 64, height: 36, ..Timeline::default() };
+        let rate = t.rate();
+        let (mut v, mut a) = (Vec::new(), Vec::new());
+        // Clip k: 4 frames from 4k frames into red (even k) or blue (odd k), at 4k frames.
+        for k in 0..300i64 {
+            let source = if k % 2 == 0 { "assets/red.mp4" } else { "assets/blue.mp4" };
+            let mut c = clip(&format!("v{k}"), source, rate.seconds(4 * k), rate.seconds(4 * k + 4), rate.seconds(4 * k));
+            let mut s = c.clone();
+            s.id = format!("a{k}");
+            c.link = Some(s.id.clone());
+            s.link = Some(c.id.clone());
+            v.push(Item::Clip(c));
+            a.push(Item::Clip(s));
+        }
+        t.tracks[0].items = v;
+        t.tracks[1].items = a;
+        let started = std::time::Instant::now();
+        let rel = render::render(&ff, film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
+        println!("300 clips + 300 sounds rendered in {:.1}s", started.elapsed().as_secs_f64());
+        let out = film.join(rel);
+        let got = frame_colors(&ff, &out);
+        assert_eq!(got.len(), 1200);
+        for k in [0usize, 1, 137, 298, 299] {
+            for f in [4 * k, 4 * k + 3] {
+                let c = got[f];
+                let ok = if k % 2 == 0 { c[0] > 150 && c[2] < 80 } else { c[2] > 150 && c[0] < 80 };
+                assert!(ok, "clip {k}, frame {f}: {c:?}");
+            }
+        }
+        // Each clip's own tone: red's 440 Hz, blue's 880 Hz (inside one 4-frame clip each).
+        let (rms, zc) = sound(&ff, &out, rate.seconds(4 * 100) + 0.01, 0.1);
+        assert!(rms > 0.05 && (800.0..960.0).contains(&zc), "red's 440 Hz at clip 100: {rms} {zc}");
+        let (rms, zc) = sound(&ff, &out, rate.seconds(4 * 101) + 0.01, 0.1);
+        assert!(rms > 0.05 && (1650.0..1900.0).contains(&zc), "blue's 880 Hz at clip 101: {rms} {zc}");
+    }
+
+    /// Folders with an apostrophe, brackets, a comma and a semicolon in their names: the film's,
+    /// and the scratch folder where titles and LUTs go (a user folder like O'Brien's %TEMP%).
+    #[test]
+    #[ignore]
+    fn real_render_from_folders_with_quotes_and_brackets() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path().join("it's [a], b;c");
+        let scratch = dir.path().join("O'Brien [x], y;z").join("Temp");
+        std::fs::create_dir_all(&scratch).unwrap();
+        make(&ff, &film.join("assets/grey's.mp4"), &["-f", "lavfi", "-i", "color=c=0x808080:s=320x180:r=30:d=2", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"]);
+        let mut t = Timeline { fps: 30.0, width: 320, height: 180, ..Timeline::default() };
+        let mut log = clip("log", "assets/grey's.mp4", 0.0, 1.0, 0.0);
+        log.effects.insert("log".into(), json!("slog3_cine"));
+        let plain = clip("plain", "assets/grey's.mp4", 0.0, 1.0, 1.0);
+        t.tracks[0].items = vec![Item::Clip(log), Item::Clip(plain)];
+        t.tracks[1].items = vec![Item::Clip(clip("s", "assets/grey's.mp4", 0.0, 2.0, 0.0))];
+        let mut v2 = Track::new("V2", TrackKind::Video);
+        v2.items = vec![Item::Title(Title { id: "hi".into(), text: "Hello".into(), sub: String::new(), style: "title".into(), pos: "mc".into(), at: 0.0, duration: 2.0, anim: "none".into(), extra: Map::new() })];
+        t.tracks.insert(1, v2);
+        let rel = render::render_in(&scratch, &ff, &film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
+        let out = film.join(rel);
+        let corner = (0, 0, 40, 40);
+        let (converted, plain) = (color(&ff, &out, 15, corner), color(&ff, &out, 45, corner));
+        assert!(converted[0] as i32 - plain[0] as i32 > 20, "log conversion: {converted:?} vs {plain:?}");
+        assert!(color(&ff, &out, 45, (142, 84, 36, 11))[1] > 160, "the title's white text over grey");
+        assert!(sound(&ff, &out, 0.5, 1.0).0 > 0.05, "the sound");
     }
 }
