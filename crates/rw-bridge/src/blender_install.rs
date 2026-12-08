@@ -220,11 +220,11 @@ mod tests {
 
     #[test]
     fn only_a_small_blender_json_from_a_clean_exit_passes() {
-        assert!(check_receipt("Anton", &receipt(Some(0), &[("blender.json", 200)]), None).is_ok());
-        assert!(check_receipt("Anton", &receipt(Some(0), &[]), None).is_err());
-        assert!(check_receipt("Anton", &receipt(Some(0), &[("blender.json", 200), ("x.exe", 9)]), None).is_err());
-        assert!(check_receipt("Anton", &receipt(Some(0), &[("blender.json", 1 << 20)]), None).is_err());
-        let e = check_receipt("Anton", &receipt(Some(5), &[]), Some("The installer isn't signed by Blender Foundation; not installing it.")).unwrap_err();
+        assert!(check_receipt("Render", &receipt(Some(0), &[("blender.json", 200)]), None).is_ok());
+        assert!(check_receipt("Render", &receipt(Some(0), &[]), None).is_err());
+        assert!(check_receipt("Render", &receipt(Some(0), &[("blender.json", 200), ("x.exe", 9)]), None).is_err());
+        assert!(check_receipt("Render", &receipt(Some(0), &[("blender.json", 1 << 20)]), None).is_err());
+        let e = check_receipt("Render", &receipt(Some(5), &[]), Some("The installer isn't signed by Blender Foundation; not installing it.")).unwrap_err();
         assert_eq!(e.exit_code, Some(5));
         assert!(e.detail.contains("isn't signed by Blender Foundation"), "{}", e.detail);
     }
@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn the_answer_must_name_blender_and_its_own_python() {
         let ok = br#"{"found":"installed","blender":"C:\\Users\\a\\AppData\\Local\\Programs\\Blender Foundation\\Blender 4.5\\blender.exe","python":"C:\\Users\\a\\AppData\\Local\\Programs\\Blender Foundation\\Blender 4.5\\4.5\\python\\bin\\python.exe","version":"4.5"}"#;
-        let f = read_found("Anton", ok).unwrap();
+        let f = read_found("Render", ok).unwrap();
         assert_eq!(f.found, "installed");
         // A Python outside Blender's folder, a relative path, or a program that isn't python.exe is refused.
         for bad in [
@@ -242,7 +242,7 @@ mod tests {
             br#"{"found":"maybe","blender":"C:\\B\\blender.exe","python":"C:\\B\\4.5\\python\\bin\\python.exe"}"#.as_slice(),
             b"not json".as_slice(),
         ] {
-            assert!(read_found("Anton", bad).is_err(), "{}", String::from_utf8_lossy(bad));
+            assert!(read_found("Render", bad).is_err(), "{}", String::from_utf8_lossy(bad));
         }
     }
 

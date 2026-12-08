@@ -223,7 +223,7 @@ pub fn validate_address(host: &str) -> Result<()> {
             .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))
     {
         return Err(invalid(
-            "Enter the helper's name or address, for example AntonPC or 192.168.1.20.",
+            "Enter the helper's name or address, for example RenderPC or 192.168.1.20.",
             "Use only letters, digits, dots and dashes.",
         ));
     }
@@ -238,7 +238,7 @@ pub fn validate_user(user: &str) -> Result<()> {
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
     {
         return Err(invalid(
-            "Enter the account name you sign in with on the helper, for example benny.",
+            "Enter the account name you sign in with on the helper, for example alex.",
             "Use the Windows account name, without a domain or an @.",
         ));
     }
@@ -686,25 +686,25 @@ mod tests {
     // The host and user cases are enroll.rs's `hosts_and_users_never_need_quoting`.
     #[test]
     fn hosts_and_users_never_need_quoting() {
-        for good in ["AntonPC", "192.168.1.121", "antonpc.local", "spark-bb3b"] {
+        for good in ["RenderPC", "192.168.1.121", "renderpc.local", "spark-bb3b"] {
             assert!(validate_address(good).is_ok(), "{good}");
         }
-        for bad in ["", "-oProxyCommand=x", ".hidden", "anton pc", "a;b", "a\"b", "a_b", "[fe80::1]", &"x".repeat(254)] {
+        for bad in ["", "-oProxyCommand=x", ".hidden", "render pc", "a;b", "a\"b", "a_b", "[fe80::1]", &"x".repeat(254)] {
             assert_eq!(validate_address(bad).unwrap_err().kind, ErrorKind::InvalidInput, "{bad}");
         }
-        for good in ["benny", "Benny", "ben.v", "b_1"] {
+        for good in ["alex", "Alex", "alex.v", "b_1"] {
             assert!(validate_user(good).is_ok(), "{good}");
         }
-        for bad in ["", "-l", "ben ny", "ben@x", "a'b", "a%b"] {
+        for bad in ["", "-l", "alex ny", "alex@x", "a'b", "a%b"] {
             assert!(validate_user(bad).is_err(), "{bad}");
         }
-        for good in ["antonpc", "my_box", "render-box.local"] {
+        for good in ["renderpc", "my_box", "render-box.local"] {
             assert!(validate_plain(good).is_ok(), "{good}");
         }
         for bad in ["", "-oProxyCommand=x", "host name", "host;id", "h$(x)", "h|x", "h&x"] {
             assert!(validate_plain(bad).is_err(), "{bad}");
         }
-        for good in ["C:\\Users\\benny\\v4render\\envs\\bpy311\\python.exe", "D:/Program Files/Blender/python.exe"] {
+        for good in ["C:\\Users\\alex\\render-kit\\envs\\bpy311\\python.exe", "D:/Program Files/Blender/python.exe"] {
             assert!(validate_remote_program(good).is_ok(), "{good}");
         }
         for bad in ["python.exe", "\\\\server\\share\\python.exe", "C:\\a\"b.exe", "C:\\a|b", "C:"] {
@@ -714,20 +714,20 @@ mod tests {
 
     #[test]
     fn ids_come_from_names_and_follow_the_device_id_rule() {
-        assert_eq!(slug("AntonPC", &[]), "antonpc");
+        assert_eq!(slug("RenderPC", &[]), "renderpc");
         assert_eq!(slug("  Render Box #2 ", &[]), "render-box-2");
         assert_eq!(slug("4090 tower", &[]), "helper-4090-tower");
         assert_eq!(slug("!!!", &[]), "helper");
         assert_eq!(slug("laptop", &[]), "helper-laptop");
-        assert_eq!(slug("AntonPC", &["antonpc".into(), "antonpc-2".into()]), "antonpc-3");
-        for name in ["AntonPC", "Render Box #2", "4090 tower", "!!!", "a--b", &"long name ".repeat(9)] {
+        assert_eq!(slug("RenderPC", &["renderpc".into(), "renderpc-2".into()]), "renderpc-3");
+        for name in ["RenderPC", "Render Box #2", "4090 tower", "!!!", "a--b", &"long name ".repeat(9)] {
             let id = slug(name, &[]);
             assert!(validate_id(&id).is_ok(), "{name} -> {id}");
         }
-        for bad in ["", "Anton", "a--b", "a-", "1a", "this", "a_b", &"a".repeat(33)] {
+        for bad in ["", "Render", "a--b", "a-", "1a", "this", "a_b", &"a".repeat(33)] {
             assert!(validate_id(bad).is_err(), "{bad}");
         }
-        assert_eq!(fixture("antonpc", "192.168.50.20").host_key_alias(), "reelwright-antonpc");
+        assert_eq!(fixture("renderpc", "192.168.50.20").host_key_alias(), "reelwright-renderpc");
     }
 
     #[test]

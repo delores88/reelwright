@@ -24,7 +24,7 @@ if (-not $Out) { $Out = Join-Path $repo ("dist-release\" + (Get-Date -Format 'yy
 $Out = [IO.Path]::GetFullPath($Out)
 $stage = Join-Path $Out '_stage'
 function Check($what) { if ($LASTEXITCODE) { throw "$what failed ($LASTEXITCODE)" } }
-# The laptop's build guard waits for free memory. AntonPC (256 GB) has no guard script, so commands run directly there.
+# The laptop's build guard waits for free memory. The build PC (256 GB) has no guard script, so commands run directly there.
 function Invoke-Guarded {
   if (Test-Path -LiteralPath $guard) { python -I $guard -- @args }
   else { $exe, $rest = $args; & $exe @rest }

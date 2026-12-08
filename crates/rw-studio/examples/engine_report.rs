@@ -6,7 +6,7 @@
 //!
 //! The install folder is what the app's resource folder is on Windows (the
 //! folder `reelwright.exe` runs from). Without `--developer` the developer
-//! builds on Ben's laptop are not looked at, as on a clean PC. The `RW_*`
+//! builds on the developer's laptop are not looked at, as on a clean PC. The `RW_*`
 //! overrides still apply, so the report names any that are set.
 use rw_studio::tools::{self, Places};
 use std::path::PathBuf;

@@ -752,10 +752,10 @@ mod tests {
         assert!(!receipt_is_for(&receipt("job-1", "digest-2"), "job-1", "digest-1", "owner-1"));
         assert!(!receipt_is_for(&receipt("job-2", "digest-1"), "job-1", "digest-1", "owner-1"));
         assert!(!receipt_is_for(&mine, "job-1", "digest-1", "owner-2"));
-        let card = foreign_receipt("AntonPC");
+        let card = foreign_receipt("RenderPC");
         assert_eq!(card.kind, ErrorKind::ResultUnknown);
         assert!(card.detail.contains("not accepted") && card.detail.contains("did not run it again"));
-        let card = cancel_unconfirmed("AntonPC");
+        let card = cancel_unconfirmed("RenderPC");
         assert_eq!(card.kind, ErrorKind::ResultUnknown);
         assert!(card.detail.contains("may still be running"));
     }

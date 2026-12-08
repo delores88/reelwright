@@ -1,4 +1,4 @@
-"""Preflight port of coplanar_check.py from Ben's earlier explainer tooling.
+"""Preflight port of coplanar_check.py from the author's earlier explainer tooling.
 
 Same thresholds, evaluated geometry, axis-aligned projected bounding boxes and
 opposite-facing inclusion. Stop at the first offending pair before rendering.

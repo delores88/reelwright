@@ -1,6 +1,6 @@
 //! Per-GPU slot locks with a VRAM budget.
 //!
-//! The pattern is `anton_run.py` (Ben's earlier explainer tooling, October
+//! The pattern is `anton_run.py` (the author's earlier explainer tooling, October
 //! 2026): a slot is an entry on this computer's disk, a heartbeat keeps it
 //! fresh, and a slot nobody has touched for five minutes is stale and can be
 //! taken. That script counted three slots for one GPU; here each slot also
@@ -257,21 +257,21 @@ mod tests {
 
     #[test]
     fn admission_keeps_others_plus_held_plus_needed_inside_the_budget() {
-        // AntonPC as measured: 24,564 MB total, 3,739 MB in use by others.
-        let anton = gpu(24564, 3739);
-        assert_eq!(admit(&anton, &[], 2 * GB, 2 * GB, 2), Ok(3739));
+        // RenderPC as measured: 24,564 MB total, 3,739 MB in use by others.
+        let render_pc = gpu(24564, 3739);
+        assert_eq!(admit(&render_pc, &[], 2 * GB, 2 * GB, 2), Ok(3739));
         // Exactly the room left: 24564 - 2048 - 3739 = 18777.
-        assert_eq!(admit(&anton, &[], 18777, 2 * GB, 2), Ok(3739));
+        assert_eq!(admit(&render_pc, &[], 18777, 2 * GB, 2), Ok(3739));
         assert_eq!(
-            admit(&anton, &[], 18778, 2 * GB, 2),
+            admit(&render_pc, &[], 18778, 2 * GB, 2),
             Err(Denied::NoRoom { free_mb: 18777, needed_mb: 18778 })
         );
         // A second job, started before the first has allocated anything
         // (the reading still shows 3,739): the first job's reservation counts.
         let first = [slot(8 * GB, 3739)];
-        assert_eq!(admit(&anton, &first, 8 * GB, 2 * GB, 2), Ok(3739));
+        assert_eq!(admit(&render_pc, &first, 8 * GB, 2 * GB, 2), Ok(3739));
         assert_eq!(
-            admit(&anton, &first, 12 * GB, 2 * GB, 2),
+            admit(&render_pc, &first, 12 * GB, 2 * GB, 2),
             Err(Denied::NoRoom { free_mb: 18777 - 8 * GB, needed_mb: 12 * GB })
         );
         // The same second job after the first has allocated its 8 GB: the
@@ -302,31 +302,31 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let store = SlotStore::new(state.path());
         let card = gpu(24564, 3739);
-        let first = store.try_acquire("antonpc", &card, "job-a", 8 * GB, 2 * GB, 2).unwrap().unwrap();
-        let held = store.held("antonpc", 0).unwrap();
+        let first = store.try_acquire("renderpc", &card, "job-a", 8 * GB, 2 * GB, 2).unwrap().unwrap();
+        let held = store.held("renderpc", 0).unwrap();
         assert_eq!(held.len(), 1);
         assert_eq!((held[0].job.as_str(), held[0].vram_mb, held[0].others_mb), ("job-a", 8 * GB, 3739));
         assert_eq!(held[0].pid, std::process::id());
         // The budget is shared with the first job.
-        let denied = store.try_acquire("antonpc", &card, "job-b", 12 * GB, 2 * GB, 2).unwrap().unwrap_err();
+        let denied = store.try_acquire("renderpc", &card, "job-b", 12 * GB, 2 * GB, 2).unwrap().unwrap_err();
         assert!(matches!(denied, Denied::NoRoom { .. }));
-        let second = store.try_acquire("antonpc", &card, "job-b", 8 * GB, 2 * GB, 2).unwrap().unwrap();
-        let full = store.try_acquire("antonpc", &card, "job-c", GB, 2 * GB, 2).unwrap().unwrap_err();
+        let second = store.try_acquire("renderpc", &card, "job-b", 8 * GB, 2 * GB, 2).unwrap().unwrap();
+        let full = store.try_acquire("renderpc", &card, "job-c", GB, 2 * GB, 2).unwrap().unwrap_err();
         assert_eq!(full, Denied::SlotsFull { max: 2 });
         // Another helper, and another GPU on this one, have their own slots.
         let mut other_gpu = card.clone();
         other_gpu.index = 1;
-        assert!(store.try_acquire("antonpc", &other_gpu, "job-d", GB, 2 * GB, 2).unwrap().is_ok());
+        assert!(store.try_acquire("renderpc", &other_gpu, "job-d", GB, 2 * GB, 2).unwrap().is_ok());
         assert!(store.try_acquire("den-pc", &card, "job-e", GB, 2 * GB, 2).unwrap().is_ok());
         // Dropping a guard frees its slot at once.
         drop(first);
-        assert_eq!(store.held("antonpc", 0).unwrap().len(), 1);
+        assert_eq!(store.held("renderpc", 0).unwrap().len(), 1);
         drop(second);
-        assert!(store.held("antonpc", 0).unwrap().is_empty());
+        assert!(store.held("renderpc", 0).unwrap().is_empty());
 
         // A holder that died leaves its file; after five minutes without a
         // heartbeat it no longer counts and is cleaned away.
-        let dir = state.path().join("slots/antonpc/gpu0");
+        let dir = state.path().join("slots/renderpc/gpu0");
         let mut dead = slot(20 * GB, 0);
         dead.heartbeat_at = now() - STALE_AFTER_SECS - 1;
         fs::write(dir.join("dead.json"), serde_json::to_vec(&dead).unwrap()).unwrap();
@@ -334,12 +334,12 @@ mod tests {
         let mut recent = slot(GB, 0);
         recent.heartbeat_at = now() - 10;
         fs::write(dir.join("recent.json"), serde_json::to_vec(&recent).unwrap()).unwrap();
-        assert_eq!(store.held("antonpc", 0).unwrap().len(), 1);
+        assert_eq!(store.held("renderpc", 0).unwrap().len(), 1);
         assert!(!dir.join("dead.json").exists() && !dir.join("garbage.json").exists());
         assert!(dir.join("recent.json").exists());
 
         // Ids are plain, so a slot file can never be written elsewhere.
-        assert!(store.try_acquire("antonpc", &card, "../x", GB, GB, 2).is_err());
+        assert!(store.try_acquire("renderpc", &card, "../x", GB, GB, 2).is_err());
         assert!(store.try_acquire("../x", &card, "job", GB, GB, 2).is_err());
     }
 
@@ -347,7 +347,7 @@ mod tests {
     fn a_denied_job_gets_numbers_a_person_can_use() {
         let card = gpu(24564, 20000);
         let denied = admit(&card, &[], 8 * GB, 2 * GB, 2).unwrap_err();
-        let shown = explain_denied("AntonPC", &card, denied);
+        let shown = explain_denied("RenderPC", &card, denied);
         assert_eq!(shown.kind, ErrorKind::GpuBusy);
         assert!(shown.detail.contains("8.0 GB") && shown.detail.contains("2.5 GB"), "{}", shown.detail);
     }
