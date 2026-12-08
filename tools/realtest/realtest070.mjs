@@ -21,9 +21,23 @@
 // edit in one click, and from the animation editor with Esc. A screenshot of every step goes to the
 // folder, with realtest070.json. The film stays in the Library to look at; delete it there afterwards.
 //
+// Two steps check the render regressions found in review (before "no script errors"):
+// - a portrait phone clip, stored landscape with a 90-degree display rotation (red above blue when
+//   upright), dropped on the bin, put in a new edit from the assets and previewed: the preview's
+//   frame in the middle of the clip must be upright and pillarboxed;
+// - a 120-clip edit (6 frames each, with linked sound, cut from the two clips) written to
+//   edit/timeline.json from outside, as the chat writes it; the watcher reloads it, then Render >
+//   H.264 at 1920x1080 (the Preview is capped at 960 wide). Every ffmpeg the app starts is watched
+//   for its peak working set: it must stay under 3 GB, and the render must have the edit's frames.
+//   The time and the peak are reported either way.
+// The script stops at its first failure, so to see the second one fail too, run again with
+// --skip phone.
+//
 // Options (each also as an environment variable):
 //   --ffmpeg <path>   RW_FFMPEG     ffmpeg for the clips and the frame check (default: ffmpeg on PATH)
 //   --cdp <url>       RW_CDP        the app's DevTools address (default http://127.0.0.1:9333)
+//   --app-pid <id>                  the app's process, whose ffmpeg the long-edit step watches
+//                                   (default: the one reelwright process)
 //   --preview <url>                 dry run against the browser preview (the vite dev server) in
 //                                   headless Edge instead; the engine is the preview's mock, so
 //                                   the checks on the film's files are skipped
@@ -31,22 +45,23 @@
 //   RW_PLAYWRIGHT                   a node_modules folder that holds playwright
 //   RW_BROWSER                      the browser channel for --preview (default msedge)
 import { createRequire } from "node:module";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { checkClipStartsAt, checkExportLinks, videoFps } from "./checks.mjs";
+import { fileURLToPath } from "node:url";
+import { checkClipStartsAt, checkExportLinks, checkFrameCount, checkPeakMemory, checkUprightPortrait, gb, makePhoneClip, videoFps, watchMemory } from "./checks.mjs";
 
 /* ------------------------------------------------------------ arguments */
 
 function usage(problem) {
-  console.error(`realtest070: ${problem}\nUsage: node tools/realtest/realtest070.mjs <screenshots folder> [--ffmpeg <path>] [--cdp <url>] [--preview <url>] [--skip <step>]...`);
+  console.error(`realtest070: ${problem}\nUsage: node tools/realtest/realtest070.mjs <screenshots folder> [--ffmpeg <path>] [--cdp <url>] [--app-pid <id>] [--preview <url>] [--skip <step>]...`);
   process.exit(2);
 }
 const flags = { skip: [] };
 const rest = [];
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
-  if (["--ffmpeg", "--cdp", "--preview", "--skip"].includes(a)) {
+  if (["--ffmpeg", "--cdp", "--app-pid", "--preview", "--skip"].includes(a)) {
     const v = process.argv[++i];
     if (v === undefined) usage(`${a} needs a value`);
     if (a === "--skip") flags.skip.push(v.toLowerCase());
@@ -206,6 +221,69 @@ async function onEdit(what) {
 }
 const note = () => page.evaluate(() => document.querySelector(".ednote")?.textContent?.trim() ?? "");
 
+/** Drops files ({ name, file }) on the Assets dock's bin, then waits until the bin lists them all. */
+async function dropOnBin(list) {
+  const files = list.map((c) => ({ name: c.name, b64: fs.readFileSync(c.file).toString("base64") }));
+  // A real HTML drop event on the bin, carrying the files' bytes, as a drag from Explorer does.
+  const dt = await page.evaluateHandle((list) => {
+    const t = new DataTransfer();
+    for (const f of list) {
+      const bin = atob(f.b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      t.items.add(new File([bytes], f.name, { type: "video/mp4" }));
+    }
+    return t;
+  }, files);
+  const bin = page.locator("[data-asset-bin]");
+  await bin.dispatchEvent("dragover", { dataTransfer: dt });
+  await bin.dispatchEvent("drop", { dataTransfer: dt });
+  // The real app probes each file, makes its poster and listens for speech: allow a while.
+  await page
+    .waitForFunction(
+      (names) => names.every((nm) => [...document.querySelectorAll("[data-asset-bin] [data-asset]")].some((r) => r.getAttribute("data-asset").endsWith(nm))),
+      list.map((c) => c.name),
+      { timeout: REAL ? 180000 : 10000 },
+    )
+    .catch(async () => {
+      const err = await page.locator("[data-asset-error]").first().textContent().catch(() => null);
+      throw new Error(`the bin does not list ${list.map((c) => c.name).join(" and ")}${err ? `: ${err.trim()}` : ""}`);
+    });
+}
+
+/** Presses Preview in the Edit dock and waits for the render; on the app, returns the newest preview file. */
+async function previewRender() {
+  await page.locator(".edhb button", { hasText: "Preview" }).first().click();
+  await page.waitForFunction(() => [...document.querySelectorAll(".edhb button")].some((b) => /Rendering/.test(b.textContent ?? "")), null, { timeout: 10000 }).catch(() => {});
+  await page.waitForFunction(() => ![...document.querySelectorAll(".edhb button")].some((b) => /Rendering/.test(b.textContent ?? "")), null, { timeout: REAL ? 600000 : 15000 });
+  const said = await note();
+  assert(!/could not/i.test(said), `the dock says: ${said}`);
+  if (!REAL) return null;
+  const dir = path.join(filmPath, "edit", "previews");
+  const made = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^preview-.*\.mp4$/.test(f)) : [];
+  assert(made.length, `no preview render in ${dir}`);
+  return made.map((f) => path.join(dir, f)).sort((x, y) => fs.statSync(y).mtimeMs - fs.statSync(x).mtimeMs)[0];
+}
+
+/** The installed app's process (its ffmpeg runs under it): --app-pid, else the one reelwright process. */
+function appPid() {
+  if (flags["app-pid"]) return Number(flags["app-pid"]);
+  const said = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "(Get-Process -Name reelwright -ErrorAction SilentlyContinue).Id -join ' '"], { encoding: "utf8" }).stdout ?? "";
+  const ids = said.trim().split(/\s+/).filter(Boolean).map(Number);
+  assert(ids.length === 1, ids.length ? `${ids.length} reelwright processes (${ids.join(", ")}); pass --app-pid` : "no reelwright process is running");
+  return ids[0];
+}
+
+/** Frame `k` of a video saved as a PNG next to the screenshots, for a person to look at. */
+function saveFrame(file, k, png) {
+  try {
+    execFileSync(FFMPEG, ["-y", "-v", "error", "-i", file, "-vf", `select=eq(n\\,${k})`, "-frames:v", "1", png]);
+    return png;
+  } catch {
+    return null;
+  }
+}
+
 /* ------------------------------------------------------------ the run */
 
 console.log(`realtest070: ${REAL ? `the installed app at ${CDP}` : `the preview at ${PREVIEW} (dry run)`}; screenshots in ${SHOTS}`);
@@ -223,9 +301,14 @@ await step("connect to the app", async () => {
   } else {
     browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
     const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+    // No theme saved, as on a first run: the app opens dark.
     await ctx.addInitScript(() => {
-      localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: "light", view: "library", mode: "auto", onboarded: true }));
+      localStorage.setItem("reelwright.window.v1", JSON.stringify({ view: "library", mode: "auto", onboarded: true }));
     });
+    // The preview's mock renders the edit as /preview-clip.mp4, which app/public doesn't carry (it is
+    // git-ignored): serve the copy committed for app/tests, as edit.e2e does, so any checkout runs.
+    const clip = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "app", "tests", "fixtures", "preview-clip.mp4");
+    if (fs.existsSync(clip)) await ctx.route("**/preview-clip.mp4", (route) => route.fulfill({ path: clip, contentType: "video/mp4" }));
     page = await ctx.newPage();
     const url = new URL(PREVIEW);
     url.searchParams.set("edit", "none"); // a new film starts with no edit, as in the app
@@ -236,7 +319,8 @@ await step("connect to the app", async () => {
   assert(!(await page.locator("[data-screen=setup]").count()), "the app is showing its setup screen; finish setup in the app first");
   // A dialog left open (What's new, a question) would take the clicks.
   for (let i = 0; i < 3 && (await page.locator(".dlg").count()); i++) await page.keyboard.press("Escape");
-  return page.url();
+  const theme = (await page.evaluate(() => document.documentElement.classList.contains("dark"))) ? "dark" : "light";
+  return `${page.url()}; the ${theme} theme`;
 });
 
 await step("make two synthetic clips with ffmpeg", async () => {
@@ -285,32 +369,7 @@ await step("New film > Just make the folder", async () => {
 await step("drop the two clips on the Assets dock", async () => {
   if ((await view()) !== "studio") await page.locator('.vsw button[data-view="studio"]').click();
   await dock("Assets", "[data-asset-bin]");
-  const files = CLIPS.map((c) => ({ name: c.name, b64: fs.readFileSync(c.file).toString("base64") }));
-  // A real HTML drop event on the bin, carrying the files' bytes, as a drag from Explorer does.
-  const dt = await page.evaluateHandle((list) => {
-    const t = new DataTransfer();
-    for (const f of list) {
-      const bin = atob(f.b64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      t.items.add(new File([bytes], f.name, { type: "video/mp4" }));
-    }
-    return t;
-  }, files);
-  const bin = page.locator("[data-asset-bin]");
-  await bin.dispatchEvent("dragover", { dataTransfer: dt });
-  await bin.dispatchEvent("drop", { dataTransfer: dt });
-  // The real app probes each file, makes its poster and listens for speech: allow a while.
-  await page
-    .waitForFunction(
-      (names) => names.every((nm) => [...document.querySelectorAll("[data-asset-bin] [data-asset]")].some((r) => r.getAttribute("data-asset").endsWith(nm))),
-      CLIPS.map((c) => c.name),
-      { timeout: REAL ? 180000 : 10000 },
-    )
-    .catch(async () => {
-      const err = await page.locator("[data-asset-error]").first().textContent().catch(() => null);
-      throw new Error(`the bin does not list both clips${err ? `: ${err.trim()}` : ""}`);
-    });
+  await dropOnBin(CLIPS);
   const index = await invoke("assets_index", { path: filmPath });
   const found = CLIPS.map((c) => index.assets.find((a) => a.file.endsWith(c.name)));
   assert(found.every(Boolean), "the film's asset index does not have both clips");
@@ -631,6 +690,119 @@ await step("from the animation editor, back to the edit with Esc", async () => {
   await page.keyboard.press("Escape");
   await onEdit("after Esc");
   return "Esc closed it; Edit is selected and the edit dock shows";
+});
+
+/* ------------------------------------------------------------ the render regressions */
+
+const PHONE = { name: "realtest-phone.mp4", seconds: 3 };
+await step("a portrait phone clip (stored landscape, display rotation 90) previews upright", async () => {
+  PHONE.file = path.join(SHOTS, "clips", PHONE.name);
+  const made = makePhoneClip(FFMPEG, PHONE.file, { seconds: PHONE.seconds });
+  if ((await view()) !== "studio") await page.locator('.vsw button[data-view="studio"]').click();
+  await dock("Assets", "[data-asset-bin]");
+  await dropOnBin([PHONE]);
+  // A new edit from the film's assets: the two clips and the phone clip, in a landscape edit.
+  await dock("Edit timeline", ".edtl, .edempty");
+  const before = (await readEdit()).revision;
+  await page.locator(".edhb button", { hasText: "New" }).click();
+  await page.locator(".pop >> text=From the film's assets").first().click();
+  const tl = await savedAfter(before, "new edit with the phone clip");
+  // The preview's mock makes its new edit from its own shots, so only the app's edit has the clip.
+  if (!REAL) return (await previewRender(), realOnly());
+  const clip = tl.tracks.filter((t) => t.kind === "video").flatMap((t) => t.items).find((i) => i.kind === "clip" && (i.source ?? "").endsWith(PHONE.name));
+  assert(clip, `the new edit has no clip of ${PHONE.name}`);
+  assert(tl.width > tl.height, `the edit is ${tl.width}x${tl.height}; an upright portrait clip is only pillarboxed in a landscape edit`);
+  const file = await previewRender();
+  // The preview's frame in the middle of the phone clip, counted at the render's own rate.
+  const rfps = videoFps(FFMPEG, file) ?? tl.fps;
+  const k = Math.round((clip.at + dur(clip) / 2) * rfps);
+  const png = saveFrame(file, k, path.join(SHOTS, `${String(n).padStart(2, "0")}-phone-preview-frame-${k}.png`));
+  const where = `${PHONE.name} (stored ${made.stored}, display rotation ${made.rotation}) at ${clip.at.toFixed(2)}-${endOf(clip).toFixed(2)} s of a ${tl.width}x${tl.height} edit; ${path.basename(file)} frame ${k}${png ? ` (saved as ${path.basename(png)})` : ""}`;
+  let r;
+  try {
+    r = checkUprightPortrait(FFMPEG, file, k);
+  } catch (e) {
+    throw new Error(`${e.message}. ${where}`);
+  }
+  return `${where}: black bars [${r.left}] and [${r.right}], red [${r.top}] above blue [${r.bottom}]`;
+});
+
+const LONG = { clips: 120, frames: 6, fps: 30, width: 1920, height: 1080, ceiling: 3 * 2 ** 30 };
+/** The edit the chat would write: LONG.clips clips of LONG.frames frames, each with its linked sound, cut in turn from the two clips. */
+function longEdit(base) {
+  const { fps, frames: f } = LONG;
+  const vs = [];
+  const as = [];
+  for (let k = 0; k < LONG.clips; k++) {
+    const c = CLIPS[k % CLIPS.length];
+    const room = c.seconds * fps - f - 2; // the frames a cut can start on
+    const first = (k * 7 * f) % room;
+    const cut = { kind: "clip", source: c.asset.file, in: first / fps, out: (first + f) / fps, at: (k * f) / fps, speed: 1 };
+    vs.push({ id: `long-v${k}`, ...cut, link: `long-a${k}` });
+    as.push({ id: `long-a${k}`, ...cut, link: `long-v${k}` });
+  }
+  const v = base.tracks.find((t) => t.kind === "video");
+  const a = base.tracks.find((t) => t.kind === "audio");
+  return { ...base, fps, width: LONG.width, height: LONG.height, markers: [], tracks: [{ ...v, muted: false, locked: false, items: vs }, { ...a, muted: false, locked: false, items: as }] };
+}
+await step(`a ${LONG.clips}-clip edit written by the chat renders at 1080p with ffmpeg under ${gb(LONG.ceiling)}, every frame there`, async () => {
+  if (!REAL) return new Skipped("writes the film's edit file and watches the app's ffmpeg, so it runs only on the installed app");
+  const root = appPid();
+  const doc = await readEdit();
+  const tl = longEdit(doc.timeline);
+  const frames = Math.round(Math.max(...tl.tracks.flatMap((t) => t.items.map(endOf))) * LONG.fps);
+  // Written from outside, as the film's chat writes it (a whole new file in place).
+  const file = path.join(filmPath, "edit", "timeline.json");
+  fs.writeFileSync(`${file}.realtest`, JSON.stringify(tl, null, 2));
+  fs.renameSync(`${file}.realtest`, file);
+  // The app's watcher looks twice a second; the dock reloads with the new edit.
+  const t0 = Date.now();
+  let loaded = null;
+  while (Date.now() - t0 < 15000 && !loaded) {
+    const d = await invoke("timeline_get", { path: filmPath });
+    if (d?.revision !== doc.revision && d?.timeline?.tracks?.some((t) => t.items.some((i) => i.id === `long-v${LONG.clips - 1}`))) loaded = d.timeline;
+    else await page.waitForTimeout(250);
+  }
+  assert(loaded, "the engine does not have the written edit after 15 s");
+  await page.waitForSelector('[data-item^="long-"]', { timeout: 15000 }).catch(() => {
+    throw new Error("the Edit dock did not reload the edit the chat wrote");
+  });
+  // Render > H.264 at the edit's 1920x1080, with every ffmpeg under the app watched.
+  const watch = watchMemory({ root, name: "ffmpeg", everyMs: 250 });
+  let mem = null;
+  let seconds = 0;
+  let said = "";
+  try {
+    await watch.ready;
+    const r0 = Date.now();
+    await page.locator(".edhb button", { hasText: "Render" }).first().click();
+    await page.locator(".pop >> text=H.264 (MP4)").first().click();
+    await page.waitForFunction(() => /Rendered to .+\.|could not/i.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: 1800000, polling: 500 });
+    seconds = (Date.now() - r0) / 1000;
+    said = await note();
+  } finally {
+    mem = await watch.stop();
+  }
+  const rel = said.match(/Rendered to (.+?\.mp4)\./)?.[1];
+  assert(rel, `the render did not finish: ${said}`);
+  const out = path.join(filmPath, rel);
+  const top = Object.entries(mem.by).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([pid, b]) => `${pid} ${gb(b)}`).join(", ");
+  const problems = [];
+  let memNote = "";
+  try {
+    memNote = checkPeakMemory(mem, LONG.ceiling);
+  } catch (e) {
+    problems.push(e.message);
+  }
+  let got = null;
+  try {
+    got = checkFrameCount(FFMPEG, out, frames);
+  } catch (e) {
+    problems.push(e.message);
+  }
+  const report = `${LONG.clips} clips of ${LONG.frames} frames with their sound, ${LONG.width}x${LONG.height} at ${LONG.fps} fps (${frames} frames): rendered to ${rel} in ${seconds.toFixed(1)} s; ffmpeg peak ${gb(mem.peak)} (by process: ${top || "none"}); ${got ?? "see above"} frames`;
+  assert(!problems.length, `${problems.join("; ")}. ${report}`);
+  return `${memNote}; ${report}`;
 });
 
 await step("no script errors in the app during the run", async () => {

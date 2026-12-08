@@ -6,7 +6,7 @@
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/clipfx.e2e.mjs
-// Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER, as tests/edit.e2e.mjs.
+// Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER, as tests/edit.e2e.mjs; RW_THEME (default: none saved, so dark).
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -36,9 +36,11 @@ const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "m
 const page = await browser.newPage({ viewport: { width: 1700, height: 1100 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
-await page.addInitScript(() => {
-  localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: "light", view: "studio", mode: "manual", onboarded: true, open: { auto: ["director", "edit"], manual: ["edit", "look", "mixer"] } }));
-});
+// No theme saved: a first run, which opens dark. RW_THEME=light|dark picks one.
+const THEME = process.env.RW_THEME ?? "dark";
+await page.addInitScript((theme) => {
+  localStorage.setItem("reelwright.window.v1", JSON.stringify({ ...(theme ? { theme } : {}), view: "studio", mode: "manual", onboarded: true, open: { auto: ["director", "edit"], manual: ["edit", "look", "mixer"] } }));
+}, process.env.RW_THEME ?? null);
 await page.goto(URL0);
 await page.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
 
@@ -132,7 +134,7 @@ await check("the player shows the grade live on clip-2 only", async () => {
   await seekTo("clip-2");
   assert(on2.includes("rw-grade"), `filter on clip-2: "${on2}"`);
   assert(on1 === "", `filter on clip-1: "${on1}"`);
-  await page.screenshot({ path: join(SHOTS, "clipfx-graded-light.png") });
+  await page.screenshot({ path: join(SHOTS, `clipfx-graded-${THEME}.png`) });
   return `clip-2: ${on2}; clip-1: none`;
 });
 
@@ -184,8 +186,8 @@ await check("selecting another clip shows its own effects; a chat change reloads
     window.dispatchEvent(new CustomEvent("rw-timeline-saved", { detail: { path: p.timelinePath(), timeline: tl, revision: p.timelineRevision() } }));
   });
   await page.waitForFunction(() => [...document.querySelectorAll("[data-session-look] .fsl")].some((l) => l.textContent.includes("Exposure") && l.textContent.includes("+0.50")), null, { timeout: 3000 });
-  await look.screenshot({ path: join(SHOTS, "clipfx-look-light.png") });
-  await mixer.screenshot({ path: join(SHOTS, "clipfx-mixer-light.png") });
+  await look.screenshot({ path: join(SHOTS, `clipfx-look-${THEME}.png`) });
+  await mixer.screenshot({ path: join(SHOTS, `clipfx-mixer-${THEME}.png`) });
   return "clip-3's cleanup 0; the chat's exposure +0.50 shown";
 });
 
