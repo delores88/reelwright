@@ -599,6 +599,33 @@ pub fn scopes(ffmpeg: &Path, film: &Path, input: &Path, at: f64, e: &Edits) -> R
 mod tests {
     use super::*;
 
+    /// ffmpeg 9.x nests a MOV's streams under a stream group when it has a timecode track (camera
+    /// files do); the streams are read the same (9.0.2's own words).
+    #[test]
+    fn reads_ffmpeg_9_stream_groups() {
+        let text = r#"Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'tc.mov':
+  Metadata:
+    major_brand     : qt  
+    minor_version   : 512
+    compatible_brands: qt  
+    encoder         : Lavf63.1.102
+  Duration: 00:00:01.00, start: 0.000000, bitrate: 82 kb/s
+  Stream group #0:0[0x2]: Track Reference:
+    Stream #0:0[0x1]: Video: h264 (High) (avc1 / 0x31637661), yuv420p(progressive), 96x64 [SAR 1:1 DAR 3:2], 68 kb/s, 29.97 fps, 29.97 tbr, 30k tbn (default)
+      Metadata:
+        handler_name    : VideoHandler
+        vendor_id       : FFMP
+        encoder         : Lavc63.1.102 libx264
+        timecode        : 01:00:00;00
+    Stream #0:1[0x2](eng): Data: none (tmcd / 0x64636D74), 0 kb/s
+      Metadata:
+        handler_name    : TimeCodeHandler
+        timecode        : 01:00:00;00
+At least one output file must be specified
+"#;
+        assert_eq!(parse_probe(text), Probe { seconds: 1.0, pix_fmt: Some("yuv420p".into()), vcodec: Some("h264".into()), acodec: None, audio: false });
+    }
+
     #[test]
     fn reads_ffmpeg_and_builds_a_version() {
         let text = "Input #0, mov,mp4\n  Duration: 00:00:59.55, start: 0.000000, bitrate: 46000 kb/s\n  Stream #0:0[0x1](und): Video: h264 (High 4:2:2) (avc1 / 0x31637661), yuv422p10le(tv, bt709, progressive), 3840x2160, 45000 kb/s, 60 fps\n  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 320 kb/s\n";
@@ -659,7 +686,7 @@ mod tests {
         // Log footage is converted to Rec.709 first, before the look, and that counts as a change.
         let slog = Edits { log: Some(crate::logfootage::Log::Slog3Cine), lut: Some(PathBuf::from("C:/t/x.cube")), exposure: 0.2, ..Default::default() };
         let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &slog, &h264, &[]).unwrap().join(" ");
-        assert!(a.contains("-vf lut3d=file='C\\:/t/x.cube':interp=tetrahedral,colorchannelmixer"), "{a}");
+        assert!(a.contains("-vf lut3d=file=C\\\\:/t/x.cube:interp=tetrahedral,colorchannelmixer"), "{a}");
         assert_eq!(serde_json::from_str::<Edits>(r#"{"log":"slog3_cine"}"#).unwrap().log, Some(crate::logfootage::Log::Slog3Cine));
         assert_eq!(serde_json::from_str::<Edits>("{}").unwrap().format, Format::H264);
     }

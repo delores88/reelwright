@@ -8,6 +8,7 @@ spikes/**/out/
 *.safetensors
 *.wav
 *.mp4
+!app/tests/fixtures/*.mp4
 *.mov
 
 # Brand sting frames are regenerated from brand/final; keep only the video

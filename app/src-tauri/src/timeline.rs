@@ -162,7 +162,12 @@ pub async fn timeline_export(app: tauri::AppHandle, path: String, to: Kind) -> R
 #[tauri::command]
 pub async fn timeline_import(app: tauri::AppHandle, path: String, file: String) -> Result<Opened, StudioError> {
     let film = opened(&app, &path)?;
-    admitted(work::EDIT, move || interchange::import(&film, &file)).await
+    let places = places(&app);
+    admitted(work::EDIT, move || {
+        let probe = prober(ffmpeg_in(&places, &film));
+        interchange::import(&film, &file, probe)
+    })
+    .await
 }
 
 /// Put the newest kept version of the edit back.

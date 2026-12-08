@@ -265,7 +265,7 @@ mod tests {
         assert!(a.contains("-c:v libx264") && a.contains("format=yuv420p") && a.contains("-c:a aac") && a.contains("+faststart"), "{a}");
         assert!(!arguments(Path::new("in.mov"), Path::new("p.mp4"), false, None).join(" ").contains("0:a:0"));
         let l = arguments(Path::new("in.mp4"), Path::new("p.mp4"), true, Some(Path::new("x.cube"))).join(" ");
-        assert!(l.contains("-vf lut3d=file='x.cube':interp=tetrahedral,scale="), "{l}");
+        assert!(l.contains("-vf lut3d=file=x.cube:interp=tetrahedral,scale="), "{l}");
         // On the graphics card: the same picture and sound, NVENC in place of x264.
         let g = arguments_on(Path::new("in.mov"), Path::new("p.mp4"), true, None, true).join(" ");
         assert!(g.contains("-c:v h264_nvenc") && !g.contains("libx264") && g.contains("format=yuv420p") && g.contains("+faststart"), "{g}");

@@ -347,6 +347,8 @@ fn gcd(a: u64, b: u64) -> u64 {
 
 impl Rate {
     /// 29.97 is 30000/1001, 23.976 is 24000/1001, 59.94 is 60000/1001; whole rates are n/1.
+    /// A rate within 0.006 of an NTSC rate is that rate: ffmpeg prints rates to two decimals
+    /// (23.976 as 23.98, 47.952 as 47.95), at most 0.005 away.
     pub fn of(fps: f64) -> Rate {
         if !fps.is_finite() || fps <= 0.0 {
             return Rate { num: 30, den: 1 };
@@ -355,7 +357,7 @@ impl Rate {
             return Rate { num: fps.round() as u32, den: 1 };
         }
         let n = (fps * 1.001).round();
-        if n >= 1.0 && (fps - n * 1000.0 / 1001.0).abs() < 0.0015 {
+        if n >= 1.0 && (fps - n * 1000.0 / 1001.0).abs() < 0.006 {
             return Rate { num: n as u32 * 1000, den: 1001 };
         }
         let (num, den) = ((fps * 1000.0).round() as u64, 1000u64);
@@ -601,8 +603,11 @@ fn keep_before_outside_change(seen: &HashMap<PathBuf, Seen>, film: &Path, now: O
     if known.revision == now.map(revision_of).unwrap_or_default() {
         return false;
     }
+    // Only an edit that can be opened again is worth an Undo step (not a half-written file the
+    // watcher happened to see).
     if let Some(prev) = &known.bytes
         && now.is_some()
+        && parse(prev).is_ok()
     {
         let _ = keep_version(film, prev);
     }
@@ -639,11 +644,25 @@ pub fn versions(film: &Path) -> Vec<(u64, PathBuf)> {
 }
 
 fn keep_version(film: &Path, bytes: &[u8]) -> Result<()> {
+    add_version(film, version_file(film, bytes)?)
+}
+
+/// An earlier edit written whole to a temporary file beside the versions, not yet one of them.
+fn version_file(film: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     let dir = versions_dir(film);
     std::fs::create_dir_all(&dir).map_err(io("Keeping the earlier edit"))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(&dir).map_err(io("Keeping the earlier edit"))?;
+    std::io::Write::write_all(&mut tmp, bytes).map_err(io("Keeping the earlier edit"))?;
+    tmp.as_file().sync_all().map_err(io("Keeping the earlier edit"))?;
+    Ok(tmp)
+}
+
+/// Make a written earlier edit the newest version (whole or not at all), dropping the oldest
+/// beyond the most kept.
+fn add_version(film: &Path, tmp: tempfile::NamedTempFile) -> Result<()> {
     let all = versions(film);
     let n = all.last().map(|(n, _)| n + 1).unwrap_or(1);
-    std::fs::write(dir.join(format!("timeline-{n}.json")), bytes).map_err(io("Keeping the earlier edit"))?;
+    tmp.persist_noclobber(versions_dir(film).join(format!("timeline-{n}.json"))).map_err(|e| StudioError::io("Keeping the earlier edit", &e.error))?;
     if all.len() + 1 > KEEP_VERSIONS {
         for (_, old) in all.iter().take(all.len() + 1 - KEEP_VERSIONS) {
             let _ = std::fs::remove_file(old);
@@ -652,15 +671,20 @@ fn keep_version(film: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Write the edit file whole or not at all.
-fn write_atomic(film: &Path, bytes: &[u8]) -> Result<()> {
+/// The edit written whole to a temporary file beside it, to rename over it.
+fn edit_file(film: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     let path = file(film);
     let dir = path.parent().expect("the edit file has a folder");
     std::fs::create_dir_all(dir).map_err(io("Making the edit folder"))?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(io("Saving the edit"))?;
     std::io::Write::write_all(&mut tmp, bytes).map_err(io("Saving the edit"))?;
     tmp.as_file().sync_all().map_err(io("Saving the edit"))?;
-    tmp.persist(&path).map_err(|e| StudioError::io("Saving the edit", &e.error))?;
+    Ok(tmp)
+}
+
+/// Write the edit file whole or not at all.
+fn write_atomic(film: &Path, bytes: &[u8]) -> Result<()> {
+    edit_file(film, bytes)?.persist(file(film)).map_err(|e| StudioError::io("Saving the edit", &e.error))?;
     Ok(())
 }
 
@@ -679,12 +703,20 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
         remember(&mut seen, film, current);
         return Ok(Saved { revision: current_rev });
     }
-    if let Some(prev) = &current {
-        keep_version(film, prev)?;
+    // Both files are written first; the earlier edit becomes a version only once the new one
+    // has replaced it, so a save that fails leaves no Undo step that changes nothing.
+    let earlier = current.as_deref().map(|prev| version_file(film, prev)).transpose()?;
+    let next = edit_file(film, &bytes)?;
+    // The chat may have written since the check above: look again just before replacing.
+    if read(film)?.as_deref().map(revision_of).unwrap_or_default() != current_rev {
+        return Err(stale());
     }
-    write_atomic(film, &bytes)?;
+    next.persist(file(film)).map_err(|e| StudioError::io("Saving the edit", &e.error))?;
     let revision = revision_of(&bytes);
     remember(&mut seen, film, Some(bytes));
+    if let Some(earlier) = earlier {
+        add_version(film, earlier)?;
+    }
     Ok(Saved { revision })
 }
 
@@ -693,15 +725,26 @@ pub fn undo(film: &Path) -> Result<Opened> {
     let mut seen = seen_lock();
     // A change made outside since (and not yet seen) is what this Undo takes back.
     keep_before_outside_change(&seen, film, read(film)?.as_deref());
-    let Some((_, newest)) = versions(film).pop() else {
-        return Err(StudioError::new("timeline", "Nothing to undo", "The edit has no earlier version.", "Make a change first."));
+    // The newest version this Reelwright can read; any it can't (torn, hand-edited, or from a
+    // newer Reelwright) is set aside as `unreadable-timeline-<n>.json`, out of Undo's way.
+    let (newest, bytes, timeline) = loop {
+        let Some((n, newest)) = versions(film).pop() else {
+            return Err(StudioError::new("timeline", "Nothing to undo", "The edit has no earlier version.", "Make a change first."));
+        };
+        let bytes = match std::fs::read(&newest) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(StudioError::io("Reading the earlier edit", &e)),
+        };
+        match parse(&bytes) {
+            Ok(t) => break (newest, bytes, t),
+            Err(_) => std::fs::rename(&newest, versions_dir(film).join(format!("unreadable-timeline-{n}.json"))).map_err(io("Setting aside an unreadable earlier edit"))?,
+        }
     };
-    let bytes = std::fs::read(&newest).map_err(io("Reading the earlier edit"))?;
-    let timeline = parse(&bytes)?;
     write_atomic(film, &bytes)?;
-    std::fs::remove_file(&newest).map_err(io("Tidying the earlier edit"))?;
     let revision = revision_of(&bytes);
     remember(&mut seen, film, Some(bytes));
+    std::fs::remove_file(&newest).map_err(io("Tidying the earlier edit"))?;
     Ok(Opened { timeline: Some(timeline), revision })
 }
 
@@ -753,6 +796,12 @@ pub struct Media {
     pub audio: bool,
     /// The picture's pixel format ("yuv422p10le", ...).
     pub pix_fmt: Option<String>,
+    /// The start timecode the camera wrote (ffmpeg's `timecode` tag), "HH:MM:SS:FF" (";" before
+    /// the frames for drop-frame).
+    pub timecode: Option<String>,
+    /// When the file's timestamps start, in seconds (ffmpeg's `start:`; 0 for most files, not
+    /// for MPEG-TS or some camera files): a clip's in point counts from here.
+    pub start: f64,
 }
 
 /// Read ffmpeg's description of an input (its `-i` banner).
@@ -765,6 +814,12 @@ pub fn parse_media(text: &str) -> Media {
             let parts: Vec<f64> = t.split(':').filter_map(|x| x.trim().parse().ok()).collect();
             if parts.len() == 3 {
                 m.seconds = parts[0] * 3600.0 + parts[1] * 60.0 + parts[2];
+            }
+            if let Some(start) = rest.split(", ").find_map(|p| p.trim().strip_prefix("start: "))
+                && let Ok(start) = start.trim().parse::<f64>()
+                && start.is_finite()
+            {
+                m.start = start;
             }
         }
         if l.starts_with("Stream #") && l.contains("Video:") && !l.contains("attached pic") && !m.video {
@@ -782,18 +837,22 @@ pub fn parse_media(text: &str) -> Media {
                 {
                     (m.width, m.height) = (w, h);
                 }
-                if let Some(f) = part.strip_suffix(" fps").and_then(|f| f.trim().parse::<f64>().ok()) {
-                    m.fps = Some(f);
+                // As the rate it stands for (23.98 is 23.976).
+                if let Some(f) = part.strip_suffix(" fps").and_then(|f| f.trim().parse::<f64>().ok()).filter(|f| *f > 0.0) {
+                    m.fps = Some(Rate::of(f).label());
                 }
                 if m.fps.is_none()
-                    && let Some(f) = part.strip_suffix(" tbr").and_then(|f| f.trim().parse::<f64>().ok())
+                    && let Some(f) = part.strip_suffix(" tbr").and_then(|f| f.trim().parse::<f64>().ok()).filter(|f| *f > 0.0)
                 {
-                    m.fps = Some(f);
+                    m.fps = Some(Rate::of(f).label());
                 }
             }
         }
         if l.starts_with("Stream #") && l.contains("Audio:") {
             m.audio = true;
+        }
+        if m.timecode.is_none() {
+            m.timecode = interchange::timecode_tag(l);
         }
     }
     m
@@ -1012,6 +1071,18 @@ pub fn replace(film: &Path, t: Timeline) -> Result<Opened> {
     Ok(Opened { timeline: Some(t), revision: saved.revision })
 }
 
+/// A path without Windows' verbatim prefix, as other editors and people write it: `\\?\C:\x` is
+/// `C:\x` and `\\?\UNC\server\share\x` is `\\server\share\x` (`fs::canonicalize`, which the
+/// Library opens films with, gives the verbatim forms). Any other path is unchanged.
+pub fn plain_path(path: &Path) -> PathBuf {
+    let Some(rest) = path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) else { return path.to_path_buf() };
+    if rest.get(..4).is_some_and(|p| p.eq_ignore_ascii_case(r"UNC\")) {
+        return PathBuf::from(format!(r"\\{}", &rest[4..]));
+    }
+    let b = rest.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' { PathBuf::from(rest) } else { path.to_path_buf() }
+}
+
 /// A source as a whole path (film-relative sources are inside the film).
 pub fn source_path(film: &Path, source: &str) -> PathBuf {
     let p = Path::new(source);
@@ -1019,12 +1090,13 @@ pub fn source_path(film: &Path, source: &str) -> PathBuf {
 }
 
 /// A whole path as the edit names it: film-relative with forward slashes when it is inside the
-/// film, else whole.
+/// film, else whole (plain, without `\\?\`).
 pub fn source_name(film: &Path, path: &Path) -> String {
-    let norm = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let norm = |p: &Path| plain_path(p).to_string_lossy().replace('\\', "/");
     let (f, p) = (norm(film), norm(path));
     let f = f.trim_end_matches('/');
-    if p.len() > f.len() + 1 && p[..f.len()].eq_ignore_ascii_case(f) && p.as_bytes()[f.len()] == b'/' {
+    // Bytes, not a str slice: the film's length may fall inside a character of the path.
+    if p.len() > f.len() + 1 && p.as_bytes()[..f.len()].eq_ignore_ascii_case(f.as_bytes()) && p.as_bytes()[f.len()] == b'/' {
         p[f.len() + 1..].to_owned()
     } else {
         p

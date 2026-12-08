@@ -5,13 +5,15 @@
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/edit.e2e.mjs
+// The shots' picture comes from tests/fixtures/preview-clip.mp4 (served in place of the git-ignored
+// app/public copy), so nothing outside the repository is needed.
 // Environment:
 //   RW_PLAYWRIGHT  a node_modules folder that holds playwright (else `import("playwright")`)
 //   RW_PREVIEW_URL the preview's address (default http://localhost:1479/)
 //   RW_SHOTS       where screenshots go (default tests/out next to this file)
 //   RW_BROWSER     a Playwright channel (default msedge)
 import { createRequire } from "node:module";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -20,6 +22,9 @@ const pw = process.env.RW_PLAYWRIGHT ? createRequire(join(process.env.RW_PLAYWRI
 const URL0 = process.env.RW_PREVIEW_URL ?? "http://localhost:1479/";
 const SHOTS = process.env.RW_SHOTS ?? join(here, "out");
 mkdirSync(SHOTS, { recursive: true });
+// 12 s of ffmpeg's testsrc2 at 320x180, 15 fps, no sound (102 KB): the picture for every shot.
+const CLIP = join(here, "fixtures", "preview-clip.mp4");
+if (!existsSync(CLIP)) throw new Error(`${CLIP} is missing; it is committed with this test`);
 
 const results = [];
 let failed = 0;
@@ -47,6 +52,9 @@ async function open(query = "", theme = "light") {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
+  // The preview's engine mock shows every shot as /preview-clip.mp4, which app/public doesn't carry
+  // (it is git-ignored): the test serves its own synthetic copy, so a fresh checkout runs as is.
+  await page.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }));
   await page.addInitScript((theme) => {
     localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme, view: "studio", mode: "auto", open: { auto: ["director", "edit"], manual: ["director", "edit"] }, onboarded: true }));
   }, theme);
