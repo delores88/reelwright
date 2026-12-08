@@ -6,7 +6,7 @@
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/clipfx.e2e.mjs
-// Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER, as tests/edit.e2e.mjs.
+// Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER, as tests/edit.e2e.mjs; RW_THEME (default: none saved, so dark).
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -36,9 +36,10 @@ const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "m
 const page = await browser.newPage({ viewport: { width: 1700, height: 1100 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
-await page.addInitScript(() => {
-  localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: "light", view: "studio", mode: "manual", onboarded: true, open: { auto: ["director", "edit"], manual: ["edit", "look", "mixer"] } }));
-});
+// No theme saved: a first run, which opens dark. RW_THEME=light|dark picks one.
+await page.addInitScript((theme) => {
+  localStorage.setItem("reelwright.window.v1", JSON.stringify({ ...(theme ? { theme } : {}), view: "studio", mode: "manual", onboarded: true, open: { auto: ["director", "edit"], manual: ["edit", "look", "mixer"] } }));
+}, process.env.RW_THEME ?? null);
 await page.goto(URL0);
 await page.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
 
