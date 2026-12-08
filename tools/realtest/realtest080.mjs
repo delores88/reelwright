@@ -925,15 +925,25 @@ await step("export stems from the Audio mixer: dialogue.wav and music.wav", asyn
     notice("the Audio mixer showed the Stems row only after it was closed and opened again (it reads the edit's tracks when it opens, not when an edit is imported)");
   }
   const lists = ((await row.locator(".ell").first().textContent()) ?? "").trim();
-  assert(/Dialogue/.test(lists) && /Music/.test(lists), `the Stems row says "${lists}"`);
+  if (REAL) assert(/Dialogue/.test(lists) && /Music/.test(lists), `the Stems row says "${lists}"`);
+  else {
+    // No import in the dry run: the preview plans stems from its own sample edit, as the engine
+    // plans them from edit/timeline.json, so the row must name that plan's stems.
+    const want = await page.evaluate(async () => {
+      const p = await window.__TAURI_INTERNALS__.invoke("film_stems_plan", { path: window.__rwPreview.timelinePath() });
+      return p?.stems.map((s) => s.name.charAt(0).toUpperCase() + s.name.slice(1)).join(", ") ?? null;
+    });
+    assert(want, "the preview's sample edit plans no stems, so the dry run has nothing to export");
+    assert(lists === `${want} from the edit`, `the Stems row says "${lists}", but the preview's edit plans ${want}`);
+  }
   await row.locator("button", { hasText: "Export" }).click();
   await page.waitForFunction(() => /^Saved \d+ stems? in /.test(document.querySelector("[data-stems] .fnote2")?.textContent?.trim() ?? "") || /could not|isn't|no sound/i.test(document.querySelector("[data-stems] .fnote2")?.textContent ?? ""), null, { timeout: REAL ? 300000 : 20000 });
   const said = ((await row.locator(".fnote2").textContent()) ?? "").trim();
   const m = said.match(/^Saved \d+ stems? in (.+?): (.+)\.$/);
   assert(m, `the Stems row says "${said}"`);
   const [folder, names] = [m[1], m[2].split(", ")];
+  if (!REAL) return controlsOnly(`"${lists}" (the preview's sample edit, as the engine plans it); the dock says "${said}" (the preview's fixed mock answer: no files)`);
   assert(names.includes("dialogue.wav") && names.includes("music.wav"), `the stems are ${names.join(", ")}, not dialogue.wav and music.wav`);
-  if (!REAL) return controlsOnly(`"${lists}"; the dock says "${said}" (the preview's mock answer: no files)`);
   const length = EDIT_SECONDS;
   const d = chk.checkStem(FFMPEG, path.join(filmPath, folder, "dialogue.wav"), { hz: TALK_HZ, other: MUSIC_HZ, length });
   const mu = chk.checkStem(FFMPEG, path.join(filmPath, folder, "music.wav"), { hz: MUSIC_HZ, other: TALK_HZ, length });
