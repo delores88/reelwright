@@ -20,6 +20,13 @@ A free Windows video studio you direct by chat. You describe the film, and your 
 
 You can also pick up a chat from your phone while your PC does the rendering.
 
+## Editing by hand
+
+- **Edit timeline:** the film's clips, sounds, titles and pictures on video and audio tracks under the player. Move, trim, split, ripple, roll and slip, add dissolves and markers, then preview the edit in the player or render it.
+- **Transcript editing:** select words in a clip's transcript and delete them to cut them from the edit, or have Reelwright list filler words and long pauses for you to tick.
+- **Other editors:** export the edit for DaVinci Resolve (OTIO), Final Cut Pro (FCPXML) or Premiere Pro (XML), or as a CMX 3600 EDL, and import any of those back.
+- **Getting around:** the title bar switches between Edit, Library, Machines and Socials (Ctrl+1 to Ctrl+4), and **Back to** the film returns to it in one click. Esc closes the animation editor, and Reelwright reopens your last film when it starts.
+
 ## Source and license
 
 This repository is the full source of Reelwright, under the [PolyForm Shield License 1.0.0](LICENSE). You may use it, change it and share it for free, including at work. You may not use it to offer a product that competes with Reelwright, and that includes reselling it. Third-party components keep their own licenses: each release lists them in its notices, and [PROVENANCE.md](PROVENANCE.md) covers code reused from other DeloresAI projects.

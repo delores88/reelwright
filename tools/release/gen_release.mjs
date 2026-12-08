@@ -784,9 +784,24 @@ const NEWS = {
     "The film's chats know about camera and pro footage: they keep 10-bit through an edit, convert S-Log3 the same way, and deliver a ProRes 422 HQ master next to the MP4 when the sources are 10-bit or you ask for one.",
     "Fixed: saving a sound-only change to a ProRes clip failed.",
   ],
+  "0.7.0": [
+    "Edit by hand on a real timeline: Docks > Edit timeline (Ctrl+Alt+V) opens it under the player, with the film's clips, sounds, titles and pictures on video and audio tracks. Move, trim, split and delete clips, ripple, roll and slip, add dissolves and markers, and lock or mute a track. New starts an edit from the film's clips or assets.",
+    "Preview renders a quick copy of the edit and plays it in the player; Render saves the finished edit to the film's out folder. Every change keeps the edit before it, so Undo goes back one step at a time, including a change the chat made.",
+    "Edit by the words: the Transcript dock shows what was said in a clip. Select words and press Delete to cut them from the edit, find a word or phrase with Ctrl+F, or use Remove filler words and Remove pauses longer than to list cuts you tick before anything changes.",
+    "Take the edit to another editor: Export writes OpenTimelineIO (.otio) for DaVinci Resolve, FCPXML for Final Cut Pro, XML for Premiere Pro or a CMX 3600 EDL to the film's out folder. Import reads any of the four from the film's folder.",
+    "A switcher in the title bar moves between Edit, Library, Machines and Socials (Ctrl+1 to Ctrl+4). Anywhere else, Back to the film's name returns to it in one click. Esc closes the animation editor and the setup screens, and Reelwright reopens the film you had open, with its docks, when it starts.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
+  "0.7.0": [
+    "The exports haven't been opened in DaVinci Resolve, Final Cut Pro or Premiere Pro yet; they are checked by reading them back into Reelwright. The Premiere XML leaves out titles and pictures, and the EDL carries one video track.",
+    "Titles in a rendered edit are drawn by ffmpeg, so their box and bar can differ slightly from the timeline's own drawing.",
+    "Word times come from Windows' own speech recognizer, so a cut can land a little before or after a word. The recognizer may not write \"um\" or \"uh\" at all, so Remove filler words can find few on real footage.",
+    "The Transcript dock has words for footage you added to the film, not for shots Reelwright rendered itself.",
+    "Camera RAW (BRAW, R3D, ARRIRAW) isn't supported yet: export ProRes or DNxHR from your camera's software first.",
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+  ],
   "0.6.0": [
     "Camera RAW (BRAW, R3D, ARRIRAW) isn't supported yet: export ProRes or DNxHR from your camera's software first.",
     "The first play of long 4K ProRes or DNxHR footage waits while its preview is made, roughly half a minute per minute of 4K60 footage on a 16-core PC; after that it plays at once.",
