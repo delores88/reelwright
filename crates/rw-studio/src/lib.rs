@@ -38,6 +38,7 @@ pub mod finishing;
 pub mod hardware;
 pub mod harness;
 pub mod finish;
+pub mod timeline;
 pub mod logfootage;
 pub mod playable;
 pub mod live;

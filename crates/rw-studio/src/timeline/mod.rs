@@ -1,0 +1,1019 @@
+//! The edit timeline (0.7.0, docs/TIMELINE.md): a film's multi-track edit in
+//! `edit/timeline.json`, edited by the film's chat (plain JSON) and by the Studio (these
+//! functions). A save carries the revision it started from (the file's SHA-256) and is refused
+//! when the file changed since; every save first copies the previous file to
+//! `edit/.versions/timeline-<n>.json`, which Undo walks back through.
+//!
+//! - [`render`]: one ffmpeg filter graph for the whole edit, encoded like Finish.
+//! - [`interchange`]: OpenTimelineIO, FCPXML 1.10, Premiere's FCP7 XML and CMX 3600 EDL.
+//!
+//! Unknown keys anywhere in the file (and unknown item kinds) are kept as they are, so a newer
+//! Reelwright's or the chat's additions survive a save from this one.
+use crate::{Result, StudioError};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _, ser::Error as _};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    path::{Component, Path, PathBuf},
+    sync::{LazyLock, Mutex},
+    time::SystemTime,
+};
+
+pub mod interchange;
+pub mod render;
+mod xml;
+
+/// The edit, relative to the film folder.
+pub const FILE: &str = "edit/timeline.json";
+/// Earlier saves, `timeline-<n>.json`, newest highest.
+pub const VERSIONS: &str = "edit/.versions";
+/// How many earlier saves are kept.
+const KEEP_VERSIONS: usize = 300;
+
+fn one() -> u32 {
+    1
+}
+fn thirty() -> f64 {
+    30.0
+}
+fn width() -> u32 {
+    1920
+}
+fn height() -> u32 {
+    1080
+}
+fn rate48k() -> u32 {
+    48000
+}
+fn unit() -> f64 {
+    1.0
+}
+
+/// A film's edit, format version 1.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Timeline {
+    #[serde(default = "one")]
+    pub version: u32,
+    /// Frames per second; 29.97, 23.976 and 59.94 mean the NTSC rates (30000/1001 ...).
+    #[serde(default = "thirty")]
+    pub fps: f64,
+    #[serde(default = "width")]
+    pub width: u32,
+    #[serde(default = "height")]
+    pub height: u32,
+    #[serde(default = "rate48k")]
+    pub sample_rate: u32,
+    #[serde(default)]
+    pub tracks: Vec<Track>,
+    #[serde(default)]
+    pub markers: Vec<Marker>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Default for Timeline {
+    fn default() -> Self {
+        Timeline {
+            version: 1,
+            fps: 30.0,
+            width: 1920,
+            height: 1080,
+            sample_rate: 48000,
+            tracks: vec![Track::new("V1", TrackKind::Video), Track::new("A1", TrackKind::Audio)],
+            markers: Vec::new(),
+            extra: Map::new(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TrackKind {
+    Video,
+    Audio,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Track {
+    pub id: String,
+    pub kind: TrackKind,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub items: Vec<Item>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Track {
+    pub fn new(id: &str, kind: TrackKind) -> Track {
+        Track { id: id.into(), kind, name: id.into(), muted: false, locked: false, items: Vec::new(), extra: Map::new() }
+    }
+}
+
+/// A piece of footage or sound: source times `in`..`out`, placed at `at` on the timeline.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Clip {
+    pub id: String,
+    pub source: String,
+    #[serde(rename = "in")]
+    pub src_in: f64,
+    pub out: f64,
+    pub at: f64,
+    #[serde(default = "unit")]
+    pub speed: f64,
+    #[serde(default)]
+    pub volume_db: f64,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub link: Option<String>,
+    #[serde(default)]
+    pub transition_in: Option<Transition>,
+    /// Finish's `Edits` names (exposure, contrast, saturation, warmth, log, gain_db, fade_in,
+    /// fade_out, loudness) plus whatever later modules add; unknown keys are kept.
+    #[serde(default)]
+    pub effects: Map<String, Value>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Clip {
+    /// Its length on the timeline.
+    pub fn duration(&self) -> f64 {
+        (self.out - self.src_in) / self.speed
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Transition {
+    /// "dissolve" (the default and the one every other editor reads), or one of ffmpeg's xfade names.
+    #[serde(rename = "type", default = "dissolve")]
+    pub kind: String,
+    pub duration: f64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+fn dissolve() -> String {
+    "dissolve".into()
+}
+
+impl Transition {
+    pub fn dissolve(duration: f64) -> Transition {
+        Transition { kind: dissolve(), duration, extra: Map::new() }
+    }
+}
+
+/// Text over the picture, drawn the way Finish's Layers draws it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Title {
+    pub id: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub sub: String,
+    /// "lower" (a name title), "title" or "text".
+    #[serde(default = "title_style")]
+    pub style: String,
+    /// The 9-grid position: t/m/b then l/c/r.
+    #[serde(default = "bottom_centre")]
+    pub pos: String,
+    pub at: f64,
+    pub duration: f64,
+    /// "none", "fade" or "slide".
+    #[serde(default = "fade")]
+    pub anim: String,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+fn title_style() -> String {
+    "title".into()
+}
+fn bottom_centre() -> String {
+    "bc".into()
+}
+fn fade() -> String {
+    "fade".into()
+}
+
+/// A still (logo, photo, watermark) at `x`, `y`, `w` x `h` timeline pixels.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Image {
+    pub id: String,
+    pub source: String,
+    pub at: f64,
+    pub duration: f64,
+    #[serde(default)]
+    pub x: f64,
+    #[serde(default)]
+    pub y: f64,
+    #[serde(default)]
+    pub w: f64,
+    #[serde(default)]
+    pub h: f64,
+    #[serde(default = "unit")]
+    pub opacity: f64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Marker {
+    pub at: f64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// One thing on a track. An item of a kind this version doesn't know is kept as it was.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Clip(Clip),
+    Title(Title),
+    Image(Image),
+    Other(Value),
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Tagged<'a> {
+    Clip(&'a Clip),
+    Title(&'a Title),
+    Image(&'a Image),
+}
+
+impl Serialize for Item {
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            Item::Clip(c) => Tagged::Clip(c).serialize(s),
+            Item::Title(t) => Tagged::Title(t).serialize(s),
+            Item::Image(i) => Tagged::Image(i).serialize(s),
+            Item::Other(v) => {
+                if !v.is_object() {
+                    return Err(S::Error::custom("a timeline item must be an object"));
+                }
+                v.serialize(s)
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Item {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut v = Value::deserialize(d)?;
+        let Some(obj) = v.as_object_mut() else { return Err(D::Error::custom("a timeline item must be an object")) };
+        let kind = obj.get("kind").and_then(Value::as_str).map(str::to_owned);
+        let id = obj.get("id").and_then(Value::as_str).unwrap_or("?").to_owned();
+        let known = matches!(kind.as_deref(), Some("clip" | "title" | "image"));
+        if known {
+            obj.remove("kind");
+        }
+        let named = |e: serde_json::Error| D::Error::custom(format!("item {id}: {e}"));
+        match kind.as_deref() {
+            Some("clip") => serde_json::from_value(v).map(Item::Clip).map_err(named),
+            Some("title") => serde_json::from_value(v).map(Item::Title).map_err(named),
+            Some("image") => serde_json::from_value(v).map(Item::Image).map_err(named),
+            _ => Ok(Item::Other(v)),
+        }
+    }
+}
+
+impl Item {
+    pub fn id(&self) -> &str {
+        match self {
+            Item::Clip(c) => &c.id,
+            Item::Title(t) => &t.id,
+            Item::Image(i) => &i.id,
+            Item::Other(v) => v.get("id").and_then(Value::as_str).unwrap_or(""),
+        }
+    }
+    /// Where it starts on the timeline (an unknown item: its `at`, or 0).
+    pub fn at(&self) -> f64 {
+        match self {
+            Item::Clip(c) => c.at,
+            Item::Title(t) => t.at,
+            Item::Image(i) => i.at,
+            Item::Other(v) => v.get("at").and_then(Value::as_f64).unwrap_or(0.0),
+        }
+    }
+    /// How long it lasts on the timeline.
+    pub fn duration(&self) -> f64 {
+        match self {
+            Item::Clip(c) => c.duration(),
+            Item::Title(t) => t.duration,
+            Item::Image(i) => i.duration,
+            Item::Other(v) => v.get("duration").and_then(Value::as_f64).unwrap_or(0.0),
+        }
+    }
+    pub fn end(&self) -> f64 {
+        self.at() + self.duration()
+    }
+}
+
+impl Timeline {
+    /// The frame rate as a ratio (29.97 is 30000/1001).
+    pub fn rate(&self) -> Rate {
+        Rate::of(self.fps)
+    }
+    /// Where the last item ends.
+    pub fn duration(&self) -> f64 {
+        self.tracks.iter().flat_map(|t| t.items.iter()).map(Item::end).fold(0.0, f64::max)
+    }
+    pub fn find(&self, id: &str) -> Option<&Item> {
+        self.tracks.iter().flat_map(|t| t.items.iter()).find(|i| i.id() == id)
+    }
+}
+
+/// A frame rate as a ratio of whole numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rate {
+    pub num: u32,
+    pub den: u32,
+}
+
+fn gcd(a: u64, b: u64) -> u64 {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
+impl Rate {
+    /// 29.97 is 30000/1001, 23.976 is 24000/1001, 59.94 is 60000/1001; whole rates are n/1.
+    pub fn of(fps: f64) -> Rate {
+        if !fps.is_finite() || fps <= 0.0 {
+            return Rate { num: 30, den: 1 };
+        }
+        if (fps - fps.round()).abs() < 1e-6 {
+            return Rate { num: fps.round() as u32, den: 1 };
+        }
+        let n = (fps * 1.001).round();
+        if n >= 1.0 && (fps - n * 1000.0 / 1001.0).abs() < 0.0015 {
+            return Rate { num: n as u32 * 1000, den: 1001 };
+        }
+        let (num, den) = ((fps * 1000.0).round() as u64, 1000u64);
+        let g = gcd(num, den).max(1);
+        Rate { num: (num / g) as u32, den: (den / g) as u32 }
+    }
+    pub fn fps(self) -> f64 {
+        self.num as f64 / self.den as f64
+    }
+    /// How the file writes it: 29.97, 23.976, 59.94, 30.
+    pub fn label(self) -> f64 {
+        if self.den == 1001 {
+            ((self.num as f64 / 1001.0) * 1000.0).round() / 1000.0
+        } else {
+            self.fps()
+        }
+    }
+    /// The nearest frame to a time.
+    pub fn frames(self, seconds: f64) -> i64 {
+        (seconds * self.num as f64 / self.den as f64).round() as i64
+    }
+    /// A frame's time.
+    pub fn seconds(self, frames: i64) -> f64 {
+        frames as f64 * self.den as f64 / self.num as f64
+    }
+    /// A time snapped to the nearest frame.
+    pub fn snap(self, seconds: f64) -> f64 {
+        self.seconds(self.frames(seconds))
+    }
+    /// The whole-number rate timecode counts in (30 for 29.97).
+    pub fn timebase(self) -> u32 {
+        (self.num as f64 / self.den as f64).round() as u32
+    }
+    pub fn ntsc(self) -> bool {
+        self.den == 1001
+    }
+}
+
+fn invalid(detail: impl Into<String>) -> StudioError {
+    StudioError::new("timeline", "The edit can't be used as it is", detail, "Fix that part of the edit, then try again.")
+}
+
+fn stale() -> StudioError {
+    StudioError::new(
+        "stale",
+        "The edit changed since you opened it",
+        "The film's chat, or another window, saved the edit after you opened it. Your change was not saved.",
+        "The edit reloads with their change; make yours again.",
+    )
+}
+
+/// A source path the edit may name: relative inside the film (no `..`), or a whole path.
+pub fn source_ok(source: &str) -> bool {
+    let p = Path::new(source);
+    !source.trim().is_empty()
+        && !source.chars().any(char::is_control)
+        && (p.is_absolute() || p.components().all(|c| matches!(c, Component::Normal(_))))
+}
+
+/// Check what an editor can't make sense of: numbers, ids, sources, and items that overlap on a
+/// track outside a transition.
+pub fn validate(t: &Timeline) -> Result<()> {
+    if t.version != 1 {
+        return Err(StudioError::new(
+            "timeline",
+            "This edit was made by a newer Reelwright",
+            format!("The edit is format version {}; this Reelwright reads version 1.", t.version),
+            "Update Reelwright, then open the film again.",
+        ));
+    }
+    if !(t.fps.is_finite() && (1.0..=240.0).contains(&t.fps)) {
+        return Err(invalid(format!("The frame rate {} is not one Reelwright can use (1 to 240).", t.fps)));
+    }
+    if !(16..=8192).contains(&t.width) || !(16..=8192).contains(&t.height) {
+        return Err(invalid(format!("The picture size {}x{} is not one Reelwright can use.", t.width, t.height)));
+    }
+    if !(8000..=192_000).contains(&t.sample_rate) {
+        return Err(invalid(format!("The sample rate {} is not one Reelwright can use.", t.sample_rate)));
+    }
+    let rate = t.rate();
+    let frame = rate.seconds(1);
+    let mut tracks = std::collections::HashSet::new();
+    let mut items = std::collections::HashSet::new();
+    for track in &t.tracks {
+        if track.id.trim().is_empty() || !tracks.insert(track.id.as_str()) {
+            return Err(invalid(format!("Two tracks are called \"{}\"; each needs its own id.", track.id)));
+        }
+        for item in &track.items {
+            let id = item.id();
+            if id.trim().is_empty() || !items.insert(id) {
+                return Err(invalid(format!("Two items are called \"{id}\"; each needs its own id.")));
+            }
+            let finite = |v: f64| v.is_finite();
+            match item {
+                Item::Clip(c) => {
+                    if ![c.src_in, c.out, c.at, c.speed, c.volume_db].into_iter().all(finite) || c.src_in < 0.0 || c.at < 0.0 {
+                        return Err(invalid(format!("Clip {id} has a time that isn't a number of seconds from 0.")));
+                    }
+                    if c.out - c.src_in < frame * 0.5 {
+                        return Err(invalid(format!("Clip {id} ends before it starts: its out must be after its in.")));
+                    }
+                    if !(0.05..=20.0).contains(&c.speed) {
+                        return Err(invalid(format!("Clip {id} plays at {}x; speed runs from 0.05 to 20.", c.speed)));
+                    }
+                    if !source_ok(&c.source) {
+                        return Err(invalid(format!("Clip {id}'s source \"{}\" must be a file in the film.", c.source)));
+                    }
+                    if let Some(tr) = &c.transition_in
+                        && !(tr.duration.is_finite() && tr.duration >= 0.0)
+                    {
+                        return Err(invalid(format!("Clip {id}'s transition has no length.")));
+                    }
+                }
+                Item::Title(x) => {
+                    if !(x.at.is_finite() && x.at >= 0.0 && x.duration.is_finite() && x.duration > 0.0) {
+                        return Err(invalid(format!("Title {id} needs a start from 0 and a length.")));
+                    }
+                }
+                Item::Image(x) => {
+                    if !(x.at.is_finite() && x.at >= 0.0 && x.duration.is_finite() && x.duration > 0.0) {
+                        return Err(invalid(format!("Image {id} needs a start from 0 and a length.")));
+                    }
+                    if !source_ok(&x.source) {
+                        return Err(invalid(format!("Image {id}'s source \"{}\" must be a file in the film.", x.source)));
+                    }
+                }
+                Item::Other(_) => {}
+            }
+        }
+        // Items on a track don't overlap except inside a transition.
+        let mut sorted: Vec<&Item> = track.items.iter().filter(|i| !matches!(i, Item::Other(_))).collect();
+        sorted.sort_by(|a, b| a.at().total_cmp(&b.at()));
+        for pair in sorted.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let overlap = a.end() - b.at();
+            if overlap <= frame * 0.5 {
+                continue;
+            }
+            // Only a clip dissolving in from the clip before may overlap it.
+            let allowed = match (a, b) {
+                (Item::Clip(_), Item::Clip(c)) => c.transition_in.as_ref().map(|t| t.duration).unwrap_or(0.0),
+                _ => 0.0,
+            };
+            if overlap > allowed + frame * 0.5 {
+                return Err(invalid(format!(
+                    "On track {}, {} overlaps {} by {:.2} s; items on a track only overlap inside a transition.",
+                    track.id,
+                    b.id(),
+                    a.id(),
+                    overlap
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The edit and the revision it was read at, as `timeline_get` returns them.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Opened {
+    /// None when the film has no edit yet.
+    pub timeline: Option<Timeline>,
+    /// The file's SHA-256 (hex), or "" when there is no file.
+    pub revision: String,
+}
+
+/// A save's result.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Saved {
+    pub revision: String,
+}
+
+pub fn revision_of(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn file(film: &Path) -> PathBuf {
+    film.join(FILE)
+}
+
+fn versions_dir(film: &Path) -> PathBuf {
+    film.join(VERSIONS)
+}
+
+fn io(what: &str) -> impl Fn(std::io::Error) -> StudioError + '_ {
+    move |e| StudioError::io(what, &e)
+}
+
+fn read(film: &Path) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(file(film)) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(StudioError::io("Reading the edit", &e)),
+    }
+}
+
+/// Read an edit file's text.
+pub fn parse(bytes: &[u8]) -> Result<Timeline> {
+    let text = std::str::from_utf8(bytes).map_err(|_| invalid("The edit file isn't text (UTF-8)."))?;
+    let t: Timeline = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| invalid(format!("edit/timeline.json: {e}")))?;
+    validate(&t)?;
+    Ok(t)
+}
+
+/// What the file says, pretty-printed as the chat reads it.
+pub fn to_bytes(t: &Timeline) -> Result<Vec<u8>> {
+    let mut s = serde_json::to_string_pretty(t).map_err(|e| invalid(e.to_string()))?;
+    s.push('\n');
+    Ok(s.into_bytes())
+}
+
+/// The process's own view of each film's edit: what it last read or wrote. The watcher compares
+/// against it to tell the chat's writes from the Studio's, and the same lock keeps a save, an
+/// undo and a watch check from interleaving.
+#[derive(Default)]
+struct Seen {
+    stamp: Option<(u64, SystemTime)>,
+    revision: String,
+    bytes: Option<Vec<u8>>,
+}
+static SEEN: LazyLock<Mutex<HashMap<PathBuf, Seen>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn seen_lock() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Seen>> {
+    SEEN.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn stamp(film: &Path) -> Option<(u64, SystemTime)> {
+    let m = std::fs::metadata(file(film)).ok()?;
+    Some((m.len(), m.modified().ok()?))
+}
+
+fn remember(seen: &mut HashMap<PathBuf, Seen>, film: &Path, bytes: Option<Vec<u8>>) {
+    let revision = bytes.as_deref().map(revision_of).unwrap_or_default();
+    seen.insert(film.to_path_buf(), Seen { stamp: stamp(film), revision, bytes });
+}
+
+/// The film's edit and its revision.
+pub fn load(film: &Path) -> Result<Opened> {
+    let mut seen = seen_lock();
+    let bytes = read(film)?;
+    let opened = match &bytes {
+        None => Opened { timeline: None, revision: String::new() },
+        Some(b) => Opened { timeline: Some(parse(b)?), revision: revision_of(b) },
+    };
+    remember(&mut seen, film, bytes);
+    Ok(opened)
+}
+
+/// The saved earlier versions, oldest first: (n, file).
+pub fn versions(film: &Path) -> Vec<(u64, PathBuf)> {
+    let mut v: Vec<(u64, PathBuf)> = std::fs::read_dir(versions_dir(film))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let n = name.strip_prefix("timeline-")?.strip_suffix(".json")?.parse().ok()?;
+            Some((n, e.path()))
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+fn keep_version(film: &Path, bytes: &[u8]) -> Result<()> {
+    let dir = versions_dir(film);
+    std::fs::create_dir_all(&dir).map_err(io("Keeping the earlier edit"))?;
+    let all = versions(film);
+    let n = all.last().map(|(n, _)| n + 1).unwrap_or(1);
+    std::fs::write(dir.join(format!("timeline-{n}.json")), bytes).map_err(io("Keeping the earlier edit"))?;
+    if all.len() + 1 > KEEP_VERSIONS {
+        for (_, old) in all.iter().take(all.len() + 1 - KEEP_VERSIONS) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    Ok(())
+}
+
+/// Write the edit file whole or not at all.
+fn write_atomic(film: &Path, bytes: &[u8]) -> Result<()> {
+    let path = file(film);
+    let dir = path.parent().expect("the edit file has a folder");
+    std::fs::create_dir_all(dir).map_err(io("Making the edit folder"))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(io("Saving the edit"))?;
+    std::io::Write::write_all(&mut tmp, bytes).map_err(io("Saving the edit"))?;
+    tmp.as_file().sync_all().map_err(io("Saving the edit"))?;
+    tmp.persist(&path).map_err(|e| StudioError::io("Saving the edit", &e.error))?;
+    Ok(())
+}
+
+/// Save the edit over the revision `base` it was opened at ("" for a film with none yet).
+/// Refused when the file changed since; the previous file is kept as a version first.
+pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
+    validate(t)?;
+    let bytes = to_bytes(t)?;
+    let mut seen = seen_lock();
+    let current = read(film)?;
+    let current_rev = current.as_deref().map(revision_of).unwrap_or_default();
+    if base != current_rev {
+        return Err(stale());
+    }
+    if current.as_deref() == Some(bytes.as_slice()) {
+        remember(&mut seen, film, current);
+        return Ok(Saved { revision: current_rev });
+    }
+    if let Some(prev) = &current {
+        keep_version(film, prev)?;
+    }
+    write_atomic(film, &bytes)?;
+    let revision = revision_of(&bytes);
+    remember(&mut seen, film, Some(bytes));
+    Ok(Saved { revision })
+}
+
+/// Put the newest kept version back (it leaves the versions), so Undo again goes further back.
+pub fn undo(film: &Path) -> Result<Opened> {
+    let mut seen = seen_lock();
+    let Some((_, newest)) = versions(film).pop() else {
+        return Err(StudioError::new("timeline", "Nothing to undo", "The edit has no earlier version.", "Make a change first."));
+    };
+    let bytes = std::fs::read(&newest).map_err(io("Reading the earlier edit"))?;
+    let timeline = parse(&bytes)?;
+    write_atomic(film, &bytes)?;
+    std::fs::remove_file(&newest).map_err(io("Tidying the earlier edit"))?;
+    let revision = revision_of(&bytes);
+    remember(&mut seen, film, Some(bytes));
+    Ok(Opened { timeline: Some(timeline), revision })
+}
+
+/// For the watcher: the new revision when someone other than this process (the chat) wrote the
+/// edit since this process last read or wrote it. The edit as it was before their change is kept
+/// as a version, so Undo takes their change back. The first check of a film only remembers it.
+pub fn changed_outside(film: &Path) -> Option<String> {
+    let mut seen = seen_lock();
+    let now = stamp(film);
+    let known = seen.get(film);
+    if known.is_some_and(|k| k.stamp == now) {
+        return None;
+    }
+    let bytes = read(film).ok()?;
+    let revision = bytes.as_deref().map(revision_of).unwrap_or_default();
+    let Some(known) = known else {
+        remember(&mut seen, film, bytes);
+        return None;
+    };
+    if known.revision == revision {
+        let k = seen.get_mut(film).expect("known");
+        k.stamp = now;
+        return None;
+    }
+    if let Some(prev) = &known.bytes
+        && bytes.is_some()
+    {
+        let _ = keep_version(film, prev);
+    }
+    remember(&mut seen, film, bytes);
+    Some(revision)
+}
+
+/// What a new edit starts from.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Start {
+    /// The film's chat-made clips (in `out/`), in the order the chat listed them, then by name.
+    Clips,
+    /// The film's assets: footage on V1 with its sound on A1, music and sound on A2, stills on V1.
+    Assets,
+    Empty,
+}
+
+/// What ffmpeg says about a source.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Media {
+    pub seconds: f64,
+    pub width: u32,
+    pub height: u32,
+    pub fps: Option<f64>,
+    pub video: bool,
+    pub audio: bool,
+    /// The picture's pixel format ("yuv422p10le", ...).
+    pub pix_fmt: Option<String>,
+}
+
+/// Read ffmpeg's description of an input (its `-i` banner).
+pub fn parse_media(text: &str) -> Media {
+    let mut m = Media::default();
+    for line in text.lines() {
+        let l = line.trim();
+        if let Some(rest) = l.strip_prefix("Duration: ") {
+            let t = rest.split(',').next().unwrap_or("");
+            let parts: Vec<f64> = t.split(':').filter_map(|x| x.trim().parse().ok()).collect();
+            if parts.len() == 3 {
+                m.seconds = parts[0] * 3600.0 + parts[1] * 60.0 + parts[2];
+            }
+        }
+        if l.starts_with("Stream #") && l.contains("Video:") && !l.contains("attached pic") && !m.video {
+            m.video = true;
+            let after = l.split("Video:").nth(1).unwrap_or("");
+            for part in after.split(", ") {
+                let part = part.trim();
+                let word = part.split('(').next().unwrap_or("").trim();
+                if m.pix_fmt.is_none() && (word.starts_with("yuv") || word.starts_with("gbr") || word.starts_with("rgb") || word.starts_with("nv12") || word.starts_with("p010")) {
+                    m.pix_fmt = Some(word.to_owned());
+                }
+                let first = part.split_whitespace().next().unwrap_or("");
+                if let Some((w, h)) = first.split_once('x')
+                    && let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>())
+                {
+                    (m.width, m.height) = (w, h);
+                }
+                if let Some(f) = part.strip_suffix(" fps").and_then(|f| f.trim().parse::<f64>().ok()) {
+                    m.fps = Some(f);
+                }
+                if m.fps.is_none()
+                    && let Some(f) = part.strip_suffix(" tbr").and_then(|f| f.trim().parse::<f64>().ok())
+                {
+                    m.fps = Some(f);
+                }
+            }
+        }
+        if l.starts_with("Stream #") && l.contains("Audio:") {
+            m.audio = true;
+        }
+    }
+    m
+}
+
+/// Probe a source with ffmpeg.
+pub fn probe(ffmpeg: &Path, input: &Path) -> Option<Media> {
+    let out = crate::finish::command(ffmpeg).arg("-hide_banner").arg("-i").arg(input).stdin(std::process::Stdio::null()).output().ok()?;
+    let m = parse_media(&String::from_utf8_lossy(&out.stderr));
+    (m.video || m.audio).then_some(m)
+}
+
+const VIDEO_EXT: &[&str] = &["mp4", "mov", "m4v", "mkv", "webm", "avi", "mxf", "mts", "m2ts"];
+const AUDIO_EXT: &[&str] = &["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "aif", "aiff"];
+const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"];
+
+fn ext(path: &str) -> String {
+    Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
+}
+pub(crate) fn is_image(path: &str) -> bool {
+    IMAGE_EXT.contains(&ext(path).as_str())
+}
+
+/// Film-relative files under `dir` (forward slashes), skipping hidden names.
+fn files_under(film: &Path, dir: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![film.join(dir)];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if let Ok(rel) = p.strip_prefix(film) {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    out
+}
+
+/// Names compared with their numbers as numbers (shot-2 before shot-10).
+fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+    let key = |s: &str| -> Vec<(String, u64)> {
+        let mut parts = Vec::new();
+        let mut text = String::new();
+        let mut digits = String::new();
+        for c in s.to_ascii_lowercase().chars() {
+            if c.is_ascii_digit() {
+                digits.push(c);
+            } else {
+                if !digits.is_empty() {
+                    parts.push((std::mem::take(&mut text), digits.parse().unwrap_or(u64::MAX)));
+                    digits.clear();
+                }
+                text.push(c);
+            }
+        }
+        parts.push((text, digits.parse().unwrap_or(0)));
+        parts
+    };
+    key(a).cmp(&key(b)).then_with(|| a.cmp(b))
+}
+
+/// The chat's clips in out/: its out/artifacts.json order first, then by name. The edit's own
+/// renders (out/timeline-*) are left out.
+fn chat_clips(film: &Path) -> Vec<String> {
+    let mut clips: Vec<String> = files_under(film, "out")
+        .into_iter()
+        .filter(|f| VIDEO_EXT.contains(&ext(f).as_str()))
+        .filter(|f| !f.rsplit('/').next().unwrap_or("").starts_with("timeline-"))
+        .collect();
+    let listed: Vec<String> = std::fs::read(film.join("out/artifacts.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.get("artifacts").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|a| a.get("path").and_then(Value::as_str))
+        .map(|p| if p.starts_with("out/") { p.to_owned() } else { format!("out/{p}") })
+        .collect();
+    let rank = |f: &String| listed.iter().position(|l| l == f).unwrap_or(usize::MAX);
+    clips.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| natural(a, b)));
+    clips
+}
+
+/// The edit `timeline_new` makes: clips laid end to end on V1 with their sound linked on A1.
+pub fn starting(film: &Path, from: Start, probe: impl Fn(&Path) -> Option<Media>) -> Timeline {
+    let mut t = Timeline::default();
+    let (videos, audios, stills) = match from {
+        Start::Empty => return t,
+        Start::Clips => (chat_clips(film), Vec::new(), Vec::new()),
+        Start::Assets => {
+            let mut all = files_under(film, "assets");
+            all.sort_by(|a, b| natural(a, b));
+            let pick = |exts: &[&str]| all.iter().filter(|f| exts.contains(&ext(f).as_str())).cloned().collect::<Vec<_>>();
+            (pick(VIDEO_EXT), pick(AUDIO_EXT), pick(IMAGE_EXT))
+        }
+    };
+    let probed: Vec<(String, Media)> = videos.into_iter().filter_map(|v| probe(&film.join(&v)).filter(|m| m.video && m.seconds > 0.0).map(|m| (v, m))).collect();
+    if let Some((_, first)) = probed.first() {
+        if first.width >= 16 && first.height >= 16 {
+            (t.width, t.height) = (first.width & !1, first.height & !1);
+        }
+        if let Some(f) = first.fps.filter(|f| (1.0..=240.0).contains(f)) {
+            t.fps = Rate::of(f).label();
+        }
+    }
+    let rate = t.rate();
+    let mut video = Vec::new();
+    let mut sound = Vec::new();
+    let mut at = 0i64;
+    let mut n = 0;
+    for (source, m) in &probed {
+        // Whole frames that are inside the file.
+        let frames = ((m.seconds * rate.fps()) + 1e-6).floor() as i64;
+        if frames < 1 {
+            continue;
+        }
+        n += 1;
+        let id = format!("c{n}");
+        let len = rate.seconds(frames);
+        let clip = |id: String, link: Option<String>| Clip {
+            id,
+            source: source.clone(),
+            src_in: 0.0,
+            out: len,
+            at: rate.seconds(at),
+            speed: 1.0,
+            volume_db: 0.0,
+            muted: false,
+            link,
+            transition_in: None,
+            effects: Map::new(),
+            extra: Map::new(),
+        };
+        let audio_id = format!("{id}a");
+        video.push(Item::Clip(clip(id.clone(), m.audio.then(|| audio_id.clone()))));
+        if m.audio {
+            sound.push(Item::Clip(clip(audio_id, Some(id))));
+        }
+        at += frames;
+    }
+    for still in stills {
+        n += 1;
+        let frames = rate.frames(5.0);
+        let (w, h) = probe(&film.join(&still))
+            .filter(|m| m.width > 0 && m.height > 0)
+            .map(|m| {
+                let k = (t.width as f64 / m.width as f64).min(t.height as f64 / m.height as f64);
+                ((m.width as f64 * k).round(), (m.height as f64 * k).round())
+            })
+            .unwrap_or((t.width as f64, t.height as f64));
+        video.push(Item::Image(Image {
+            id: format!("c{n}"),
+            source: still,
+            at: rate.seconds(at),
+            duration: rate.seconds(frames),
+            x: ((t.width as f64 - w) / 2.0).round(),
+            y: ((t.height as f64 - h) / 2.0).round(),
+            w,
+            h,
+            opacity: 1.0,
+            extra: Map::new(),
+        }));
+        at += frames;
+    }
+    let mut music = Vec::new();
+    let mut at2 = 0i64;
+    for a in audios {
+        let Some(m) = probe(&film.join(&a)).filter(|m| m.audio && m.seconds > 0.0) else { continue };
+        let frames = ((m.seconds * rate.fps()) + 1e-6).floor() as i64;
+        if frames < 1 {
+            continue;
+        }
+        n += 1;
+        music.push(Item::Clip(Clip {
+            id: format!("c{n}"),
+            source: a,
+            src_in: 0.0,
+            out: rate.seconds(frames),
+            at: rate.seconds(at2),
+            speed: 1.0,
+            volume_db: 0.0,
+            muted: false,
+            link: None,
+            transition_in: None,
+            effects: Map::new(),
+            extra: Map::new(),
+        }));
+        at2 += frames;
+    }
+    t.tracks[0].items = video;
+    t.tracks[1].items = sound;
+    if !music.is_empty() {
+        let mut a2 = Track::new("A2", TrackKind::Audio);
+        a2.items = music;
+        t.tracks.push(a2);
+    }
+    t
+}
+
+/// Start a new edit (any edit already there is kept as a version, so Undo brings it back).
+pub fn new(film: &Path, from: Start, probe: impl Fn(&Path) -> Option<Media>) -> Result<Opened> {
+    let t = starting(film, from, probe);
+    replace(film, t)
+}
+
+/// Make `t` the film's edit, whatever is there now (kept as a version).
+pub fn replace(film: &Path, t: Timeline) -> Result<Opened> {
+    let base = read(film)?.as_deref().map(revision_of).unwrap_or_default();
+    let saved = save(film, &t, &base)?;
+    Ok(Opened { timeline: Some(t), revision: saved.revision })
+}
+
+/// A source as a whole path (film-relative sources are inside the film).
+pub fn source_path(film: &Path, source: &str) -> PathBuf {
+    let p = Path::new(source);
+    if p.is_absolute() { p.to_path_buf() } else { film.join(p) }
+}
+
+/// A whole path as the edit names it: film-relative with forward slashes when it is inside the
+/// film, else whole.
+pub fn source_name(film: &Path, path: &Path) -> String {
+    let norm = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let (f, p) = (norm(film), norm(path));
+    let f = f.trim_end_matches('/');
+    if p.len() > f.len() + 1 && p[..f.len()].eq_ignore_ascii_case(f) && p.as_bytes()[f.len()] == b'/' {
+        p[f.len() + 1..].to_owned()
+    } else {
+        p
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

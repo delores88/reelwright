@@ -69,7 +69,7 @@ impl Format {
         }
     }
     /// A master keeps uncompressed sound; the delivery formats use AAC.
-    fn master(self) -> bool {
+    pub(crate) fn master(self) -> bool {
         self.extension() == "mov"
     }
     /// Whether the source's picture can be kept as it is (no picture change asked for):
@@ -82,7 +82,7 @@ impl Format {
             _ => false,
         }
     }
-    fn video_args(self, pix: Option<&str>) -> Vec<String> {
+    pub(crate) fn video_args(self, pix: Option<&str>) -> Vec<String> {
         let pix = pix.unwrap_or("yuv420p");
         let chroma = if pix.starts_with("yuv444") || pix.starts_with("yuva444") || pix.starts_with("gbr") || pix.starts_with("rgb") {
             "444"
@@ -283,7 +283,7 @@ pub fn levels(ffmpeg: &Path, input: &Path) -> Result<Vec<u8>> {
         .collect())
 }
 
-fn video_filter(e: &Edits) -> Option<String> {
+pub(crate) fn video_filter(e: &Edits) -> Option<String> {
     let mut f = Vec::new();
     // Log footage becomes normal color before the look is applied on top.
     if let Some(lut) = &e.lut {
@@ -304,7 +304,7 @@ fn video_filter(e: &Edits) -> Option<String> {
     (!f.is_empty()).then(|| f.join(","))
 }
 
-fn audio_filter(e: &Edits, seconds: f64) -> Option<String> {
+pub(crate) fn audio_filter(e: &Edits, seconds: f64) -> Option<String> {
     let mut f = Vec::new();
     if e.gain_db.abs() > 0.01 {
         f.push(format!("volume={:.2}dB", e.gain_db.clamp(-60.0, 24.0)));
