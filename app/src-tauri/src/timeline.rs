@@ -1,0 +1,173 @@
+//! The edit timeline's commands (docs/TIMELINE.md section 3) and the watcher that tells the
+//! Studio when someone else (the chat) wrote a film's `edit/timeline.json`.
+use crate::{
+    studio::{admitted, blocking, library_root, places},
+    update_storage::work,
+};
+use rw_studio::{
+    StudioError,
+    finish::Format,
+    intake,
+    timeline::{
+        self, Opened, Saved, Start, Timeline,
+        interchange::{self, Kind},
+        render::{self, Quality},
+    },
+    tools::Places,
+};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tauri::{Emitter, Manager};
+
+/// How many films' edits are watched at once (the most recently opened).
+const WATCH_AT_MOST: usize = 16;
+/// How often the watched edits are looked at.
+const EVERY: Duration = Duration::from_millis(500);
+
+/// The films whose edit the Studio has open, and one render at a time per film.
+#[derive(Default)]
+pub struct Timelines {
+    /// (the Library's path for the film, its folder), oldest first.
+    watched: Mutex<Vec<(String, PathBuf)>>,
+    rendering: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
+}
+
+impl Timelines {
+    fn watch(&self, path: &str, film: &Path) {
+        let mut w = self.watched.lock().unwrap_or_else(|p| p.into_inner());
+        w.retain(|(p, _)| p != path);
+        w.push((path.to_owned(), film.to_path_buf()));
+        if w.len() > WATCH_AT_MOST {
+            w.remove(0);
+        }
+    }
+
+    fn watched(&self) -> Vec<(String, PathBuf)> {
+        self.watched.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// Held while a film's edit renders: two renders of one film would share its output names.
+    fn render_lock(&self, film: &Path) -> Arc<Mutex<()>> {
+        self.rendering.lock().unwrap_or_else(|p| p.into_inner()).entry(film.to_path_buf()).or_default().clone()
+    }
+}
+
+/// Look at every watched edit twice a second; tell the Studio when someone else changed one.
+pub fn watch(app: tauri::AppHandle) {
+    let _ = std::thread::Builder::new().name("timeline-watch".into()).spawn(move || {
+        loop {
+            std::thread::sleep(EVERY);
+            for (path, film) in app.state::<Timelines>().watched() {
+                notice(&app, &path, &film);
+            }
+        }
+    });
+}
+
+/// Emit `timeline-changed` when the film's edit changed outside the app since it was last seen
+/// (the edit before that change is kept as a version, so Undo takes it back).
+fn notice(app: &tauri::AppHandle, path: &str, film: &Path) {
+    if let Some(revision) = timeline::changed_outside(film) {
+        let _ = app.emit("timeline-changed", serde_json::json!({ "path": path, "revision": revision }));
+    }
+}
+
+/// The film's folder; its edit is watched from now on, and a change not yet reported is reported
+/// before the command reads or writes the edit.
+fn opened(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, StudioError> {
+    let film = intake::film_dir(&library_root(app)?, path)?;
+    app.state::<Timelines>().watch(path, &film);
+    notice(app, path, &film);
+    Ok(film)
+}
+
+fn ffmpeg_in(places: &Places, film: &Path) -> Option<PathBuf> {
+    rw_studio::finishing::toolkit(places, film).tools.get("ffmpeg").map(PathBuf::from).filter(|p| p.is_file())
+}
+
+/// What ffmpeg says a source is, when the film tools are set up (lengths and sizes for a new edit
+/// or an export; without them a new edit still starts, with what can be known from the files).
+fn prober(ffmpeg: Option<PathBuf>) -> impl Fn(&Path) -> Option<timeline::Media> {
+    move |p| ffmpeg.as_deref().and_then(|f| timeline::probe(f, p))
+}
+
+/// The film's edit and its revision (`timeline` null when the film has none yet).
+#[tauri::command]
+pub async fn timeline_get(app: tauri::AppHandle, path: String) -> Result<Opened, StudioError> {
+    let film = opened(&app, &path)?;
+    blocking(move || timeline::load(&film)).await
+}
+
+/// Save the edit over the revision it was opened at; refused when that is stale.
+#[tauri::command]
+pub async fn timeline_save(app: tauri::AppHandle, path: String, timeline: Timeline, base: String) -> Result<Saved, StudioError> {
+    let film = opened(&app, &path)?;
+    admitted(work::EDIT, move || timeline::save(&film, &timeline, &base)).await
+}
+
+/// Start the edit from the chat's clips, the assets, or nothing (the edit before is kept as a version).
+#[tauri::command]
+pub async fn timeline_new(app: tauri::AppHandle, path: String, from: Start) -> Result<Opened, StudioError> {
+    let film = opened(&app, &path)?;
+    let places = places(&app);
+    admitted(work::EDIT, move || {
+        let probe = prober(ffmpeg_in(&places, &film));
+        timeline::new(&film, from, probe)
+    })
+    .await
+}
+
+/// Render the saved edit: a preview for the player, or a final file in out/. Progress comes as
+/// `timeline-progress { path, quality, pct }`; returns the output, film-relative.
+#[tauri::command]
+pub async fn timeline_render(app: tauri::AppHandle, path: String, quality: Quality, format: Option<Format>) -> Result<String, StudioError> {
+    let film = opened(&app, &path)?;
+    let places = places(&app);
+    let emitter = app.clone();
+    let lock = app.state::<Timelines>().render_lock(&film);
+    admitted(work::EXPORT, move || {
+        let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
+        let ffmpeg = ffmpeg_in(&places, &film).ok_or_else(|| StudioError::refused("ffmpeg isn't set up yet. Tools > Set up the film tools installs it."))?;
+        let t = timeline::load(&film)?
+            .timeline
+            .ok_or_else(|| StudioError::new("timeline", "There is no edit yet", "This film has no timeline to render.", "Start an edit first."))?;
+        let q = match quality {
+            Quality::Preview => "preview",
+            Quality::Final => "final",
+        };
+        render::render(&ffmpeg, &film, &t, quality, format.unwrap_or_default(), |pct| {
+            let _ = emitter.emit("timeline-progress", serde_json::json!({ "path": path, "quality": q, "pct": pct }));
+        })
+    })
+    .await
+}
+
+/// Write the edit for another editor (OTIO, FCPXML, Premiere's XML or an EDL) into out/.
+#[tauri::command]
+pub async fn timeline_export(app: tauri::AppHandle, path: String, to: Kind) -> Result<String, StudioError> {
+    let film = opened(&app, &path)?;
+    let places = places(&app);
+    admitted(work::EXPORT, move || {
+        let probe = prober(ffmpeg_in(&places, &film));
+        interchange::export(&film, to, probe)
+    })
+    .await
+}
+
+/// Make the edit from an .otio, .fcpxml, .xml or .edl in the film (the edit before is kept as a version).
+#[tauri::command]
+pub async fn timeline_import(app: tauri::AppHandle, path: String, file: String) -> Result<Opened, StudioError> {
+    let film = opened(&app, &path)?;
+    admitted(work::EDIT, move || interchange::import(&film, &file)).await
+}
+
+/// Put the newest kept version of the edit back.
+#[tauri::command]
+pub async fn timeline_undo(app: tauri::AppHandle, path: String) -> Result<Opened, StudioError> {
+    let film = opened(&app, &path)?;
+    admitted(work::EDIT, move || timeline::undo(&film)).await
+}
