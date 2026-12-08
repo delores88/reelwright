@@ -45,10 +45,10 @@ impl Default for Size {
 }
 
 impl Size {
-    /// Kept to what a dock can show: 96 to 2048 wide, 64 to 1024 high, both even.
+    /// Kept to what a dock can show: 96 to 2048 wide, 64 to 1024 high. Odd sizes stay odd: the
+    /// pictures are RGB PNGs, so the app gets the pixels it asked for, not one fewer.
     pub fn clamped(self) -> Size {
-        let even = |v: u32, lo: u32, hi: u32| v.clamp(lo, hi) / 2 * 2;
-        Size { width: even(self.width, 96, 2048), height: even(self.height, 64, 1024) }
+        Size { width: self.width.clamp(96, 2048), height: self.height.clamp(64, 1024) }
     }
 }
 
@@ -202,11 +202,11 @@ mod tests {
     #[test]
     fn pictures_come_at_the_asked_size() {
         let g = graph(None, Size { width: 501, height: 255 });
-        // Even sizes: 500 by 254.
+        // Odd sizes as asked: 501 by 255.
         for label in ["wave", "parade", "hist"] {
-            assert!(g.contains(&format!("scale=500:254:flags=bicubic,format=rgb24[{label}]")), "{label}: {g}");
+            assert!(g.contains(&format!("scale=501:255:flags=bicubic,format=rgb24[{label}]")), "{label}: {g}");
         }
-        assert!(g.contains("scale=254:254:flags=bicubic,format=rgb24[vec]") && g.contains("scale=167:256:flags=area,format=gbrp,extractplanes"), "{g}");
+        assert!(g.contains("scale=255:255:flags=bicubic,format=rgb24[vec]") && g.contains("scale=167:256:flags=area,format=gbrp,extractplanes"), "{g}");
         assert_eq!(Size { width: 10, height: 5000 }.clamped(), Size { width: 96, height: 1024 });
     }
 
