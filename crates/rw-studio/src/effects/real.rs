@@ -388,6 +388,35 @@ fn scopes_are_pictures_of_the_graded_frame() {
     assert!(b > a + 10.0, "the darker grade didn't move the waveform down: {a:.0} vs {b:.0}");
 }
 
+/// A clip played to its end stops with the playhead at its length, past its last frame. The
+/// scopes there are the last frame's (the one the player shows), not an error.
+#[test]
+#[ignore]
+fn scopes_at_the_end_of_a_clip_read_its_last_frame() {
+    // 2 s at 30 fps: frame 59 at 1.9667 s is the last. testsrc2 moves, so frames differ.
+    let (film, clip) = film_with("bars.mp4", &["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=2", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p"]);
+    let read = |at: f64| finish::scopes(&ff(), film.path(), &clip, at, &Edits::default());
+    let last = read(59.0 / 30.0).expect("the last frame's scopes");
+    let first = read(0.0).expect("the first frame's scopes");
+    let mut failed = vec![];
+    for at in [2.0, 2.5, 30.0] {
+        match read(at) {
+            Ok(s) => {
+                let same = [(&s.waveform, &last.waveform), (&s.vectorscope, &last.vectorscope), (&s.histogram, &last.histogram)].iter().all(|(a, b)| a.png == b.png);
+                println!("at {at:.3} s: waveform {}x{}, the last frame's pictures: {same}", s.waveform.width, s.waveform.height);
+                if !same {
+                    failed.push(format!("at {at} s the scopes are not the last frame's"));
+                }
+                if s.waveform.png == first.waveform.png {
+                    failed.push(format!("at {at} s the waveform is the first frame's"));
+                }
+            }
+            Err(e) => failed.push(format!("at {at} s: {e:#}")),
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("; "));
+}
+
 #[test]
 #[ignore]
 fn a_blur_box_hides_its_part_for_its_time() {
