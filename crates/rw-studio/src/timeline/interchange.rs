@@ -1289,10 +1289,10 @@ pub fn read_xmeml(film: &Path, text: &str) -> Result<Timeline> {
     let rate = xml_rate_of(sequence.first("rate")).unwrap_or(Rate { num: 30, den: 1 });
     t.fps = rate.label();
     let media = sequence.first("media").ok_or_else(|| bad("The sequence has no media."))?;
-    if let Some(sc) = media.first("video").and_then(|v| v.first("format")).and_then(|f| f.first("samplecharacteristics")) {
-        if let (Some(w), Some(h)) = (sc.value("width").and_then(|w| w.parse().ok()), sc.value("height").and_then(|h| h.parse().ok())) {
-            (t.width, t.height) = (w, h);
-        }
+    if let Some(sc) = media.first("video").and_then(|v| v.first("format")).and_then(|f| f.first("samplecharacteristics"))
+        && let (Some(w), Some(h)) = (sc.value("width").and_then(|w| w.parse().ok()), sc.value("height").and_then(|h| h.parse().ok()))
+    {
+        (t.width, t.height) = (w, h);
     }
     if let Some(sr) = media.first("audio").and_then(|a| a.first("format")).and_then(|f| f.first("samplecharacteristics")).and_then(|s| s.value("samplerate")).and_then(|s| s.parse().ok()) {
         t.sample_rate = sr;

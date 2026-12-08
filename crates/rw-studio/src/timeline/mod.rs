@@ -592,6 +592,23 @@ fn remember(seen: &mut HashMap<PathBuf, Seen>, film: &Path, bytes: Option<Vec<u8
     seen.insert(film.to_path_buf(), Seen { stamp: stamp(film), revision, bytes });
 }
 
+/// When the edit is no longer what this process last read or wrote (someone else, the chat,
+/// changed it), keep what it was as a version, so Undo takes their change back. True on a change.
+fn keep_before_outside_change(seen: &HashMap<PathBuf, Seen>, film: &Path, now: Option<&[u8]>) -> bool {
+    let Some(known) = seen.get(film) else {
+        return false;
+    };
+    if known.revision == now.map(revision_of).unwrap_or_default() {
+        return false;
+    }
+    if let Some(prev) = &known.bytes
+        && now.is_some()
+    {
+        let _ = keep_version(film, prev);
+    }
+    true
+}
+
 /// The film's edit and its revision.
 pub fn load(film: &Path) -> Result<Opened> {
     let mut seen = seen_lock();
@@ -600,6 +617,7 @@ pub fn load(film: &Path) -> Result<Opened> {
         None => Opened { timeline: None, revision: String::new() },
         Some(b) => Opened { timeline: Some(parse(b)?), revision: revision_of(b) },
     };
+    keep_before_outside_change(&seen, film, bytes.as_deref());
     remember(&mut seen, film, bytes);
     Ok(opened)
 }
@@ -673,6 +691,8 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
 /// Put the newest kept version back (it leaves the versions), so Undo again goes further back.
 pub fn undo(film: &Path) -> Result<Opened> {
     let mut seen = seen_lock();
+    // A change made outside since (and not yet seen) is what this Undo takes back.
+    keep_before_outside_change(&seen, film, read(film)?.as_deref());
     let Some((_, newest)) = versions(film).pop() else {
         return Err(StudioError::new("timeline", "Nothing to undo", "The edit has no earlier version.", "Make a change first."));
     };
@@ -706,11 +726,7 @@ pub fn changed_outside(film: &Path) -> Option<String> {
         k.stamp = now;
         return None;
     }
-    if let Some(prev) = &known.bytes
-        && bytes.is_some()
-    {
-        let _ = keep_version(film, prev);
-    }
+    keep_before_outside_change(&seen, film, bytes.as_deref());
     remember(&mut seen, film, bytes);
     Some(revision)
 }

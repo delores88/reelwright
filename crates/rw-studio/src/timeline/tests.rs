@@ -161,6 +161,14 @@ fn saves_with_revisions_versions_and_undo() {
     assert!(undo(film).is_err());
     // The Studio's own writes are not reported as outside changes.
     assert_eq!(changed_outside(film), None);
+    // A chat change the Studio reads (or undoes) before the watcher looks is still kept first.
+    std::fs::write(film.join(FILE), to_bytes(&chat).unwrap()).unwrap();
+    assert_eq!(load(film).unwrap().revision, r3);
+    assert_eq!(versions(film).len(), 1);
+    assert_eq!(undo(film).unwrap().revision, r1);
+    std::fs::write(film.join(FILE), to_bytes(&chat).unwrap()).unwrap();
+    assert_eq!(undo(film).unwrap().revision, r1, "undoing an unseen chat change puts back what was there");
+    assert!(versions(film).is_empty());
     // A broken file is reported, not overwritten.
     std::fs::write(film.join(FILE), b"{ not json").unwrap();
     assert_eq!(load(film).unwrap_err().kind, "timeline");
@@ -543,7 +551,7 @@ mod real {
     /// RMS (0..1) and zero crossings per second of the mono sound from `at` for `len` seconds.
     fn sound(ff: &Path, video: &Path, at: f64, len: f64) -> (f64, f64) {
         let out = Command::new(ff).args(["-v", "error", "-ss", &at.to_string(), "-t", &len.to_string(), "-i"]).arg(video).args(["-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"]).output().unwrap();
-        let s: Vec<f64> = out.stdout.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0).collect();
+        let s: Vec<f64> = out.stdout.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b) as f64 / 32768.0).collect();
         assert!(s.len() > 1000, "sound at {at}");
         let rms = (s.iter().map(|v| v * v).sum::<f64>() / s.len() as f64).sqrt();
         let crossings = s.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count() as f64 / (s.len() as f64 / 48000.0);
