@@ -12,7 +12,8 @@
 // The steps: make two synthetic clips with ffmpeg (testsrc2 pictures, sine tones); New film >
 // Just make the folder ("realtest-070-<time>"); drop the clips on the Assets dock; a new edit from
 // the film's assets; move a clip, trim a clip, close the gap and add a dissolve at the cut; trim the
-// first clip's head to frame 62 (an odd frame); Preview, check the player plays the render, and that
+// first clip's head to frame 62 (an odd frame); Preview, check the player plays the render on screen
+// (with the Assets and Edit docks open the stage keeps its 160 px of picture, not under a dock), and that
 // the render's frame 62 shows the clip while frame 61 is still black; export OTIO, FCPXML, Premiere
 // XML and EDL, check the files in out/ and that their media links name files that exist, with no
 // \\?\ prefix (checks.mjs, tried on good and broken files by checks.test.mjs); open the Transcript
@@ -612,6 +613,10 @@ await step(`trim the first clip's head to frame ${ODD}`, async () => {
 });
 
 let previewFile = null;
+// The stage's least height (app/src/styles/shell.css .col > .stage): with the Assets and Edit docks
+// open at the app's first window (1200x660), 0.7.0's trial gave the stage 0 px, so the render played
+// with no picture on screen while every check of the video itself passed.
+const STAGE_MIN = 160;
 await step("Preview: render the edit and play it in the player", async () => {
   const tl = (await readEdit()).timeline;
   const length = Math.max(...tl.tracks.flatMap((t) => t.items.map(endOf)));
@@ -623,7 +628,13 @@ await step("Preview: render the edit and play it in the player", async () => {
   // The dock plays the render as soon as it is ready: a video that is playing and moving on.
   const playing = () => page.evaluate(() => {
     const v = [...document.querySelectorAll("video")].find((x) => !x.paused && x.readyState >= 2);
-    return v ? { t: v.currentTime, d: v.duration, w: v.videoWidth, src: v.currentSrc } : null;
+    if (!v) return null;
+    // Where it is on screen: the stage's height, the video's box, and what sits at its centre.
+    const st = v.closest(".stage")?.getBoundingClientRect();
+    const r = v.getBoundingClientRect();
+    const hit = r.height ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null;
+    const what = hit ? `${hit.tagName.toLowerCase()}${typeof hit.className === "string" && hit.className.trim() ? "." + hit.className.trim().split(/\s+/).join(".") : ""}` : "nothing";
+    return { t: v.currentTime, d: v.duration, w: v.videoWidth, src: v.currentSrc, stage: st ? Math.round(st.height) : null, box: [Math.round(r.width), Math.round(r.height)], seen: !!hit?.closest(".stage .frame"), what };
   });
   let p0 = null;
   for (let i = 0; i < 40 && !p0; i++) {
@@ -648,6 +659,11 @@ await step("Preview: render the edit and play it in the player", async () => {
   const wall = (Date.now() - w0) / 1000;
   assert(p1 && p1.t - q.t > 0.8 * wall, `the player is not keeping up (${p1 ? (p1.t - q.t).toFixed(2) : "stopped"} s of video in ${wall.toFixed(2)} s)`);
   assert(p1.w > 0, "the player has no picture");
+  // ... and on screen: in the player's stage, the stage at least its least height, the picture not under a dock.
+  const win = await page.evaluate(() => `${innerWidth}x${innerHeight}`);
+  assert(p1.stage !== null, "the playing video is not in the player's stage");
+  assert(p1.stage >= STAGE_MIN - 0.5, `the player's stage is ${p1.stage} px tall in a ${win} window (under its ${STAGE_MIN} px): the render plays with ${p1.stage ? "a strip of" : "no"} picture on screen`);
+  assert(p1.seen, `the playing video (${p1.box.join("x")} on screen) is under ${p1.what} at its centre`);
   if (REAL) {
     near(p1.d, length, 0.5, "the playing video's length (the edit's)");
     const dir = path.join(filmPath, "edit", "previews");
@@ -655,7 +671,7 @@ await step("Preview: render the edit and play it in the player", async () => {
     assert(made.length, `no preview render in ${dir}`);
     previewFile = made.map((f) => path.join(dir, f)).sort((x, y) => fs.statSync(y).mtimeMs - fs.statSync(x).mtimeMs)[0];
   }
-  return `started moving in ${startMs} ms, then ${(p1.t - q.t).toFixed(2)} s of video in ${wall.toFixed(2)} s; at ${p1.t.toFixed(2)} of ${p1.d.toFixed(2)} s (the edit is ${length.toFixed(2)} s), ${p1.w} px wide`;
+  return `started moving in ${startMs} ms, then ${(p1.t - q.t).toFixed(2)} s of video in ${wall.toFixed(2)} s; at ${p1.t.toFixed(2)} of ${p1.d.toFixed(2)} s (the edit is ${length.toFixed(2)} s), ${p1.w} px wide; on screen ${p1.box.join("x")} in a ${p1.stage} px stage (${win} window)`;
 });
 
 await step(`frame ${ODD} of the preview render is not black`, async () => {
