@@ -247,8 +247,9 @@ export async function startReview(kind: "filler" | "silence", run: Piece[], word
   try {
     const found = await transcript.suggest(path, source, kind, kind === "silence" ? threshold : null);
     if (tx.path !== path) return;
-    // Only what is still in this run (earlier cuts took the rest).
-    const inRun = found.filter((g) => run.some((p) => g.e > p.inn + 1e-6 && g.s < p.out - 1e-6));
+    // Only what is still in this run (earlier cuts took the rest), judged by its middle like the words:
+    // a cut snapped to a frame can leave a millisecond of a removed word's edge in the piece beside it.
+    const inRun = found.filter((g) => run.some((p) => (g.s + g.e) / 2 >= p.inn && (g.s + g.e) / 2 < p.out));
     const ctx = (g: CutSuggestion, dir: -1 | 1) => {
       const near = dir < 0 ? words.filter((w) => w.e <= g.s + 1e-6).slice(-4) : words.filter((w) => w.s >= g.e - 1e-6).slice(0, 4);
       return near.map((w) => w.w).join(" ");

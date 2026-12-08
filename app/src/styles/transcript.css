@@ -7,6 +7,7 @@
 
 .txt { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-1) var(--sp-3) var(--sp-2); outline: none; border-radius: var(--r-ctl); }
 .txt:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
+.tw { -webkit-user-drag: none; }
 .txp { margin: 0; font-size: var(--fs-body); line-height: 1.8; color: var(--text); user-select: none; overflow-wrap: anywhere; }
 .tw { cursor: pointer; border-radius: 3px; padding: 1px 1px; }
 .tw:hover { background: var(--fill-hover); }
@@ -15,8 +16,9 @@
 .tw.now { color: var(--hl-text); box-shadow: inset 0 -2px 0 var(--accent-fill); }
 .tw.sel { background: var(--accent-soft); color: var(--hl-text); }
 .tw.sel.now { box-shadow: inset 0 -2px 0 var(--accent-fill); }
+.tsp.sel { background: var(--accent-soft); }
 .txcut { display: inline-block; width: 2px; height: 1.1em; margin: 0 5px 0 1px; vertical-align: -0.2em; border-radius: 1px; background: var(--hl-line); }
-.txgap { font-size: var(--fs-caption); line-height: 1; color: var(--faint); padding: 1px 6px; margin-right: 4px; border-radius: 999px; background: var(--fill-hover); }
+.txgap { font-size: var(--fs-caption); line-height: 1; color: var(--faint); padding: 1px 6px; margin-right: 4px; border-radius: 999px; background: var(--fill-hover); white-space: nowrap; }
 
 .txrev { display: flex; flex-direction: column; gap: 2px; }
 .txrevh { font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--muted); padding: var(--sp-1) 0 var(--sp-2); }
@@ -36,4 +38,5 @@
 .txfoot .grow { flex: 1 1 0; }
 .txpause { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .txpause select { height: var(--ctl-h-compact); font-size: var(--fs-caption); }
+.txselgrp { display: inline-flex; align-items: center; gap: var(--sp-2); margin-left: auto; }
 .txselinfo { font-size: var(--fs-caption); white-space: nowrap; }

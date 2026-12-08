@@ -232,8 +232,7 @@ export function TranscriptDock(props: { width: number }) {
                                       title={`${mmss(w.t)} · ${w.w}`}
                                       onMouseDown={(e) => {
                                         if (e.button !== 0) return;
-                                        e.preventDefault();
-                                        body?.focus();
+                                        // The text takes focus from the click itself (for Delete), without a keyboard focus ring.
                                         dragging = true;
                                         moved = false;
                                         if (e.shiftKey && anchor() !== null) setHead(w.i);
@@ -252,7 +251,10 @@ export function TranscriptDock(props: { width: number }) {
                                       }}
                                     >
                                       {w.w}
-                                    </span>{" "}
+                                    </span>
+                                    <span class="tsp" classList={{ sel: inSel(w.i) && inSel(w.i + 1) }}>
+                                      {" "}
+                                    </span>
                                   </>
                                 )}
                               </For>
@@ -272,10 +274,10 @@ export function TranscriptDock(props: { width: number }) {
               {tx.review!.items.length
                 ? tx.review!.kind === "filler"
                   ? `${plural(tx.review!.items.length, "filler word")} found. Untick any to keep.`
-                  : `${plural(tx.review!.items.length, "pause")} longer than ${secs(tx.review!.threshold)}, each shortened to 0.3 s. Untick any to keep.`
+                  : `${plural(tx.review!.items.length, "pause")} longer than ${tx.review!.threshold} s, each shortened to 0.3 s. Untick any to keep.`
                 : tx.review!.kind === "filler"
                   ? "No filler words found: um, uh, er, ah, and \"you know\" or \"I mean\" said on their own."
-                  : `No pauses longer than ${secs(tx.review!.threshold)}.`}
+                  : `No pauses longer than ${tx.review!.threshold} s.`}
             </div>
             <For each={tx.review!.items}>
               {(g, k) => (
@@ -337,18 +339,20 @@ export function TranscriptDock(props: { width: number }) {
                     Remove pauses longer than
                   </button>
                   <select value={String(pause())} onChange={(e) => setPause(Number(e.currentTarget.value))} aria-label="Pause length" disabled={tx.busy}>
-                    <For each={PAUSES}>{(p) => <option value={String(p)}>{secs(p)}</option>}</For>
+                    <For each={PAUSES}>{(p) => <option value={String(p)}>{`${p} s`}</option>}</For>
                   </select>
                 </span>
                 <span class="grow" />
                 <Show when={selected()}>
-                  <span class="faint num txselinfo" data-selection>
-                    {selected()!.n === 1 ? "1 word" : plural(selected()!.n, "word")} · {secs(selected()!.seconds)}
+                  <span class="txselgrp">
+                    <span class="faint num txselinfo" data-selection>
+                      {plural(selected()!.n, "word")} · {secs(selected()!.seconds)}
+                    </span>
+                    <button type="button" class="pbn sm" disabled={tx.busy} title="Cut the selected words (Delete)" onClick={() => void cutSelection()} data-cut>
+                      <I n={tx.busy ? "spin" : "cut"} s="s" />
+                      Cut
+                    </button>
                   </span>
-                  <button type="button" class="pbn sm" disabled={tx.busy} title="Cut the selected words (Delete)" onClick={() => void cutSelection()} data-cut>
-                    <I n={tx.busy ? "spin" : "cut"} s="s" />
-                    Cut
-                  </button>
                 </Show>
               </>
             }
