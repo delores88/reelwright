@@ -469,9 +469,11 @@ fn render_builds_one_filter_graph() {
     // B's in point counts from its first timestamp, for its picture and its sound.
     assert!(f.contains("movie=C\\\\:/films/demo/assets/B.mov:seek_point=1.001:dec_threads=2,trim=start=2.401:duration=5.005,"), "{f}");
     assert!(f.contains("amovie=C\\\\:/films/demo/assets/B.mov:seek_point=1.001:dec_threads=2,atrim=start=2.401:duration=5.005,asetpts=PTS-STARTPTS,"), "{f}");
-    // C plays at 2x: twice the source per frame, its look from Finish's builder on the source's
-    // own frames, before the speed, the frame rate and the scale (0.8.0).
-    assert!(f.contains("trim=start=0:duration=3.003,tpad=stop_mode=clone:stop=1,setpts=PTS-STARTPTS,colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892,setpts=PTS/2,fps=30000/1001,trim=end_frame=45,scale="), "{f}");
+    // C plays at 2x: twice the source per frame. Its look (exposure, from Finish's builder)
+    // neither stabilizes nor blurs, so it comes after the speed, the frame rate and the scale,
+    // at the edit's size and rate, as in 0.7.0.
+    assert!(f.contains("trim=start=0:duration=3.003,tpad=stop_mode=clone:stop=1,setpts=PTS-STARTPTS,setpts=PTS/2,fps=30000/1001,trim=end_frame=45,scale="), "{f}");
+    assert!(f.contains(":force_original_aspect_ratio=decrease,setsar=1,colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892,format=yuva420p,pad="), "{f}");
     assert!(f.contains("setpts=PTS-STARTPTS+400["), "{f}");
     assert!(f.contains(":eof_action=pass:enable='between(t,13.329983,14.831483)'"), "{f}");
     // The title is drawn like Finish's Layers, from text files, sliding in.
@@ -531,6 +533,27 @@ fn render_builds_one_filter_graph() {
     assert!(e.detail.contains("assets/gone.mov"), "{e:?}");
     assert_eq!(render::output_for(Path::new("C:/nowhere"), &t, Quality::Final, Format::ProresHq).unwrap(), "out/timeline-1.mov");
     assert!(render::output_for(Path::new("C:/nowhere"), &t, Quality::Preview, Format::H264).unwrap().starts_with("edit/previews/preview-"));
+}
+
+/// A preview is named for the edit and for the LUT files its clips use as they are now: a LUT
+/// changed under the same name makes a new preview; the same files give the same name.
+#[test]
+fn a_changed_lut_file_makes_a_new_preview() {
+    let film = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(film.path().join("assets")).unwrap();
+    let cube = film.path().join("assets/Film.cube");
+    std::fs::write(&cube, "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n").unwrap();
+    let mut t = sample(29.97);
+    let name = |t: &Timeline| render::output_for(film.path(), t, Quality::Preview, Format::H264).unwrap();
+    let plain = name(&t);
+    if let Item::Clip(c) = &mut t.tracks[0].items[0] {
+        c.effects.insert("color".into(), json!({ "lut": "assets/Film.cube" }));
+    }
+    let with_lut = name(&t);
+    assert_ne!(plain, with_lut);
+    assert_eq!(name(&t), with_lut, "the same files gave another name");
+    std::fs::write(&cube, "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n0.5 0.5 0.5\n").unwrap();
+    assert_ne!(name(&t), with_lut, "the LUT changed and the preview kept its name");
 }
 
 /// Every clip on every track (or the first video track) as frames: (track, source, at, in, out, dissolve).

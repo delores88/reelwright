@@ -88,6 +88,23 @@ fn num(v: f64) -> String {
     if s.is_empty() || s == "-0" { "0".into() } else { s.to_owned() }
 }
 
+/// The source frames a video clip shows: from `from` (the file's start time plus the clip's in
+/// point) for `len` seconds of source, starting at 0. The render and the stabilizing measurement
+/// both read exactly this, so they see the same frames.
+fn picture_chain(film: &Path, c: &Clip, from: f64, len: f64) -> String {
+    let file = filter_path(&source_path(film, &c.source));
+    // At the file's end, `movie` ends the stream at its last frame's time, and `fps` would
+    // drop that frame; a copy of it one frame later (cut off by `trim=end_frame`) keeps it.
+    format!("movie={file}:seek_point={}:dec_threads={DEC_THREADS},trim=start={}:duration={},tpad=stop_mode=clone:stop=1,setpts=PTS-STARTPTS", num(c.src_in), num(from), num(len))
+}
+
+/// Whether a clip's look must come before the speed change, `fps` and `scale`, on the source's own
+/// frames: vid.stab's moves are one per source frame in source pixels, and blur boxes are timed on
+/// the source. Any other look comes after them, at the edit's size and rate, which is less work.
+fn look_on_source(e: &Edits) -> bool {
+    e.motion.stabilize > 1e-3 || !e.motion.blur.is_empty()
+}
+
 /// The effects Finish knows, as its `Edits` (unknown keys are for later modules and ignored here).
 /// 0.8.0's `color`, `audio` and `motion` come too, except `motion.speed` and `motion.smooth`:
 /// a timeline clip has its own `speed`, so Finish's would change it twice.
@@ -241,10 +258,7 @@ impl Builder<'_> {
         if is_image(&c.source) {
             return format!("{},trim=duration={}", self.still(&c.source), num(len));
         }
-        let file = filter_path(&source_path(self.film, &c.source));
-        // At the file's end, `movie` ends the stream at its last frame's time, and `fps` would
-        // drop that frame; a copy of it one frame later (cut off by `trim=end_frame`) keeps it.
-        format!("movie={file}:seek_point={}:dec_threads={DEC_THREADS},trim=start={}:duration={},tpad=stop_mode=clone:stop=1,setpts=PTS-STARTPTS", num(c.src_in), num(self.from(c)), num(len))
+        picture_chain(self.film, c, self.from(c), len)
     }
 
     /// The sound a clip plays, from its in point for `len` seconds of source, starting at 0.
@@ -280,11 +294,12 @@ impl Builder<'_> {
     fn video_clip(&mut self, c: &Clip, frames: i64, fade_in: Option<i64>) -> Result<String, StudioError> {
         let src_len = self.rate.seconds(frames) * c.speed;
         let mut f = vec![self.picture(c, src_len)];
-        // The look comes first, on the source's own frames at their own size, as a Finish save
-        // has them: vid.stab's measurement is one move per source frame in source pixels, and
-        // blur boxes are timed on the source.
-        if let Some(look) = self.look(c)? {
-            f.push(look);
+        // A look that stabilizes or blurs comes first, on the source's own frames at their own
+        // size, as a Finish save has them (`look_on_source`); any other look after `scale`.
+        let look = self.look(c)?;
+        let on_source = look_on_source(&edits(&c.id, &c.effects)?);
+        if on_source && let Some(l) = &look {
+            f.push(l.clone());
         }
         if (c.speed - 1.0).abs() > 1e-6 {
             f.push(format!("setpts=PTS/{}", num(c.speed)));
@@ -293,6 +308,9 @@ impl Builder<'_> {
         f.push(format!("trim=end_frame={frames}"));
         f.push(format!("scale={}:{}:force_original_aspect_ratio=decrease", self.w, self.h));
         f.push("setsar=1".into());
+        if !on_source && let Some(l) = look {
+            f.push(l);
+        }
         f.push(format!("format={}", self.depth.layer));
         f.push(format!("pad={}:{}:(ow-iw)/2:(oh-ih)/2:color=black@0", self.w, self.h));
         if let Some(d) = fade_in {
@@ -696,7 +714,17 @@ pub fn arguments_on(g: &Graph, quality: Quality, format: Format, sample_rate: u3
 pub fn output_for(film: &Path, t: &Timeline, quality: Quality, format: Format) -> Result<String, StudioError> {
     match quality {
         Quality::Preview => {
-            let rev = super::revision_of(&super::to_bytes(t)?);
+            // The edit, and each LUT file a clip uses as it is now: a LUT changed under the same
+            // name makes a new preview.
+            let mut key = super::to_bytes(t)?;
+            for c in t.tracks.iter().flat_map(|tr| tr.items.iter()).filter_map(|i| if let Item::Clip(c) = i { Some(c) } else { None }) {
+                if let Some(lut) = edits(&c.id, &c.effects).ok().and_then(|e| e.color.lut) {
+                    let meta = std::fs::metadata(film.join(&lut)).ok();
+                    let mtime = meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+                    key.extend(format!("\n{lut}|{}|{mtime}", meta.map(|m| m.len()).unwrap_or(0)).as_bytes());
+                }
+            }
+            let rev = super::revision_of(&key);
             Ok(format!("edit/previews/preview-{}.mp4", &rev[..16]))
         }
         Quality::Final => {
@@ -722,7 +750,8 @@ pub fn render_on(ffmpeg: &Path, film: &Path, t: &Timeline, quality: Quality, for
 /// (`finish::prepare`): its LUT found in the film, its noise floor measured for Clean up, the
 /// camera's motion measured for stabilizing (kept in `work/.stabilize`, so measured once).
 /// By clip id; `progress` hears 0..=30 while it runs.
-fn prepare_clips(ffmpeg: &Path, film: &Path, t: &Timeline, progress: &mut impl FnMut(u8)) -> Result<HashMap<String, Ready>, StudioError> {
+fn prepare_clips(ffmpeg: &Path, film: &Path, t: &Timeline, media: &HashMap<String, Media>, progress: &mut impl FnMut(u8)) -> Result<HashMap<String, Ready>, StudioError> {
+    let rate = t.rate();
     let mut todo = Vec::new();
     for track in t.tracks.iter().filter(|tr| !tr.muted) {
         for item in &track.items {
@@ -730,9 +759,14 @@ fn prepare_clips(ffmpeg: &Path, film: &Path, t: &Timeline, progress: &mut impl F
                 && !c.muted
                 && !is_image(&c.source)
             {
-                let e = edits(&c.id, &c.effects)?;
+                let mut e = edits(&c.id, &c.effects)?;
+                // Only a picture the render shows is stabilized: one on a video track, with video.
+                let frames = rate.frames(c.at + c.duration()) - rate.frames(c.at);
+                if track.kind != TrackKind::Video || frames < 1 || !media.get(&c.source).is_some_and(|m| m.video) {
+                    e.motion.stabilize = 0.0;
+                }
                 if needs_prepare(&e) {
-                    todo.push((c, e));
+                    todo.push((c, e, frames));
                 }
             }
         }
@@ -740,7 +774,7 @@ fn prepare_clips(ffmpeg: &Path, film: &Path, t: &Timeline, progress: &mut impl F
     let n = todo.len() as u32;
     let mut probes: HashMap<String, finish::Probe> = HashMap::new();
     let mut ready = HashMap::new();
-    for (i, (c, mut e)) in todo.into_iter().enumerate() {
+    for (i, (c, mut e, frames)) in todo.into_iter().enumerate() {
         let input = source_path(film, &c.source);
         if !probes.contains_key(&c.source) {
             let p = finish::probe(ffmpeg, &input).map_err(|_| missing(&c.id, &c.source))?;
@@ -748,11 +782,19 @@ fn prepare_clips(ffmpeg: &Path, film: &Path, t: &Timeline, progress: &mut impl F
         }
         e.start = Some(c.src_in);
         e.end = Some(c.out);
-        finish::prepare(ffmpeg, film, &input, &probes[&c.source], &mut e, |pct| progress(((i as u32 * 100 + pct as u32) * 30 / (n * 100)) as u8)).map_err(|err| {
+        // The measurement reads the very frames the render's picture chain gives (video_clip).
+        let len = rate.seconds(frames) * c.speed;
+        let from = media.get(&c.source).map(|m| m.start).unwrap_or(0.0) + c.src_in;
+        let chain = picture_chain(film, c, from, len);
+        let frames = finish::Frames::Chain { filter: &chain, seconds: len };
+        finish::prepare_frames(ffmpeg, film, &input, &probes[&c.source], &mut e, frames, |pct| progress(((i as u32 * 100 + pct as u32) * 30 / (n * 100)) as u8)).map_err(|err| {
             StudioError::new("timeline", "A clip's effects couldn't be prepared", format!("Clip {}'s effects: {err}", c.id), "Fix that clip's effects, then try again.")
         })?;
         ready.insert(c.id.clone(), e.ready);
     }
+    // Older measurements go only now, and never one this render is about to read.
+    let used: Vec<PathBuf> = ready.values().filter_map(|r: &Ready| r.transforms.clone()).collect();
+    finish::prune_motion(film, &used);
     Ok(ready)
 }
 
@@ -790,7 +832,7 @@ pub(crate) fn render_in(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline
     }
     // 0.8.0: each clip's LUT, noise floor and motion first, the first 30% of the progress when
     // any clip needs them.
-    let ready = prepare_clips(ffmpeg, film, t, &mut progress)?;
+    let ready = prepare_clips(ffmpeg, film, t, &media, &mut progress)?;
     let base: u32 = if ready.is_empty() { 0 } else { 30 };
     let g = graph_ready(film, t, quality, format, &media, &Fonts::system(), scratch, &ready)?;
     for (path, text) in &g.files {

@@ -764,3 +764,104 @@ fn the_edit_renders_on_the_card_as_asked() {
     let v = video(&prores);
     assert!(v.starts_with("prores") && v.contains("yuv422p10le"), "the ProRes master: {v}");
 }
+
+/// A shaky camera on a still scene at `rate` ("30" or "30000/1001"), 6 seconds, with sound.
+fn shaky_source(rate: &str) -> Vec<String> {
+    let still = format!("testsrc2=s=640x360:r={rate},trim=end_frame=1,loop=loop=179:size=1,setpts=N/({rate})/TB");
+    [
+        "-f", "lavfi", "-i", &still,
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=6",
+        "-filter_complex", "[0:v]crop=w=560:h=300:x='40+22*sin(n*2.1)+9*sin(n*5.3)':y='30+16*sin(n*1.7)+6*sin(n*4.1)'[v]",
+        "-map", "[v]", "-map", "1:a", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-shortest",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// An edit of 560x300 clips on V1, each `(in, length, effects)`, one after another.
+fn edit_of(fps: f64, source: &str, clips: &[(f64, f64, serde_json::Value)]) -> crate::timeline::Timeline {
+    let mut at = 0.0;
+    let items: Vec<_> = clips
+        .iter()
+        .enumerate()
+        .map(|(i, (src_in, len, fx))| {
+            let c = serde_json::json!({
+                "id": format!("v{i}"), "kind": "clip", "source": source, "in": src_in, "out": src_in + len, "at": at, "speed": 1.0,
+                "volume_db": 0, "muted": false, "link": null, "transition_in": null, "effects": fx,
+            });
+            at += len;
+            c
+        })
+        .collect();
+    let t = serde_json::json!({
+        "version": 1, "fps": fps, "width": 560, "height": 300, "sample_rate": 48000,
+        "tracks": [{ "id": "V1", "kind": "video", "name": "V1", "muted": false, "locked": false, "items": items }],
+        "markers": [],
+    });
+    crate::timeline::parse(serde_json::to_vec(&t).unwrap().as_slice()).unwrap()
+}
+
+/// The stabilizing measurement reads the very frames the edit shows: a clip cut on a frame whose
+/// time isn't a whole millisecond (frame 2 is 0.066667 s at 30 fps, 0.066733 s at 29.97, as the
+/// edit stores it) comes out steadier, not shakier. Measuring from the millisecond after it
+/// started one frame late, and every frame got the next frame's correction.
+#[test]
+#[ignore]
+fn stabilizing_lines_up_with_the_frames_the_edit_shows() {
+    use crate::timeline::render::{self as tl, Quality};
+    let (w, h) = (280, 150);
+    let mut shakier = Vec::new();
+    for (rate, fps, ins) in [("30", 30.0, [0.066667, 1.066667, 1.0]), ("30000/1001", 29.97, [0.066733, 1.067733, 1.001])] {
+        let make = shaky_source(rate);
+        let (film, _) = film_with("shaky.mov", &make.iter().map(String::as_str).collect::<Vec<_>>());
+        for src_in in ins {
+            let one = |fx: serde_json::Value| {
+                let t = edit_of(fps, "assets/shaky.mov", &[(src_in, 2.0, fx)]);
+                let rel = tl::render(&ff(), film.path(), &t, Quality::Final, finish::Format::H264, |_| {}).unwrap();
+                motion(&grey_frames(&film.path().join(rel), w, h), w, h)
+            };
+            let (shaky, steady) = (one(serde_json::json!({})), one(serde_json::json!({ "motion": { "stabilize": 1.0 } })));
+            println!("{fps} fps, in {src_in}: frame-to-frame motion {shaky:.2} -> {steady:.2} ({:.0}% less)", 100.0 * (1.0 - steady / shaky));
+            if steady >= shaky * 0.5 {
+                shakier.push(format!("{fps} fps, in {src_in}: {shaky:.2} -> {steady:.2}"));
+            }
+        }
+    }
+    assert!(shakier.is_empty(), "stabilizing left at least half the motion: {shakier:?}");
+}
+
+/// An edit with more stabilized clips than a film keeps measurements of (24): none is removed
+/// before the render reads it, rendering again measures nothing, and the extras go only once a
+/// later render no longer uses them.
+#[test]
+#[ignore]
+fn an_edit_with_more_stabilized_clips_than_are_kept_renders() {
+    use crate::timeline::render::{self as tl, Quality};
+    let make = shaky_source("30");
+    let (film, _) = film_with("shaky.mov", &make.iter().map(String::as_str).collect::<Vec<_>>());
+    let stab = || serde_json::json!({ "motion": { "stabilize": 1.0 } });
+    let clips: Vec<_> = (0..26).map(|i| (0.1 * i as f64, 0.5, stab())).collect();
+    let t = edit_of(30.0, "assets/shaky.mov", &clips);
+    let kept = || {
+        let mut v: Vec<_> = std::fs::read_dir(film.path().join("work/.stabilize")).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    };
+    let rel = tl::render(&ff(), film.path(), &t, Quality::Final, finish::Format::H264, |_| {}).expect("26 stabilized clips render");
+    let p = finish::probe(&ff(), &film.path().join(&rel)).unwrap();
+    let first = kept();
+    println!("26 stabilized clips: {rel} {:.2} s; {} measurements kept", p.seconds, first.len());
+    assert!((p.seconds - 13.0).abs() < 0.05, "{} s", p.seconds);
+    assert_eq!(first.len(), 26, "a measurement this render read was removed: {first:?}");
+    // Again: all 26 found, none measured, none removed.
+    let t0 = std::time::Instant::now();
+    tl::render(&ff(), film.path(), &t, Quality::Final, finish::Format::H264, |_| {}).expect("the same edit renders again");
+    println!("again in {:.1} s; {} measurements kept", t0.elapsed().as_secs_f64(), kept().len());
+    assert_eq!(kept(), first);
+    // A later edit of one other stabilized clip: the three oldest it doesn't use go (27 -> 24).
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let later = edit_of(30.0, "assets/shaky.mov", &[(3.0, 1.0, stab())]);
+    tl::render(&ff(), film.path(), &later, Quality::Final, finish::Format::H264, |_| {}).unwrap();
+    println!("after a later one-clip edit: {} measurements kept", kept().len());
+    assert_eq!(kept().len(), 24);
+}

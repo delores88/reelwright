@@ -64,12 +64,14 @@ The Studio watches `edit/timeline.json` and emits `timeline-changed { path, revi
 
 `rw_studio::timeline::render` builds one ffmpeg filter graph: each clip trimmed (`trim`/`atrim`, `setpts`, speed by `setpts`/`atempo`), its effects applied with the same filter builders Finish uses, placed at `at` over a black canvas of the timeline size (`overlay` with `enable`, `xfade` for transitions), titles and images as overlays, audio tracks `adelay`ed and `amix`ed, then encoded like Finish (H.264 for preview and delivery, or the chosen master format). The preview render is what the player shows; a final render goes to `out/`.
 
-A clip's look runs on the source's own frames, right after its trim and before its speed, frame rate and scale to the canvas, as a Finish save has them. vid.stab's measurement is one move per source frame in source pixels, and blur boxes are timed on the source.
+A clip's look that stabilizes or has blur boxes runs on the source's own frames, right after its trim and before its speed, frame rate and scale to the canvas, as a Finish save has them: vid.stab's measurement is one move per source frame in source pixels, and blur boxes are timed on the source. Any other look runs after the scale, at the edit's size and rate, which is less work (as in 0.7.0). Stabilizing works in 8-bit (vid.stab takes nothing else), so a stabilized 10-bit clip loses its 10 bits, even in a 10-bit master.
 
-Before the graph is built, each clip whose effects need it goes through `finish::prepare`, as a Finish save does:
+Before the graph is built, each clip whose effects need it goes through `finish::prepare_frames`, as a Finish save goes through `finish::prepare`:
 - a `color.lut` is found in the film;
 - `audio.cleanup` has the clip's noise floor measured, from its quietest moments between `in` and `out`;
-- `motion.stabilize` has the camera's motion measured by vid.stab, once per clip and range, kept in `work/.stabilize`.
+- `motion.stabilize` (on a video track) has the camera's motion measured by vid.stab on the clip's own picture chain (the same `movie`, seek point and `trim` the render uses, to the microsecond), so the moves line up with the frames shown. Measurements are kept in `work/.stabilize`, keyed on that chain; one found again counts as new. Once a render's measurements are all made, the oldest beyond 24 go, never one this render reads.
+
+A preview is named for the edit and for the LUT files its clips use as they are now, so changing a LUT file makes a new preview.
 
 That is the first 30% of the progress when any clip needs it.
 

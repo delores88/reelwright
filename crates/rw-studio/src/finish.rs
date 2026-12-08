@@ -522,8 +522,50 @@ fn run(ffmpeg: &Path, args: &[String], seconds: f64, progress: &mut impl FnMut(u
 /// of the clip and part of it, kept in the film's `work/.stabilize`; `progress` hears 0..=100
 /// while it's measured), the frame rate for a speed change, and whether the graphics card can
 /// encode when `gpu` is asked for, and the sound's noise floor for noise reduction. The
-/// timeline calls this for each clip too.
-pub fn prepare(ffmpeg: &Path, film: &Path, input: &Path, p: &Probe, e: &mut Edits, mut progress: impl FnMut(u8)) -> Result<()> {
+/// timeline calls `prepare_frames` for each clip instead.
+pub fn prepare(ffmpeg: &Path, film: &Path, input: &Path, p: &Probe, e: &mut Edits, progress: impl FnMut(u8)) -> Result<()> {
+    prepare_frames(ffmpeg, film, input, p, e, Frames::Seek, progress)
+}
+
+/// Which frames the stabilizing measurement reads. vid.stab's transform takes the moves in
+/// order, one per frame, so the measurement must start on the very frame the render starts on.
+pub enum Frames<'a> {
+    /// From `e.start` to `e.end`, seeking the file to the millisecond, as a Finish save does.
+    /// Older measurements are pruned straight after a new one.
+    Seek,
+    /// The frames a filter chain gives (a timeline clip's own picture chain, from a `movie`
+    /// source), `seconds` long. The caller prunes once its render's measurements are all made
+    /// (`prune_motion`), so none of them goes before the render reads it.
+    Chain { filter: &'a str, seconds: f64 },
+}
+
+/// The measurements kept in a film's `work/.stabilize` at most, besides those in use.
+const MOTION_KEPT: usize = 24;
+
+/// Remove the oldest stabilizing measurements once there are more than a few, never one in `keep`
+/// (those a render is about to read). A measurement is "used" when made or found again.
+pub fn prune_motion(film: &Path, keep: &[PathBuf]) {
+    let dir = film.join("work").join(".stabilize");
+    let mut old: Vec<_> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|f| f.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "trf") && !p.to_string_lossy().ends_with(".part.trf"))
+        .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
+        .collect();
+    if old.len() <= MOTION_KEPT {
+        return;
+    }
+    old.sort();
+    let extra = old.len() - MOTION_KEPT;
+    for (_, f) in old.iter().filter(|(_, f)| !keep.contains(f)).take(extra) {
+        let _ = std::fs::remove_file(f);
+    }
+}
+
+/// `prepare`, with the stabilizing measurement read from `frames`.
+pub fn prepare_frames(ffmpeg: &Path, film: &Path, input: &Path, p: &Probe, e: &mut Edits, frames: Frames, mut progress: impl FnMut(u8)) -> Result<()> {
     use crate::effects::{gpu, has_filter, motion};
     e.ready.look_lut = match &e.color.lut {
         Some(rel) => Some(crate::effects::color::find_lut(film, rel)?),
@@ -550,30 +592,46 @@ pub fn prepare(ffmpeg: &Path, film: &Path, input: &Path, p: &Probe, e: &mut Edit
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
     let rel = input.strip_prefix(film).unwrap_or(input).to_string_lossy().replace('\\', "/");
     let shaky = motion::detect(s, Path::new("x"));
-    let key: String = sha2::Sha256::digest(format!("{rel}|{}|{mtime}|{start:.3}|{end:.3}|{shaky}", meta.len()).as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+    // The key names exactly the frames measured: Finish's millisecond seek, or the timeline's
+    // whole picture chain (its seek point, trim start and length to the microsecond).
+    let cut = match &frames {
+        Frames::Seek => format!("{start:.3}|{end:.3}"),
+        Frames::Chain { filter, .. } => format!("chain|{filter}"),
+    };
+    let key: String = sha2::Sha256::digest(format!("{rel}|{}|{mtime}|{cut}|{shaky}", meta.len()).as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
     let dir = film.join("work").join(".stabilize");
     let trf = dir.join(format!("{key}.trf"));
-    if !trf.is_file() {
+    if trf.is_file() {
+        // Found again: it counts as new, so pruning keeps it longest.
+        if let Ok(f) = std::fs::File::options().write(true).open(&trf) {
+            let _ = f.set_modified(std::time::SystemTime::now());
+        }
+    } else {
         std::fs::create_dir_all(&dir)?;
         let part = dir.join(format!("{key}.part.trf"));
         let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-nostats", "-progress", "pipe:1"].map(String::from).to_vec();
-        if start > 0.0 {
-            a.extend(["-ss".into(), format!("{start:.3}")]);
-        }
-        a.extend(["-i".into(), input.to_string_lossy().into_owned(), "-t".into(), format!("{:.3}", end - start)]);
-        a.extend(["-map".into(), "0:v:0".into(), "-vf".into(), motion::detect(s, &part), "-f".into(), "null".into(), "-".into()]);
-        run(ffmpeg, &a, end - start, &mut progress).map_err(|said| {
+        let seconds = match &frames {
+            Frames::Seek => {
+                if start > 0.0 {
+                    a.extend(["-ss".into(), format!("{start:.3}")]);
+                }
+                a.extend(["-i".into(), input.to_string_lossy().into_owned(), "-t".into(), format!("{:.3}", end - start)]);
+                a.extend(["-map".into(), "0:v:0".into(), "-vf".into(), motion::detect(s, &part)]);
+                end - start
+            }
+            Frames::Chain { filter, seconds } => {
+                a.extend(["-filter_complex".into(), format!("{filter},{}", motion::detect(s, &part))]);
+                *seconds
+            }
+        };
+        a.extend(["-f".into(), "null".into(), "-".into()]);
+        run(ffmpeg, &a, seconds, &mut progress).map_err(|said| {
             let _ = std::fs::remove_file(&part);
             anyhow::anyhow!("The camera's motion couldn't be measured for stabilizing: {said}")
         })?;
         std::fs::rename(&part, &trf)?;
-        // Older measurements of other parts and versions go once there are more than a few.
-        let mut old: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path()))).collect();
-        if old.len() > 24 {
-            old.sort();
-            for (_, f) in old.iter().take(old.len() - 24) {
-                let _ = std::fs::remove_file(f);
-            }
+        if matches!(frames, Frames::Seek) {
+            prune_motion(film, std::slice::from_ref(&trf));
         }
     }
     progress(100);
@@ -598,6 +656,33 @@ pub fn scopes(ffmpeg: &Path, film: &Path, input: &Path, at: f64, e: &Edits) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pruning keeps the newest measurements, never one in use, and never a half-made one.
+    #[test]
+    fn pruning_keeps_what_a_render_reads() {
+        let film = tempfile::tempdir().unwrap();
+        let dir = film.path().join("work").join(".stabilize");
+        std::fs::create_dir_all(&dir).unwrap();
+        let t0 = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let trf: Vec<PathBuf> = (0..30)
+            .map(|i| {
+                let p = dir.join(format!("{i:02}.trf"));
+                std::fs::write(&p, "x").unwrap();
+                std::fs::File::options().write(true).open(&p).unwrap().set_modified(t0 + std::time::Duration::from_secs(i)).unwrap();
+                p
+            })
+            .collect();
+        std::fs::write(dir.join("99.part.trf"), "x").unwrap();
+        // The three oldest are in use: the six oldest of the rest go.
+        prune_motion(film.path(), &trf[..3]);
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        let want: Vec<String> = (0..3).chain(9..30).map(|i| format!("{i:02}.trf")).chain(["99.part.trf".to_owned()]).collect();
+        assert_eq!(left, want);
+        // 24 and fewer: nothing goes.
+        prune_motion(film.path(), &[]);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 25);
+    }
 
     /// ffmpeg 9.x nests a MOV's streams under a stream group when it has a timecode track (camera
     /// files do); the streams are read the same (9.0.2's own words).
