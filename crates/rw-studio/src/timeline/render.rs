@@ -96,11 +96,53 @@ fn depth(quality: Quality, format: Format, ten_bit_sources: bool) -> Depth {
 
 use crate::logfootage::filter_path;
 
-/// Decoding threads per clip (`-threads` before its `-i`). Every clip in a window has its own
-/// decoder, primed when the window starts (overlay reads each layer's first frame) and kept
-/// until the window's ffmpeg ends, so a few threads each keep a window's memory down. Clips
-/// decode side by side, each on its own threads.
+/// Decoding threads for a sound clip, and the fewest for a picture clip.
 const DEC_THREADS: u32 = 2;
+
+/// Decoding threads for a picture clip (`-threads` before its `-i`) from a source of `pixels`.
+/// Every clip in a window has its own decoder, primed when the window starts (overlay reads each
+/// layer's first frame) and kept until the window's ffmpeg ends, so threads cost memory. In a
+/// final the encoder sets the pace and 2 threads per 1080p of source keep up with it; in a
+/// preview the encoder is quick and the decoders set the pace, so 4. At most 8 (a 4K source).
+fn decode_threads(preview: bool, pixels: u64) -> u32 {
+    let base = if preview { 2 * DEC_THREADS } else { DEC_THREADS };
+    let per = (pixels as f64 / (1920.0 * 1080.0)).max(1.0);
+    ((base as f64 * per).round() as u32).clamp(base, 8)
+}
+
+/// What a pipe between two ffmpegs holds. Raw 4K 10-bit frames are 25 MB each: through the
+/// system's usual pipe (64 KB) they pass at about 38 a second, slower than the encoder takes
+/// them; through 16 MB, 73 (measured on Windows, ffmpeg to ffmpeg through a relay as here).
+const PIPE_BYTES: u32 = 16 << 20;
+
+/// A pipe for raw frames that holds `PIPE_BYTES`: its read end and its write end.
+fn frame_pipe() -> std::io::Result<(std::fs::File, std::fs::File)> {
+    use std::os::windows::{ffi::OsStrExt, io::FromRawHandle};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use windows_sys::Win32::{
+        Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE},
+        Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_FIRST_PIPE_INSTANCE, OPEN_EXISTING, PIPE_ACCESS_INBOUND},
+        System::Pipes::{CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT},
+    };
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = format!(r"\\.\pipe\reelwright-render-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let wide: Vec<u16> = std::ffi::OsStr::new(&name).encode_wide().chain([0]).collect();
+    // SAFETY: `wide` is a NUL-terminated name; no security attributes (the default, not
+    // inherited: `Command` passes the child its own copy of the handle).
+    let read = unsafe { CreateNamedPipeW(wide.as_ptr(), PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, PIPE_BYTES, PIPE_BYTES, 0, std::ptr::null()) };
+    if read == INVALID_HANDLE_VALUE {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: a handle just made and owned by nothing else.
+    let read = unsafe { std::fs::File::from_raw_handle(read) };
+    // SAFETY: as above; the pipe's other end, opened by its name.
+    let write = unsafe { CreateFileW(wide.as_ptr(), GENERIC_WRITE, 0, std::ptr::null(), OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, std::ptr::null_mut()) };
+    if write == INVALID_HANDLE_VALUE {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: as above.
+    Ok((read, unsafe { std::fs::File::from_raw_handle(write) }))
+}
 
 /// Seconds of source a piece of a clip is read from before its first frame.
 const PRE_ROLL: f64 = 0.5;
@@ -216,6 +258,8 @@ struct Builder<'a> {
     h: u32,
     k: f64,
     depth: Depth,
+    /// A preview (decoding sets its pace), not a final.
+    preview: bool,
     media: &'a HashMap<String, Media>,
     fonts: &'a Fonts,
     /// The window, in the edit's frames, and what its title files' names start with.
@@ -290,7 +334,9 @@ impl Builder<'_> {
         // so `fps` sees the frames before it as it would whole. `-ss` seeks there exactly (after
         // the file's own start time) and counts the input's timestamps, and `-t`, from there.
         let lead = (off - PRE_ROLL).max(0.0);
-        let n = self.input(["-threads", &DEC_THREADS.to_string(), "-ss", &num(c.src_in + lead), "-t", &num(end - lead + 1.0), "-i", &path].map(String::from).to_vec());
+        let pixels = self.media.get(&c.source).map_or(0, |m| u64::from(m.width) * u64::from(m.height));
+        let threads = decode_threads(self.preview, pixels).to_string();
+        let n = self.input(["-threads", &threads, "-ss", &num(c.src_in + lead), "-t", &num(end - lead + 1.0), "-i", &path].map(String::from).to_vec());
         let shift = if lead > 0.0 { format!("setpts=PTS+{}/TB,", num(lead)) } else { String::new() };
         // At the file's end the last frame has nothing after it, and `fps` would drop it; a copy of
         // it one frame later (cut off by `trim=end_frame`) keeps it.
@@ -577,6 +623,7 @@ fn builder<'a>(film: &'a Path, t: &Timeline, quality: Quality, format: Format, m
         h,
         k: w as f64 / t.width as f64,
         depth: depth_of(t, quality, format, media),
+        preview: quality == Quality::Preview,
         media,
         fonts,
         from: from.clamp(0, total),
@@ -886,14 +933,17 @@ fn last_said(said: &str) -> &str {
     said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no detail")
 }
 
-/// A window's ffmpeg, writing its frames to a pipe; stopped if it is dropped unfinished (a
-/// render that failed).
-struct Window(std::process::Child);
+/// A window's ffmpeg and the read end of the pipe its frames come through; stopped if it is
+/// dropped unfinished (a render that failed).
+struct Window(std::process::Child, std::fs::File);
 
 impl Window {
     fn start(ffmpeg: &Path, args: &[String]) -> anyhow::Result<Window> {
-        let child = finish::command(ffmpeg).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("ffmpeg could not be started")?;
-        Ok(Window(child))
+        let (frames, out) = frame_pipe().context("making a pipe for the picture")?;
+        // The command, holding the pipe's write end, goes once ffmpeg has its own: the frames
+        // end when ffmpeg does.
+        let child = finish::command(ffmpeg).args(args).stdin(Stdio::null()).stdout(out).stderr(Stdio::piped()).spawn().context("ffmpeg could not be started")?;
+        Ok(Window(child, frames))
     }
 }
 
@@ -992,8 +1042,10 @@ pub(crate) fn render_cut(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timelin
             bail!("ffmpeg stopped on the sound: {}", last_said(&String::from_utf8_lossy(&said.stderr)));
         }
         // Then the encoder, and each window's frames into it, one window after another.
-        let mut encoder = finish::command(&ffmpeg).args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("ffmpeg could not be started")?;
-        let mut sink = encoder.stdin.take().context("no ffmpeg input")?;
+        let (frames, mut sink) = frame_pipe().context("making a pipe for the encoder")?;
+        // As for a window: once the encoder has the read end, only it holds one, so a stopped
+        // encoder fails the next write.
+        let mut encoder = finish::command(&ffmpeg).args(&args).stdin(frames).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("ffmpeg could not be started")?;
         let mut err = encoder.stderr.take().context("no ffmpeg diagnostics")?;
         let tail = std::thread::spawn(move || {
             let mut s = String::new();
@@ -1003,7 +1055,7 @@ pub(crate) fn render_cut(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timelin
         let ff = ffmpeg.clone();
         let windows = std::thread::spawn(move || -> anyhow::Result<()> {
             let mut next = Some(first);
-            let mut buf = vec![0u8; 1 << 20];
+            let mut buf = vec![0u8; PIPE_BYTES as usize];
             for k in 0..window_args.len() {
                 let mut w = next.take().expect("a started window");
                 // The next window starts now: its clips open and decode while this one plays,
@@ -1011,7 +1063,6 @@ pub(crate) fn render_cut(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timelin
                 if k + 1 < window_args.len() {
                     next = Some(Window::start(&ff, &window_args[k + 1])?);
                 }
-                let mut out = w.0.stdout.take().context("no ffmpeg output")?;
                 let mut err = w.0.stderr.take().context("no ffmpeg diagnostics")?;
                 let said = std::thread::spawn(move || {
                     let mut s = String::new();
@@ -1019,8 +1070,10 @@ pub(crate) fn render_cut(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timelin
                     s
                 });
                 loop {
-                    match out.read(&mut buf) {
+                    match w.1.read(&mut buf) {
+                        // A closed pipe reads as its end.
                         Ok(0) => break,
+                        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => break,
                         Ok(n) => sink.write_all(&buf[..n]).context("the encoder stopped taking frames")?,
                         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                         Err(e) => return Err(e).context("reading a part of the picture"),
