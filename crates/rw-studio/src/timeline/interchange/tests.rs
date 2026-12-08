@@ -39,7 +39,7 @@ const VERBATIM_UNC: &str = r"\\?\UNC\server\share\Films\Demo";
 
 /// Media whose camera wrote a start timecode.
 fn camera(tc: &str, fps: f64) -> Media {
-    Media { seconds: 600.0, width: 1920, height: 1080, fps: Some(fps), video: true, audio: true, pix_fmt: None, timecode: Some(tc.into()) }
+    Media { seconds: 600.0, width: 1920, height: 1080, fps: Some(fps), video: true, audio: true, pix_fmt: None, timecode: Some(tc.into()), start: 0.0 }
 }
 
 // ---------------------------------------------------------------- verbatim paths (#1)
