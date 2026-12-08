@@ -515,3 +515,224 @@ fn import_reads_by_extension_and_keeps_the_edit_before() {
     assert!(!versions(film).is_empty());
     assert!(interchange::import(film, "../x.otio").is_err());
 }
+
+/// Real renders with ffmpeg (synthetic sources):
+/// RW_FFMPEG=<ffmpeg.exe> cargo test -p rw-studio --lib timeline::tests::real -- --ignored --nocapture
+mod real {
+    use super::*;
+    use std::process::Command;
+
+    fn ff() -> PathBuf {
+        PathBuf::from(std::env::var("RW_FFMPEG").expect("RW_FFMPEG names an ffmpeg.exe"))
+    }
+
+    fn make(ff: &Path, out: &Path, args: &[&str]) {
+        std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+        let ok = Command::new(ff).args(["-v", "error", "-y"]).args(args).arg(out).status().unwrap();
+        assert!(ok.success(), "making {}", out.display());
+    }
+
+    /// The average colour of a region of frame `n`.
+    fn color(ff: &Path, video: &Path, n: u32, (x, y, w, h): (u32, u32, u32, u32)) -> [u8; 3] {
+        let vf = format!("select=eq(n\\,{n}),crop={w}:{h}:{x}:{y},scale=1:1:flags=area,format=rgb24");
+        let out = Command::new(ff).args(["-v", "error", "-i"]).arg(video).args(["-vf", &vf, "-frames:v", "1", "-f", "rawvideo", "pipe:1"]).output().unwrap();
+        assert_eq!(out.stdout.len(), 3, "frame {n}: {}", String::from_utf8_lossy(&out.stderr));
+        [out.stdout[0], out.stdout[1], out.stdout[2]]
+    }
+
+    /// RMS (0..1) and zero crossings per second of the mono sound from `at` for `len` seconds.
+    fn sound(ff: &Path, video: &Path, at: f64, len: f64) -> (f64, f64) {
+        let out = Command::new(ff).args(["-v", "error", "-ss", &at.to_string(), "-t", &len.to_string(), "-i"]).arg(video).args(["-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"]).output().unwrap();
+        let s: Vec<f64> = out.stdout.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0).collect();
+        assert!(s.len() > 1000, "sound at {at}");
+        let rms = (s.iter().map(|v| v * v).sum::<f64>() / s.len() as f64).sqrt();
+        let crossings = s.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count() as f64 / (s.len() as f64 / 48000.0);
+        (rms, crossings)
+    }
+
+    /// How many video frames the file holds (counted by decoding, not from the container).
+    fn frame_count(ff: &Path, video: &Path) -> u64 {
+        let out = Command::new(ff).args(["-v", "error", "-i"]).arg(video).args(["-map", "0:v", "-f", "framemd5", "pipe:1"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).count() as u64
+    }
+
+    fn clip(id: &str, source: &str, src_in: f64, out: f64, at: f64) -> Clip {
+        Clip { id: id.into(), source: source.into(), src_in, out, at, speed: 1.0, volume_db: 0.0, muted: false, link: None, transition_in: None, effects: Map::new(), extra: Map::new() }
+    }
+
+    #[test]
+    #[ignore]
+    fn real_render_two_video_and_two_audio_tracks() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        // RW_KEEP_FILM=1 leaves the film folder behind to look at.
+        let film = &if std::env::var_os("RW_KEEP_FILM").is_some() { dir.keep() } else { dir.path().to_path_buf() };
+        println!("film folder: {}", film.display());
+        let a = |p: &str| film.join(p);
+        make(&ff, &a("assets/red.mp4"), &["-f", "lavfi", "-i", "color=c=red:s=320x180:r=30:d=4", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"]);
+        make(&ff, &a("assets/blue.mp4"), &["-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30:d=4", "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"]);
+        make(&ff, &a("assets/green.mp4"), &["-f", "lavfi", "-i", "color=c=0x00ff00:s=320x180:r=30:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+        make(&ff, &a("assets/bars.mp4"), &["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+        make(&ff, &a("assets/music.wav"), &["-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=4"]);
+        make(&ff, &a("assets/logo.png"), &["-f", "lavfi", "-i", "color=c=yellow:s=80x80", "-frames:v", "1"]);
+
+        // V1: red 0-3 dissolving (0.5 s) into blue 2.5-5.5, a hard cut to a gap, green 6.5-7.5.
+        // V2: a title 1.0-2.5, the logo 4-5, colour bars 5.6-6.4. A1: red's and blue's sound with
+        // the same crossfade. A2: music 3.5-5.5.
+        let mut t = Timeline { fps: 30.0, width: 320, height: 180, ..Timeline::default() };
+        let (mut red, mut blue) = (clip("red", "assets/red.mp4", 0.0, 3.0, 0.0), clip("blue", "assets/blue.mp4", 0.0, 3.0, 2.5));
+        blue.transition_in = Some(Transition::dissolve(0.5));
+        let (mut red_s, mut blue_s) = (red.clone(), blue.clone());
+        red_s.id = "red_s".into();
+        blue_s.id = "blue_s".into();
+        red.link = Some("red_s".into());
+        red_s.link = Some("red".into());
+        blue.link = Some("blue_s".into());
+        blue_s.link = Some("blue".into());
+        t.tracks[0].items = vec![Item::Clip(red), Item::Clip(blue), Item::Clip(clip("green", "assets/green.mp4", 0.0, 1.0, 6.5))];
+        let mut v2 = Track::new("V2", TrackKind::Video);
+        v2.items = vec![
+            Item::Title(Title { id: "hello".into(), text: "Hello".into(), sub: String::new(), style: "title".into(), pos: "mc".into(), at: 1.0, duration: 1.5, anim: "none".into(), extra: Map::new() }),
+            Item::Image(Image { id: "logo".into(), source: "assets/logo.png".into(), at: 4.0, duration: 1.0, x: 10.0, y: 10.0, w: 80.0, h: 80.0, opacity: 1.0, extra: Map::new() }),
+            Item::Clip(clip("bars", "assets/bars.mp4", 0.0, 0.8, 5.6)),
+        ];
+        t.tracks.insert(1, v2);
+        t.tracks[2].items = vec![Item::Clip(red_s), Item::Clip(blue_s)];
+        let mut a2 = Track::new("A2", TrackKind::Audio);
+        a2.items = vec![Item::Clip(clip("music", "assets/music.wav", 0.0, 2.0, 3.5))];
+        t.tracks.push(a2);
+        validate(&t).unwrap();
+
+        let mut pcts = Vec::new();
+        let started = std::time::Instant::now();
+        let rel = render::render(&ff, film, &t, Quality::Final, Format::H264, |p| pcts.push(p)).unwrap();
+        println!("rendered {rel} in {:.1}s, progress {:?}..{:?} ({} updates)", started.elapsed().as_secs_f64(), pcts.first(), pcts.last(), pcts.len());
+        assert_eq!(rel, "out/timeline-1.mp4");
+        assert_eq!(pcts.last(), Some(&100));
+        let out = film.join(&rel);
+        let p = crate::finish::probe(&ff, &out).unwrap();
+        println!("probe: {:.3}s {:?} {:?} audio {}", p.seconds, p.vcodec, p.pix_fmt, p.audio);
+        assert!((p.seconds - 7.5).abs() < 0.05, "{}", p.seconds);
+        assert!(p.audio && p.vcodec.as_deref() == Some("h264"));
+
+        let corner = (0, 140, 40, 40);
+        let px = |n: u32, region: (u32, u32, u32, u32)| {
+            let c = color(&ff, &out, n, region);
+            println!("frame {n:3} {region:?}: {c:?}");
+            c
+        };
+        let red_px = |c: [u8; 3]| c[0] > 200 && c[1] < 40 && c[2] < 40;
+        let blue_px = |c: [u8; 3]| c[2] > 200 && c[0] < 40 && c[1] < 40;
+        assert!(red_px(px(30, corner)), "red at 1.0 s");
+        // The dissolve runs over frames 75-89: red just before, half and half in the middle, blue after.
+        assert!(red_px(px(74, corner)), "red just before the dissolve");
+        let mid = px(82, corner);
+        assert!((70..190).contains(&mid[0]) && (70..190).contains(&mid[2]) && mid[1] < 40, "mid-dissolve {mid:?}");
+        assert!(blue_px(px(90, corner)), "blue after the dissolve");
+        // The hard cut at 5.5 s (frame 165): the last blue frame, then the black gap.
+        assert!(blue_px(px(164, corner)), "blue on the last frame before the cut");
+        let gap = px(165, corner);
+        assert!(gap.iter().all(|v| *v < 20), "black after the cut {gap:?}");
+        // The title: white text in the middle of red from 1.0 s, not before (15 px "Hello" at 320x180).
+        let centre = (142, 84, 36, 11);
+        let before = px(20, centre);
+        let during = px(45, centre);
+        assert!(before[1] < 20 && during[1] > 30, "title: before {before:?}, during {during:?}");
+        let after = px(80, centre);
+        assert!(after[1] < 20, "title gone by 2.67 s: {after:?}");
+        // The logo, yellow, top left over blue from 4.0 s; blue elsewhere.
+        let logo = px(135, (20, 20, 40, 40));
+        assert!(logo[0] > 200 && logo[1] > 200 && logo[2] < 60, "logo {logo:?}");
+        assert!(blue_px(px(135, (240, 120, 40, 40))), "blue beside the logo");
+        assert!(px(105, (20, 20, 40, 40))[2] > 200, "no logo before 4.0 s");
+        // Colour bars on V2 over the gap at 6.0 s; green at 7.0 s.
+        let bars = px(180, (0, 0, 320, 180));
+        assert!(bars.iter().map(|v| *v as u32).sum::<u32>() > 150, "bars over the gap {bars:?}");
+        let green = px(210, corner);
+        assert!(green[1] > 200 && green[0] < 40 && green[2] < 40, "green {green:?}");
+
+        // Sound: red's 440 Hz, blue's 880 Hz with the music, and silence in the gap.
+        let (rms, zc) = sound(&ff, &out, 0.5, 0.5);
+        println!("0.5-1.0 s: rms {rms:.3}, {zc:.0} crossings/s");
+        assert!(rms > 0.05 && (800.0..960.0).contains(&zc), "440 Hz expected");
+        let (rms, zc) = sound(&ff, &out, 3.2, 0.25);
+        println!("3.2-3.45 s: rms {rms:.3}, {zc:.0} crossings/s");
+        assert!(rms > 0.05 && (1650.0..1900.0).contains(&zc), "880 Hz expected");
+        let (rms, _) = sound(&ff, &out, 4.0, 0.5);
+        println!("4.0-4.5 s: rms {rms:.3}");
+        assert!(rms > 0.08, "blue's sound and the music");
+        let (rms, _) = sound(&ff, &out, 5.8, 1.5);
+        println!("5.8-7.3 s: rms {rms:.5}");
+        assert!(rms < 0.002, "silence in the gap and under green");
+
+        // A ProRes master of the same edit, and a preview (rendered once per revision).
+        let rel = render::render(&ff, film, &t, Quality::Final, Format::ProresHq, |_| {}).unwrap();
+        let m = crate::finish::probe(&ff, &film.join(&rel)).unwrap();
+        println!("master {rel}: {:.3}s {:?} {:?} {:?}", m.seconds, m.vcodec, m.pix_fmt, m.acodec);
+        assert_eq!((rel.as_str(), m.vcodec.as_deref(), m.pix_fmt.as_deref(), m.acodec.as_deref()), ("out/timeline-1.mov", Some("prores"), Some("yuv422p10le"), Some("pcm_s24le")));
+        assert!((m.seconds - 7.5).abs() < 0.05);
+        assert!(blue_px(color(&ff, &film.join(&rel), 90, corner)));
+        let started = std::time::Instant::now();
+        let preview = render::render(&ff, film, &t, Quality::Preview, Format::H264, |_| {}).unwrap();
+        println!("preview {preview} in {:.1}s", started.elapsed().as_secs_f64());
+        assert!(preview.starts_with("edit/previews/preview-") && film.join(&preview).is_file());
+        let started = std::time::Instant::now();
+        assert_eq!(render::render(&ff, film, &t, Quality::Preview, Format::H264, |_| {}).unwrap(), preview);
+        assert!(started.elapsed().as_secs_f64() < 0.5, "an unchanged edit's preview is reused");
+    }
+
+    #[test]
+    #[ignore]
+    fn real_render_ntsc_speed_name_title_and_log() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = &if std::env::var_os("RW_KEEP_FILM").is_some() { dir.keep() } else { dir.path().to_path_buf() };
+        println!("film folder: {}", film.display());
+        // 4 s at 29.97: blue for the first 2 s, then red; a 440 Hz tone throughout.
+        make(&ff, &film.join("assets/turn.mp4"), &["-f", "lavfi", "-i", "color=c=black:s=640x360:r=30000/1001:d=4,format=rgb24,geq=r='255*gte(T\\,2)':g=0:b='255*lt(T\\,2)'", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"]);
+        make(&ff, &film.join("assets/grey.mp4"), &["-f", "lavfi", "-i", "color=c=0x808080:s=640x360:r=30000/1001:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+        let mut t = Timeline { fps: 29.97, width: 640, height: 360, ..Timeline::default() };
+        let rate = t.rate();
+        // The 4 s source at 2x fills 2 s (59.94 frames, so 60): blue to frame 29, red from frame 30.
+        let mut fast = clip("fast", "assets/turn.mp4", 0.0, rate.seconds(120), 0.0);
+        fast.speed = 2.0;
+        fast.link = Some("fast_s".into());
+        let mut fast_s = fast.clone();
+        fast_s.id = "fast_s".into();
+        fast_s.link = Some("fast".into());
+        let mut log = clip("log", "assets/grey.mp4", 0.0, rate.seconds(30), rate.seconds(60));
+        log.effects.insert("log".into(), json!("slog3_cine"));
+        let plain = clip("plain", "assets/grey.mp4", 0.0, rate.seconds(30), rate.seconds(90));
+        t.tracks[0].items = vec![Item::Clip(fast), Item::Clip(log), Item::Clip(plain)];
+        t.tracks[1].items = vec![Item::Clip(fast_s)];
+        let mut v2 = Track::new("V2", TrackKind::Video);
+        v2.items = vec![Item::Title(Title { id: "name".into(), text: "Ada Lovelace".into(), sub: "Engineer".into(), style: "lower".into(), pos: "bl".into(), at: 0.0, duration: rate.seconds(60), anim: "slide".into(), extra: Map::new() })];
+        t.tracks.insert(1, v2);
+        let rel = render::render(&ff, film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
+        let out = film.join(&rel);
+        let p = crate::finish::probe(&ff, &out).unwrap();
+        println!("{rel}: {:.4}s (120 frames at 29.97 is {:.4}s)", p.seconds, rate.seconds(120));
+        assert!((p.seconds - rate.seconds(120)).abs() < 0.02, "{}", p.seconds);
+        assert_eq!(frame_count(&ff, &out), 120, "every frame of the edit, none extra");
+        let corner = (560, 20, 40, 40);
+        let at = |n: u32, r| {
+            let c = color(&ff, &out, n, r);
+            println!("frame {n:3} {r:?}: {c:?}");
+            c
+        };
+        assert!(at(29, corner)[2] > 200, "still blue on frame 29 (source 1.935 s at 2x)");
+        assert!(at(30, corner)[0] > 200, "red from frame 30 (source 2.002 s at 2x)");
+        // The name title's dark box sits bottom left once it has slid in (sampled right of "Engineer").
+        let boxed = at(30, (100, 318, 40, 12));
+        assert!(boxed.iter().all(|v| *v < 70), "name title box {boxed:?}");
+        // S-Log3 grey is converted (brighter than the plain grey after it).
+        let (converted, plain) = (at(70, corner), at(100, corner));
+        assert!(converted[0] as i32 - plain[0] as i32 > 20, "log conversion: {converted:?} vs {plain:?}");
+        // atempo keeps the pitch: 440 Hz at 2x is still 440 Hz, and stops with the clip at 2 s.
+        let (rms, zc) = sound(&ff, &out, 0.5, 1.0);
+        println!("0.5-1.5 s: rms {rms:.3}, {zc:.0} crossings/s");
+        assert!(rms > 0.05 && (800.0..960.0).contains(&zc));
+        let (rms, _) = sound(&ff, &out, 2.2, 1.5);
+        assert!(rms < 0.002, "silence after the clip: {rms}");
+    }
+}
