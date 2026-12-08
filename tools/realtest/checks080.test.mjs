@@ -90,3 +90,73 @@ test("a stem with its own tone passes; the wrong tone or length fails", { skip }
   assert.throws(() => c.checkStem(FFMPEG, music, { hz: 523, other: 300, length: 4 }), /not the edit's 4\.00 s/);
   assert.throws(() => c.checkStem(FFMPEG, at("gone.wav"), { hz: 523, other: 300, length: 6 }), /does not exist/);
 });
+
+/* A timeline clip with a LUT, Stabilize and Clean up (realtest080's timeline step): the fx clip made
+   the way the render makes it, and the ways it can come out wrong. */
+let fxSrc = null;
+let fxFloor = null;
+const fxClip = () => {
+  if (!fxSrc) {
+    c.makeFxClip(FFMPEG, (fxSrc = at("fx.mp4")));
+    c.writeSwapCube(at("swap.cube"));
+    // The floor the app measures (rw_studio::effects::audio::noise_floor), rounded and kept in afftdn's range.
+    fxFloor = Math.round(Math.min(-25, Math.max(-80, c.levels(c.samples(FFMPEG, fxSrc)).floor)));
+  }
+  return fxSrc;
+};
+/** Stabilize at 100% as rw_studio::effects::motion does it: vid.stab's two passes, else deshake. */
+function stabilized(src, name, after = "") {
+  const tail = after ? `,${after}` : "";
+  if (haveVidstab) {
+    via(src, `${name}.null`, ["-vf", `vidstabdetect=shakiness=10:accuracy=15:stepsize=6:result=${name}.trf`, "-f", "null"]);
+    return `vidstabtransform=input=${name}.trf:smoothing=40:optzoom=1:interpol=bicubic,unsharp=5:5:0.3:3:3:0.15${tail}`;
+  }
+  return `deshake=rx=32:ry=32:edge=mirror${tail}`;
+}
+const AAC = ["-c:a", "aac", "-b:a", "192k"];
+const clean = () => `afftdn=nr=36:nf=${fxFloor}`;
+
+test("the fx clip with the swap LUT, Stabilize 100% and Clean up 100%, made as the render makes them, passes", { skip }, () => {
+  const src = fxClip();
+  const good = via(src, "fx-all.mp4", ["-vf", stabilized(src, "all", "lut3d=file=swap.cube"), "-af", clean(), ...H264, ...AAC]);
+  const r = c.checkTimelineFx(FFMPEG, src, good);
+  console.log(`  ${haveVidstab ? "vid.stab" : "deshake"}; floor ${fxFloor} dBFS`);
+  console.log(`  lut: red ${r.lut.before.r.toFixed(0)} blue ${r.lut.before.b.toFixed(0)} -> red ${r.lut.after.r.toFixed(0)} blue ${r.lut.after.b.toFixed(0)} (${r.lut.swapped.toFixed(1)} from swapped, ${r.lut.same.toFixed(1)} from as-is)`);
+  console.log(`  motion: ${r.steady.shaky.toFixed(2)} -> ${r.steady.steady.toFixed(2)} (${Math.round((100 * r.steady.steady) / r.steady.shaky)}%)`);
+  console.log(`  noise: floor ${r.clean.before.floor.toFixed(1)} -> ${r.clean.after.floor.toFixed(1)} dBFS, sound ${r.clean.before.loud.toFixed(1)} -> ${r.clean.after.loud.toFixed(1)}; ${r.clean.gain.toFixed(1)} dB less noise`);
+});
+
+test("the fx clip as it was: all three named missing", { skip }, () => {
+  const src = fxClip();
+  const copy = via(src, "fx-copy.mp4", [...H264, ...AAC]);
+  assert.throws(() => c.checkTimelineFx(FFMPEG, src, copy), (e) => /3 of 3 effects missing/.test(e.message) && /LUT:/.test(e.message) && /Stabilize:/.test(e.message) && /Clean up:/.test(e.message));
+});
+
+test("the LUT alone: the swapped colors don't pass for Stabilize or Clean up", { skip }, () => {
+  const src = fxClip();
+  const lutOnly = via(src, "fx-lut.mp4", ["-vf", "lut3d=file=swap.cube", ...H264, ...AAC]);
+  assert.doesNotThrow(() => c.checkLutMeans(FFMPEG, src, lutOnly));
+  const s = (() => { try { c.checkSteadier(FFMPEG, src, lutOnly, 0.75, { even: true }); return "passed"; } catch (e) { return e.message; } })();
+  console.log(`  even motion with the LUT only: ${s}`);
+  assert.throws(() => c.checkTimelineFx(FFMPEG, src, lutOnly), (e) => /2 of 3 effects missing/.test(e.message) && /Stabilize:/.test(e.message) && /Clean up:/.test(e.message) && !/LUT:/.test(e.message));
+});
+
+test("Stabilize and Clean up without the LUT: only the LUT named", { skip }, () => {
+  const src = fxClip();
+  const noLut = via(src, "fx-nolut.mp4", ["-vf", stabilized(src, "nolut"), "-af", clean(), ...H264, ...AAC]);
+  assert.throws(() => c.checkTimelineFx(FFMPEG, src, noLut), (e) => /1 of 3 effects missing/.test(e.message) && /LUT: .*the LUT was not applied/.test(e.message));
+});
+
+test("the sound only made quieter, or cleaned at the lightest setting, is not Clean up at 100%", { skip }, () => {
+  const src = fxClip();
+  const quieter = via(src, "fx-quiet.mp4", ["-c:v", "copy", "-af", "volume=0.5", ...AAC]);
+  assert.throws(() => c.checkCleaner(FFMPEG, src, quieter), /Clean up did not reach the file/);
+  const light = via(src, "fx-light.mp4", ["-c:v", "copy", "-af", `afftdn=nr=6:nf=${fxFloor}`, ...AAC]);
+  const l = (() => { try { return `passed, ${c.checkCleaner(FFMPEG, src, light).gain.toFixed(1)} dB`; } catch (e) { return e.message; } })();
+  console.log(`  Clean up at 0% (nr 6): ${l}`);
+  assert.throws(() => c.checkCleaner(FFMPEG, src, light), /Clean up did not reach the file/);
+});
+
+test("a fx clip whose red and blue are alike can't show a swap", { skip }, () => {
+  assert.throws(() => c.checkLutMeans(FFMPEG, lookClip(), lookClip()), /too alike|LUT changed nothing|not applied/);
+});

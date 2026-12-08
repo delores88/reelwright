@@ -36,6 +36,20 @@ export function makeTalkClip(ffmpeg, file, seconds = 6) {
     "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart"]);
 }
 
+/**
+ * One clip for a timeline clip's three prepared effects at once. The picture is testsrc2's first
+ * frame, held still with its blue turned down (so red and blue are far apart: a swap LUT shows in
+ * the averages) and seen by a camera that jumps every frame (SHAKE): something to stabilize. The
+ * sound is a 440 Hz tone for 0.6 s of every second over steady white noise about 24 dB under it:
+ * a noise floor for Clean up to take down.
+ */
+export function makeFxClip(ffmpeg, file, seconds = 4) {
+  make(ffmpeg, file, ["-f", "lavfi", "-i", `testsrc2=size=1280x720:rate=30,trim=end_frame=1,loop=loop=${seconds * 30 - 1}:size=1,setpts=N/30/TB,colorchannelmixer=bb=0.35`,
+    "-f", "lavfi", "-i", `aevalsrc=exprs=0.25*sin(2*PI*440*t)*lt(mod(t\\,1)\\,0.6)+0.02*(2*random(0)-1):s=48000:d=${seconds}`,
+    "-vf", `crop=w=${SHAKE.w}:h=${SHAKE.h}:x='${SHAKE.x}':y='${SHAKE.y}',scale=1280:720`, "-map", "0:v", "-map", "1:a", "-t", String(seconds),
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]);
+}
+
 /** Music: a steady 523 Hz tone, as a WAV. */
 export function makeMusicWav(ffmpeg, file, seconds = 6, hz = 523) {
   make(ffmpeg, file, ["-f", "lavfi", "-i", `sine=frequency=${hz}:sample_rate=48000:duration=${seconds}`, "-c:a", "pcm_s16le"]);
@@ -73,6 +87,16 @@ export function rgbFrame(ffmpeg, file, n, w = 64, h = 36) {
 /** Every frame, small and grey. */
 export function greyFrames(ffmpeg, file, w = 280, h = 150) {
   const buf = ff(ffmpeg, ["-i", plain(file), "-vf", `scale=${w}:${h},format=gray`, "-f", "rawvideo", "-"]);
+  const size = w * h;
+  return Array.from({ length: Math.floor(buf.length / size) }, (_, i) => buf.subarray(i * size, (i + 1) * size));
+}
+/**
+ * Every frame, small, as the plain average of red, green and blue: unlike luma, a LUT that swaps
+ * red and blue leaves it as it was, so a swap can't pass for (or hide) a change in motion.
+ */
+export function evenFrames(ffmpeg, file, w = 280, h = 150) {
+  const third = "0.333:0.334:0.333:0";
+  const buf = ff(ffmpeg, ["-i", plain(file), "-vf", `scale=${w}:${h},format=rgb24,colorchannelmixer=${third}:${third}:${third},format=gray`, "-f", "rawvideo", "-"]);
   const size = w * h;
   return Array.from({ length: Math.floor(buf.length / size) }, (_, i) => buf.subarray(i * size, (i + 1) * size));
 }
@@ -143,6 +167,29 @@ export function dominantHz(s, rate, lo = 80, hi = 2000) {
   const coarse = best(lo, hi, 10);
   return best(Math.max(lo, coarse - 10), coarse + 10, 1);
 }
+/**
+ * The levels of the sound's 50 ms stretches (dBFS): `floor` is the quietest tenth's, which is how
+ * the app measures a clip's noise floor for Clean up (rw_studio::effects::audio::floor_of), and
+ * `loud` the loudest tenth's, the sound itself.
+ */
+export function levels(s, rate = 48000) {
+  const n = Math.max(1, Math.floor(rate / 20));
+  const out = [];
+  for (let at = 0; at + n <= s.length; at += n) {
+    let e = 0;
+    for (let i = at; i < at + n; i++) e += s[i] * s[i];
+    out.push(10 * Math.log10(Math.max(e / n, 1e-12)));
+  }
+  assert(out.length >= 10, `only ${out.length} stretches of sound`);
+  out.sort((a, b) => a - b);
+  return { floor: out[Math.floor(out.length / 10)], loud: out[Math.floor((out.length * 9) / 10)] };
+}
+/** Red, green and blue averaged over a few frames, small. */
+export function rgbMeans(ffmpeg, file, frames = [15, 45, 75]) {
+  const all = frames.map((n) => channelMeans(rgbFrame(ffmpeg, file, n)));
+  const avg = (k) => all.reduce((a, m) => a + m[k], 0) / all.length;
+  return { r: avg("r"), g: avg("g"), b: avg("b") };
+}
 /** Up to two seconds from the middle of the sound, so the measures stay quick and away from fades. */
 function middle(s, rate) {
   const n = Math.min(s.length - rate / 5, 2 * rate);
@@ -176,10 +223,15 @@ export function checkSwapped(ffmpeg, before, after, n = 60) {
   return { swapped, same };
 }
 
-/** The saved file moves less from frame to frame than the original: at most `most` of it. */
-export function checkSteadier(ffmpeg, before, after, most = 0.75) {
-  const shaky = motion(greyFrames(ffmpeg, before));
-  const steady = motion(greyFrames(ffmpeg, after));
+/**
+ * The saved file moves less from frame to frame than the original: at most `most` of it. `even`
+ * measures on the average of red, green and blue (evenFrames), for a file whose colors a LUT
+ * changed too.
+ */
+export function checkSteadier(ffmpeg, before, after, most = 0.75, { even = false } = {}) {
+  const frames = even ? evenFrames : greyFrames;
+  const shaky = motion(frames(ffmpeg, before));
+  const steady = motion(frames(ffmpeg, after));
   assert(shaky >= 4, `the original hardly moves (${shaky.toFixed(2)}), so it can't show stabilizing`);
   assert(steady <= shaky * most, `frame-to-frame motion went from ${shaky.toFixed(2)} to ${steady.toFixed(2)} (${Math.round((100 * steady) / shaky)}%), not under ${Math.round(most * 100)}%`);
   return { shaky, steady };
@@ -200,6 +252,56 @@ export function checkLevelled(ffmpeg, before, after, target, tol = 2) {
   const [l0, l1] = [loudness(ffmpeg, before), loudness(ffmpeg, after)];
   assert(Math.abs(l1 - target) <= tol, `the saved sound is at ${l1.toFixed(1)} LUFS (the original ${l0.toFixed(1)}), not ${target} LUFS`);
   return { before: l0, after: l1 };
+}
+
+/**
+ * Red and blue are swapped in the rendered file's colors, averaged over a few frames (a stabilizer
+ * zooms and moves the picture, so the swap is checked on the averages, not pixel by pixel).
+ */
+export function checkLutMeans(ffmpeg, before, after, frames) {
+  const [a, b] = [rgbMeans(ffmpeg, before, frames), rgbMeans(ffmpeg, after, frames)];
+  const f = (m) => `red ${m.r.toFixed(0)}, green ${m.g.toFixed(0)}, blue ${m.b.toFixed(0)}`;
+  assert(Math.abs(a.r - a.b) >= 30, `the original's red and blue are too alike (${f(a)}) to show a swap`);
+  const swapped = (Math.abs(b.r - a.b) + Math.abs(b.g - a.g) + Math.abs(b.b - a.r)) / 3;
+  const same = (Math.abs(b.r - a.r) + Math.abs(b.g - a.g) + Math.abs(b.b - a.b)) / 3;
+  assert(swapped <= 10, `the rendered colors (${f(b)}) are ${swapped.toFixed(1)} away from the original's (${f(a)}) with red and blue swapped: the LUT was not applied`);
+  assert(same >= swapped + 15, `the rendered colors (${f(b)}) are as close to the original's (${f(a)}) as to the swapped ones: the LUT changed nothing`);
+  return { before: a, after: b, swapped, same };
+}
+
+/**
+ * Clean up took the noise down: the noise floor sits at least `more` dB further under the sound
+ * than in the original. Measured against the sound itself, so a file that is only quieter or
+ * louder overall does not pass.
+ */
+export function checkCleaner(ffmpeg, before, after, more = 10) {
+  const [a, b] = [levels(samples(ffmpeg, before)), levels(samples(ffmpeg, after))];
+  const [gapA, gapB] = [a.loud - a.floor, b.loud - b.floor];
+  assert(gapA >= 12, `the original's noise floor (${a.floor.toFixed(1)} dBFS) is only ${gapA.toFixed(1)} dB under its sound, too close to show Clean up`);
+  assert(b.loud >= a.loud - 20, `the rendered sound is at ${b.loud.toFixed(1)} dBFS against the original's ${a.loud.toFixed(1)}: the sound itself is gone`);
+  assert(gapB >= gapA + more, `the noise floor is ${gapB.toFixed(1)} dB under the sound (${b.floor.toFixed(1)} dBFS), against ${gapA.toFixed(1)} dB in the original: ${(gapB - gapA).toFixed(1)} dB less noise, not ${more} dB or more, so Clean up did not reach the file`);
+  return { before: a, after: b, gain: gapB - gapA };
+}
+
+/**
+ * A timeline clip with a LUT, Stabilize and Clean up, rendered: all three are in the file. Every
+ * check runs, and a failure names each effect that is missing.
+ */
+export function checkTimelineFx(ffmpeg, source, render, { stabilizeMost = 0.75, cleanMore = 10 } = {}) {
+  const out = {};
+  const missing = [];
+  const run = (key, what, fn) => {
+    try {
+      out[key] = fn();
+    } catch (e) {
+      missing.push(`${what}: ${e.message}`);
+    }
+  };
+  run("lut", "LUT", () => checkLutMeans(ffmpeg, source, render));
+  run("steady", "Stabilize", () => checkSteadier(ffmpeg, source, render, stabilizeMost, { even: true }));
+  run("clean", "Clean up", () => checkCleaner(ffmpeg, source, render, cleanMore));
+  assert(!missing.length, `${missing.length} of 3 effects missing from the render. ${missing.join(" | ")}`);
+  return out;
 }
 
 /** A stem: a 48 kHz WAV the edit's length, whose tone is `hz` and not the other stem's `other`. */
