@@ -750,6 +750,58 @@ await check("no edit yet, the shortest band at 960 px: every button of the empty
   return `${names.map((n) => n.trim()).join(", ")}: all reachable; Import opens its menu; From its assets makes the edit`;
 });
 
+/* ------------------------------------------------------------ the player bar beside the Director */
+
+// Beside the Director the player column is 280 px wide at 960 px (about 490 at 1200). 0.7.0's bar
+// kept one row of controls: below about 1200 px, Add note and the loop, volume and full-screen
+// buttons drew past the column, over the Director's question card, and the scene button sat under
+// the transport.
+await check("from 960 to 1707 px every player bar button stays in the player column and takes a click; Add note opens the note field", async () => {
+  const { page: p, errors: e8 } = await openSized("", SMALL);
+  await p.waitForSelector(".pbar .trow");
+  const bad = [];
+  const counts = [];
+  for (const width of [960, 1024, 1100, 1200, 1366, 1707]) {
+    await p.setViewportSize({ width, height: SMALL.height });
+    await p.waitForFunction((w) => window.innerWidth === w, width);
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    // One read of the page per width (the readout re-renders as the job runs): each button's box
+    // against the bar's and the Director's, and what a click at its centre reaches.
+    const seen = await p.evaluate(() => {
+      const bar = document.querySelector(".pbar").getBoundingClientRect();
+      const dir = document.querySelector(".dock.director").getBoundingClientRect();
+      const out = { bar: [Math.round(bar.width), Math.round(bar.height)], shown: 0, bad: [] };
+      for (const el of document.querySelectorAll(".pbar button")) {
+        const r = el.getBoundingClientRect();
+        // The readout's own chips (its job, its machine) scroll inside the readout: not checked here.
+        if (!el.checkVisibility() || !r.width || el.closest(".ro")) continue;
+        out.shown++;
+        const name = (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 32);
+        const inside = r.left >= bar.left - 0.5 && r.right <= bar.right + 0.5 && r.top >= bar.top - 0.5 && r.bottom <= bar.bottom + 0.5;
+        const overDirector = r.left < dir.right && r.right > dir.left && r.top < dir.bottom && r.bottom > dir.top;
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        const what = hit ? `${hit.tagName.toLowerCase()}${typeof hit.className === "string" && hit.className.trim() ? "." + hit.className.trim().split(/\s+/).join(".") : ""}` : "nothing";
+        if (!inside) out.bad.push(`${name}: past the player column${overDirector ? ", over the Director" : ""}`);
+        else if (!hit || (hit !== el && !el.contains(hit))) out.bad.push(`${name}: under ${what}`);
+      }
+      return out;
+    });
+    bad.push(...seen.bad.map((b) => `${width} px, ${b}`));
+    counts.push(`${width}: ${seen.shown} in a ${seen.bar.join("x")} bar`);
+  }
+  assert(!bad.length, bad.join("; "));
+  await p.setViewportSize({ width: SMALL.width, height: SMALL.height });
+  await p.waitForFunction((w) => window.innerWidth === w, SMALL.width);
+  await p.screenshot({ path: join(SHOTS, `player-bar-960-${THEME}.png`) });
+  // Add note at 960 px shows its icon only, and keeps its name: a real click by that name, and the
+  // note field takes the keys.
+  await p.getByRole("button", { name: "Add note", exact: true }).click({ timeout: 3000 });
+  await p.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "New note at the playhead", null, { timeout: 3000 });
+  await p.close();
+  assert(e8.length === 0, e8.join(" | "));
+  return `${counts.join("; ")}; Add note's click opens the note field`;
+});
+
 await browser.close();
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed`);
 process.exit(failed ? 1 : 0);
