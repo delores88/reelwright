@@ -802,6 +802,67 @@ await check("from 960 to 1707 px every player bar button stays in the player col
   return `${counts.join("; ")}; Add note's click opens the note field`;
 });
 
+/* ------------------------------------------------------------ the picture keeps its room */
+
+// The app opens at 1200x660. With the Assets dock open under the Edit band, 0.7.0's player column
+// gave the band and the dock row their whole heights and the stage none: the preview played with
+// no picture on screen (0 px at 1200x660, 1280x720 and 1366x768), and the row's foot drew past the
+// window's bottom edge.
+const STAGE_MIN = 160;
+await check(`at 1200x660, 1280x720 and 1366x768 with Edit and Assets open the stage keeps ${STAGE_MIN} px of picture, and the docks under it take a click`, async () => {
+  const seen = [];
+  for (const size of [{ width: 1200, height: 660 }, { width: 1280, height: 720 }, { width: 1366, height: 768 }]) {
+    const { page: p, errors: e9 } = await open("", THEME);
+    await p.addInitScript(() => {
+      const key = "reelwright.window.v1";
+      const docks = ["director", "edit", "assets"];
+      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), open: { auto: docks, manual: docks } }));
+    });
+    await p.setViewportSize(size);
+    await p.reload();
+    await p.waitForSelector('[data-dock="assets"]', { timeout: 30000 });
+    await p.waitForSelector('[data-item="clip-1"]');
+    const at = `${size.width}x${size.height}`;
+    // The picture: the stage's height, and what a click at its centre reaches.
+    const picture = () =>
+      p.evaluate(() => {
+        const st = document.querySelector(".stage").getBoundingClientRect();
+        const hit = document.elementFromPoint(st.x + st.width / 2, st.y + st.height / 2);
+        const what = hit ? `${hit.tagName.toLowerCase()}${typeof hit.className === "string" && hit.className.trim() ? "." + hit.className.trim().split(/\s+/).join(".") : ""}` : "nothing";
+        return { h: Math.round(st.height), top: Math.round(st.top), onPicture: !!hit?.closest(".stage .frame"), what };
+      });
+    const before = await picture();
+    assert(before.h >= STAGE_MIN, `at ${at} the stage is ${before.h} px tall (its centre is ${before.what})`);
+    assert(before.onPicture, `at ${at} the stage's centre is ${before.what}, not the picture`);
+    // The Edit band keeps its least height, with a whole track under the ruler: a V1 clip takes a click.
+    const band = await box(p, ".editwrap");
+    assert(band.height >= 224 - 0.5, `at ${at} the Edit band is ${Math.round(band.height)} px, under its 224 px least height`);
+    const clip = p.locator('[data-item="clip-1"]');
+    await clip.scrollIntoViewIfNeeded();
+    const clipWhy = await covered(p, '[data-item="clip-1"]');
+    assert(!clipWhy, `at ${at} clip-1's centre is under ${clipWhy}`);
+    await clip.click({ timeout: 3000 });
+    await p.waitForSelector('.edit.on[data-item="clip-1"]', { timeout: 2000 });
+    // The Assets dock: brought into view (the docks under the player scroll when they can't all fit),
+    // all of it inside the window, and its buttons take a real click. The picture doesn't move.
+    const assets = p.locator('[data-dock="assets"]');
+    await assets.scrollIntoViewIfNeeded();
+    const dock = await box(p, '[data-dock="assets"]');
+    assert(dock.y + dock.height <= size.height + 0.5, `at ${at} the Assets dock's foot is ${Math.round(dock.y + dock.height - size.height)} px past the window's bottom edge`);
+    const refresh = assets.getByRole("button", { name: "Look at the assets folder again" });
+    const refreshWhy = await covered(p, '[data-dock="assets"] button[aria-label="Look at the assets folder again"]');
+    assert(!refreshWhy, `at ${at} the Assets dock's refresh button is under ${refreshWhy}`);
+    await refresh.click({ timeout: 3000 });
+    const after = await picture();
+    assert(after.h >= STAGE_MIN && after.onPicture && after.top === before.top, `at ${at}, with the Assets dock scrolled into view, the stage is ${after.h} px at y ${after.top} (was ${before.h} at ${before.top}), its centre ${after.what}`);
+    await p.screenshot({ path: join(SHOTS, `stage-${at}-${THEME}.png`) });
+    await p.close();
+    assert(e9.length === 0, e9.join(" | "));
+    seen.push(`${at}: stage ${before.h} px, band ${Math.round(band.height)}, Assets ${Math.round(dock.height)}`);
+  }
+  return `${seen.join("; ")}; clip-1 and the Assets refresh button took real clicks`;
+});
+
 await browser.close();
 console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed`);
 process.exit(failed ? 1 : 0);
