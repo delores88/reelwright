@@ -49,16 +49,18 @@ const FRAME = 1 / 30;
 
 const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
 
-async function open(query = "", theme = process.env.RW_THEME || "light") {
-  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+/** `size`: the window, and the Edit band's saved height (editHeight) when a check needs one. */
+async function open(query = "", theme = process.env.RW_THEME || "light", size = {}) {
+  const page = await browser.newPage({ viewport: { width: size.width ?? 1600, height: size.height ?? 1000 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   // The preview's engine mock shows every shot as /preview-clip.mp4, which app/public doesn't carry
   // (it is git-ignored): the test serves its own synthetic copy, so a fresh checkout runs as is.
   await page.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }));
-  await page.addInitScript((theme) => {
-    localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme, view: "studio", mode: "auto", open: { auto: ["director", "edit"], manual: ["director", "edit"] }, onboarded: true }));
-  }, theme);
+  await page.addInitScript(([theme, editHeight]) => {
+    const state = { theme, view: "studio", mode: "auto", open: { auto: ["director", "edit"], manual: ["director", "edit"] }, onboarded: true };
+    localStorage.setItem("reelwright.window.v1", JSON.stringify(editHeight ? { ...state, editHeight } : state));
+  }, [theme, size.editHeight ?? null]);
   await page.goto(URL0 + query);
   await page.waitForSelector(".edtl, .edempty", { timeout: 30000 });
   return { page, errors };
@@ -106,6 +108,19 @@ async function focusLanes(page) {
   // The keys go to the tracks area, as after a click on it (Tab reaches it too).
   await page.locator(".edtl").focus();
 }
+/** Null when a click at the element's centre reaches it; else what is there instead (drawn over it, clipped, or off the window). */
+const covered = (page, sel) =>
+  page
+    .locator(sel)
+    .first()
+    .evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+      const hit = document.elementFromPoint(x, y);
+      if (hit && (hit === el || el.contains(hit))) return null;
+      const what = hit ? `${hit.tagName.toLowerCase()}${hit.className && typeof hit.className === "string" ? "." + hit.className.trim().split(/\s+/).join(".") : ""}` : "nothing (outside the window)";
+      return `${what} at (${Math.round(x)}, ${Math.round(y)})`;
+    });
 
 /* ------------------------------------------------------------ the checks */
 
@@ -610,6 +625,116 @@ await check("240 shots stay quick: only what is on screen is drawn", async () =>
   assert(zoomed < 120, `${zoomed} items in the DOM when zoomed in`);
   assert(worst < 120, `a scroll step took ${worst.toFixed(0)} ms`);
   return `${items} items in the edit; ${atFit} in the DOM at fit, ${zoomed} zoomed in; 6 zoom steps ${zoomMs} ms; ${frames.length} scroll steps, worst ${worst.toFixed(1)} ms; 20-step drag ${dragMs} ms`;
+});
+
+/* ------------------------------------------------------------ the smallest window, the shortest band */
+
+// 960 px is the app's least window width: beside the Director (440 px) the Edit band is about 280 px
+// wide. 190 px is the shortest band 0.7.0 kept (a saved editHeight); the band now keeps more than that.
+const THEME = process.env.RW_THEME || "light";
+const SMALL = { width: 960, height: 1064 };
+
+await check("at 960 px every Edit header control is clickable, and Preview, Render, Export, Import and New each open with a real click", async () => {
+  const { page: p, errors: e5 } = await open("", THEME, SMALL);
+  await p.waitForSelector('[data-item="clip-1"]');
+  const head = '[data-dock="edit"] .dh';
+  const shown = await p.locator(`${head} button`).evaluateAll((bs) => bs.filter((b) => b.checkVisibility()).map((b) => (b.textContent.trim() || b.getAttribute("aria-label") || "").slice(0, 40)));
+  const bad = [];
+  for (let i = 0; i < shown.length; i++) {
+    const why = await covered(p, `${head} button:visible >> nth=${i}`);
+    if (why) bad.push(`${shown[i]}: under ${why}`);
+  }
+  assert(!bad.length, `header controls a click can't reach: ${bad.join("; ")}`);
+  await p.screenshot({ path: join(SHOTS, `edit-960-${THEME}.png`) });
+  // Each action: its own header button when it fits, else the More menu's row; then the menu it opens.
+  const ACTIONS = [
+    { name: "Render", row: "Render…", menu: "Render the edit to out/" },
+    { name: "Export", row: "Export…", menu: "Export for another editor" },
+    { name: "Import", row: "Import a timeline…", menu: /Import a timeline from the film|No \.otio/ },
+    { name: "New", row: "New edit…", menu: "From the film's clips" },
+  ];
+  const more = p.locator(".edhb button", { hasText: /^More/ });
+  const via = [];
+  const reach = async (name, row) => {
+    const own = p.locator(".edhb button", { hasText: new RegExp(`^${name}`) });
+    if (await own.isVisible()) {
+      await own.click({ timeout: 3000 });
+      return "its button";
+    }
+    assert(await more.isVisible(), `${name} has no button on screen and there is no More menu`);
+    await more.click({ timeout: 3000 });
+    await p.locator(".pop .pr", { hasText: row }).first().click({ timeout: 3000 });
+    return "More";
+  };
+  for (const a of ACTIONS) {
+    via.push(`${a.name} via ${await reach(a.name, a.row)}`);
+    const pop = p.locator(".pop").first();
+    await pop.waitFor({ timeout: 3000 });
+    const text = await pop.innerText();
+    assert(typeof a.menu === "string" ? text.includes(a.menu) : a.menu.test(text), `${a.name} opened ${JSON.stringify(text.slice(0, 80))}`);
+    await p.keyboard.press("Escape");
+    await p.waitForFunction(() => !document.querySelector(".pop"), null, { timeout: 2000 });
+  }
+  // Two actions all the way through: an OTIO export, and a preview render.
+  await reach("Export", "Export…");
+  await p.locator(".pop .pr", { hasText: "OpenTimelineIO" }).first().click({ timeout: 3000 });
+  await p.waitForFunction(() => window.__rwPreview.timelineCalls().some((c) => c.cmd === "timeline_export" && c.args.to === "otio"), null, { timeout: 5000 });
+  via.push(`Preview via ${await reach("Preview", "Preview")}`);
+  await p.waitForFunction(() => window.__rwPreview.timelineCalls().some((c) => c.cmd === "timeline_render" && c.args.quality === "preview"), null, { timeout: 5000 });
+  const band = await box(p, ".editwrap");
+  await p.close();
+  assert(e5.length === 0, e5.join(" | "));
+  return `the band ${Math.round(band.width)} px wide; ${shown.join(", ")} all clickable; ${via.join(", ")}`;
+});
+
+for (const size of [{ width: 1707, height: 1066 }, SMALL]) {
+  await check(`the shortest Edit band at ${size.width}x${size.height} shows a whole track under the ruler: a V1 clip's centre takes a real click`, async () => {
+    const { page: p, errors: e6 } = await open("", THEME, { ...size, editHeight: 190 });
+    await p.waitForSelector('[data-item="clip-1"]');
+    const band = await box(p, ".editwrap");
+    const room = await p.locator(".edscroll").evaluate((s) => s.clientHeight - document.querySelector(".edrrow").offsetHeight);
+    // As the real-app tests do: bring the clip into view, then click its centre.
+    const clip = p.locator('[data-item="clip-1"]');
+    await clip.scrollIntoViewIfNeeded();
+    const why = await covered(p, '[data-item="clip-1"]');
+    assert(!why, `clip-1's centre is under ${why} (the band ${Math.round(band.height)} px, ${room} px under the ruler)`);
+    await clip.click({ timeout: 3000 });
+    await p.waitForSelector('.edit.on[data-item="clip-1"]', { timeout: 2000 });
+    // Selected, the inspector fills with the clip's fields (several lines at 960 px): the track stays in view.
+    await clip.scrollIntoViewIfNeeded();
+    const after = await covered(p, '[data-item="clip-1"]');
+    assert(!after, `with clip-1 selected its centre is under ${after}`);
+    const roomAfter = await p.locator(".edscroll").evaluate((s) => s.clientHeight - document.querySelector(".edrrow").offsetHeight);
+    assert(roomAfter >= 56, `with a clip selected only ${roomAfter} px of track shows under the ruler`);
+    await p.screenshot({ path: join(SHOTS, `edit-short-${size.width}-${THEME}.png`) });
+    await p.close();
+    assert(e6.length === 0, e6.join(" | "));
+    return `the band ${Math.round(band.height)} px tall; ${room} px of track under the ruler (${roomAfter} with the clip selected); clip-1 picked by a click`;
+  });
+}
+
+await check("no edit yet, the shortest band at 960 px: every button of the empty Edit dock takes a real click", async () => {
+  const { page: p, errors: e7 } = await open("?edit=none", THEME, { ...SMALL, editHeight: 190 });
+  await p.waitForSelector(".edempty button");
+  const names = await p.locator(".edempty button").allInnerTexts();
+  const bad = [];
+  for (let i = 0; i < names.length; i++) {
+    const b = p.locator(".edempty button").nth(i);
+    await b.scrollIntoViewIfNeeded();
+    const why = await covered(p, `.edempty button >> nth=${i}`);
+    if (why) bad.push(`${names[i].trim()}: under ${why}`);
+  }
+  assert(!bad.length, `buttons a click can't reach: ${bad.join("; ")}`);
+  await p.locator(".edempty button", { hasText: "Import a timeline" }).click({ timeout: 3000 });
+  const text = await p.locator(".pop").first().innerText({ timeout: 3000 });
+  assert(/Import a timeline from the film|No \.otio/.test(text), `Import opened ${JSON.stringify(text.slice(0, 80))}`);
+  await p.keyboard.press("Escape");
+  await p.screenshot({ path: join(SHOTS, `edit-empty-short-${THEME}.png`) });
+  await p.locator(".edempty button", { hasText: "From its assets" }).click({ timeout: 3000 });
+  await p.waitForFunction(() => window.__rwPreview.timelineCalls().some((c) => c.cmd === "timeline_new" && c.args.from === "assets"), null, { timeout: 5000 });
+  await p.close();
+  assert(e7.length === 0, e7.join(" | "));
+  return `${names.map((n) => n.trim()).join(", ")}: all reachable; Import opens its menu; From its assets makes the edit`;
 });
 
 await browser.close();

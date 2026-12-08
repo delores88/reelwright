@@ -663,6 +663,23 @@ function renderMenu(el: HTMLElement) {
 function exportMenu(el: HTMLElement) {
   menuAt(el, () => [{ head: "Export for another editor (to out/)" }, ...EXPORTS.map((x) => ({ label: x.label, detail: x.note, run: () => void exportEdit(x.to) }))], { width: 360 });
 }
+/** A narrow dock's header keeps one More button: each row opens what its own button opens (Preview runs). */
+function moreMenu(el: HTMLElement, withPreview: boolean) {
+  const has = !!view.tl;
+  menuAt(
+    el,
+    (): MenuItem[] => [
+      ...(withPreview
+        ? [{ label: previewStale() ? "Preview again" : "Preview", detail: "A quick 960 px render, played in the player", disabled: !has || !!ed.rendering, run: () => void renderEdit("preview") }]
+        : []),
+      { label: "Render…", detail: "The finished edit, into the film's out folder", disabled: !has || !!ed.rendering, run: () => renderMenu(el) },
+      { label: "Export…", detail: "For DaVinci Resolve, Final Cut Pro or Premiere Pro", disabled: !has, run: () => exportMenu(el) },
+      { label: "Import a timeline…", detail: ".otio, .fcpxml, .xml or .edl from the film's folder", disabled: !film.path, run: () => importMenu(el) },
+      { label: "New edit…", detail: "From the film's clips or assets, or empty", disabled: !film.path, run: () => newMenu(el) },
+    ],
+    { width: 320 },
+  );
+}
 
 /* ------------------------------------------------------------ drawing */
 
@@ -1158,14 +1175,19 @@ function Toolbar() {
 }
 
 
-/** The dock header's buttons: preview, render, export, import and a new edit. */
+/**
+ * The dock header's buttons: preview, render, export, import and a new edit. In a narrow dock (edit.css's
+ * container queries) Render, Export, Import and New fold into More, then Preview too.
+ */
 function HeadButtons() {
   const has = () => !!view.tl;
+  let preview: HTMLButtonElement | undefined;
   return (
     <div class="edhb" onDblClick={(e) => e.stopPropagation()}>
       <button
         type="button"
-        class="tbn ol edrb"
+        ref={preview}
+        class="tbn ol edrb edprev"
         disabled={!has() || !!ed.rendering}
         title="Render a quick 960 px preview of the edit and play it in the player"
         onClick={() => void renderEdit("preview")}
@@ -1173,20 +1195,30 @@ function HeadButtons() {
         <I n="play" s="xs" />
         <span>{ed.rendering === "preview" ? `Rendering ${Math.round(ed.pct)}%` : previewStale() ? "Preview again" : "Preview"}</span>
       </button>
-      <button type="button" class="tbn ol edrb" disabled={!has() || !!ed.rendering} title="Render the finished edit into the film's out folder" onClick={(e) => renderMenu(e.currentTarget)}>
+      <button type="button" class="tbn ol edrb edfold" disabled={!has() || !!ed.rendering} title="Render the finished edit into the film's out folder" onClick={(e) => renderMenu(e.currentTarget)}>
         <span>{ed.rendering === "final" ? `Rendering ${Math.round(ed.pct)}%` : "Render"}</span>
         <I n="cd" s="xs" />
       </button>
-      <button type="button" class="tbn ol edrb" disabled={!has()} title="Export the edit for DaVinci Resolve, Final Cut Pro or Premiere Pro" onClick={(e) => exportMenu(e.currentTarget)}>
+      <button type="button" class="tbn ol edrb edfold" disabled={!has()} title="Export the edit for DaVinci Resolve, Final Cut Pro or Premiere Pro" onClick={(e) => exportMenu(e.currentTarget)}>
         <span>Export</span>
         <I n="cd" s="xs" />
       </button>
-      <button type="button" class="tbn ol edrb" disabled={!film.path} title="Import a timeline (.otio, .fcpxml, .xml or .edl) from the film's folder" onClick={(e) => importMenu(e.currentTarget)}>
+      <button type="button" class="tbn ol edrb edfold" disabled={!film.path} title="Import a timeline (.otio, .fcpxml, .xml or .edl) from the film's folder" onClick={(e) => importMenu(e.currentTarget)}>
         <span>Import</span>
         <I n="cd" s="xs" />
       </button>
-      <button type="button" class="tbn ol edrb" disabled={!film.path} title="Start a new edit from the film's clips or assets" onClick={(e) => newMenu(e.currentTarget)}>
+      <button type="button" class="tbn ol edrb edfold" disabled={!film.path} title="Start a new edit from the film's clips or assets" onClick={(e) => newMenu(e.currentTarget)}>
         <span>New</span>
+        <I n="cd" s="xs" />
+      </button>
+      <button
+        type="button"
+        class="tbn ol edrb edmore"
+        disabled={!film.path}
+        title="Render, export, import or start a new edit"
+        onClick={(e) => moreMenu(e.currentTarget, !preview?.checkVisibility())}
+      >
+        <span>More</span>
         <I n="cd" s="xs" />
       </button>
     </div>

@@ -18,6 +18,13 @@ import { ReviewCut, ReviewMusic } from "./ReviewStage";
 import { review } from "../state/review";
 import { pinnedIds } from "../state/settings";
 
+/**
+ * The Edit band's least height: the dock's header (40) and toolbar (36), the ruler (36) over one whole
+ * video track (56) with the scrollbar under it (12), the selection's line (40) and the dock's foot (4).
+ * Less, and the ruler covers the clips (tests/edit.e2e.mjs checks it at the smallest window).
+ */
+const EDIT_MIN = 224;
+
 export function directorWidth() {
   return Math.max(320, Math.min(760, ui.directorWidth[ui.view]));
 }
@@ -78,8 +85,8 @@ export default function Studio() {
         </Show>
         {/* The Edit dock (0.7.0): the film's multi-track timeline, a full-width band under the player. */}
         <Show when={isOpen("edit")}>
-          <Gutter dir="h" onDrag={(dy) => setUi("editHeight", (h) => Math.max(190, Math.min(720, h - dy)))} title="Drag to resize the edit" />
-          <div class="editwrap" style={{ height: `min(${ui.editHeight}px, max(190px, calc(100vh - 420px)))` }}>
+          <Gutter dir="h" onDrag={(dy) => setUi("editHeight", (h) => Math.max(EDIT_MIN, Math.min(720, h - dy)))} title="Drag to resize the edit" />
+          <div class="editwrap" style={{ height: `min(${Math.max(EDIT_MIN, ui.editHeight)}px, max(${EDIT_MIN}px, calc(100vh - 420px)))` }}>
             <EditDock />
           </div>
         </Show>
