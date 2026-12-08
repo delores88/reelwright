@@ -33,7 +33,7 @@ An item is one of:
 - **title**: `{ "id", "kind": "title", "text", "sub", "style": "lower|title|text", "pos": "bc", "at", "duration", "anim": "none|fade|slide" }`, drawn the way Finish's Layers draws them.
 - **image**: `{ "id", "kind": "image", "source", "at", "duration", "x", "y", "w", "h", "opacity" }` (logos, stills, watermarks).
 
-`effects` uses the same names as Finish's `Edits` (exposure, contrast, saturation, warmth, log, gain_db, fade_in, fade_out, loudness) plus whatever the 0.8.0 effects module adds (it extends this object; unknown keys are kept and ignored).
+`effects` uses the same names as Finish's `Edits` (exposure, contrast, saturation, warmth, log, gain_db, fade_in, fade_out, loudness) plus whatever the 0.8.0 effects module adds (it extends this object; unknown keys are kept and ignored). 0.8.0 adds `color` (wheels, curves, tone, white balance, noise, sharpen, `lut`: a `.cube` in the film), `audio` (cleanup, low cut, EQ, compressor, de-esser) and `motion` (`stabilize`, `blur` boxes timed in source seconds). `motion.speed` and `motion.smooth` are Finish's only: a timeline clip's speed is its own `speed`, so the render ignores them.
 
 **Set by hand (ARCHITECTURE D17).** The film's chat sets every value; a value the user changes in Look, Mixer, Fix or the Edit inspector stays theirs. Any item's `effects` may hold `"set_by_hand": ["audio.cleanup", "color.gain", "item.speed"]`: a sorted list of dotted paths, left out when empty. A path mirrors the effects JSON (`exposure`, `color.curves.r`, `motion.stabilize`, `audio.deess`); `item.` and a key names the item's own field (`item.speed`, `item.muted`, `item.text`, `item.duration`). A title or an image gets an `effects` object only to hold this list. The app adds a path when the user's change lands, Undo takes it off with the change, and "Let the AI set this" (or Back in Auto's "Let Auto choose") takes it off and keeps the value. The values stay where they always are; the list only says whose they are. When the app keeps a hand-set value the chat changed unasked, it says so with the `rw-kept-by-hand` event: `{ "path": "<film>", "kept": [{ "item", "field", "value" }] }`. Finish keeps the same list in its `Edits.set_by_hand`.
 
@@ -48,7 +48,7 @@ All take `path` (the film, as the Library gives it) and return `StudioError` on 
 | `timeline_get` | `path` | `{ timeline, revision }` (`timeline` null when the film has none yet) |
 | `timeline_save` | `path, timeline, base` | `{ revision }`; refused with "The edit changed since you opened it" when `base` is stale |
 | `timeline_new` | `path, from` (`"clips"` for the film's chat-made clips in order, `"assets"`, or `"empty"`) | `{ timeline, revision }` |
-| `timeline_render` | `path, quality` (`"preview"` 960 px veryfast, or `"final"`), `format` (Finish's `Format`) | the output path, film-relative; progress as `timeline-progress { pct }` |
+| `timeline_render` | `path, quality` (`"preview"` 960 px veryfast, or `"final"`), `format` (Finish's `Format`), `gpu` (optional, default false: save a final on the graphics card) | the output path, film-relative; progress as `timeline-progress { pct }` |
 | `timeline_export` | `path, to` (`"otio"`, `"fcpxml"`, `"xml"` for Premiere's FCP7 XML, `"edl"`) | the written file, film-relative, in `out/` |
 | `timeline_import` | `path, file` (`.otio`, `.fcpxml`, `.xml`, `.edl` in the film) | `{ timeline, revision }` |
 | `timeline_undo` | `path` | `{ timeline, revision }` from the newest version |
@@ -64,9 +64,26 @@ A new edit from clips or assets names its audio tracks by what is on them, so a 
 
 The Studio watches `edit/timeline.json` and emits `timeline-changed { path, revision }` when someone else (the chat) writes it.
 
+**The graphics card (0.8.0).** Nothing about the card is in `edit/timeline.json`, which is the edit itself.
+- A preview is encoded on an NVIDIA card (`h264_nvenc`) whenever the card works on this PC. If that fails, the preview is made again on the processor, without a message.
+- A final goes on the card only when `gpu` is true. The app sends `gpu` when the user has ticked Use the graphics card, one choice kept between runs, shown in Finish and in the Edit dock's Render menu.
+  - It also needs 4:2:0. H.264 goes to the card from an 8-bit picture (`h264_nvenc`); an edit with 10-bit sources is composed in 10-bit, and 10-bit H.264 stays on the processor. HEVC, always composed in 10-bit 4:2:0, goes to the card as Main 10 (`hevc_nvenc`, `p010le`). The 4:2:2 and 4:4:4 masters (ProRes, DNxHR) stay on the processor.
+  - A final that fails on the card is made again on the processor, without a message.
+
 ## 4. Rendering
 
 `rw_studio::timeline::render` builds one ffmpeg filter graph: each clip trimmed (`trim`/`atrim`, `setpts`, speed by `setpts`/`atempo`), its effects applied with the same filter builders Finish uses, placed at `at` over a black canvas of the timeline size (`overlay` with `enable`, `xfade` for transitions), titles and images as overlays, audio tracks `adelay`ed and `amix`ed, then encoded like Finish (H.264 for preview and delivery, or the chosen master format). The preview render is what the player shows; a final render goes to `out/`.
+
+A clip's look that stabilizes or has blur boxes runs on the source's own frames, right after its trim and before its speed, frame rate and scale to the canvas, as a Finish save has them: vid.stab's measurement is one move per source frame in source pixels, and blur boxes are timed on the source. Any other look runs after the scale, at the edit's size and rate, which is less work (as in 0.7.0). Stabilizing works in 8-bit (vid.stab takes nothing else), so a stabilized 10-bit clip loses its 10 bits, even in a 10-bit master.
+
+Before the graph is built, each clip whose effects need it goes through `finish::prepare_frames`, as a Finish save goes through `finish::prepare`:
+- a `color.lut` is found in the film;
+- `audio.cleanup` has the clip's noise floor measured, from its quietest moments between `in` and `out`;
+- `motion.stabilize` (on a video track) has the camera's motion measured by vid.stab on the clip's own picture chain (the same `movie`, seek point and `trim` the render uses, to the microsecond), so the moves line up with the frames shown. Measurements are kept in `work/.stabilize`, keyed on that chain; one found again counts as new. Once a render's measurements are all made, the oldest beyond 24 go, never one this render reads.
+
+A preview is named for the edit and for the LUT files its clips use as they are now, so changing a LUT file makes a new preview.
+
+That is the first 30% of the progress when any clip needs it.
 
 ## 5. Interchange
 

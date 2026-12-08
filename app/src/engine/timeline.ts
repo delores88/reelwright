@@ -95,7 +95,8 @@ export const timeline = {
   save: (path: string, timeline: Timeline, base: Revision) => call<{ revision: Revision }>("timeline_save", { path, timeline, base }),
   create: (path: string, from: NewFrom) => call<TimelineDoc>("timeline_new", { path, from }),
   /** The output path, film-relative; progress arrives as `timeline-progress`. */
-  render: (path: string, quality: "preview" | "final", format: Format) => call<string>("timeline_render", { path, quality, format }),
+  /** `gpu`: save a final on the graphics card where it keeps the picture (Use the graphics card). Previews use the card on their own. */
+  render: (path: string, quality: "preview" | "final", format: Format, gpu = false) => call<string>("timeline_render", { path, quality, format, gpu }),
   /** The written file, film-relative, in out/. */
   export: (path: string, to: Interchange) => call<string>("timeline_export", { path, to }),
   /** `file` is a .otio, .fcpxml, .xml or .edl inside the film. */

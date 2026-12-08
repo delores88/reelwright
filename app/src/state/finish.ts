@@ -9,6 +9,7 @@ import { film } from "./film";
 import { loadMade, setMade } from "./assets";
 import { sessionClip } from "../studio/player-state";
 import { gradeShown, neutralColor, tables, type ColorFx } from "./grade";
+import { useCard } from "./card";
 
 /** The 0.8.0 sound tools (rw_studio::effects::audio): heard once saved. */
 export interface AudioFx {
@@ -90,7 +91,7 @@ const AUDIO: AudioFx = { cleanup: 0, highpass: 0, low_db: 0, mid_db: 0, high_db:
 /** The Voice preset, the same numbers as rw_studio::effects::audio::Audio::voice, with loudness at -16 LUFS. */
 export const VOICE: AudioFx = { cleanup: 0.35, highpass: 80, low_db: -2, mid_db: 2, high_db: 3, compress: 0.5, deess: 0.3 };
 const MOTION = (): MotionFx => ({ stabilize: 0, speed: 1, smooth: false, blur: [] });
-const none = (): Edits => ({ start: null, end: null, ...LOOK, ...SOUND, log: null, color: neutralColor(), audio: { ...AUDIO }, motion: MOTION(), gpu: false, set_by_hand: [] });
+const none = (): Edits => ({ start: null, end: null, ...LOOK, ...SOUND, log: null, color: neutralColor(), audio: { ...AUDIO }, motion: MOTION(), gpu: useCard(), set_by_hand: [] });
 /** Edits that change nothing (a clip as it was made). */
 export const noEdits = none;
 
@@ -245,7 +246,7 @@ export async function saveVersion(): Promise<string | null> {
         layers.push({ file: l.file, x, y, w, h, start: l.start, end: l.end, anim: l.anim, opacity: l.opacity });
       } else layers.push({ png: layerPng(l, W, H), start: l.start, end: l.end, anim: l.anim, opacity: 1 });
     }
-    const rel = await studio.finishClip(film.path, c.path, { ...fin.edits, layers, format: fin.format });
+    const rel = await studio.finishClip(film.path, c.path, { ...fin.edits, gpu: useCard(), layers, format: fin.format });
     await loadMade(film.path);
     const m = await import("../studio/SessionClips");
     await m.playClip({ path: rel, title: rel.split("/").pop() ?? rel, kind: "video", bytes: 0, modified_ms: Date.now(), pinned: false, final_artifact: false, changed: true, order: null });

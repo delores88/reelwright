@@ -11,7 +11,8 @@ import { addBlur, applyVoice, audioChanged, fin, fixChanged, gradeTables, remove
 import { cleanPoints, CURVES, dotFromPush, pchip, pushFromDot, type Curves, type Pt, type Wheel } from "../state/grade";
 import { sessionClip } from "./player-state";
 import { blurClock, onEdit, target } from "../state/clipfx";
-import { previewStale } from "../state/edit";
+import { setUseCard, useCard } from "../state/card";
+import { ed, previewStale } from "../state/edit";
 import { I } from "../ui/icons";
 import { DockPin, KeptNote } from "./Pin";
 import "../styles/propost.css";
@@ -546,13 +547,24 @@ export function SoundTools() {
   const [plan, setPlan] = createSignal<StemsPlan | null>(null);
   const [stemNote, setStemNote] = createSignal<string | null>(null);
   const [exporting, setExporting] = createSignal(false);
+  // The stems follow the edit store: asked again for another film, and whenever the edit's
+  // revision moves (New, Import, Undo, a save, the chat's or the Transcript's change). A reply
+  // that comes back after a newer question is dropped.
+  let asked = 0;
   createEffect(
     on(
-      () => film.path,
-      (p) => {
-        setPlan(null);
-        setStemNote(null);
-        if (p) void studio.stemsPlan(p).then(setPlan).catch(() => setPlan(null));
+      () => [film.path, ed.revision] as const,
+      ([p], prev) => {
+        const n = ++asked;
+        if (!prev || prev[0] !== p) {
+          setPlan(null);
+          setStemNote(null);
+        }
+        if (!p) return;
+        studio
+          .stemsPlan(p)
+          .then((s) => n === asked && setPlan(s))
+          .catch(() => n === asked && setPlan(null));
       },
     ),
   );
@@ -623,8 +635,12 @@ export function SoundTools() {
 export function GpuOption() {
   return (
     <Show when={fin.gpuOk && (fin.format === "h264" || fin.format === "hevc10")}>
-      <label class="pp-check" title="Encodes H.264 and HEVC on an NVIDIA graphics card, often faster than the processor (a many-core processor can be as quick). 10-bit 4:2:2 clips stay on the processor, which keeps them as they are.">
-        <input type="checkbox" checked={fin.edits.gpu} disabled={fin.busy} onChange={(e) => setFin("edits", "gpu", e.currentTarget.checked)} />
+      <label class="pp-check" title="Encodes H.264 and HEVC on an NVIDIA graphics card, often faster than the processor (a many-core processor can be as quick). The same choice as in the edit's Render menu. 10-bit 4:2:2 clips stay on the processor, which keeps them as they are.">
+        <input type="checkbox" checked={useCard()} disabled={fin.busy} onChange={(e) => {
+            setUseCard(e.currentTarget.checked);
+            setFin("edits", "gpu", e.currentTarget.checked);
+          }}
+        />
         Use the graphics card
       </label>
     </Show>

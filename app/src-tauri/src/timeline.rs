@@ -124,7 +124,7 @@ pub async fn timeline_new(app: tauri::AppHandle, path: String, from: Start) -> R
 /// Render the saved edit: a preview for the player, or a final file in out/. Progress comes as
 /// `timeline-progress { path, quality, pct }`; returns the output, film-relative.
 #[tauri::command]
-pub async fn timeline_render(app: tauri::AppHandle, path: String, quality: Quality, format: Option<Format>) -> Result<String, StudioError> {
+pub async fn timeline_render(app: tauri::AppHandle, path: String, quality: Quality, format: Option<Format>, gpu: Option<bool>) -> Result<String, StudioError> {
     let film = opened(&app, &path)?;
     let places = places(&app);
     let emitter = app.clone();
@@ -139,7 +139,9 @@ pub async fn timeline_render(app: tauri::AppHandle, path: String, quality: Quali
             Quality::Preview => "preview",
             Quality::Final => "final",
         };
-        render::render(&ffmpeg, &film, &t, quality, format.unwrap_or_default(), |pct| {
+        // A final goes on the graphics card only when asked (Use the graphics card); a preview
+        // uses it whenever it works.
+        render::render_on(&ffmpeg, &film, &t, quality, format.unwrap_or_default(), gpu.unwrap_or(false), |pct| {
             let _ = emitter.emit("timeline-progress", serde_json::json!({ "path": path, "quality": q, "pct": pct }));
         })
     })

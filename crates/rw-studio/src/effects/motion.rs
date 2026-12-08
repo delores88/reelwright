@@ -104,7 +104,9 @@ pub fn stabilize(stabilize: f64, transforms: Option<&Path>) -> Option<String> {
         return None;
     }
     Some(match transforms {
-        Some(t) => format!("vidstabtransform=input={}:smoothing={}:optzoom=1:interpol=bicubic,unsharp=5:5:0.3:3:3:0.15", filter_path(t), smoothing(s)),
+        // vid.stab's transform crashes ffmpeg on packed RGB, which a LUT or a log conversion
+        // before it leaves the picture in, so it always gets planar YUV (its formats are 8-bit).
+        Some(t) => format!("format=pix_fmts=yuv444p|yuv422p|yuv420p,vidstabtransform=input={}:smoothing={}:optzoom=1:interpol=bicubic,unsharp=5:5:0.3:3:3:0.15", filter_path(t), smoothing(s)),
         None => "deshake=rx=32:ry=32:edge=mirror".to_owned(),
     })
 }
@@ -163,7 +165,7 @@ mod tests {
     fn stabilizing_in_two_passes_or_one() {
         let t = Path::new(r"C:\film\work\.stabilize\a.trf");
         assert_eq!(detect(0.5, t), "vidstabdetect=shakiness=7:accuracy=15:stepsize=6:result=C\\\\:/film/work/.stabilize/a.trf");
-        assert_eq!(stabilize(0.5, Some(t)).unwrap(), "vidstabtransform=input=C\\\\:/film/work/.stabilize/a.trf:smoothing=23:optzoom=1:interpol=bicubic,unsharp=5:5:0.3:3:3:0.15");
+        assert_eq!(stabilize(0.5, Some(t)).unwrap(), "format=pix_fmts=yuv444p|yuv422p|yuv420p,vidstabtransform=input=C\\\\:/film/work/.stabilize/a.trf:smoothing=23:optzoom=1:interpol=bicubic,unsharp=5:5:0.3:3:3:0.15");
         // A folder name with an apostrophe, a comma or brackets reaches vid.stab as it is.
         assert!(detect(0.5, Path::new(r"C:\O'Brien [1], a\x.trf")).ends_with(r"result=C\\:/O\\\'Brien \[1\]\, a/x.trf"));
         assert_eq!(stabilize(1.0, None).unwrap(), "deshake=rx=32:ry=32:edge=mirror");
