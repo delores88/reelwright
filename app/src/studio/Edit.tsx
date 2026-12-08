@@ -12,7 +12,8 @@ import { FORMATS } from "../state/finish";
 import { cardWorks, checkCard, setUseCard, useCard } from "../state/card";
 import { film, setFilm } from "../state/film";
 import { bins, loadAssets, loadMade, made } from "../state/assets";
-import { isCollapsed } from "../state/ui";
+import { isCollapsed, isOpen } from "../state/ui";
+import { markHand } from "../state/pins";
 import {
   bindPlayer,
   canRedo,
@@ -46,6 +47,7 @@ import { chord } from "../shell/commands";
 import { revealFilm } from "../shell/actions";
 import { I } from "../ui/icons";
 import { DockFrame } from "./Docks";
+import { ItemPin, KeptNote } from "./Pin";
 import { playing, refreshSource, sessionClip, setSessionClip, shuttle, toggle } from "./player-state";
 import { frameAt, levelsOf, paint, quant, wavePath } from "./edit/media";
 
@@ -1014,9 +1016,14 @@ const POS: [string, string][] = [
 ];
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4];
 
+/** An inspector change: the fields it changed are listed as set by hand on the item (state/byhand.ts). */
 function patch(id: string, p: Record<string, unknown>) {
   const base = committed();
-  if (base) commit(ops.setItem(base, id, p));
+  const was = base && (ops.find(base, id)?.item as unknown as Record<string, unknown> | undefined);
+  if (!base || !was) return;
+  const paths = Object.keys(p).filter((k) => JSON.stringify(was[k]) !== JSON.stringify(p[k])).map((k) => `item.${k}`);
+  const next = ops.setItem(base, id, p);
+  commit(next === base ? next : markHand(next, id, paths));
 }
 function setSpeed(id: string, s: number) {
   const base = committed();
@@ -1029,15 +1036,19 @@ function setSpeed(id: string, s: number) {
     const after = tr.items[i + 1];
     let out = c.out;
     if (after && c.at + (out - c.in) / s > after.at + EPS) out = c.in + (after.at - c.at) * s;
+    const was = c.speed || 1;
     next = ops.setItem(next, c.id, { speed: s, out });
+    if (was !== s) next = markHand(next, c.id, ["item.speed"]);
   }
   commit(next);
 }
-function Field(props: { label: string; children: JSX.Element; wide?: boolean }) {
+/** An inspector field; with `pin`, a pin shows while the item's value is set by hand. */
+function Field(props: { label: string; children: JSX.Element; wide?: boolean; pin?: [TlItem, string] }) {
   return (
     <label class="edf" classList={{ wide: props.wide }}>
       <span>{props.label}</span>
       {props.children}
+      <Show when={props.pin}>{(p) => <ItemPin item={p()[0]} path={p()[1]} />}</Show>
     </label>
   );
 }
@@ -1050,6 +1061,8 @@ function Inspector() {
   const many = () => sel().length > 1;
   let titleField: HTMLInputElement | undefined;
   createEffect(on(focusTitle, (n) => n && queueMicrotask(() => titleField?.select())));
+  // What the app kept of the user's: the items' fields here, and the clips' look and sound while their docks are closed.
+  const keptHere = () => ["item" as const, ...(isOpen("look") ? [] : ["pic" as const]), ...(isOpen("mixer") ? [] : ["snd" as const])];
   return (
     <div class="edins">
       <Show when={item()} fallback={<span class="faint">{many() ? `${sel().length} items selected. Drag to move them together; Delete removes them.` : "Select a clip, title or picture to change it here."}</span>}>
@@ -1066,19 +1079,20 @@ function Inspector() {
                     {secs(c().in)} to {secs(c().out)}
                   </span>
                   <span class="edro num">{secs(dur(c()))}</span>
-                  <Field label="Speed">
+                  <Field label="Speed" pin={[c(), "item.speed"]}>
                     <select value={String(c().speed || 1)} onChange={(e) => setSpeed(c().id, Number(e.currentTarget.value))}>
                       <For each={SPEEDS}>{(s) => <option value={String(s)}>{Math.round(s * 100)}%</option>}</For>
                     </select>
                   </Field>
                   <Show when={ops.trackOf(view.tl!, c().id)?.kind === "audio"}>
-                    <Field label="Volume">
+                    <Field label="Volume" pin={[c(), "item.volume_db"]}>
                       <input class="num" type="number" step="1" min="-60" max="12" value={c().volume_db} onChange={(e) => patch(c().id, { volume_db: Math.max(-60, Math.min(12, Number(e.currentTarget.value) || 0)) })} />
                       <i>dB</i>
                     </Field>
                     <button type="button" class="tbn ol sm" onClick={() => patch(c().id, { muted: !c().muted })}>
                       {c().muted ? "Unmute" : "Mute"}
                     </button>
+                    <ItemPin item={c()} path="item.muted" />
                   </Show>
                   <Show when={c().transition_in}>
                     {(tr) => (
@@ -1096,25 +1110,25 @@ function Inspector() {
             <Show when={it().kind === "title" ? (it() as Extract<TlItem, { kind: "title" }>) : null}>
               {(t) => (
                 <>
-                  <Field label="Text" wide>
+                  <Field label="Text" wide pin={[t(), "item.text"]}>
                     <input ref={titleField} value={t().text} onChange={(e) => patch(t().id, { text: e.currentTarget.value })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
                   </Field>
-                  <Field label="Second line" wide>
+                  <Field label="Second line" wide pin={[t(), "item.sub"]}>
                     <input value={t().sub} placeholder="Optional" onChange={(e) => patch(t().id, { sub: e.currentTarget.value })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
                   </Field>
-                  <Field label="Style">
+                  <Field label="Style" pin={[t(), "item.style"]}>
                     <select value={t().style} onChange={(e) => patch(t().id, { style: e.currentTarget.value })}>
                       <option value="title">Title</option>
                       <option value="lower">Lower third</option>
                       <option value="text">Text</option>
                     </select>
                   </Field>
-                  <Field label="Place">
+                  <Field label="Place" pin={[t(), "item.pos"]}>
                     <select value={t().pos} onChange={(e) => patch(t().id, { pos: e.currentTarget.value })}>
                       <For each={POS}>{([v, l]) => <option value={v}>{l}</option>}</For>
                     </select>
                   </Field>
-                  <Field label="Animation">
+                  <Field label="Animation" pin={[t(), "item.anim"]}>
                     <select value={t().anim} onChange={(e) => patch(t().id, { anim: e.currentTarget.value })}>
                       <option value="none">None</option>
                       <option value="fade">Fade</option>
@@ -1131,7 +1145,7 @@ function Inspector() {
                     <I n="image" s="s" />
                     {baseName(m().source)}
                   </span>
-                  <Field label="Opacity">
+                  <Field label="Opacity" pin={[m(), "item.opacity"]}>
                     <input class="num" type="number" min="0" max="100" step="5" value={Math.round(m().opacity * 100)} onChange={(e) => patch(m().id, { opacity: Math.max(0, Math.min(100, Number(e.currentTarget.value) || 0)) / 100 })} />
                     <i>%</i>
                   </Field>
@@ -1139,7 +1153,7 @@ function Inspector() {
               )}
             </Show>
             <Show when={it().kind !== "clip"}>
-              <Field label="Length">
+              <Field label="Length" pin={[it(), "item.duration"]}>
                 <input
                   class="num"
                   type="number"
@@ -1149,7 +1163,8 @@ function Inspector() {
                   onChange={(e) => {
                     const base = committed()!;
                     const v = Math.max(0.1, Number(e.currentTarget.value) || dur(it()));
-                    commit(ops.trim(base, it().id, "end", it().at + v, ctx));
+                    const next = ops.trim(base, it().id, "end", it().at + v, ctx);
+                    commit(next === base ? next : markHand(next, it().id, ["item.duration"]));
                   }}
                 />
                 <i>s</i>
@@ -1158,6 +1173,7 @@ function Inspector() {
           </>
         )}
       </Show>
+      <KeptNote part={keptHere()} />
     </div>
   );
 }

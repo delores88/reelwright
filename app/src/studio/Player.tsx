@@ -11,6 +11,7 @@
 import { createEffect, createRoot, createSignal, For, on, Show } from "solid-js";
 import { film, mmss, sceneAt, seek } from "../state/film";
 import { pinnedWords, readout, settings } from "../state/settings";
+import { handCount, handWords } from "../state/pins";
 import { ui } from "../state/ui";
 import { addNote, makeFilm, manualFor, setMode, stopJob } from "../shell/actions";
 import { COMMANDS } from "../shell/commands";
@@ -339,12 +340,12 @@ function Readout(props: { narrow: boolean }) {
       }
     >
       <div class="ro">
-        <Show when={pinnedWords().length} fallback={<span class="faint">Nothing set by hand yet: change a control in a dock and it is locked</span>}>
+        <Show when={pinnedWords().length + handCount()} fallback={<span class="faint">Nothing set by hand yet: change a control in a dock and it is locked</span>}>
           <span class="lk">
             <I n="lock" s="xs" />
-            {pinnedWords().length} set by you
+            {pinnedWords().length + handCount()} set by you
           </span>
-          <For each={pinnedWords()}>
+          <For each={[...pinnedWords(), ...handWords()]}>
             {(w) => (
               <>
                 <i>·</i>

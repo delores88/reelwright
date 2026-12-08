@@ -313,4 +313,26 @@ export const hooks = {
     if (!silent) void emit("timeline-changed", { path, revision: f.rev });
     return f.rev;
   },
+  /**
+   * The film's chat writes one value on an item: a dotted path in its effects (`audio.cleanup`), or
+   * `item.` and one of its own fields. A new revision, and the watcher's timeline-changed event.
+   */
+  chatWrites: (id: string, field: string, value: unknown, path = lastPath) => {
+    const f = films[path];
+    const it = f?.tl?.tracks.flatMap((t) => t.items).find((i) => i.id === id) as unknown as Record<string, unknown> | undefined;
+    if (!f?.tl || !it) return null;
+    f.versions.push(clone(f.tl));
+    if (field.startsWith("item.")) it[field.slice(5)] = value;
+    else {
+      const keys = field.split(".");
+      let o = (it.effects ??= {}) as Record<string, unknown>;
+      for (const k of keys.slice(0, -1)) o = (o[k] ??= {}) as Record<string, unknown>;
+      o[keys[keys.length - 1]] = value;
+    }
+    f.rev++;
+    void emit("timeline-changed", { path, revision: f.rev });
+    return f.rev;
+  },
+  /** The app kept values set by hand that the chat changed unasked (te-ai-settings' rw-kept-by-hand). */
+  keptByHand: (kept: { item: string; field: string; value: unknown }[], path = lastPath) => emit("rw-kept-by-hand", { path, kept }),
 };

@@ -104,7 +104,15 @@ export const timeline = {
   undo: (path: string) => call<TimelineDoc>("timeline_undo", { path }),
   onChanged: (handler: (e: { path: string; revision: Revision }) => void): Promise<UnlistenFn> => listen<{ path: string; revision: Revision }>("timeline-changed", (m) => handler(m.payload)),
   onProgress: (handler: (pct: number) => void): Promise<UnlistenFn> => listen<{ pct: number }>("timeline-progress", (m) => handler(m.payload.pct)),
+  /** The app kept values the user set by hand when the film's chat changed them unasked (te-ai-settings). */
+  onKept: (handler: (e: KeptByHand) => void): Promise<UnlistenFn> => listen<KeptByHand>("rw-kept-by-hand", (m) => handler(m.payload)),
 };
+
+/** `rw-kept-by-hand`: each value the chat wrote over a path set by hand, which the app kept. */
+export interface KeptByHand {
+  path: string;
+  kept: { item: string; field: string; value: unknown }[];
+}
 
 /** True when a refusal is the stale-revision one (the file changed since it was read). */
 export function isStale(e: unknown): boolean {

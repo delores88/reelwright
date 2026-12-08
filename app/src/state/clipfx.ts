@@ -15,6 +15,7 @@ import { commit, committed, ed, edVersion, sel, view } from "./edit";
 import * as ops from "./editops";
 import { fin, LOGS, noEdits, setFin, type Edits } from "./finish";
 import { neutralColor, type ColorFx, type Pt } from "./grade";
+import { changedPaths, spot, withHand } from "./byhand";
 import { sessionClip } from "../studio/player-state";
 
 /** The player shows the Edit dock's preview render. */
@@ -198,7 +199,10 @@ export function renderedLook(c: TlClip): boolean {
 
 /* ------------------------------------------------------------ saving */
 
-let pending: { pic: string | null; snd: string | null; edits: Edits } | null = null;
+/** A change waiting to be saved: the clips, the tools' edits, and the paths the user changed. */
+let pending: { pic: string | null; snd: string | null; edits: Edits; paths: Set<string> } | null = null;
+/** The tools' edits as last seen (filled in from the clips, or changed by the user). */
+let last: Edits | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let down = false;
 /** The edits last copied in from the clips, and for which clips and version. */
@@ -206,7 +210,11 @@ let synced = "";
 let loadedFor = "";
 const here = () => `${fin.clip}|${target().pic?.id ?? ""}|${target().snd?.id ?? ""}|${edVersion()}`;
 
-/** Write a waiting change into the clips it was made on. */
+/**
+ * Write a waiting change into the clips it was made on. Only what the user changed is written, over
+ * the clips as they are now (so a chat edit that landed meanwhile stays), and each path whose value
+ * changed is listed in its clip's effects as set by hand (state/byhand.ts).
+ */
 export function flush() {
   clearTimeout(timer);
   timer = undefined;
@@ -215,21 +223,35 @@ export function flush() {
   const base = committed();
   if (!p || !base || !ed.path) return;
   let next = base;
-  const v = p.pic ? ops.find(base, p.pic) : null;
-  if (v && v.item.kind === "clip") {
-    const fx = picEffects(p.edits, obj(v.item.effects));
-    if (canon(fx) !== canon(v.item.effects ?? {})) next = ops.setItem(next, v.item.id, { effects: fx });
+  const hit = (id: string | null) => {
+    const f = id ? ops.find(base, id) : null;
+    return f && f.item.kind === "clip" ? (f.item as TlClip) : null;
+  };
+  const v = hit(p.pic);
+  const a = hit(p.snd);
+  const was = editsOf(v, a);
+  const now = editsOf(v, a);
+  for (const path of p.paths) {
+    const s = spot(path);
+    if (s && (s.part === "pic" ? v : a)) s.set(now, plain(s.get(p.edits)));
   }
-  const a = p.snd ? ops.find(base, p.snd) : null;
-  if (a && a.item.kind === "clip") {
-    const fx = sndEffects(p.edits, obj(a.item.effects));
+  const changed = changedPaths(was, now, "edit");
+  const mine = (part: "pic" | "snd") => changed.filter((path) => spot(path)?.part === part);
+  if (v) {
+    const fx = withHand(picEffects(now, obj(v.effects)), mine("pic"));
+    if (canon(fx) !== canon(v.effects ?? {})) next = ops.setItem(next, v.id, { effects: fx });
+  }
+  if (a) {
+    const fx = withHand(sndEffects(now, obj(a.effects)), mine("snd"));
     const patch: Record<string, unknown> = {};
-    if (canon(fx) !== canon(a.item.effects ?? {})) patch.effects = fx;
-    if (p.edits.mute !== a.item.muted) patch.muted = p.edits.mute;
-    if (Object.keys(patch).length) next = ops.setItem(next, a.item.id, patch);
+    if (canon(fx) !== canon(a.effects ?? {})) patch.effects = fx;
+    if (now.mute !== a.muted) patch.muted = now.mute;
+    if (Object.keys(patch).length) next = ops.setItem(next, a.id, patch);
   }
   if (next !== base) commit(next);
 }
+/** Nothing is waiting to be saved. */
+export const settled = () => !pending;
 const arm = (ms: number) => {
   clearTimeout(timer);
   timer = setTimeout(flush, ms);
@@ -251,6 +273,7 @@ createRoot(() => {
         loadedFor = here();
         // A save of ours landed while the user is still changing the same clip: keep their newer edits.
         if (same && pending) return;
+        last = plain(e);
         if (keyOf(fin.edits) !== synced) setFin("edits", e);
       },
     ),
@@ -261,9 +284,14 @@ createRoot(() => {
       () => (onEdit() ? keyOf(fin.edits) : null),
       (k) => {
         // Not the user's change: the tools are being refilled for another clip or version.
-        if (k === null || k === synced || loadedFor !== here()) return;
+        if (k === null || loadedFor !== here()) return;
+        const now = plain(fin.edits);
+        const touched = last ? changedPaths(last, now, "edit") : [];
+        last = now;
+        // Back where the clips are, with nothing waiting: nothing to save.
+        if (k === synced && !pending) return;
         const t = target();
-        pending = { pic: t.picWhy ? null : (t.pic?.id ?? null), snd: t.sndWhy ? null : (t.snd?.id ?? null), edits: plain(fin.edits) };
+        pending = { pic: t.picWhy ? null : (t.pic?.id ?? null), snd: t.sndWhy ? null : (t.snd?.id ?? null), edits: now, paths: new Set([...(pending?.paths ?? []), ...touched]) };
         arm(down ? 2000 : 350);
       },
     ),

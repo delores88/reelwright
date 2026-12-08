@@ -14,6 +14,7 @@ import { blurClock, onEdit, target } from "../state/clipfx";
 import { setUseCard, useCard } from "../state/card";
 import { ed, previewStale } from "../state/edit";
 import { I } from "../ui/icons";
+import { DockPin, KeptNote } from "./Pin";
 import "../styles/propost.css";
 
 const signed = (v: number) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}`;
@@ -21,12 +22,16 @@ const pct = (v: number) => (v > 0 ? `${Math.round(v * 100)}%` : "Off");
 const db = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`;
 const t1 = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 
-function Row(props: { label: string; value: number; min: number; max: number; step: number; show: (v: number) => string; onInput: (v: number) => void; reset?: number; title?: string }) {
+/** A slider; `path` (state/byhand.ts) shows a pin while the user's value is kept. */
+function Row(props: { label: string; value: number; min: number; max: number; step: number; show: (v: number) => string; onInput: (v: number) => void; reset?: number; title?: string; path?: string }) {
   return (
     <label class="fsl" title={props.title}>
       <span class="fsl-l">{props.label}</span>
       <input type="range" min={props.min} max={props.max} step={props.step} value={props.value} onInput={(e) => props.onInput(Number(e.currentTarget.value))} onDblClick={() => props.onInput(props.reset ?? 0)} aria-label={props.label} />
-      <span class="fsl-v">{props.show(props.value)}</span>
+      <span class="fsl-v">
+        <Show when={props.path}>{(p) => <DockPin path={p()} />}</Show>
+        {props.show(props.value)}
+      </span>
     </label>
   );
 }
@@ -58,12 +63,15 @@ const whenMade = () => (onEdit() ? "when the edit is rendered" : "when you save"
 export function EditHead(props: { part: "pic" | "snd" }) {
   const why = () => (props.part === "pic" ? target().picWhy : target().sndWhy);
   return (
-    <div class="pp-edhead" data-edit-target={props.part}>
-      <Show when={!why()} fallback={<span class="pp-why">{why()}</span>}>
-        <b class="ell">{target().name}</b>
-        <span class="faint">{props.part === "pic" ? "picture" : "sound"}, in the edit</span>
-      </Show>
-    </div>
+    <>
+      <div class="pp-edhead" data-edit-target={props.part}>
+        <Show when={!why()} fallback={<span class="pp-why">{why()}</span>}>
+          <b class="ell">{target().name}</b>
+          <span class="faint">{props.part === "pic" ? "picture" : "sound"}, in the edit</span>
+        </Show>
+      </div>
+      <KeptNote part={props.part} />
+    </>
   );
 }
 
@@ -163,7 +171,7 @@ const HUES: [string, number][] = [
   ["M", 300],
 ];
 
-function WheelPad(props: { label: string; value: Wheel; onChange: (w: Wheel) => void }) {
+function WheelPad(props: { label: string; value: Wheel; onChange: (w: Wheel) => void; path: string }) {
   const dot = () => {
     const d = dotFromPush(props.value);
     const m = Math.hypot(d.x, d.y);
@@ -200,6 +208,7 @@ function WheelPad(props: { label: string; value: Wheel; onChange: (w: Wheel) => 
       <input type="range" min={-1} max={1} step={0.01} value={props.value.y} onInput={(e) => props.onChange({ ...props.value, y: Number(e.currentTarget.value) })} onDblClick={() => props.onChange({ ...props.value, y: 0 })} aria-label={`${props.label} level`} />
       <span class="pp-wl">
         {props.label} <b>{signed(props.value.y)}</b>
+        <DockPin path={props.path} />
       </span>
     </div>
   );
@@ -209,9 +218,9 @@ function Wheels() {
   const set = (k: "lift" | "gamma" | "gain") => (w: Wheel) => setFin("edits", "color", k, w);
   return (
     <div class="pp-wheels">
-      <WheelPad label="Shadows" value={fin.edits.color.lift} onChange={set("lift")} />
-      <WheelPad label="Midtones" value={fin.edits.color.gamma} onChange={set("gamma")} />
-      <WheelPad label="Highlights" value={fin.edits.color.gain} onChange={set("gain")} />
+      <WheelPad label="Shadows" value={fin.edits.color.lift} onChange={set("lift")} path="color.lift" />
+      <WheelPad label="Midtones" value={fin.edits.color.gamma} onChange={set("gamma")} path="color.gamma" />
+      <WheelPad label="Highlights" value={fin.edits.color.gain} onChange={set("gain")} path="color.gain" />
     </div>
   );
 }
@@ -286,6 +295,7 @@ function CurveEditor() {
           )}
         </For>
         <span class="grow" />
+        <DockPin path={`color.curves.${ch()}`} />
         <button type="button" class="tbn sm" disabled={!changed(ch())} onClick={() => setFin("edits", "color", "curves", ch(), [])}>
           Reset
         </button>
@@ -409,17 +419,18 @@ export function LookTools() {
         <CurveEditor />
       </Group>
       <Group name="Tone and white balance" set={c().shadows !== 0 || c().highlights !== 0 || c().temperature !== 0 || c().tint !== 0} id="tone">
-        <Row label="Shadows" value={c().shadows} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setC("shadows", v)} />
-        <Row label="Highlights" value={c().highlights} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setC("highlights", v)} />
-        <Row label="Temperature" value={c().temperature} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setC("temperature", v)} title="Cooler to the left, warmer to the right (100 mireds either way of daylight at full)" />
-        <Row label="Tint" value={c().tint} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setC("tint", v)} title="Greener to the left, more magenta to the right" />
+        <Row label="Shadows" path="color.shadows" value={c().shadows} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setC("shadows", v)} />
+        <Row label="Highlights" path="color.highlights" value={c().highlights} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setC("highlights", v)} />
+        <Row label="Temperature" path="color.temperature" value={c().temperature} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setC("temperature", v)} title="Cooler to the left, warmer to the right (100 mireds either way of daylight at full)" />
+        <Row label="Tint" path="color.tint" value={c().tint} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setC("tint", v)} title="Greener to the left, more magenta to the right" />
       </Group>
       <Group name="Detail" set={c().sharpen > 0 || c().denoise > 0} id="detail">
-        <Row label="Sharpen" value={c().sharpen} min={0} max={1} step={0.01} show={pct} onInput={(v) => setC("sharpen", v)} />
-        <Row label="Noise" value={c().denoise} min={0} max={1} step={0.01} show={pct} onInput={(v) => setC("denoise", v)} title="Smooths grain and sensor noise" />
+        <Row label="Sharpen" path="color.sharpen" value={c().sharpen} min={0} max={1} step={0.01} show={pct} onInput={(v) => setC("sharpen", v)} />
+        <Row label="Noise" path="color.denoise" value={c().denoise} min={0} max={1} step={0.01} show={pct} onInput={(v) => setC("denoise", v)} title="Smooths grain and sensor noise" />
         <label class="pp-check">
           <input type="checkbox" checked={c().denoise_hq} disabled={c().denoise === 0} onChange={(e) => setC("denoise_hq", e.currentTarget.checked)} />
           Cleaner and slower
+          <DockPin path="color.denoise_hq" />
         </label>
         <OnSave>Sharpening and noise reduction are applied {whenMade()}.</OnSave>
       </Group>
@@ -430,6 +441,7 @@ export function LookTools() {
             <option value="">None</option>
             <For each={filmLuts()}>{(l) => <option value={l.path} title={l.path}>{l.path.split("/").pop()}</option>}</For>
           </select>
+          <DockPin path="color.lut" />
         </label>
         <OnSave>{filmLuts().length ? `A .cube LUT from the film, applied after Log footage and the sliders ${whenMade()}.` : `Drop a .cube LUT on the chat to add it to the film, then pick it here. It's applied ${whenMade()}.`}</OnSave>
       </Group>
@@ -452,7 +464,7 @@ function FixGroup() {
   };
   return (
     <Group name="Fix" set={fixChanged()} id="fix">
-      <Row label="Stabilize" value={m().stabilize} min={0} max={1} step={0.05} show={pct} onInput={(v) => setFin("edits", "motion", "stabilize", v)} title="Smooths a shaky camera. It zooms in a little to hide the moving edges." />
+      <Row label="Stabilize" path="motion.stabilize" value={m().stabilize} min={0} max={1} step={0.05} show={pct} onInput={(v) => setFin("edits", "motion", "stabilize", v)} title="Smooths a shaky camera. It zooms in a little to hide the moving edges." />
       {/* A timeline clip's speed is the Edit dock's (its inspector), not an effect. */}
       <Show when={!onEdit()}>
         <label class="lyf">
@@ -460,17 +472,20 @@ function FixGroup() {
           <select value={String(m().speed)} onChange={(e) => setFin("edits", "motion", "speed", Number(e.currentTarget.value))} aria-label="Speed">
             <For each={SPEEDS}>{(s) => <option value={String(s)}>{s === 1 ? "Normal (1x)" : `${s}x${s < 1 ? " slower" : " faster"}`}</option>}</For>
           </select>
+          <DockPin path="motion.speed" />
         </label>
         <Show when={m().speed < 1}>
           <label class="pp-check" title="Makes new frames in between, so slow motion doesn't stutter. Saving takes longer.">
             <input type="checkbox" checked={m().smooth} onChange={(e) => setFin("edits", "motion", "smooth", e.currentTarget.checked)} />
             Smooth slow motion
+            <DockPin path="motion.smooth" />
           </label>
         </Show>
       </Show>
       <div class="frow">
         <span class="faint">{m().blur.length ? `${m().blur.length} blur box${m().blur.length === 1 ? "" : "es"}` : "Blur a face, a screen or a plate"}</span>
         <span class="grow" />
+        <DockPin path="motion.blur" />
         <button type="button" class="tbn sm" onClick={add}>
           <I n="plus" s="xs" />
           Blur box
@@ -578,18 +593,19 @@ export function SoundTools() {
             </button>
             <span class="faint">One click for clear speech</span>
           </div>
-          <Row label="Clean up" value={a().cleanup} min={0} max={1} step={0.05} show={pct} onInput={(v) => setA("cleanup", v)} title="Takes out steady background noise (fans, hum, hiss), measured from the clip's quiet moments" />
+          <Row label="Clean up" path="audio.cleanup" value={a().cleanup} min={0} max={1} step={0.05} show={pct} onInput={(v) => setA("cleanup", v)} title="Takes out steady background noise (fans, hum, hiss), measured from the clip's quiet moments" />
           <label class="lyf">
             <span>Low cut</span>
             <select value={String(a().highpass)} onChange={(e) => setA("highpass", Number(e.currentTarget.value))} aria-label="Low cut">
               <For each={HIGHPASS}>{(h) => <option value={String(h)}>{h ? `Below ${h} Hz` : "Off"}</option>}</For>
             </select>
+            <DockPin path="audio.highpass" />
           </label>
-          <Row label="Low" value={a().low_db} min={-12} max={12} step={0.5} show={db} onInput={(v) => setA("low_db", v)} title="Bass, below 120 Hz" />
-          <Row label="Mid" value={a().mid_db} min={-12} max={12} step={0.5} show={db} onInput={(v) => setA("mid_db", v)} title="Presence, around 1.5 kHz" />
-          <Row label="High" value={a().high_db} min={-12} max={12} step={0.5} show={db} onInput={(v) => setA("high_db", v)} title="Air, above 6 kHz" />
-          <Row label="Compress" value={a().compress} min={0} max={1} step={0.05} show={pct} onInput={(v) => setA("compress", v)} title="Evens out loud and quiet parts; a limiter keeps peaks under -1 dBFS" />
-          <Row label="De-ess" value={a().deess} min={0} max={1} step={0.05} show={pct} onInput={(v) => setA("deess", v)} title="Softens sharp s and sh sounds" />
+          <Row label="Low" path="audio.low_db" value={a().low_db} min={-12} max={12} step={0.5} show={db} onInput={(v) => setA("low_db", v)} title="Bass, below 120 Hz" />
+          <Row label="Mid" path="audio.mid_db" value={a().mid_db} min={-12} max={12} step={0.5} show={db} onInput={(v) => setA("mid_db", v)} title="Presence, around 1.5 kHz" />
+          <Row label="High" path="audio.high_db" value={a().high_db} min={-12} max={12} step={0.5} show={db} onInput={(v) => setA("high_db", v)} title="Air, above 6 kHz" />
+          <Row label="Compress" path="audio.compress" value={a().compress} min={0} max={1} step={0.05} show={pct} onInput={(v) => setA("compress", v)} title="Evens out loud and quiet parts; a limiter keeps peaks under -1 dBFS" />
+          <Row label="De-ess" path="audio.deess" value={a().deess} min={0} max={1} step={0.05} show={pct} onInput={(v) => setA("deess", v)} title="Softens sharp s and sh sounds" />
           <OnSave>{onEdit() ? "The voice tools are heard once the edit is rendered." : "The voice tools are heard once the clip is saved."}</OnSave>
         </Group>
       </fieldset>

@@ -10,6 +10,7 @@ import { film } from "../state/film";
 import type { LogProfile } from "../engine";
 import { addLayer, anyChange, clearTrim, fin, FORMATS, levelAt, LOGS, lookChanged, lookFilter, previewRate, previewVolume, removeLayer, resetLook, resetSound, saveVersion, selLayer, setFin, setIn, setOut, soundChanged, trimmed, updateLayer, warmScale, type Format, type UiLayer } from "../state/finish";
 import { BlurOverlay, EditHead, EditNote, GpuOption, GradeSvg, LookTools, SoundTools } from "./ProPost";
+import { DockPin } from "./Pin";
 import { inClip, liveLook, onEdit, renderedLook, target } from "../state/clipfx";
 import { previewStale } from "../state/edit";
 import { sessionClip } from "./player-state";
@@ -60,12 +61,16 @@ export function WarmFilter() {
   );
 }
 
-function Slider(props: { label: string; value: number; min: number; max: number; step: number; show: (v: number) => string; onInput: (v: number) => void }) {
+/** A slider; `path` (state/byhand.ts) shows a pin while the user's value is kept. */
+function Slider(props: { label: string; value: number; min: number; max: number; step: number; show: (v: number) => string; onInput: (v: number) => void; path?: string }) {
   return (
     <label class="fsl">
       <span class="fsl-l">{props.label}</span>
       <input type="range" min={props.min} max={props.max} step={props.step} value={props.value} onInput={(e) => props.onInput(Number(e.currentTarget.value))} onDblClick={() => props.onInput(0)} />
-      <span class="fsl-v">{props.show(props.value)}</span>
+      <span class="fsl-v">
+        <Show when={props.path}>{(p) => <DockPin path={p()} />}</Show>
+        {props.show(props.value)}
+      </span>
     </label>
   );
 }
@@ -135,11 +140,12 @@ export function SessionLook() {
             <select value={fin.edits.log ?? ""} onChange={(e) => setFin("edits", "log", (e.currentTarget.value || null) as LogProfile | null)} aria-label="Log footage">
               <For each={LOGS}>{(l) => <option value={l.id ?? ""}>{l.label}</option>}</For>
             </select>
+            <DockPin path="log" />
           </label>
-          <Slider label="Exposure" value={fin.edits.exposure} min={-1} max={1} step={0.01} show={(v) => `${v > 0 ? "+" : ""}${v.toFixed(2)} EV`} onInput={(v) => setFin("edits", "exposure", v)} />
-          <Slider label="Contrast" value={fin.edits.contrast} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setFin("edits", "contrast", v)} />
-          <Slider label="Saturation" value={fin.edits.saturation} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setFin("edits", "saturation", v)} />
-          <Slider label="Warmth" value={fin.edits.warmth} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setFin("edits", "warmth", v)} />
+          <Slider label="Exposure" path="exposure" value={fin.edits.exposure} min={-1} max={1} step={0.01} show={(v) => `${v > 0 ? "+" : ""}${v.toFixed(2)} EV`} onInput={(v) => setFin("edits", "exposure", v)} />
+          <Slider label="Contrast" path="contrast" value={fin.edits.contrast} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setFin("edits", "contrast", v)} />
+          <Slider label="Saturation" path="saturation" value={fin.edits.saturation} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setFin("edits", "saturation", v)} />
+          <Slider label="Warmth" path="warmth" value={fin.edits.warmth} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setFin("edits", "warmth", v)} />
           <div class="frow">
             <span class="faint">{lookNote()}</span>
             <span class="grow" />
@@ -171,7 +177,9 @@ export function SessionMixer() {
             <div class="fch-h">
               <b class="ell">{onEdit() ? "Clip sound" : "Film audio"}</b>
               <span class="faint">{fin.edits.mute ? "Muted" : `${fin.edits.gain_db > 0 ? "+" : ""}${fin.edits.gain_db.toFixed(1)} dB`}</span>
+              <DockPin path="gain_db" />
               <span class="grow" />
+              <DockPin path="item.muted" />
               <button type="button" class="tgb" classList={{ off: fin.edits.mute }} title={fin.edits.mute ? "Unmute" : "Mute"} onClick={() => setFin("edits", "mute", !fin.edits.mute)}>
                 <I n={fin.edits.mute ? "mute" : "vol"} s="s" />
               </button>
@@ -193,10 +201,12 @@ export function SessionMixer() {
             <label>
               Fade in
               <input type="number" min={0} max={10} step={0.25} value={fin.edits.fade_in} onInput={(e) => setFin("edits", "fade_in", Math.max(0, Number(e.currentTarget.value) || 0))} />s
+              <DockPin path="fade_in" />
             </label>
             <label>
               Fade out
               <input type="number" min={0} max={10} step={0.25} value={fin.edits.fade_out} onInput={(e) => setFin("edits", "fade_out", Math.max(0, Number(e.currentTarget.value) || 0))} />s
+              <DockPin path="fade_out" />
             </label>
             <label class="wide">
               Loudness
@@ -206,6 +216,7 @@ export function SessionMixer() {
                 <option value="-16">-16 LUFS (LinkedIn, podcasts)</option>
                 <option value="-23">-23 LUFS (broadcast)</option>
               </select>
+              <DockPin path="loudness" />
             </label>
           </div>
           <div class="frow">
