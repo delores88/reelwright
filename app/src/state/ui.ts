@@ -19,6 +19,7 @@ export type DockId =
   | "look"
   | "export"
   | "assets"
+  | "transcript"
   | "jobs"
   | "recorder"
   | "accounts"
@@ -36,6 +37,7 @@ export const DOCK_NAMES: Record<DockId, string> = {
   look: "Look",
   export: "Export",
   assets: "Assets",
+  transcript: "Transcript",
   jobs: "Jobs",
   recorder: "Recorder",
   accounts: "Publish",
@@ -44,7 +46,7 @@ export const DOCK_NAMES: Record<DockId, string> = {
 };
 
 /** Docks that sit in the row under the player, in their default order. */
-export const ROW_DOCKS: DockId[] = ["scenes", "contents", "effects", "mixer", "look", "export", "assets", "jobs", "recorder", "accounts"];
+export const ROW_DOCKS: DockId[] = ["scenes", "contents", "effects", "mixer", "look", "export", "assets", "transcript", "jobs", "recorder", "accounts"];
 /** Docks Manual opens; Auto starts with them closed. */
 export const MANUAL_DOCKS: DockId[] = ["scenes", "contents", "effects", "mixer", "look", "export", "assets", "notes", "issues"];
 

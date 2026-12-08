@@ -22,6 +22,7 @@ import * as s4p from "./slice4";
 import * as s5 from "./slice5";
 import * as snd from "./sound";
 import * as trayp from "./tray";
+import * as txp from "./transcript";
 import * as f02 from "./film02";
 import { e3Audio, e3Board, e3Film, e3Open, isE3, loadE3 } from "./e3";
 import { draftReview, isDraftGate } from "./draft";
@@ -551,6 +552,10 @@ export function installPreview() {
     soundCalls: () => snd.previewSoundCalls(),
     /** Every Director text sent (with its preamble) and every tray and asset call (preview/tray.ts). */
     tray: () => trayp.previewTray(),
+    /** Every timeline and transcript call with its answer, and the edit as it is now (preview/transcript.ts). */
+    transcript: (path?: string) => txp.previewTranscript(path),
+    /** The chat saves the edit behind the window's back. */
+    chatEdit: (path: string) => txp.previewChatEdit(path),
     /** Every production-step approval asked for, with the revision it sent. */
     stageApprovals: () => s5.previewApprovals(),
     /** The window's mode each Director message carried. */
@@ -609,6 +614,9 @@ export function installPreview() {
       // The tray and the asset bin (0.3); a Director message is recorded, and a guided one answered, here.
       const tray = trayp.answer(cmd, args);
       if (tray !== undefined) return await tray;
+      // Edit by transcript (0.7.0): the sample edit, its words, suggestions and cuts.
+      const words = txp.answer(cmd, args);
+      if (words !== undefined) return await words;
       if (cmd === "director_send" && args.draftRevision) return await draftTurn(args);
       if (cmd === "director_send" && q.get("dlimit") === args.provider && !dlimited) {
         dlimited = true;
