@@ -62,6 +62,8 @@ The Studio watches `edit/timeline.json` and emits `timeline-changed { path, revi
 
 Written natively in Rust (no Python): OpenTimelineIO JSON (`.otio`, which DaVinci Resolve imports and exports), Final Cut Pro X FCPXML 1.10, Premiere Pro's FCP7 XML (`xmeml`), and CMX 3600 EDL (one video track). Media references are absolute paths to the film's files, so the other editor relinks nothing. Import reads `.otio` and FCPXML fully, and EDL video events. Tests round-trip each format and check clip times to the frame.
 
+Timecode: source times in OTIO, FCPXML and the EDL are in each file's own timecode when its camera wrote one (ffmpeg's `timecode` tag), as Resolve, Final Cut and Premiere read them; Premiere's XML counts from the file's start. EDL import takes the whole hours before the first event off the record side (Resolve and Premiere start sequences at 01:00:00:00) and each file's start timecode off the source side; OTIO import takes the media's `available_range` start off. The EDL is always written non-drop-frame, so a drop-frame camera timecode is written frame-exact in NDF digits.
+
 ## 6. Transcript editing
 
 A clip's words come from the asset index's transcript. Selecting words and pressing Delete (or "Remove filler words", "Remove silences longer than ...") turns the clip into several clips on the timeline that skip those ranges, with short audio fades at the joins. It edits the same timeline file.
