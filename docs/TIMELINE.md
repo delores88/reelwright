@@ -35,6 +35,8 @@ An item is one of:
 
 `effects` uses the same names as Finish's `Edits` (exposure, contrast, saturation, warmth, log, gain_db, fade_in, fade_out, loudness) plus whatever the 0.8.0 effects module adds (it extends this object; unknown keys are kept and ignored).
 
+**Set by hand (ARCHITECTURE D17).** The film's chat sets every value; a value the user sets by hand stays theirs. Any item's `effects` may hold `"set_by_hand": ["gain_db", "exposure", "item.speed"]`: a sorted list of dotted paths, left out when empty. A path mirrors the effects JSON (`exposure`, `loudness`, and from 0.8.0 `color.gain`, `audio.cleanup`, `motion.stabilize`); `item.` and a key names the item's own field (`item.speed`, `item.volume_db`, `item.muted`, `item.text`, `item.duration`, `item.out`). A title or an image gets an `effects` object only to hold this list. Finish keeps the same list in its `Edits.set_by_hand`. The chat leaves a listed value as it is unless the user asks for that change in the chat; then it changes the value and takes the path off the list. 0.7.0 reads and keeps the list; the docks fill it from 0.8.0.
+
 Items on one track don't overlap except inside a transition; gaps are black or silence.
 
 ## 3. App commands (Tauri)
