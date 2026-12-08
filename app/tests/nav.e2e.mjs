@@ -5,7 +5,7 @@
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/nav.e2e.mjs
-// Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER as in tests/edit.e2e.mjs.
+// Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER, RW_THEME as in tests/edit.e2e.mjs.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -41,7 +41,7 @@ const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "m
  * A window as a returning user left it. The saved state is written once per context, so a reload is
  * a restart that reads what the app itself remembered.
  */
-async function open({ theme = "light", view = "studio", lastFilm = null, width = 1600 } = {}) {
+async function open({ theme = process.env.RW_THEME || "light", view = "studio", lastFilm = null, width = 1600 } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 1000 } });
   await ctx.addInitScript(
     ([key, state]) => {

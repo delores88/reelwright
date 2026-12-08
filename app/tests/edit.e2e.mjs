@@ -12,6 +12,7 @@
 //   RW_PREVIEW_URL the preview's address (default http://localhost:1479/)
 //   RW_SHOTS       where screenshots go (default tests/out next to this file)
 //   RW_BROWSER     a Playwright channel (default msedge)
+//   RW_THEME       light or dark for the checks that don't pick one (default light)
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -48,7 +49,7 @@ const FRAME = 1 / 30;
 
 const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
 
-async function open(query = "", theme = "light") {
+async function open(query = "", theme = process.env.RW_THEME || "light") {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
