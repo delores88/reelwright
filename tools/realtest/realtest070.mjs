@@ -41,6 +41,8 @@
 //   --preview <url>                 dry run against the browser preview (the vite dev server) in
 //                                   headless Edge instead; the engine is the preview's mock, so
 //                                   the checks on the film's files are skipped
+//   --size <WxH>                    the window for --preview (default 1600x1000); the installed
+//                                   app opens at 1200x660, its least size is 960x600
 //   --skip <step>                   skip a step by its number or a word of its name; repeatable
 //   RW_PLAYWRIGHT                   a node_modules folder that holds playwright
 //   RW_BROWSER                      the browser channel for --preview (default msedge)
@@ -48,19 +50,20 @@ import { createRequire } from "node:module";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { checkClipStartsAt, checkExportLinks, checkFrameCount, checkPeakMemory, checkUprightPortrait, gb, makePhoneClip, videoFps, watchMemory } from "./checks.mjs";
 
 /* ------------------------------------------------------------ arguments */
 
 function usage(problem) {
-  console.error(`realtest070: ${problem}\nUsage: node tools/realtest/realtest070.mjs <screenshots folder> [--ffmpeg <path>] [--cdp <url>] [--app-pid <id>] [--preview <url>] [--skip <step>]...`);
+  console.error(`realtest070: ${problem}\nUsage: node tools/realtest/realtest070.mjs <screenshots folder> [--ffmpeg <path>] [--cdp <url>] [--app-pid <id>] [--preview <url> [--size <WxH>]] [--skip <step>]...`);
   process.exit(2);
 }
 const flags = { skip: [] };
 const rest = [];
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
-  if (["--ffmpeg", "--cdp", "--app-pid", "--preview", "--skip"].includes(a)) {
+  if (["--ffmpeg", "--cdp", "--app-pid", "--preview", "--skip", "--size"].includes(a)) {
     const v = process.argv[++i];
     if (v === undefined) usage(`${a} needs a value`);
     if (a === "--skip") flags.skip.push(v.toLowerCase());
@@ -74,6 +77,9 @@ const FFMPEG = flags.ffmpeg ?? process.env.RW_FFMPEG ?? "ffmpeg";
 const CDP = flags.cdp ?? process.env.RW_CDP ?? "http://127.0.0.1:9333";
 const PREVIEW = flags.preview ?? null;
 const REAL = !PREVIEW;
+if (REAL && flags.size) usage("--size is for --preview; the installed app keeps its own window");
+const SIZE = /^(\d+)x(\d+)$/.exec(flags.size ?? "1600x1000");
+if (!SIZE) usage(`--size wants WxH, such as 1200x660, not ${flags.size}`);
 fs.mkdirSync(SHOTS, { recursive: true });
 
 const pw = process.env.RW_PLAYWRIGHT ? createRequire(path.join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
@@ -252,7 +258,7 @@ async function dropOnBin(list) {
 
 /** Presses Preview in the Edit dock and waits for the render; on the app, returns the newest preview file. */
 async function previewRender() {
-  await page.locator(".edhb button", { hasText: "Preview" }).first().click();
+  await editAction("Preview", "Preview");
   await page.waitForFunction(() => [...document.querySelectorAll(".edhb button")].some((b) => /Rendering/.test(b.textContent ?? "")), null, { timeout: 10000 }).catch(() => {});
   await page.waitForFunction(() => ![...document.querySelectorAll(".edhb button")].some((b) => /Rendering/.test(b.textContent ?? "")), null, { timeout: REAL ? 600000 : 15000 });
   const said = await note();
@@ -299,10 +305,17 @@ await step("connect to the app", async () => {
     assert(page, "connected, but the app has no window");
   } else {
     browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
-    const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+    const ctx = await browser.newContext({ viewport: { width: Number(SIZE[1]), height: Number(SIZE[2]) } });
     await ctx.addInitScript(() => {
       localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: "light", view: "library", mode: "auto", onboarded: true }));
     });
+    // The preview's engine shows every shot as /preview-clip.mp4, which app/public doesn't carry
+    // (git-ignored), and the server answers its page instead: no shot would have a length, so the
+    // Edit dock would find no spare footage for the dissolve. Serve the committed 12 s copy, as
+    // app/tests/edit.e2e.mjs does.
+    const clip = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "app", "tests", "fixtures", "preview-clip.mp4");
+    assert(fs.existsSync(clip), `the preview's clip is missing: ${clip}`);
+    await ctx.route("**/preview-clip.mp4", (r) => r.fulfill({ path: clip, contentType: "video/mp4" }));
     page = await ctx.newPage();
     const url = new URL(PREVIEW);
     url.searchParams.set("edit", "none"); // a new film starts with no edit, as in the app
@@ -313,7 +326,9 @@ await step("connect to the app", async () => {
   assert(!(await page.locator("[data-screen=setup]").count()), "the app is showing its setup screen; finish setup in the app first");
   // A dialog left open (What's new, a question) would take the clicks.
   for (let i = 0; i < 3 && (await page.locator(".dlg").count()); i++) await page.keyboard.press("Escape");
-  return page.url();
+  // The window's size decides which Edit dock buttons show and which fold into More.
+  const win = await page.evaluate(() => `${window.innerWidth}x${window.innerHeight}`);
+  return `${page.url()}, window ${win}`;
 });
 
 await step("make two synthetic clips with ffmpeg", async () => {
@@ -378,7 +393,7 @@ await step("New edit from the film's assets", async () => {
   if (await page.locator(".edempty").count()) {
     await page.locator(".edempty button", { hasText: "From its assets" }).click();
   } else {
-    await page.locator(".edhb button", { hasText: "New" }).click();
+    await editAction("New", "New edit…");
     await page.locator(".pop >> text=From the film's assets").first().click();
   }
   const tl = await savedAfter(before, "new edit");
@@ -393,12 +408,71 @@ await step("New edit from the film's assets", async () => {
 });
 
 const FRAME = () => 1 / (edit0?.fps || 30);
-/** Pixels per second on screen, from a clip's drawn width. */
+/** The tracks' lanes on screen: from the track heads to the dock's right edge (its scrollbar left out). */
+const lanes = () =>
+  page.evaluate(() => {
+    const s = document.querySelector(".edscroll");
+    const r = s.getBoundingClientRect();
+    const head = document.querySelector(".edcorner")?.getBoundingClientRect().width ?? 0;
+    return { left: r.left + head, right: r.left + s.clientWidth };
+  });
+/**
+ * The timeline draws only what is on screen, and a narrow dock (the app's first 1200x660 window,
+ * beside the Director) shows a few seconds of it: before a clip is measured, grabbed or clicked, the
+ * tracks scroll to it. Time `t` (by default the clip's start) goes a fraction `at` of the way across
+ * the lanes, then the clip's track into view under the ruler. Returns the clip's box.
+ */
+async function showTime(item, t = item.at, at = 0.1) {
+  const sel = `[data-item="${item.id}"]`;
+  // Seconds to pixels from any item that is drawn (each has its own length in the edit).
+  const tl = (await readEdit()).timeline;
+  const drawn = await page.locator(".edscroll [data-item]").evaluateAll((els) => els.map((e) => ({ id: e.getAttribute("data-item"), w: e.getBoundingClientRect().width })));
+  const ref = drawn.map((d) => ({ ...d, it: itemById(tl, d.id) })).find((d) => d.it && dur(d.it) > 0 && d.w > 2);
+  assert(ref, "nothing is drawn on the timeline to measure its zoom by");
+  const p = ref.w / dur(ref.it);
+  await page.evaluate(
+    ([x, at]) => {
+      const s = document.querySelector(".edscroll");
+      const head = document.querySelector(".edcorner")?.getBoundingClientRect().width ?? 0;
+      s.scrollLeft = Math.max(0, x - (s.clientWidth - head) * at);
+    },
+    [t * p, at],
+  );
+  await page.waitForSelector(sel, { timeout: 5000 }).catch(() => {
+    throw new Error(`${item.id} is not drawn with the tracks scrolled to ${t.toFixed(2)} s`);
+  });
+  // Its track into view (the band may be short); across, the tracks stay where they were put.
+  await page.evaluate((sel) => {
+    const s = document.querySelector(".edscroll");
+    const x = s.scrollLeft;
+    document.querySelector(sel).scrollIntoView({ block: "nearest", inline: "nearest" });
+    s.scrollLeft = x;
+  }, sel);
+  await page.waitForTimeout(80);
+  return box(sel);
+}
+/** A point in the part of a clip that shows in the lanes (a clip can be wider than a narrow dock). */
+async function grab(bx) {
+  const l = await lanes();
+  const x0 = Math.max(bx.x, l.left + 4);
+  const x1 = Math.min(bx.x + bx.width, l.right - 4);
+  assert(x1 - x0 > 8, `the clip shows only ${Math.round(x1 - x0)} px between the track heads and the dock's edge`);
+  return { x: (x0 + x1) / 2, y: bx.y + bx.height / 2 };
+}
+/** A drag by `dx` from a point, dropped clear of the lanes' edges, where the tracks scroll by themselves. */
+async function dragBy(pt, dx) {
+  const l = await lanes();
+  const end = pt.x + dx;
+  assert(pt.x > l.left && pt.x < l.right && end > l.left + 20 && end < l.right - 28, `a ${Math.round(dx)} px drag from x ${Math.round(pt.x)} leaves the lanes (${Math.round(l.left)} to ${Math.round(l.right)}) or ends where they scroll by themselves`);
+  await drag(pt.x, pt.y, end, pt.y);
+}
+/** Pixels per second on screen, from a clip's drawn width (the tracks scroll to it when it is not drawn). */
 async function pps(item) {
-  const bx = await box(`[data-item="${item.id}"]`);
+  const sel = `[data-item="${item.id}"]`;
+  const bx = (await page.locator(sel).count()) ? await box(sel) : await showTime(item);
   return bx.width / dur(item);
 }
-/** Zooms in with the toolbar until a second is at least `min` px wide, so a 1 s drag is a clear drag; then shows the clip. */
+/** Zooms in with the toolbar until a second is at least `min` px wide, so a 1 s drag is a clear drag. */
 async function zoomFor(item, min = 40) {
   for (let i = 0; i < 12 && (await pps(item)) < min; i++) {
     await page.locator('.edbar button[aria-label^="Zoom in"]').click();
@@ -406,8 +480,20 @@ async function zoomFor(item, min = 40) {
   }
   const p = await pps(item);
   assert(p >= min, `zoomed in as far as the toolbar goes, and 1 s is still ${p.toFixed(1)} px`);
-  await page.locator(`[data-item="${item.id}"]`).scrollIntoViewIfNeeded();
   return p;
+}
+/**
+ * An Edit dock action by its own header button; in a narrow dock (under 568 px, as in the app's
+ * first window beside the Director) Render, Export, Import and New fold into More, under 360 px
+ * Preview too, and More's row opens the same menu (Preview runs).
+ */
+async function editAction(name, row) {
+  const own = page.locator(".edhb button", { hasText: new RegExp(`^\\s*${name}`) }).first();
+  if (await own.isVisible()) return own.click();
+  const more = page.locator(".edhb button", { hasText: /^\s*More/ }).first();
+  assert(await more.isVisible(), `the Edit dock shows neither ${name} nor More`);
+  await more.click();
+  await page.locator(".pop .pr", { hasText: row }).first().click();
 }
 
 let ids = null;
@@ -415,9 +501,9 @@ await step("move a clip 1 s later", async () => {
   const { a, b } = firstTwo(edit0);
   ids = { a: a.id, b: b.id };
   const p = await zoomFor(b);
-  const bx = await box(`[data-item="${b.id}"]`);
+  const pt = await grab(await showTime(b, b.at, 0.1));
   const rev0 = (await readEdit()).revision;
-  await drag(bx.x + bx.width / 2, bx.y + bx.height / 2, bx.x + bx.width / 2 + p, bx.y + bx.height / 2);
+  await dragBy(pt, p);
   const tl = await savedAfter(rev0, "move");
   const b1 = itemById(tl, b.id);
   near(b1.at, b.at + 1, 2 * FRAME(), `${b.id} start`);
@@ -429,11 +515,11 @@ await step("move a clip 1 s later", async () => {
 await step("trim a clip's end 1 s shorter", async () => {
   const tl0 = (await readEdit()).timeline;
   const a = itemById(tl0, ids.a);
-  await page.locator(`[data-item="${a.id}"]`).scrollIntoViewIfNeeded();
   const p = await pps(a);
-  const ax = await box(`[data-item="${a.id}"]`);
+  // Its end edge 70% of the way across the lanes, with room to drag it 1 s back.
+  const ax = await showTime(a, endOf(a), 0.7);
   const rev0 = (await readEdit()).revision;
-  await drag(ax.x + ax.width - 2, ax.y + ax.height / 2, ax.x + ax.width - 2 - p, ax.y + ax.height / 2);
+  await dragBy({ x: ax.x + ax.width - 2, y: ax.y + ax.height / 2 }, -p);
   const tl = await savedAfter(rev0, "trim");
   const a1 = itemById(tl, a.id);
   near(a1.out, a.out - 1, 2 * FRAME(), `${a.id} out point`);
@@ -447,13 +533,13 @@ await step("move the clip back against the cut (snapping)", async () => {
   const tl0 = (await readEdit()).timeline;
   const a = itemById(tl0, ids.a);
   const b = itemById(tl0, ids.b);
-  await page.locator(`[data-item="${b.id}"]`).scrollIntoViewIfNeeded();
   const p = await pps(b);
-  const bx = await box(`[data-item="${b.id}"]`);
+  // Its start 60% of the way across the lanes: the drag back to the cut stays on screen.
+  const pt = await grab(await showTime(b, b.at, 0.6));
   const rev0 = (await readEdit()).revision;
   // Dropped 3 px after the other clip's end: snapping puts it on the cut.
   const dx = (endOf(a) - b.at) * p + 3;
-  await drag(bx.x + bx.width / 2, bx.y + bx.height / 2, bx.x + bx.width / 2 + dx, bx.y + bx.height / 2);
+  await dragBy(pt, dx);
   const tl = await savedAfter(rev0, "move back");
   const b1 = itemById(tl, b.id);
   near(b1.at, endOf(itemById(tl, a.id)), 1e-3, `${b.id} start against ${a.id}'s end`);
@@ -463,7 +549,7 @@ await step("move the clip back against the cut (snapping)", async () => {
 await step("add a dissolve at the cut", async () => {
   const tl0 = (await readEdit()).timeline;
   const b = itemById(tl0, ids.b);
-  const bx = await box(`[data-item="${b.id}"]`);
+  const bx = await showTime(b, b.at, 0.5);
   const ruler = await box(".edruler");
   // The playhead to the cut (a click on the ruler), then the toolbar's dissolve button.
   await page.mouse.click(bx.x + 1, ruler.y + ruler.height - 6);
@@ -529,7 +615,7 @@ let previewFile = null;
 await step("Preview: render the edit and play it in the player", async () => {
   const tl = (await readEdit()).timeline;
   const length = Math.max(...tl.tracks.flatMap((t) => t.items.map(endOf)));
-  await page.locator(".edhb button", { hasText: "Preview" }).first().click();
+  await editAction("Preview", "Preview");
   await page.waitForFunction(() => [...document.querySelectorAll(".edhb button")].some((b) => /Rendering/.test(b.textContent ?? "")), null, { timeout: 10000 }).catch(() => {});
   await page.waitForFunction(() => ![...document.querySelectorAll(".edhb button")].some((b) => /Rendering/.test(b.textContent ?? "")), null, { timeout: REAL ? 300000 : 15000 });
   const said = await note();
@@ -591,7 +677,7 @@ await step("export OTIO, FCPXML, Premiere XML and EDL to out/", async () => {
     ["XML for Premiere Pro", "xml", (s) => /<xmeml\b/.test(s)],
     ["EDL (CMX 3600", "edl", (s) => /^TITLE:/m.test(s)],
   ]) {
-    await page.locator(".edhb button", { hasText: "Export" }).click();
+    await editAction("Export", "Export…");
     await page.locator(".pop >> text=" + label).first().click();
     await page.waitForFunction((x) => new RegExp(`Exported to .+\\.${x}\\b`).test(document.querySelector(".ednote")?.textContent ?? ""), ext, { timeout: 30000 }).catch(async () => {
       throw new Error(`no "Exported to …${ext}" note; the dock says: ${await note()}`);
@@ -618,7 +704,7 @@ await step("the exported files link to the film's own media", async () => {
 await step("open the Transcript dock on a clip", async () => {
   await dock("Transcript", "[data-transcript]");
   // Select the first clip: the dock shows the selected clip's words.
-  const ax = await box(`[data-item="${ids.a}"]`);
+  const ax = await showTime(itemById((await readEdit()).timeline, ids.a));
   await page.mouse.click(ax.x + Math.min(40, ax.width / 3), ax.y + ax.height / 2);
   const tl = (await readEdit()).timeline;
   const source = itemById(tl, ids.a).source;
@@ -697,7 +783,7 @@ await step("a portrait phone clip (stored landscape, display rotation 90) previe
   // A new edit from the film's assets: the two clips and the phone clip, in a landscape edit.
   await dock("Edit timeline", ".edtl, .edempty");
   const before = (await readEdit()).revision;
-  await page.locator(".edhb button", { hasText: "New" }).click();
+  await editAction("New", "New edit…");
   await page.locator(".pop >> text=From the film's assets").first().click();
   const tl = await savedAfter(before, "new edit with the phone clip");
   // The preview's mock makes its new edit from its own shots, so only the app's edit has the clip.
@@ -757,6 +843,11 @@ await step(`a ${LONG.clips}-clip edit written by the chat renders at 1080p with 
     else await page.waitForTimeout(250);
   }
   assert(loaded, "the engine does not have the written edit after 15 s");
+  // Its first shots, at the start of the tracks (only what is on screen is drawn).
+  await page.evaluate(() => {
+    const s = document.querySelector(".edscroll");
+    if (s) s.scrollLeft = 0;
+  });
   await page.waitForSelector('[data-item^="long-"]', { timeout: 15000 }).catch(() => {
     throw new Error("the Edit dock did not reload the edit the chat wrote");
   });
@@ -768,7 +859,7 @@ await step(`a ${LONG.clips}-clip edit written by the chat renders at 1080p with 
   try {
     await watch.ready;
     const r0 = Date.now();
-    await page.locator(".edhb button", { hasText: "Render" }).first().click();
+    await editAction("Render", "Render…");
     await page.locator(".pop >> text=H.264 (MP4)").first().click();
     await page.waitForFunction(() => /Rendered to .+\.|could not/i.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: 1800000, polling: 500 });
     seconds = (Date.now() - r0) / 1000;
