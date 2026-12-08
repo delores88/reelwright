@@ -15,7 +15,7 @@
 // ?scriptgate=draft: the sample film's script review is a pending 0.3 first draft (preview/draft.ts).
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { DirectorTurn, JobView, Note, OpinionJob, OpinionReport, PreparedReport, ReportClient, ReviewPolicies, ScriptReview, StageId, Writer } from "../engine";
+import type { DirectorTurn, JobView, Note, OpinionJob, OpinionReport, PreparedReport, ReportClient, ReviewPolicies, ScopeSize, ScriptReview, StageId, Writer } from "../engine";
 import { details, library, LIBRARY_CHAT, MAIN_CHAT, NOTES, PROVIDERS, REVIEW_CHAT, ROOT, sampleJob, sampleReview, sampleScenes, sampleSelectionId, shortScenes, START_CHAT } from "./sample";
 import * as s3 from "./slice3";
 import * as s4p from "./slice4";
@@ -887,7 +887,7 @@ export function installPreview() {
         // is in state/finish.ts.
         case "harness_scopes":
           await new Promise((go) => setTimeout(go, 200));
-          return previewScopes(Number((args as { at: number }).at) || 0);
+          return previewScopes(Number((args as { at: number }).at) || 0, (args as { size?: ScopeSize }).size);
         case "harness_gpu":
           return q.get("gpu") !== "0";
         case "film_stems_plan":
