@@ -4,7 +4,7 @@
 // menu, and each mode remembers its own docks.
 import { For, Match, Show, Switch } from "solid-js";
 import { isOpen, setUi, ui } from "../state/ui";
-import { askRelease, releaseAll, setAskRelease } from "../shell/actions";
+import { askRelease, byHandCount, releaseAll, setAskRelease } from "../shell/actions";
 import Gutter from "../shell/Gutter";
 import { I } from "../ui/icons";
 import DirectorDock from "./Director";
@@ -16,7 +16,6 @@ import ReviewBoard from "./ReviewBoard";
 import ReviewAudio from "./ReviewAudio";
 import { ReviewCut, ReviewMusic } from "./ReviewStage";
 import { review } from "../state/review";
-import { pinnedIds } from "../state/settings";
 
 export function directorWidth() {
   return Math.max(320, Math.min(760, ui.directorWidth[ui.view]));
@@ -87,7 +86,7 @@ export default function Studio() {
           <div class="relq">
             <I n="lock" s="s" />
             <span>
-              Back in Auto. Keep the {pinnedIds().length} setting{pinnedIds().length === 1 ? "" : "s"} you set by hand, or let Auto choose them again?
+              Back in Auto. Keep the {byHandCount()} setting{byHandCount() === 1 ? "" : "s"} you set by hand, or let Auto choose them again?
             </span>
             <span class="grow" />
             <button type="button" class="tbn pl" onClick={() => setAskRelease(false)}>

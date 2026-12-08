@@ -223,6 +223,76 @@ fn undo_steps_over_unreadable_versions_and_failed_saves_keep_nothing() {
     }
 }
 
+/// Set by hand (docs/TIMELINE.md): a clip, its linked sound and a title each carry
+/// `effects.set_by_hand`. A load and a save through the model keep every list (and the values
+/// beside it) as written, a second round trip changes nothing, and Finish's edits still read the
+/// clips: the list is not an effect the renderer knows.
+#[test]
+fn set_by_hand_lists_survive_load_and_save_and_the_clips_still_render() {
+    const BY_HAND: &str = r#"{
+  "version": 1, "fps": 30, "width": 1920, "height": 1080, "sample_rate": 48000,
+  "tracks": [
+    { "id": "V1", "kind": "video", "items": [
+      { "id": "c1", "kind": "clip", "source": "assets/A001.mov", "in": 2.0, "out": 6.5, "at": 0.0, "speed": 0.5, "link": "c1a",
+        "effects": { "exposure": 0.2, "log": "slog3",
+                     "color": { "gain": { "r": 0.1, "g": 0, "b": -0.05, "y": 0 }, "curves": { "r": [[0, 0], [0.5, 0.6], [1, 1]] } },
+                     "set_by_hand": ["color.curves.r", "color.gain", "exposure", "item.speed"] } }
+    ] },
+    { "id": "V2", "kind": "video", "items": [
+      { "id": "t1", "kind": "title", "text": "Opening day", "at": 1, "duration": 4,
+        "effects": { "set_by_hand": ["item.duration", "item.text"] } }
+    ] },
+    { "id": "A1", "kind": "audio", "items": [
+      { "id": "c1a", "kind": "clip", "source": "assets/A001.mov", "in": 2.0, "out": 6.5, "at": 0.0, "speed": 0.5, "link": "c1",
+        "effects": { "gain_db": -3, "fade_in": 0.5, "audio": { "cleanup": 1, "deess": 0.4 },
+                     "set_by_hand": ["audio.cleanup", "audio.deess", "gain_db", "item.speed"] } }
+    ] }
+  ]
+}"#;
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let path = film.join(FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, BY_HAND).unwrap();
+    let written: Value = serde_json::from_str(BY_HAND).unwrap();
+    let item = |v: &Value, track: usize| v["tracks"][track]["items"][0].clone();
+
+    // Load: the model holds each list where the file has it (a clip's effects; a title's extra).
+    let opened = load(film).unwrap();
+    let t = opened.timeline.clone().unwrap();
+    let Item::Clip(pic) = &t.tracks[0].items[0] else { panic!("c1 is a clip") };
+    let Item::Title(title) = &t.tracks[1].items[0] else { panic!("t1 is a title") };
+    let Item::Clip(snd) = &t.tracks[2].items[0] else { panic!("c1a is a clip") };
+    assert_eq!(pic.effects["set_by_hand"], json!(["color.curves.r", "color.gain", "exposure", "item.speed"]));
+    assert_eq!(snd.effects["set_by_hand"], json!(["audio.cleanup", "audio.deess", "gain_db", "item.speed"]));
+    assert_eq!(title.extra["effects"], json!({ "set_by_hand": ["item.duration", "item.text"] }));
+
+    // Save over the revision it was opened at: every item's effects come back exactly as written.
+    let saved = save(film, &t, &opened.revision).unwrap();
+    let back: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for (track, id) in [(0, "c1"), (1, "t1"), (2, "c1a")] {
+        assert_eq!(item(&back, track)["id"], id);
+        assert_eq!(item(&back, track)["effects"], item(&written, track)["effects"], "{id}'s effects after a save");
+    }
+    // The values the lists name are the file's own: speed, the title's text and length.
+    assert_eq!((item(&back, 0)["speed"].clone(), item(&back, 2)["speed"].clone()), (json!(0.5), json!(0.5)));
+    assert_eq!((item(&back, 1)["text"].clone(), item(&back, 1)["duration"].clone()), (json!("Opening day"), json!(4.0)));
+
+    // A second load and save: the same bytes, no new version.
+    let again = load(film).unwrap();
+    assert_eq!(again.revision, saved.revision);
+    assert_eq!(again.timeline.as_ref(), Some(&t));
+    assert_eq!(save(film, again.timeline.as_ref().unwrap(), &again.revision).unwrap().revision, saved.revision);
+    assert_eq!(versions(film).len(), 1);
+
+    // Finish's edits read both clips with the list in place, and the list is still there after.
+    let e = render::edits("c1", &pic.effects).unwrap();
+    assert_eq!((e.exposure, e.log), (0.2, Some(crate::logfootage::Log::Slog3)));
+    let a = render::edits("c1a", &snd.effects).unwrap();
+    assert_eq!((a.gain_db, a.fade_in), (-3.0, 0.5));
+    assert_eq!(pic.effects["set_by_hand"].as_array().map(Vec::len), Some(4));
+}
+
 #[test]
 fn new_edits_start_from_the_chats_clips_or_the_assets() {
     let dir = tempfile::tempdir().unwrap();

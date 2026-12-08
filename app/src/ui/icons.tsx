@@ -71,6 +71,8 @@ const P: Record<string, string> = {
   eyeoff: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><path d="M4 20 20 4"/>',
   lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
   unlock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 7.6-1.7"/>',
+  // A value the user set by hand (state/byhand.ts): a push pin.
+  pin: '<path d="M8.5 3.5h7M10 3.5v6.2L7 13.5h10l-3-3.8V3.5M12 13.5v7"/>',
   float: '<rect x="8.5" y="4" width="11.5" height="11.5" rx="2"/><path d="M15.5 15.5v3A1.5 1.5 0 0 1 14 20H5.5A1.5 1.5 0 0 1 4 18.5V10a1.5 1.5 0 0 1 1.5-1.5h3"/>',
   text: '<path d="M5 6.5v-2h14v2M12 4.5v15M9 19.5h6"/>',
   hash: '<path d="M9.5 4 7.5 20M16.5 4l-2 16M4.5 9h15.5M4 15h15.5"/>',
