@@ -1,0 +1,362 @@
+// The Edit dock's state (0.7.0): the film's timeline (edit/timeline.json) as the Studio edits it.
+// Every change is applied here at once and saved behind it, one save at a time, each carrying the
+// revision it started from; a refused save (the chat changed the file) reloads the newest version.
+// Undo is the engine's (timeline_undo, from edit/.versions); Redo saves the undone timeline again.
+// The chat's own edits arrive as `timeline-changed` and reload without losing the selection.
+import { createEffect, createRoot, createSignal, on } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
+import { inTauri, isPreview, mediaUrl, studio } from "../engine";
+import { timeline as api, isStale, type Interchange, type NewFrom, type Revision, type Timeline } from "../engine/timeline";
+import type { Format } from "./finish";
+import { film, seek as seekPlayer } from "./film";
+import { isOpen } from "./ui";
+import * as ops from "./editops";
+import { setTranscriptFocus } from "./transcript";
+
+interface EdState {
+  /** The film whose edit is loaded. */
+  path: string | null;
+  loading: boolean;
+  /** Read once for this film (a null timeline then means the film has no edit yet). */
+  loaded: boolean;
+  revision: Revision | null;
+  /** Saves still on their way. */
+  saving: number;
+  rendering: null | "preview" | "final";
+  pct: number;
+  /** The newest preview render (film-relative) and the revision it was made from. */
+  preview: string | null;
+  previewRev: Revision | null;
+  /** Files this session exported, film-relative, newest first (Import offers them). */
+  exports: string[];
+  /** What the dock says under its toolbar: the last thing that happened that the user should know. */
+  note: string | null;
+  canUndo: boolean;
+}
+export const [ed, setEd] = createStore<EdState>({ path: null, loading: false, loaded: false, revision: null, saving: 0, rendering: null, pct: 0, preview: null, previewRev: null, exports: [], note: null, canUndo: false });
+
+/** The timeline the dock draws: the committed one, or a drag's preview of the next one. Keyed by id. */
+export const [view, setView] = createStore<{ tl: Timeline | null }>({ tl: null });
+/** The committed timeline as a plain object: what operations start from. */
+let current: Timeline | null = null;
+export const committed = () => current;
+const [version, setVersion] = createSignal(0);
+/** Changes whenever the committed timeline does. */
+export const edVersion = version;
+
+export const [sel, setSel] = createSignal<string[]>([]);
+/** The edit's playhead, in timeline seconds. */
+export const [ph, setPh] = createSignal(0);
+
+let redoStack: Timeline[] = [];
+let gen = 0;
+let chain: Promise<void> = Promise.resolve();
+const settled = () => chain;
+
+const why = (e: unknown, fallback: string) => {
+  const err = e as { title?: string; detail?: string } | null;
+  return err?.title ? `${err.title}. ${err.detail ?? ""}`.trim() : fallback;
+};
+export const say = (note: string | null) => setEd("note", note);
+
+/** Draw a timeline (a drag's preview, or the committed one again). */
+export function show(tl: Timeline | null) {
+  setView("tl", tl ? reconcile(structuredClone(tl), { key: "id" }) : null);
+}
+function setCurrent(tl: Timeline | null) {
+  current = tl;
+  show(tl);
+  setVersion((v) => v + 1);
+  // Items that are gone leave the selection; the rest of it stays.
+  if (tl) {
+    const ids = ops.allIds(tl);
+    setSel((s) => (s.every((id) => ids.has(id)) ? s : s.filter((id) => ids.has(id))));
+  } else setSel([]);
+}
+
+/** Read the film's edit (on opening the dock or the film, after a refused save, or when the chat changed it). */
+export async function load(path: string | null, keepNote = false) {
+  if (!path) {
+    gen++;
+    setEd({ path: null, loaded: false, revision: null, preview: null, previewRev: null, exports: [], note: null, canUndo: false });
+    redoStack = [];
+    setCurrent(null);
+    return;
+  }
+  const g = ++gen;
+  const fresh = ed.path !== path;
+  setEd({ path, loading: true, ...(fresh ? { loaded: false, preview: null, previewRev: null, exports: [], canUndo: false } : {}), ...(keepNote ? {} : { note: null }) });
+  if (fresh) {
+    redoStack = [];
+    setCurrent(null);
+    setPh(0);
+  }
+  try {
+    const doc = await api.get(path);
+    if (g !== gen || ed.path !== path) return;
+    setEd({ revision: doc.revision, loaded: true });
+    setCurrent(doc.timeline);
+  } catch (e) {
+    if (g !== gen) return;
+    setEd({ loaded: true });
+    say(why(e, "The film's edit could not be read."));
+  } finally {
+    if (g === gen) setEd("loading", false);
+  }
+}
+
+/** Apply a change: drawn now, saved behind it. Any new change clears Redo. */
+export function commit(next: Timeline, keepRedo = false) {
+  if (!ed.path || !current || next === current) return;
+  if (!keepRedo) redoStack = [];
+  setCurrent(next);
+  setEd("canUndo", true);
+  save(next);
+}
+
+/**
+ * Tell the rest of the window (the Transcript panel) that the file on disk is now this timeline at
+ * this revision, so its next change carries the right base. Every write from this store sends it;
+ * the listener below ignores a revision it already holds, so it does not loop.
+ */
+function announce(path: string, timeline: Timeline | null, revision: Revision) {
+  window.dispatchEvent(new CustomEvent("rw-timeline-saved", { detail: { path, timeline, revision } }));
+}
+
+function save(tl: Timeline) {
+  const path = ed.path!;
+  const g = gen;
+  setEd("saving", (n) => n + 1);
+  chain = chain.then(async () => {
+    try {
+      if (g !== gen || ed.path !== path || ed.revision === null) return;
+      const r = await api.save(path, tl, ed.revision);
+      if (g === gen) {
+        setEd("revision", r.revision);
+        announce(path, tl, r.revision);
+      }
+    } catch (e) {
+      if (g !== gen) return;
+      // Anything queued behind this save was built on the refused state: it is dropped with it.
+      gen++;
+      redoStack = [];
+      say(isStale(e) ? "The edit changed since you opened it, so your last change was not saved. It now shows the newest version." : why(e, "The edit could not be saved. It now shows the version on disk."));
+      await load(path, true);
+    } finally {
+      setEd("saving", (n) => Math.max(0, n - 1));
+    }
+  });
+}
+
+/** Undo the newest saved change (the engine's version history, so the chat's edits undo too). */
+export async function undo() {
+  const path = ed.path;
+  if (!path || !current) return;
+  await settled();
+  const before = current;
+  try {
+    const doc = await api.undo(path);
+    if (ed.path !== path) return;
+    gen++;
+    redoStack.push(before);
+    setEd({ revision: doc.revision, canUndo: true });
+    setCurrent(doc.timeline);
+    announce(path, doc.timeline, doc.revision);
+    say(null);
+  } catch (e) {
+    say(why(e, "Nothing to undo."));
+  }
+}
+export const canRedo = () => version() >= 0 && redoStack.length > 0;
+/** Redo: save the timeline the last Undo took back. */
+export async function redo() {
+  const next = redoStack.pop();
+  if (!next || !ed.path) return;
+  await settled();
+  commit(next, true);
+  setVersion((v) => v + 1);
+}
+
+/** A new edit for the film: its chat-made clips in order, its assets, or nothing. */
+export async function createEdit(from: NewFrom) {
+  const path = ed.path ?? film.path;
+  if (!path) return;
+  await settled();
+  try {
+    const doc = await api.create(path, from);
+    if (film.path !== path) return;
+    gen++;
+    redoStack = [];
+    setEd({ path, revision: doc.revision, loaded: true, canUndo: true, note: null });
+    setCurrent(doc.timeline);
+    announce(path, doc.timeline, doc.revision);
+    setSel([]);
+    setPh(0);
+  } catch (e) {
+    say(why(e, "The new edit could not be made."));
+  }
+}
+
+/** The player is showing the newest preview render of this edit. */
+export const playerOnEdit = () => {
+  const c = playerClip();
+  return !!c && !!ed.preview && c.film === ed.path && c.path === ed.preview;
+};
+// Set by studio/Edit.tsx (it imports the player), so this module stays free of the player's imports.
+let playerClip: () => { film: string; path: string } | null = () => null;
+let playIn: (path: string, rel: string, at: number) => Promise<void> = async () => {};
+export function bindPlayer(clip: typeof playerClip, play: typeof playIn) {
+  playerClip = clip;
+  playIn = play;
+}
+/** The preview render is older than the edit. */
+export const previewStale = () => !!ed.preview && ed.previewRev !== ed.revision;
+
+/** Move the edit's playhead (and the player's, when it shows this edit's preview). */
+export function seekEdit(t: number) {
+  const end = current ? ops.total(current) : 0;
+  const to = Math.max(0, Math.min(Math.max(end, 0), t));
+  setPh(to);
+  if (playerOnEdit()) seekPlayer(to);
+}
+
+/** Render the edit: a preview plays in the player; a final goes to the film's out folder. */
+export async function renderEdit(quality: "preview" | "final", format: Format = "h264") {
+  const path = ed.path;
+  if (!path || !current || ed.rendering) return;
+  await settled();
+  const rev = ed.revision;
+  setEd({ rendering: quality, pct: 0 });
+  say(null);
+  try {
+    const rel = await api.render(path, quality, format);
+    if (ed.path !== path) return;
+    if (quality === "preview") {
+      setEd({ preview: rel, previewRev: rev });
+      await playIn(path, rel, ph());
+    } else say(`Rendered to ${rel}.`);
+  } catch (e) {
+    say(why(e, "The edit could not be rendered."));
+  } finally {
+    setEd({ rendering: null, pct: 0 });
+  }
+}
+
+export const EXPORTS: { to: Interchange; label: string; note: string }[] = [
+  { to: "otio", label: "OpenTimelineIO (.otio) for DaVinci Resolve", note: "Resolve: File > Import > Timeline" },
+  { to: "fcpxml", label: "FCPXML for Final Cut Pro", note: "Final Cut: File > Import > XML" },
+  { to: "xml", label: "XML for Premiere Pro", note: "Premiere: File > Import" },
+  { to: "edl", label: "EDL (CMX 3600, picture only)", note: "One video track, for any editor" },
+];
+export async function exportEdit(to: Interchange) {
+  const path = ed.path;
+  if (!path || !current) return;
+  await settled();
+  try {
+    const rel = await api.export(path, to);
+    setEd("exports", (x) => [rel, ...x.filter((p) => p !== rel)]);
+    say(`Exported to ${rel}. ${EXPORTS.find((e) => e.to === to)?.note ?? ""}.`);
+  } catch (e) {
+    say(why(e, "The edit could not be exported."));
+  }
+}
+export async function importEdit(file: string) {
+  const path = ed.path ?? film.path;
+  if (!path) return;
+  await settled();
+  try {
+    const doc = await api.import(path, file);
+    gen++;
+    redoStack = [];
+    setEd({ path, revision: doc.revision, loaded: true, canUndo: true });
+    setCurrent(doc.timeline);
+    announce(path, doc.timeline, doc.revision);
+    setSel([]);
+    say(`Imported ${file}. Undo puts the previous edit back.`);
+  } catch (e) {
+    say(why(e, "That file could not be imported."));
+  }
+}
+
+/* ------------------------------------------------------------ source lengths */
+
+const lengths = new Map<string, number | null>();
+/** A source's length in seconds when known (the asset index, or the file's own metadata). */
+export const ctx: ops.Ctx = {
+  srcDur: (source) => {
+    const v = lengths.get(source);
+    if (v === undefined) probe(source);
+    return v ?? undefined;
+  },
+};
+export function knowLength(source: string, seconds: number | null) {
+  if (seconds && seconds > 0) lengths.set(source, seconds);
+}
+const AUDIO = /\.(wav|mp3|m4a|aac|flac|ogg|opus)$/i;
+function probe(source: string) {
+  const path = ed.path;
+  if (!path || lengths.has(source) || (!inTauri() && !isPreview())) return;
+  lengths.set(source, null);
+  void studio
+    .harnessMedia(path, source)
+    .then((m) => {
+      const el = document.createElement(AUDIO.test(source) ? "audio" : "video");
+      el.preload = "metadata";
+      el.muted = true;
+      el.onloadedmetadata = () => {
+        if (Number.isFinite(el.duration) && el.duration > 0) lengths.set(source, el.duration);
+        el.removeAttribute("src");
+        el.load();
+      };
+      el.src = mediaUrl(m);
+    })
+    .catch(() => {});
+}
+
+/* ------------------------------------------------------------ wiring */
+
+createRoot(() => {
+  // The Transcript panel shows the words of the selected clip (its picture before its sound), or
+  // follows the playhead when nothing selected has words: only footage dropped into the film's assets does.
+  createEffect(
+    on(sel, (ids) => {
+      const tl = current;
+      const hits = tl ? ids.map((id) => ops.find(tl, id)).filter((h) => !!h && h.item.kind === "clip" && h.item.source.startsWith("assets/")) : [];
+      const pick = hits.find((h) => h!.track.kind === "video") ?? hits[0];
+      setTranscriptFocus(pick?.item.id ?? null);
+    }),
+  );
+  // Load the edit while the dock is open, for the film that is open.
+  createEffect(
+    on(
+      () => [film.path, isOpen("edit")] as const,
+      ([path, open]) => {
+        if (!open) return;
+        if (path !== ed.path || !ed.loaded) void load(path);
+      },
+    ),
+  );
+  if (inTauri() || isPreview()) {
+    void api.onProgress((p) => ed.rendering && setEd("pct", p));
+    // The chat (or anyone else) wrote the file: read it again, keeping the selection and the playhead.
+    void api.onChanged(async (e) => {
+      if (!ed.path || e.path !== ed.path) return;
+      await settled();
+      if (e.revision === ed.revision) return;
+      redoStack = [];
+      await load(ed.path, true);
+      say("The chat changed the edit. It now shows that version; your selection is kept.");
+    });
+  }
+  // The Transcript panel cut words (transcript_cut saved the file): take its timeline as it is.
+  window.addEventListener("rw-timeline-saved", (ev) => {
+    const d = (ev as CustomEvent<{ path: string; timeline: Timeline | null; revision: Revision }>).detail;
+    if (!d || !ed.path || d.path !== ed.path || d.revision === ed.revision) return;
+    void settled().then(() => {
+      if (ed.path !== d.path) return;
+      redoStack = [];
+      setEd({ revision: d.revision, canUndo: true });
+      setCurrent(d.timeline);
+    });
+  });
+});

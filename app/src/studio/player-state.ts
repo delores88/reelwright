@@ -21,8 +21,11 @@ export interface Source {
 }
 
 export const [source, setSource] = createSignal<Source | null>(null);
-/** A film session's video in the player (0.5): what the chat made, played like the film itself. */
-export const [sessionClip, setSessionClip] = createSignal<{ film: string; path: string; title: string; url: string } | null>(null);
+/**
+ * A film session's video in the player (0.5): what the chat made, played like the film itself.
+ * `edit` marks the Edit dock's preview render (0.7), which plays even in a film with scenes.
+ */
+export const [sessionClip, setSessionClip] = createSignal<{ film: string; path: string; title: string; url: string; edit?: boolean } | null>(null);
 export const [playing, setPlaying] = createSignal(false);
 /** 1 for normal play, 2 or 4 after L pressed again, negative while J rewinds. */
 export const [speed, setSpeed] = createSignal(1);
@@ -37,7 +40,7 @@ const clamp = (t: number) => Math.max(0, Math.min(film.total, t));
 /** The best source for time t: the film when it is made, else the scene's render. */
 function sourceAt(t: number): Source | null {
   const c = sessionClip();
-  if (c && c.film === film.path && !film.scenes.length) return { kind: "session", url: c.url, offset: 0 };
+  if (c && c.film === film.path && (!film.scenes.length || c.edit)) return { kind: "session", url: c.url, offset: 0 };
   const m = film.media;
   if (!m) return null;
   if (m.film) return { kind: "film", url: mediaUrl(m.film), offset: 0 };

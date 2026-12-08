@@ -24,7 +24,6 @@ import {
   revealFilm,
   setMode,
   setReviewSettingsOpen,
-  show,
   stopJob,
   tell,
   toggleRecording,
@@ -38,10 +37,11 @@ import { selectedFilms } from "../state/library";
 import { closeReview, openAudio, openBoard, openReview, openStageArea, review } from "../state/review";
 import type { MenuItem } from "./overlay";
 import { checkEngine, runHardwareCheck, setSetup } from "../state/slice4";
-import { openSocials } from "../state/socialsNav";
 import { act, nextStep } from "../state/updates";
 import { checkAi, setOnboardingOpen } from "../state/onboarding";
 import { setReportOpen } from "./report";
+import { goEdit, goView } from "./nav";
+import { closeAnimator } from "../studio/Animate";
 
 export interface Command {
   label: string;
@@ -80,14 +80,15 @@ const DOCK_KEYS: Partial<Record<DockId, string>> = {
   accounts: "Ctrl+Alt+P",
   projects: "Ctrl+Alt+O",
   details: "Ctrl+Alt+T",
+  edit: "Ctrl+Alt+V",
 };
 
 export const COMMANDS: Record<string, Command> = {
   // File
   "film.new": { label: "New film", accel: "Ctrl+N", icon: "plus", run: () => void newFilm() },
-  "view.library": { label: "Library", accel: "Ctrl+L", icon: "library", run: () => show("library") },
+  "view.library": { label: "Library", accel: "Ctrl+L", icon: "library", run: () => goView("library") },
   "view.navigator": { label: "Projects and chats panel", accel: "Ctrl+B", icon: "list", run: toggleNav, checked: () => navOpen() },
-  "film.projects": { label: "Manage projects and films…", icon: "library", run: () => show("library") },
+  "film.projects": { label: "Manage projects and films…", icon: "library", run: () => goView("library") },
   "film.chats": { label: "Manage chats…", icon: "newchat", run: () => void openChatsManager() },
   "film.phone": { label: "Use chats on your phone…", icon: "phone", run: () => void import("../studio/Phone").then((m) => m.phoneHelp()) },
   "film.open": { label: "Open the selected film", accel: "Ctrl+O", icon: "studio", run: () => void openFromLibrary(), enabled: () => ui.view === "library" },
@@ -121,10 +122,10 @@ export const COMMANDS: Record<string, Command> = {
   "edit.ask": { label: "Ask the Director", accel: "Ctrl+J", icon: "note", run: () => setFocusTick((n) => n + 1) },
   "edit.palette": { label: "Command palette", accel: "Ctrl+K", icon: "search", run: () => tell("Not built yet: the command palette (next round)", "stub") },
   // View
-  "view.studio": { label: "Studio", accel: "Ctrl+1", icon: "studio", run: () => show("studio"), checked: () => ui.view === "studio" },
-  "view.library2": { label: "Library", accel: "Ctrl+2", icon: "library", run: () => show("library"), checked: () => ui.view === "library" },
-  "view.machines": { label: "Machines", accel: "Ctrl+3", icon: "machines", run: () => show("machines"), checked: () => ui.view === "machines" },
-  "view.socials": { label: "Socials", accel: "Ctrl+4", icon: "globe", run: () => openSocials(), checked: () => ui.view === "socials" },
+  "view.studio": { label: "Edit", accel: "Ctrl+1", icon: "studio", run: goEdit, checked: () => ui.view === "studio" },
+  "view.library2": { label: "Library", accel: "Ctrl+2", icon: "library", run: () => goView("library"), checked: () => ui.view === "library" },
+  "view.machines": { label: "Machines", accel: "Ctrl+3", icon: "machines", run: () => goView("machines"), checked: () => ui.view === "machines" },
+  "view.socials": { label: "Socials", accel: "Ctrl+4", icon: "globe", run: () => goView("socials"), checked: () => ui.view === "socials" },
   "view.light": { label: "Light", icon: "sun", run: () => setUi("theme", "light"), checked: () => ui.theme === "light" },
   "view.dark": { label: "Dark (charcoal)", icon: "moon", run: () => setUi("theme", "dark"), checked: () => ui.theme === "dark" },
   "view.theme": { label: "Switch light and dark", accel: "Ctrl+Shift+L", run: () => setUi("theme", ui.theme === "dark" ? "light" : "dark") },
@@ -169,18 +170,19 @@ export const COMMANDS: Record<string, Command> = {
   "play.prevScene2": { label: "Previous scene", accel: "PageUp", run: () => transport("prevScene"), enabled: hasFilm },
   "play.nextScene2": { label: "Next scene", accel: "PageDown", run: () => transport("nextScene"), enabled: hasFilm },
   // Machines
-  "machines.add": { label: "Add a render helper...", icon: "plus", run: () => show("machines") },
-  "machines.test": { label: "Test render on a helper...", icon: "playc", run: () => show("machines") },
+  "machines.add": { label: "Add a render helper...", icon: "plus", run: () => goView("machines") },
+  "machines.test": { label: "Test render on a helper...", icon: "playc", run: () => goView("machines") },
   "machines.hardware": { label: "Hardware check...", icon: "chip", run: () => void runHardwareCheck() },
   // Tools
   "tools.recorder": { label: "Record a clip", accel: "Ctrl+Shift+R", icon: "rec", run: toggleRecording },
   "tools.recorderDock": { label: "Recorder dock", icon: "mic2", run: () => toggleDock("recorder"), checked: () => isOpen("recorder") },
   "tools.dictate": { label: "Dictate into the composer", accel: "Ctrl+Shift+M", icon: "mic", run: () => void pending.dictate() },
-  "tools.accounts": { label: "Socials and accounts", icon: "user", run: () => openSocials() },
+  "tools.accounts": { label: "Socials and accounts", icon: "user", run: () => goView("socials") },
   "tools.engine": {
     label: "Get the film engine...",
     icon: "download",
     run: () => {
+      void closeAnimator();
       setSetup({ open: true, skipped: false });
       void checkEngine(false);
     },
@@ -226,7 +228,7 @@ export const MENUS: { name: string; items: string[] }[] = [
   { name: "View", items: ["view.studio", "view.library2", "view.machines", "view.socials", "view.animate", "view.navigator", "-", "view.script", "view.board", "view.audio", "view.music", "view.cut", "-", "view.light", "view.dark", "view.theme"] },
   {
     name: "Docks",
-    items: ["dock.director", "dock.notes", "dock.issues", "-", "dock.scenes", "dock.contents", "dock.effects", "dock.mixer", "dock.look", "dock.export", "dock.assets", "-", "dock.jobs", "dock.recorder", "dock.accounts", "-", "dock.projects", "dock.details", "-", "docks.side", "docks.lock", "docks.reset"],
+    items: ["dock.director", "dock.notes", "dock.issues", "-", "dock.edit", "dock.scenes", "dock.contents", "dock.effects", "dock.mixer", "dock.look", "dock.export", "dock.assets", "dock.transcript", "-", "dock.jobs", "dock.recorder", "dock.accounts", "-", "dock.projects", "dock.details", "-", "docks.side", "docks.lock", "docks.reset"],
   },
   { name: "Film", items: ["mode.toggle", "-", "film.draft", "film.stop", "film.publish", "-", "film.play", "play.toggle", "play.J", "play.L", "play.prevScene", "play.nextScene", "-", "trim.in", "trim.out", "-", "film.reviews"] },
   { name: "Machines", items: ["view.machines", "machines.add", "machines.test", "machines.hardware", "-", "dock.jobs"] },

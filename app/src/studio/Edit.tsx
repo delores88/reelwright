@@ -1,0 +1,1339 @@
+// The Edit dock (0.7.0): the film's multi-track timeline, a full-width band under the player.
+// Video tracks above (V1 lowest), audio below; clips with poster frames and waveform columns,
+// titles and images as their own items; a ruler with timecode and markers, the playhead, zoom and
+// snapping. Tools: select and move (across tracks too), ripple, roll, slip, blade and title.
+// Every change goes through state/editops.ts (pure) and state/edit.ts (saved with its revision);
+// a drag shows the operation's result live and commits it on release. Only the part of the edit
+// on screen is drawn, so long edits stay quick.
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { mediaUrl, studio } from "../engine";
+import type { Timeline, TlClip, TlItem, TlTrack } from "../engine/timeline";
+import { FORMATS } from "../state/finish";
+import { film, setFilm } from "../state/film";
+import { bins, loadAssets, loadMade, made } from "../state/assets";
+import { isCollapsed } from "../state/ui";
+import {
+  bindPlayer,
+  canRedo,
+  commit,
+  committed,
+  createEdit,
+  ctx,
+  ed,
+  EXPORTS,
+  exportEdit,
+  importEdit,
+  knowLength,
+  ph,
+  playerOnEdit,
+  previewStale,
+  redo,
+  renderEdit,
+  say,
+  seekEdit,
+  sel,
+  setPh,
+  setSel,
+  show,
+  undo,
+  view,
+} from "../state/edit";
+import * as ops from "../state/editops";
+import { dur, endOf, EPS, tc } from "../state/editops";
+import { closeOverlay, contextMenu, menuAt, openOverlay, type MenuItem } from "../shell/overlay";
+import { chord } from "../shell/commands";
+import { revealFilm } from "../shell/actions";
+import { I } from "../ui/icons";
+import { DockFrame } from "./Docks";
+import { playing, refreshSource, sessionClip, setSessionClip, shuttle, toggle } from "./player-state";
+import { frameAt, levelsOf, paint, quant, wavePath } from "./edit/media";
+
+/* ------------------------------------------------------------ layout and local state */
+
+const HEAD = 128;
+const RULER = 36;
+const VH = 56;
+const AH = 44;
+const hOf = (t: TlTrack) => (t.kind === "video" ? VH : AH);
+
+type Tool = "select" | "ripple" | "roll" | "slip" | "blade" | "title";
+const TOOLS: { id: Tool; key: string; icon: string; name: string; tip: string }[] = [
+  { id: "select", key: "V", icon: "pointer", name: "Select", tip: "Select and move (V). Drag a clip's edge to trim it." },
+  { id: "ripple", key: "B", icon: "ripple", name: "Ripple", tip: "Ripple trim (B): trimming an edge moves everything after it." },
+  { id: "roll", key: "R", icon: "roll", name: "Roll", tip: "Roll (R): drag a cut to move it; the clips on both sides change, nothing else moves." },
+  { id: "slip", key: "Y", icon: "slip", name: "Slip", tip: "Slip (Y): drag a clip to show an earlier or later part of its footage; it stays in place." },
+  { id: "blade", key: "C", icon: "cut", name: "Blade", tip: "Blade (C): click a clip to cut it there." },
+  { id: "title", key: "T", icon: "title", name: "Title", tip: "Title (T): click a video track to add a title there." },
+];
+export const [tool, setTool] = createSignal<Tool>("select");
+const [snapOn, setSnapOn] = createSignal(true);
+const [pps, setPps] = createSignal(40);
+const [scrollX, setScrollX] = createSignal(0);
+const [viewW, setViewW] = createSignal(900);
+const [snapLine, setSnapLine] = createSignal<number | null>(null);
+const [marquee, setMarquee] = createSignal<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+const [ownSpeed, setOwnSpeed] = createSignal(0);
+const [focusTitle, setFocusTitle] = createSignal(0);
+
+const tracks = () => (view.tl ? ops.shownTracks(view.tl) : []);
+const totalT = () => (view.tl ? ops.total(view.tl) : 0);
+const fpsOf = () => ops.fpsExact(view.tl?.fps ?? 30);
+/** Room past the end to drop and drag into: 10 s or a quarter of the edit, but never more than half
+    the view, so scrolling to the end of a long edit still shows its last shots. */
+const contentW = () => Math.max(viewW() - HEAD, totalT() * pps() + Math.min((viewW() - HEAD) / 2, Math.max(10, totalT() * 0.25) * pps()));
+const tracksH = () => tracks().reduce((a, t) => a + hOf(t), 0);
+const contentH = () => RULER + tracksH() + 36;
+/** The time range on screen, with a little margin. */
+const range = () => [Math.max(0, scrollX() / pps() - 0.5), (scrollX() + viewW() - HEAD) / pps() + 0.5] as const;
+const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const secs = (t: number) => (t < 10 ? `${t.toFixed(2)} s` : `${t.toFixed(1)} s`);
+
+/* ------------------------------------------------------------ the player */
+
+bindPlayer(
+  () => sessionClip(),
+  async (path, rel, at) => {
+    const url = mediaUrl(await studio.harnessMedia(path, rel));
+    setSessionClip({ film: path, path: rel, title: "Edit preview", url, edit: true });
+    setFilm("playhead", at);
+    refreshSource();
+    setTimeout(() => {
+      if (!playing()) toggle();
+    }, 350);
+  },
+);
+
+/* ------------------------------------------------------------ playing without a preview */
+
+let raf = 0;
+function ownPlay(speed: number) {
+  cancelAnimationFrame(raf);
+  setOwnSpeed(speed);
+  if (!speed) return;
+  const t0 = performance.now();
+  const from = ph();
+  const step = () => {
+    const t = from + ((performance.now() - t0) / 1000) * speed;
+    const end = totalT();
+    if (t <= 0 || t >= end) {
+      seekEdit(Math.max(0, Math.min(end, t)));
+      setOwnSpeed(0);
+      return;
+    }
+    seekEdit(t);
+    raf = requestAnimationFrame(step);
+  };
+  raf = requestAnimationFrame(step);
+}
+const isPlaying = () => (playerOnEdit() ? playing() : ownSpeed() !== 0);
+function togglePlay() {
+  if (playerOnEdit()) return toggle();
+  ownPlay(ownSpeed() ? 0 : 1);
+}
+function shuttleKey(k: "J" | "K" | "L") {
+  if (playerOnEdit()) return shuttle(k);
+  if (k === "K") return ownPlay(0);
+  const dir = k === "L" ? 1 : -1;
+  const cur = ownSpeed();
+  ownPlay(Math.sign(cur) === dir ? Math.min(8, Math.abs(cur) * 2) * dir : dir);
+}
+
+/* ------------------------------------------------------------ edits from keys and buttons */
+
+const tl = () => committed();
+function stepFrames(n: number) {
+  ownPlay(0);
+  const f = 1 / fpsOf();
+  seekEdit(Math.round(ph() / f + n) * f);
+}
+function jumpEdit(dir: 1 | -1) {
+  const t = tl();
+  if (!t) return;
+  const pts = ops.editPoints(t);
+  const now = ph();
+  const to = dir > 0 ? pts.find((p) => p > now + EPS) : [...pts].reverse().find((p) => p < now - EPS);
+  if (to !== undefined) seekEdit(to);
+}
+export function splitHere() {
+  const t = tl();
+  if (!t) return;
+  const at = ph();
+  const fr = ops.frame(t);
+  const spans = (id: string) => {
+    const it = ops.find(t, id)?.item;
+    return !!it && it.at + fr - EPS <= at && endOf(it) - fr + EPS >= at;
+  };
+  const picked = sel().filter(spans);
+  const r = ops.split(t, picked.length ? picked : null, at);
+  if (!r.made.length) return say("Nothing to split at the playhead: put it inside a clip.");
+  commit(r.tl);
+}
+export function deleteSel(ripple: boolean) {
+  const t = tl();
+  if (!t) return;
+  if (!sel().length) return say("Select a clip first (click it), then delete.");
+  commit(ops.remove(t, sel(), ripple));
+  setSel([]);
+}
+export function markerHere() {
+  const t = tl();
+  if (t) commit(ops.addMarker(t, ph()));
+}
+const DEFAULT_DISSOLVE = 1;
+/** Ctrl+D: a dissolve at the cut nearest the playhead (on the selection's tracks when something is selected). */
+export function dissolveHere() {
+  const t = tl();
+  if (!t) return;
+  const chosen = new Set(sel());
+  let best: { b: string; dist: number } | null = null;
+  for (const tr of t.tracks) {
+    if (tr.locked) continue;
+    for (let i = 1; i < tr.items.length; i++) {
+      const a = tr.items[i - 1];
+      const b = tr.items[i];
+      if (a.kind !== "clip" || b.kind !== "clip" || b.at > endOf(a) + EPS) continue;
+      if (chosen.size && !chosen.has(a.id) && !chosen.has(b.id)) continue;
+      const dist = Math.abs(b.at - ph());
+      if (!best || dist < best.dist) best = { b: b.id, dist };
+    }
+  }
+  if (!best || (!chosen.size && best.dist > 5)) return say("Put the playhead near a cut between two clips (or select one of them), then add the dissolve.");
+  addDissolve(best.b, DEFAULT_DISSOLVE);
+}
+function addDissolve(bId: string, d: number) {
+  const t = tl();
+  if (!t) return;
+  if (ops.maxDissolve(t, bId, ctx) < ops.frame(t)) return say("No spare footage at this cut for a dissolve. Trim the end of the first clip or the start of the second to leave some.");
+  commit(ops.dissolve(t, bId, d, ctx));
+}
+function zoomBy(k: number, anchorT = ph()) {
+  zoomTo(pps() * k, anchorT);
+}
+const minPps = () => Math.max(0.5, (viewW() - HEAD - 40) / Math.max(10, totalT() * 2));
+const maxPps = () => fpsOf() * 16;
+let scroller: HTMLDivElement | undefined;
+function zoomTo(next: number, anchorT: number, anchorX?: number) {
+  const p = Math.max(minPps(), Math.min(maxPps(), next));
+  const x = anchorX ?? Math.max(0, Math.min(viewW() - HEAD, anchorT * pps() - scrollX()));
+  setPps(p);
+  queueMicrotask(() => scroller && (scroller.scrollLeft = Math.max(0, anchorT * p - x)));
+}
+export function fit() {
+  setPps(Math.max(0.5, Math.min(maxPps(), (viewW() - HEAD - 24) / Math.max(1, totalT()))));
+  if (scroller) scroller.scrollLeft = 0;
+}
+
+function onKey(e: KeyboardEvent) {
+  const target = e.target as HTMLElement;
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable) return;
+  // A focused button keeps Space and Enter for itself.
+  if (target instanceof HTMLButtonElement && (e.key === " " || e.key === "Enter")) return;
+  if (!tl()) return;
+  if (e.key === "Escape" && drag) {
+    cancelDrag();
+    e.preventDefault();
+    return;
+  }
+  const c = chord(e);
+  const toolKey = TOOLS.find((x) => x.key === c);
+  const map: Record<string, () => void> = {
+    Space: togglePlay,
+    J: () => shuttleKey("J"),
+    K: () => shuttleKey("K"),
+    L: () => shuttleKey("L"),
+    Left: () => stepFrames(-1),
+    Right: () => stepFrames(1),
+    "Shift+Left": () => stepFrames(-Math.round(fpsOf())),
+    "Shift+Right": () => stepFrames(Math.round(fpsOf())),
+    Up: () => jumpEdit(-1),
+    Down: () => jumpEdit(1),
+    Home: () => seekEdit(0),
+    End: () => seekEdit(totalT()),
+    S: splitHere,
+    Delete: () => deleteSel(false),
+    Backspace: () => deleteSel(false),
+    "Shift+Delete": () => deleteSel(true),
+    "Shift+Backspace": () => deleteSel(true),
+    M: markerHere,
+    "Ctrl+D": dissolveHere,
+    "Ctrl+Z": () => void undo(),
+    "Ctrl+Y": () => void redo(),
+    "Ctrl+Shift+Z": () => void redo(),
+    "Ctrl+A": () => setSel(tl()!.tracks.filter((t) => !t.locked).flatMap((t) => t.items.map((i) => i.id))),
+    Escape: () => setSel([]),
+  };
+  let fn = map[c];
+  if (!fn && toolKey) fn = () => setTool(toolKey.id);
+  if (!fn && !e.ctrlKey && !e.altKey && (e.key === "=" || e.key === "+")) fn = () => zoomBy(1.5);
+  if (!fn && !e.ctrlKey && !e.altKey && e.key === "-") fn = () => zoomBy(1 / 1.5);
+  if (!fn && !e.ctrlKey && !e.altKey && e.key === "\\") fn = fit;
+  if (!fn) return;
+  e.preventDefault();
+  fn();
+}
+
+/* ------------------------------------------------------------ pointer: hit tests and drags */
+
+type Drag =
+  | { kind: "move"; ids: string[]; primary: string; cx0: number; startRow: number; base: Timeline; moved: boolean; plain: boolean }
+  | { kind: "trim"; id: string; edge: ops.Edge; ripple: boolean; cx0: number; t0: number; base: Timeline; moved: boolean }
+  | { kind: "roll"; a: string; b: string; cx0: number; t0: number; base: Timeline; moved: boolean }
+  | { kind: "slip"; id: string; cx0: number; base: Timeline; speed: number; moved: boolean }
+  | { kind: "dissolve"; b: string; cx0: number; d0: number; fromCut: boolean; base: Timeline; moved: boolean }
+  | { kind: "marker"; index: number; cx0: number; at0: number; base: Timeline; moved: boolean }
+  | { kind: "scrub" }
+  | { kind: "marquee"; x0: number; y0: number; keep: string[] };
+let drag: Drag | null = null;
+let dragNext: Timeline | null = null;
+
+/** The pointer in the content's coordinates (scrolled), and the lane time under it. */
+function at(e: { clientX: number; clientY: number }) {
+  const r = scroller!.getBoundingClientRect();
+  const cx = e.clientX - r.left + scroller!.scrollLeft;
+  const cy = e.clientY - r.top + scroller!.scrollTop;
+  return { cx, cy, t: Math.max(0, (cx - HEAD) / pps()) };
+}
+/** The drawn row under a content y (an index into tracks()), clamped. */
+function rowAt(cy: number): number {
+  let y = RULER;
+  const list = tracks();
+  for (let i = 0; i < list.length; i++) {
+    y += hOf(list[i]);
+    if (cy < y) return i;
+  }
+  return list.length - 1;
+}
+function rowTop(i: number): number {
+  return RULER + tracks().slice(0, i).reduce((a, t) => a + hOf(t), 0);
+}
+const tol = () => 8 / pps();
+function snapTime(t: number, exclude: Set<string> = new Set()): number {
+  const base = tl();
+  if (!snapOn() || !base) {
+    setSnapLine(null);
+    return t;
+  }
+  const hit = ops.snapOffset(ops.snapPoints(base, exclude, ph()), [t], tol());
+  setSnapLine(hit ? hit.at : null);
+  return hit ? hit.at : t;
+}
+
+function selectFor(id: string, e: PointerEvent | MouseEvent): boolean {
+  const t = tl()!;
+  const group = e.altKey ? [id] : ops.withPartners(t, [id]);
+  const was = sel().includes(id);
+  if (e.ctrlKey) setSel(was ? sel().filter((x) => !group.includes(x)) : [...new Set([...sel(), ...group])]);
+  else if (e.shiftKey) setSel([...new Set([...sel(), ...group])]);
+  else if (!was) setSel(group);
+  return was;
+}
+
+function onDown(e: PointerEvent) {
+  if (e.button !== 0 || !scroller) return;
+  const base = tl();
+  if (!base) return;
+  const el = e.target as HTMLElement;
+  if (el.closest(".edhead, .edadd, .edcorner, button, input, select")) return;
+  (scroller.parentElement as HTMLElement).focus({ preventScroll: true });
+  const p = at(e);
+  const marker = el.closest<HTMLElement>("[data-marker]");
+  const trans = el.closest<HTMLElement>("[data-trans]");
+  const cut = el.closest<HTMLElement>("[data-cut]");
+  const edge = el.closest<HTMLElement>("[data-edge]");
+  const itemEl = el.closest<HTMLElement>("[data-item]");
+  const ruler = el.closest(".edruler");
+  const capture = () => scroller!.setPointerCapture(e.pointerId);
+  ownPlay(0);
+  if (marker) {
+    const index = Number(marker.dataset.marker);
+    drag = { kind: "marker", index, cx0: p.cx, at0: base.markers[index]?.at ?? 0, base, moved: false };
+    capture();
+    return;
+  }
+  if (ruler) {
+    drag = { kind: "scrub" };
+    seekEdit(snapTime(p.t));
+    capture();
+    return;
+  }
+  if (trans || cut) {
+    const b = (trans ?? cut)!.dataset.trans ?? cut!.dataset.cut!;
+    const f = ops.find(base, b);
+    if (!f || f.track.locked) return;
+    if (ops.maxDissolve(base, b, ctx) < ops.frame(base) && !trans) {
+      say("No spare footage at this cut for a dissolve. Trim the end of the first clip or the start of the second to leave some.");
+      return;
+    }
+    drag = { kind: "dissolve", b, cx0: p.cx, d0: (f.item as TlClip).transition_in?.duration ?? 0, fromCut: !trans, base, moved: false };
+    capture();
+    return;
+  }
+  if (itemEl) {
+    const id = itemEl.dataset.item!;
+    const f = ops.find(base, id);
+    if (!f) return;
+    if (f.track.locked) {
+      say(`${f.track.name} is locked. Unlock it (the lock by its name) to change what is on it.`);
+      return;
+    }
+    if (tool() === "blade") {
+      const t = snapTime(p.t, new Set());
+      const r = ops.split(base, e.altKey ? [id] : ops.withPartners(base, [id]), t);
+      setSnapLine(null);
+      if (r.made.length) commit(r.tl);
+      return;
+    }
+    if (tool() === "title" && f.track.kind === "video") return placeTitle(p.t, f.track.id);
+    const was = selectFor(id, e);
+    if (edge) {
+      const which = edge.dataset.edge as ops.Edge;
+      if (tool() === "roll") {
+        const nb = f.track.items[f.index + (which === "end" ? 1 : -1)];
+        const pair = which === "end" ? [f.item, nb] : [nb, f.item];
+        if (nb && pair[1].at <= endOf(pair[0]) + EPS) {
+          drag = { kind: "roll", a: pair[0].id, b: pair[1].id, cx0: p.cx, t0: pair[1].at, base, moved: false };
+          capture();
+          return;
+        }
+      }
+      drag = { kind: "trim", id, edge: which, ripple: tool() === "ripple", cx0: p.cx, t0: which === "start" ? f.item.at : endOf(f.item), base, moved: false };
+      capture();
+      return;
+    }
+    if (tool() === "slip" && f.item.kind === "clip") {
+      drag = { kind: "slip", id, cx0: p.cx, base, speed: f.item.speed || 1, moved: false };
+      capture();
+      return;
+    }
+    if (e.ctrlKey && was) return;
+    const ids = ops.withPartners(base, sel().includes(id) ? sel() : [id]);
+    drag = { kind: "move", ids, primary: id, cx0: p.cx, startRow: rowAt(p.cy), base, moved: false, plain: !e.ctrlKey && !e.shiftKey && was };
+    capture();
+    return;
+  }
+  // Empty track space.
+  const row = tracks()[rowAt(p.cy)];
+  if (tool() === "title" && row?.kind === "video") return placeTitle(p.t, row.id);
+  if (!e.ctrlKey && !e.shiftKey) setSel([]);
+  drag = { kind: "marquee", x0: p.cx, y0: p.cy, keep: sel() };
+  capture();
+}
+
+function placeTitle(t: number, trackId: string) {
+  const base = tl();
+  if (!base) return;
+  const r = ops.addTitle(base, snapTime(t), trackId);
+  setSnapLine(null);
+  commit(r.tl);
+  setSel([r.id]);
+  setTool("select");
+  setFocusTitle((n) => n + 1);
+}
+
+function onMove(e: PointerEvent) {
+  if (!drag || !scroller) return;
+  // Near an edge, the view scrolls along.
+  const r = scroller.getBoundingClientRect();
+  if (e.clientX > r.right - 28) scroller.scrollLeft += 14;
+  else if (e.clientX < r.left + HEAD + 20 && scroller.scrollLeft > 0) scroller.scrollLeft -= 14;
+  const p = at(e);
+  const d = drag;
+  switch (d.kind) {
+    case "scrub":
+      seekEdit(snapTime(p.t));
+      return;
+    case "marquee": {
+      setMarquee({ x0: d.x0, y0: d.y0, x1: p.cx, y1: p.cy });
+      const [x0, x1] = [Math.min(d.x0, p.cx), Math.max(d.x0, p.cx)];
+      const [y0, y1] = [Math.min(d.y0, p.cy), Math.max(d.y0, p.cy)];
+      const t0 = (x0 - HEAD) / pps();
+      const t1 = (x1 - HEAD) / pps();
+      const hits: string[] = [];
+      tracks().forEach((tr, i) => {
+        const top = rowTop(i);
+        if (tr.locked || top + hOf(tr) < y0 || top > y1) return;
+        for (const it of tr.items) if (endOf(it) > t0 && it.at < t1) hits.push(it.id);
+      });
+      setSel([...new Set([...d.keep, ...ops.withPartners(tl()!, hits)])]);
+      return;
+    }
+  }
+  const dx = p.cx - d.cx0;
+  if (!d.moved && Math.abs(dx) < 3 && !(d.kind === "move" && rowAt(p.cy) !== d.startRow)) return;
+  d.moved = true;
+  let next: Timeline = d.base;
+  switch (d.kind) {
+    case "move": {
+      const moving = new Set(d.ids);
+      const items = d.ids.map((id) => ops.find(d.base, id)?.item).filter((x): x is TlItem => !!x);
+      let dt = dx / pps();
+      const lo = Math.min(...items.map((i) => i.at));
+      const hi = Math.max(...items.map(endOf));
+      if (snapOn()) {
+        const hit = ops.snapOffset(ops.snapPoints(d.base, moving, ph()), [lo + dt, hi + dt], tol());
+        if (hit) dt += hit.delta;
+        setSnapLine(hit ? hit.at : null);
+      }
+      const prim = ops.find(d.base, d.primary)!;
+      const list = tracks().map((t) => t.id);
+      const order = ops.shownTracks(d.base).filter((t) => t.kind === prim.track.kind).map((t) => t.id);
+      const overId = list[rowAt(p.cy)];
+      const overKind = ops.shownTracks(d.base).find((t) => t.id === overId)?.kind;
+      let target = order.indexOf(overId);
+      if (overKind !== prim.track.kind) target = prim.track.kind === "video" ? order.length - 1 : 0;
+      next = ops.moveItems(d.base, d.ids, dt, target - order.indexOf(prim.track.id), d.primary).tl;
+      break;
+    }
+    case "trim": {
+      const ex = new Set(ops.withPartners(d.base, [d.id]));
+      next = ops.trim(d.base, d.id, d.edge, snapTime(d.t0 + dx / pps(), ex), ctx, d.ripple);
+      break;
+    }
+    case "roll":
+      next = ops.roll(d.base, d.a, d.b, snapTime(d.t0 + dx / pps(), new Set([d.a, d.b])), ctx);
+      break;
+    case "slip":
+      next = ops.slip(d.base, d.id, (-dx / pps()) * d.speed, ctx);
+      break;
+    case "dissolve": {
+      const len = d.fromCut ? Math.abs(dx) / pps() : d.d0 - dx / pps();
+      next = ops.dissolve(d.base, d.b, Math.max(0, len), ctx);
+      break;
+    }
+    case "marker":
+      next = ops.setMarker(d.base, d.index, { at: snapTime(d.at0 + dx / pps()) });
+      break;
+  }
+  dragNext = next;
+  show(next);
+}
+
+function onUp(e: PointerEvent) {
+  const d = drag;
+  drag = null;
+  setSnapLine(null);
+  setMarquee(null);
+  if (scroller?.hasPointerCapture(e.pointerId)) scroller.releasePointerCapture(e.pointerId);
+  if (!d) return;
+  if (d.kind === "scrub" || d.kind === "marquee") return;
+  const next = dragNext;
+  dragNext = null;
+  if (!d.moved) {
+    if (d.kind === "move" && d.plain) setSel(e.altKey ? [d.primary] : ops.withPartners(d.base, [d.primary]));
+    if (d.kind === "marker") seekEdit(d.base.markers[d.index]?.at ?? ph());
+    return;
+  }
+  if (next && next !== d.base) commit(next);
+  else show(committed());
+}
+function cancelDrag() {
+  drag = null;
+  dragNext = null;
+  setSnapLine(null);
+  setMarquee(null);
+  show(committed());
+}
+
+/* ------------------------------------------------------------ menus */
+
+function itemMenu(e: MouseEvent, id: string) {
+  const base = tl();
+  if (!base) return;
+  if (!sel().includes(id)) setSel(ops.withPartners(base, [id]));
+  const f = ops.find(base, id);
+  if (!f) return;
+  const it = f.item;
+  const inside = it.at + EPS < ph() && endOf(it) - EPS > ph();
+  const prev = it.kind === "clip" ? ops.before(base, id) : null;
+  const mate = ops.partner(base, it);
+  const two = sel().map((x) => ops.find(base, x)?.item).filter((x): x is TlClip => x?.kind === "clip");
+  const canLink = two.length === 2 && two.every((c) => !c.link) && ops.trackOf(base, two[0].id)!.kind !== ops.trackOf(base, two[1].id)!.kind;
+  contextMenu(e, () => [
+    { label: "Split at the playhead", accel: "S", icon: "split", run: splitHere, disabled: !inside },
+    { label: "Delete", accel: "Delete", icon: "trash", run: () => deleteSel(false) },
+    { label: "Ripple delete (close the gap)", accel: "Shift+Delete", run: () => deleteSel(true) },
+    { sep: true },
+    ...(it.kind === "clip" && prev
+      ? it.transition_in
+        ? [{ label: `Remove the dissolve (${secs(it.transition_in.duration)})`, run: () => commit(ops.dissolve(base, id, 0, ctx)) }]
+        : [{ label: "Add a dissolve at its start", accel: "Ctrl+D", run: () => addDissolve(id, DEFAULT_DISSOLVE) }]
+      : []),
+    ...(it.kind === "clip" && f.track.kind === "audio" ? [{ label: it.muted ? "Unmute this clip" : "Mute this clip", icon: it.muted ? "vol" : "mute", run: () => commit(ops.setItem(base, id, { muted: !it.muted })) }] : []),
+    ...(mate ? [{ label: "Unlink picture and sound", run: () => commit(ops.setItem(ops.setItem(base, id, { link: null }), mate.id, { link: null })) }] : []),
+    ...(canLink ? [{ label: "Link picture and sound", run: () => commit(ops.setItem(ops.setItem(base, two[0].id, { link: two[1].id }), two[1].id, { link: two[0].id })) }] : []),
+  ]);
+}
+function transMenu(e: MouseEvent, bId: string) {
+  const base = tl();
+  if (!base) return;
+  const most = ops.maxDissolve(base, bId, ctx);
+  contextMenu(e, () => [
+    { head: "Dissolve length" },
+    ...[0.5, 1, 2].map((d) => ({ label: secs(d), disabled: d > most + EPS, run: () => commit(ops.dissolve(base, bId, d, ctx)) })),
+    { sep: true },
+    { label: "Remove the dissolve", run: () => commit(ops.dissolve(base, bId, 0, ctx)) },
+  ]);
+}
+const MARKER_NAMES: Record<string, string> = { blue: "Blue", cyan: "Cyan", green: "Green", purple: "Purple", orange: "Orange", yellow: "Yellow" };
+function markerMenu(e: MouseEvent, index: number) {
+  const base = tl();
+  const m = base?.markers[index];
+  if (!base || !m) return;
+  contextMenu(e, () => [
+    { label: "Rename...", run: () => renameMarker(index, e.clientX, e.clientY) },
+    { label: "Color", sub: () => ops.MARKER_COLORS.map((c) => ({ label: MARKER_NAMES[c], swatch: markerVar(c), checked: m.color === c, run: () => commit(ops.setMarker(base, index, { color: c })) })) },
+    { sep: true },
+    { label: "Delete marker", icon: "trash", run: () => commit(ops.removeMarker(base, index)) },
+  ]);
+}
+function renameMarker(index: number, x: number, y: number) {
+  const base = tl();
+  const m = base?.markers[index];
+  if (!base || !m) return;
+  openOverlay({
+    x,
+    y,
+    width: 260,
+    render: () => (
+      <div class="edname">
+        <label>Marker name</label>
+        <input
+          value={m.name}
+          ref={(el) => queueMicrotask(() => el.select())}
+          onKeyDown={(ev) => {
+            if (ev.key === "Enter") {
+              const name = ev.currentTarget.value.trim();
+              closeOverlay();
+              if (name && name !== m.name) commit(ops.setMarker(committed()!, index, { name }));
+            }
+            if (ev.key === "Escape") closeOverlay();
+          }}
+        />
+      </div>
+    ),
+  });
+}
+function headMenu(e: MouseEvent, tr: TlTrack) {
+  const base = tl();
+  if (!base) return;
+  e.preventDefault();
+  const last = base.tracks.filter((t) => t.kind === tr.kind).length < 2;
+  contextMenu(e, () => [
+    { label: "Add a video track", icon: "plus", run: () => commit(ops.addTrack(base, "video")) },
+    { label: "Add an audio track", icon: "plus", run: () => commit(ops.addTrack(base, "audio")) },
+    { sep: true },
+    { label: last ? `${tr.name} is the only ${tr.kind} track` : `Remove ${tr.name} and what is on it`, icon: "trash", disabled: last || tr.locked, run: () => commit(ops.removeTrack(base, tr.id)) },
+  ]);
+}
+
+const IMPORTABLE = /\.(otio|fcpxml|xml|edl)$/i;
+function importMenu(el: HTMLElement) {
+  const path = ed.path ?? film.path;
+  if (!path) return;
+  void loadMade(path);
+  const files = () =>
+    [...new Set([...ed.exports, ...(made[path] ?? []).map((a) => a.path), ...(bins[path]?.index?.assets ?? []).map((a) => a.file)])].filter((f) => IMPORTABLE.test(f));
+  menuAt(el, (): MenuItem[] =>
+    files().length
+      ? [{ head: "Import a timeline from the film" }, ...files().map((f) => ({ label: f, icon: "file", run: () => void importEdit(f) })), { sep: true }, { label: "Show the film's folder", icon: "folder", run: () => void revealFilm() }]
+      : [
+          { still: true, label: "No .otio, .fcpxml, .xml or .edl file in this film yet. Put one in the film's folder (or export one), then import it here." },
+          { label: "Show the film's folder", icon: "folder", run: () => void revealFilm() },
+        ],
+    { width: 380 },
+  );
+}
+function newMenu(el: HTMLElement) {
+  const has = !!committed();
+  menuAt(
+    el,
+    () => [
+      ...(has ? [{ head: "Replaces this edit (Undo brings it back)" }] : []),
+      { label: "From the film's clips", icon: "video", detail: "What the chat made, in order, with its sound", run: () => void createEdit("clips") },
+      { label: "From the film's assets", icon: "folder", detail: "Every video, picture and sound in assets/", run: () => void createEdit("assets") },
+      { label: "Empty edit", icon: "plus", detail: "One video and one audio track", run: () => void createEdit("empty") },
+    ],
+    { width: 320 },
+  );
+}
+function renderMenu(el: HTMLElement) {
+  menuAt(el, () => [{ head: "Render the edit to out/" }, ...FORMATS.map((f) => ({ label: f.label, detail: f.note, run: () => void renderEdit("final", f.id) }))], { width: 380 });
+}
+function exportMenu(el: HTMLElement) {
+  menuAt(el, () => [{ head: "Export for another editor (to out/)" }, ...EXPORTS.map((x) => ({ label: x.label, detail: x.note, run: () => void exportEdit(x.to) }))], { width: 360 });
+}
+
+/* ------------------------------------------------------------ drawing */
+
+const EICONS: Record<string, string> = {
+  pointer: '<path d="M6.5 3.8v15l4-3.8 2.6 5.8 2.4-1-2.6-5.8 5.4-.3z"/>',
+  ripple: '<path d="M5 5h3v14H5"/><path d="M12 12h8M17 9l3 3-3 3"/>',
+  roll: '<path d="M12 4v16"/><path d="M8 9l-3 3 3 3M16 9l3 3-3 3"/>',
+  slip: '<rect x="7.5" y="6" width="9" height="12" rx="1"/><path d="M2.5 12h3M18.5 12h3M4 10.5 2.5 12 4 13.5M20 10.5l1.5 1.5-1.5 1.5"/>',
+  split: '<path d="M12 3.5v17"/><rect x="3.5" y="7" width="5.5" height="10" rx="1"/><rect x="15" y="7" width="5.5" height="10" rx="1"/>',
+  rdel: '<path d="M4 7h9M7 7V5h3v2M5.5 7l.7 11h5.2l.7-11"/><path d="M21 12h-5M18 9.5 15.5 12l2.5 2.5"/>',
+  dissolve: '<path d="M4 6v12M20 6v12M4 6l16 12M4 18 20 6"/>',
+  marker: '<path d="M7 4h10v10l-5 5-5-5z"/>',
+  magnet: '<path d="M6 4h3.5v8a2.5 2.5 0 0 0 5 0V4H18v8a6 6 0 0 1-12 0z"/><path d="M6 8h3.5M14.5 8H18"/>',
+  redo: '<path d="M16 5l4 4-4 4"/><path d="M20 9H10a5.5 5.5 0 0 0 0 11h5"/>',
+  zin: '<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5M8 10.5h5M10.5 8v5"/>',
+  zout: '<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5M8 10.5h5"/>',
+  fit: '<path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/>',
+};
+function EI(props: { n: string; s?: "s" | "xs" }) {
+  return EICONS[props.n] ? <svg class={`i ${props.s ?? ""}`} viewBox="0 0 24 24" aria-hidden="true" innerHTML={EICONS[props.n]} /> : <I n={props.n} s={props.s} />;
+}
+function TB(props: { n: string; title: string; onClick: (e: MouseEvent) => void; disabled?: boolean; pressed?: boolean; label?: string }) {
+  return (
+    <button type="button" class="edtb" classList={{ on: !!props.pressed, lbl: !!props.label }} title={props.title} aria-label={props.title} aria-pressed={props.pressed} disabled={props.disabled} onClick={(e) => props.onClick(e)}>
+      <EI n={props.n} s="s" />
+      <Show when={props.label}>
+        <span>{props.label}</span>
+      </Show>
+    </button>
+  );
+}
+
+const markerVar = (c: string) => ({ blue: "--c4", cyan: "--c3", green: "--c2", purple: "--c5", orange: "--c1", yellow: "--rw-warning" })[c] ?? "--c1";
+
+/** A ruler step that keeps labels about 90 px apart. */
+function rulerStep(): { major: number; minor: number } {
+  const f = 1 / fpsOf();
+  const steps = [f, 2 * f, 5 * f, 10 * f, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200];
+  const major = steps.find((s) => s * pps() >= 90) ?? 1200;
+  const minor = steps.slice().reverse().find((s) => s < major && s * pps() >= 9 && Math.abs(major / s - Math.round(major / s)) < 1e-6) ?? major;
+  return { major, minor };
+}
+function rulerLabel(t: number, major: number): string {
+  if (major < 1) return tc(view.tl, t).slice(3);
+  const s = Math.round(t);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function Ruler() {
+  const ticks = createMemo(() => {
+    const { major, minor } = rulerStep();
+    const [a, b] = range();
+    const out: { t: number; major: boolean }[] = [];
+    const n0 = Math.floor(a / minor);
+    const n1 = Math.ceil(b / minor);
+    for (let n = Math.max(0, n0); n <= n1 && out.length < 800; n++) {
+      const t = n * minor;
+      out.push({ t, major: Math.abs(t / major - Math.round(t / major)) < 1e-6 });
+    }
+    return { out, major };
+  });
+  return (
+    <div class="edruler" style={{ width: `${contentW()}px` }}>
+      <For each={ticks().out}>
+        {(k) => (
+          <span class="edtick" classList={{ mj: k.major }} style={{ left: `${k.t * pps()}px` }}>
+            <Show when={k.major}>
+              <b>{rulerLabel(k.t, ticks().major)}</b>
+            </Show>
+          </span>
+        )}
+      </For>
+      <For each={view.tl?.markers ?? []}>
+        {(m, i) => (
+          <span
+            class="edmk"
+            data-marker={i()}
+            style={{ left: `${m.at * pps()}px`, "--mk": `var(${markerVar(m.color)})` }}
+            title={`${m.name} · ${tc(view.tl, m.at)}. Drag to move; double-click to rename; right-click for more.`}
+            onDblClick={(e) => renameMarker(i(), e.clientX, e.clientY)}
+            onContextMenu={(e) => markerMenu(e, i())}
+          >
+            <i />
+            <Show when={pps() * 4 > 60}>
+              <em>{m.name}</em>
+            </Show>
+          </span>
+        )}
+      </For>
+      <u class="edphh" style={{ left: `${ph() * pps()}px` }} />
+    </div>
+  );
+}
+
+function Thumb(props: { source: string; t: number; left: number; width: number }) {
+  let c: HTMLCanvasElement | undefined;
+  let drawn: ImageBitmap | null | undefined;
+  createEffect(() => {
+    const bmp = film.path ? frameAt(ed.path ?? film.path, props.source, props.t) : null;
+    if (c && bmp !== drawn) {
+      paint(c, bmp);
+      drawn = bmp;
+    }
+  });
+  return <canvas ref={c} class="edth" style={{ left: `${props.left}px`, width: `${props.width}px` }} />;
+}
+
+function Filmstrip(props: { it: TlClip; x: number; w: number }) {
+  const tw = (VH - 20) * (16 / 9);
+  const idx = createMemo(() => {
+    const [a, b] = [scrollX(), scrollX() + viewW() - HEAD];
+    const k0 = Math.max(0, Math.floor((a - props.x) / tw));
+    const k1 = Math.min(Math.ceil(props.w / tw) - 1, Math.floor((b - props.x) / tw));
+    const out: number[] = [];
+    for (let k = k0; k <= k1 && out.length < 40; k++) out.push(k);
+    return out;
+  });
+  return (
+    <div class="edstrip">
+      <For each={idx()}>{(k) => <Thumb source={props.it.source} t={quant(props.it.in + ((k * tw) / pps()) * (props.it.speed || 1))} left={k * tw} width={Math.min(tw, props.w - k * tw)} />}</For>
+    </div>
+  );
+}
+
+function Wave(props: { it: TlClip; w: number }) {
+  const shape = createMemo(() => {
+    const lv = levelsOf(ed.path ?? film.path ?? "", props.it.source);
+    if (!lv) return null;
+    const cols = Math.min(1500, Math.max(8, Math.floor(props.w / 3 / 25) * 25 || 8));
+    return wavePath(lv, props.it.in, props.it.out, cols, props.it.muted ? -60 : props.it.volume_db);
+  });
+  return (
+    <Show when={shape()}>
+      {(s) => (
+        <svg class="edwave" viewBox={`0 0 ${s().n} 100`} preserveAspectRatio="none" aria-hidden="true">
+          <path d={s().d} />
+        </svg>
+      )}
+    </Show>
+  );
+}
+
+function ItemView(props: { it: TlItem; track: TlTrack }) {
+  const x = () => props.it.at * pps();
+  const w = () => Math.max(3, dur(props.it) * pps());
+  const on = () => sel().includes(props.it.id);
+  const label = () => {
+    const it = props.it;
+    if (it.kind === "title") return it.text || "Title";
+    return baseName(it.source);
+  };
+  const meta = () => {
+    const it = props.it;
+    const bits: string[] = [];
+    if (it.kind === "clip" && Math.abs((it.speed || 1) - 1) > EPS) bits.push(`${Math.round((it.speed || 1) * 100)}%`);
+    if (it.kind === "clip" && it.volume_db && props.track.kind === "audio") bits.push(`${it.volume_db > 0 ? "+" : ""}${it.volume_db} dB`);
+    if (it.kind === "clip" && it.muted) bits.push("muted");
+    return bits.join(" · ");
+  };
+  const tip = () => {
+    const it = props.it;
+    const where = `${tc(view.tl, it.at)} to ${tc(view.tl, endOf(it))} (${secs(dur(it))})`;
+    if (it.kind === "clip") return `${it.source}, ${secs(it.in)} to ${secs(it.out)} of the file. On the edit ${where}.`;
+    if (it.kind === "title") return `Title "${it.text}". ${where}.`;
+    return `Picture ${it.source}. ${where}.`;
+  };
+  const kindClass = () => (props.it.kind === "title" ? "k-ttl" : props.it.kind === "image" ? "k-img" : props.track.kind === "audio" ? "k-aud" : "k-vid");
+  // A long item that starts left of the view keeps its name at the view's left edge.
+  const labelPad = () => 6 + Math.max(0, Math.min(scrollX() - x(), w() - 120));
+  return (
+    <div
+      class={`edit ${kindClass()}`}
+      classList={{ on: on(), off: props.it.kind === "clip" && props.it.muted, narrow: w() < 24 }}
+      data-item={props.it.id}
+      role="button"
+      aria-label={`${label()}, ${secs(dur(props.it))}`}
+      aria-pressed={on()}
+      title={tip()}
+      style={{ left: `${x()}px`, width: `${w()}px` }}
+      onContextMenu={(e) => itemMenu(e, props.it.id)}
+      onDblClick={() => seekEdit(props.it.at)}
+    >
+      <Show when={props.it.kind === "clip" && props.track.kind === "video"}>
+        <Filmstrip it={props.it as TlClip} x={x()} w={w()} />
+      </Show>
+      <Show when={props.it.kind === "clip" && props.track.kind === "audio"}>
+        <Wave it={props.it as TlClip} w={w()} />
+      </Show>
+      <span class="edlbl" style={{ "padding-left": `${labelPad()}px` }}>
+        <Show when={props.it.kind !== "clip"}>
+          <I n={props.it.kind === "title" ? "title" : "image"} s="xs" />
+        </Show>
+        <span class="ell">{label()}</span>
+        <Show when={meta() && w() > 140}>
+          <em>{meta()}</em>
+        </Show>
+      </span>
+      <i class="ede s" data-edge="start" />
+      <i class="ede e" data-edge="end" />
+    </div>
+  );
+}
+
+function Lane(props: { track: TlTrack }) {
+  const shown = createMemo(() => {
+    const [a, b] = range();
+    return props.track.items.filter((i) => endOf(i) >= a && i.at <= b);
+  });
+  const cuts = createMemo(() => {
+    const list = shown();
+    const out: { a: TlItem; b: TlClip }[] = [];
+    for (let i = 1; i < list.length; i++) {
+      const a = list[i - 1];
+      const b = list[i];
+      if (a.kind === "clip" && b.kind === "clip" && b.at <= endOf(a) + EPS) out.push({ a, b });
+    }
+    return out;
+  });
+  return (
+    <div class="edlane" classList={{ locked: props.track.locked, muted: props.track.muted }} data-track={props.track.id} style={{ width: `${contentW()}px` }}>
+      <For each={shown()}>{(it) => <ItemView it={it} track={props.track} />}</For>
+      <For each={cuts()}>
+        {(c) => (
+          <Show
+            when={c.b.transition_in}
+            fallback={<span class="edcut" data-cut={c.b.id} style={{ left: `${c.b.at * pps()}px` }} title="Drag left or right to add a dissolve at this cut" />}
+          >
+            <span
+              class="edtrans"
+              data-trans={c.b.id}
+              style={{ left: `${c.b.at * pps()}px`, width: `${Math.max(4, (endOf(c.a) - c.b.at) * pps())}px` }}
+              title={`Dissolve, ${secs(c.b.transition_in!.duration)}. Drag to make it longer or shorter; right-click to remove it.`}
+              onContextMenu={(e) => transMenu(e, c.b.id)}
+            />
+          </Show>
+        )}
+      </For>
+    </div>
+  );
+}
+
+function TrackHead(props: { track: TlTrack }) {
+  const t = () => props.track;
+  const video = () => t().kind === "video";
+  const muteTip = () => (video() ? (t().muted ? `Show ${t().name} in the render` : `Hide ${t().name} in the render`) : t().muted ? `Unmute ${t().name}` : `Mute ${t().name}`);
+  const lockTip = () => (t().locked ? `Unlock ${t().name}` : `Lock ${t().name}: nothing on it can change`);
+  const toggle = (patch: Partial<Pick<TlTrack, "muted" | "locked">>) => {
+    const base = committed();
+    if (base) commit(ops.setTrack(base, t().id, patch));
+  };
+  return (
+    <div class="edhead" onContextMenu={(e) => headMenu(e, t())} title={`${t().name}: right-click to add or remove tracks`}>
+      <b>{t().name}</b>
+      <span class="grow" />
+      <button
+        type="button"
+        class="edtg"
+        classList={{ off: t().muted }}
+        title={muteTip()}
+        aria-label={muteTip()}
+        aria-pressed={t().muted}
+        onClick={() => toggle({ muted: !t().muted })}
+      >
+        <I n={video() ? (t().muted ? "eyeoff" : "eye") : t().muted ? "mute" : "vol"} s="s" />
+      </button>
+      <button type="button" class="edtg" classList={{ on: t().locked }} title={lockTip()} aria-label={lockTip()} aria-pressed={t().locked} onClick={() => toggle({ locked: !t().locked })}>
+        <I n={t().locked ? "lock" : "unlock"} s="s" />
+      </button>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------ inspector */
+
+const POS: [string, string][] = [
+  ["tl", "Top left"],
+  ["tc", "Top center"],
+  ["tr", "Top right"],
+  ["ml", "Middle left"],
+  ["mc", "Center"],
+  ["mr", "Middle right"],
+  ["bl", "Bottom left"],
+  ["bc", "Bottom center"],
+  ["br", "Bottom right"],
+];
+const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4];
+
+function patch(id: string, p: Record<string, unknown>) {
+  const base = committed();
+  if (base) commit(ops.setItem(base, id, p));
+}
+function setSpeed(id: string, s: number) {
+  const base = committed();
+  const f = base && ops.find(base, id);
+  if (!base || !f || f.item.kind !== "clip") return;
+  let next = base;
+  for (const c of [f.item, ops.partner(base, f.item)].filter((x): x is TlClip => !!x && Math.abs(x.at - f.item.at) < EPS)) {
+    const tr = ops.trackOf(next, c.id)!;
+    const i = tr.items.findIndex((x) => x.id === c.id);
+    const after = tr.items[i + 1];
+    let out = c.out;
+    if (after && c.at + (out - c.in) / s > after.at + EPS) out = c.in + (after.at - c.at) * s;
+    next = ops.setItem(next, c.id, { speed: s, out });
+  }
+  commit(next);
+}
+function Field(props: { label: string; children: JSX.Element; wide?: boolean }) {
+  return (
+    <label class="edf" classList={{ wide: props.wide }}>
+      <span>{props.label}</span>
+      {props.children}
+    </label>
+  );
+}
+function Inspector() {
+  const item = createMemo(() => {
+    const ids = sel();
+    if (ids.length !== 1 || !view.tl) return null;
+    return ops.find(view.tl, ids[0])?.item ?? null;
+  });
+  const many = () => sel().length > 1;
+  let titleField: HTMLInputElement | undefined;
+  createEffect(on(focusTitle, (n) => n && queueMicrotask(() => titleField?.select())));
+  return (
+    <div class="edins">
+      <Show when={item()} fallback={<span class="faint">{many() ? `${sel().length} items selected. Drag to move them together; Delete removes them.` : "Select a clip, title or picture to change it here."}</span>}>
+        {(it) => (
+          <>
+            <Show when={it().kind === "clip" ? (it() as TlClip) : null}>
+              {(c) => (
+                <>
+                  <span class="edsrc ell" title={c().source}>
+                    <I n={ops.trackOf(view.tl!, c().id)?.kind === "audio" ? "sound" : "video"} s="s" />
+                    {baseName(c().source)}
+                  </span>
+                  <span class="edro num" title="The part of the file used">
+                    {secs(c().in)} to {secs(c().out)}
+                  </span>
+                  <span class="edro num">{secs(dur(c()))}</span>
+                  <Field label="Speed">
+                    <select value={String(c().speed || 1)} onChange={(e) => setSpeed(c().id, Number(e.currentTarget.value))}>
+                      <For each={SPEEDS}>{(s) => <option value={String(s)}>{Math.round(s * 100)}%</option>}</For>
+                    </select>
+                  </Field>
+                  <Show when={ops.trackOf(view.tl!, c().id)?.kind === "audio"}>
+                    <Field label="Volume">
+                      <input class="num" type="number" step="1" min="-60" max="12" value={c().volume_db} onChange={(e) => patch(c().id, { volume_db: Math.max(-60, Math.min(12, Number(e.currentTarget.value) || 0)) })} />
+                      <i>dB</i>
+                    </Field>
+                    <button type="button" class="tbn ol sm" onClick={() => patch(c().id, { muted: !c().muted })}>
+                      {c().muted ? "Unmute" : "Mute"}
+                    </button>
+                  </Show>
+                  <Show when={c().transition_in}>
+                    {(tr) => (
+                      <span class="edro">
+                        Dissolve in {secs(tr().duration)}
+                        <button type="button" class="tbn sm" onClick={() => commit(ops.dissolve(committed()!, c().id, 0, ctx))}>
+                          Remove
+                        </button>
+                      </span>
+                    )}
+                  </Show>
+                </>
+              )}
+            </Show>
+            <Show when={it().kind === "title" ? (it() as Extract<TlItem, { kind: "title" }>) : null}>
+              {(t) => (
+                <>
+                  <Field label="Text" wide>
+                    <input ref={titleField} value={t().text} onChange={(e) => patch(t().id, { text: e.currentTarget.value })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+                  </Field>
+                  <Field label="Second line" wide>
+                    <input value={t().sub} placeholder="Optional" onChange={(e) => patch(t().id, { sub: e.currentTarget.value })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+                  </Field>
+                  <Field label="Style">
+                    <select value={t().style} onChange={(e) => patch(t().id, { style: e.currentTarget.value })}>
+                      <option value="title">Title</option>
+                      <option value="lower">Lower third</option>
+                      <option value="text">Text</option>
+                    </select>
+                  </Field>
+                  <Field label="Place">
+                    <select value={t().pos} onChange={(e) => patch(t().id, { pos: e.currentTarget.value })}>
+                      <For each={POS}>{([v, l]) => <option value={v}>{l}</option>}</For>
+                    </select>
+                  </Field>
+                  <Field label="Animation">
+                    <select value={t().anim} onChange={(e) => patch(t().id, { anim: e.currentTarget.value })}>
+                      <option value="none">None</option>
+                      <option value="fade">Fade</option>
+                      <option value="slide">Slide</option>
+                    </select>
+                  </Field>
+                </>
+              )}
+            </Show>
+            <Show when={it().kind === "image" ? (it() as Extract<TlItem, { kind: "image" }>) : null}>
+              {(m) => (
+                <>
+                  <span class="edsrc ell" title={m().source}>
+                    <I n="image" s="s" />
+                    {baseName(m().source)}
+                  </span>
+                  <Field label="Opacity">
+                    <input class="num" type="number" min="0" max="100" step="5" value={Math.round(m().opacity * 100)} onChange={(e) => patch(m().id, { opacity: Math.max(0, Math.min(100, Number(e.currentTarget.value) || 0)) / 100 })} />
+                    <i>%</i>
+                  </Field>
+                </>
+              )}
+            </Show>
+            <Show when={it().kind !== "clip"}>
+              <Field label="Length">
+                <input
+                  class="num"
+                  type="number"
+                  min="0.1"
+                  step="0.5"
+                  value={Number(dur(it()).toFixed(2))}
+                  onChange={(e) => {
+                    const base = committed()!;
+                    const v = Math.max(0.1, Number(e.currentTarget.value) || dur(it()));
+                    commit(ops.trim(base, it().id, "end", it().at + v, ctx));
+                  }}
+                />
+                <i>s</i>
+              </Field>
+            </Show>
+          </>
+        )}
+      </Show>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------ the dock */
+
+function Empty() {
+  return (
+    <div class="edempty">
+      <Show
+        when={film.path}
+        fallback={<p>Open a film to edit it.</p>}
+      >
+        <Show when={!ed.loading} fallback={<p>Reading the film's edit…</p>}>
+          <p>
+            <b>This film has no edit yet.</b> Start one from what is already in the film; the chat can edit it too.
+          </p>
+          <div class="edemptyb">
+            <button type="button" class="pbn" onClick={() => void createEdit("clips")}>
+              <I n="video" s="s" />
+              New edit from the film's clips
+            </button>
+            <button type="button" class="tbn ol" onClick={() => void createEdit("assets")}>
+              From its assets
+            </button>
+            <button type="button" class="tbn ol" onClick={() => void createEdit("empty")}>
+              Empty edit
+            </button>
+            <button type="button" class="tbn ol" onClick={(e) => importMenu(e.currentTarget)}>
+              Import a timeline…
+            </button>
+          </div>
+        </Show>
+      </Show>
+    </div>
+  );
+}
+
+function Toolbar() {
+  const has = () => !!view.tl;
+  return (
+    <div class="edbar" role="toolbar" aria-label="Edit tools">
+      <div class="edseg" role="group" aria-label="Tools">
+        <For each={TOOLS}>{(t) => <TB n={t.icon} title={t.tip} pressed={tool() === t.id} disabled={!has()} onClick={() => setTool(t.id)} />}</For>
+      </div>
+      <span class="edsep" />
+      <TB n="split" title="Split at the playhead (S): the selected clips, or everything under the playhead" disabled={!has()} onClick={splitHere} />
+      <TB n="trash" title="Delete the selection (Delete)" disabled={!has() || !sel().length} onClick={() => deleteSel(false)} />
+      <TB n="rdel" title="Ripple delete (Shift+Delete): delete and close the gap" disabled={!has() || !sel().length} onClick={() => deleteSel(true)} />
+      <TB n="dissolve" title="Add a dissolve at the cut nearest the playhead (Ctrl+D)" disabled={!has()} onClick={dissolveHere} />
+      <TB n="marker" title="Add a marker at the playhead (M)" disabled={!has()} onClick={markerHere} />
+      <span class="edsep" />
+      <TB n="undo" title="Undo (Ctrl+Z): the newest change to the edit, yours or the chat's" disabled={!has() || !ed.canUndo} onClick={() => void undo()} />
+      <TB n="redo" title="Redo (Ctrl+Y)" disabled={!has() || !canRedo()} onClick={() => void redo()} />
+      <TB n="magnet" title={snapOn() ? "Snapping is on: edges stick to the playhead, other edges and markers. Click to turn it off." : "Snapping is off. Click to turn it on."} pressed={snapOn()} disabled={!has()} onClick={() => setSnapOn((s) => !s)} />
+      <span class="grow" />
+      <TB n="zout" title="Zoom out (-)" disabled={!has()} onClick={() => zoomBy(1 / 1.5)} />
+      <TB n="zin" title="Zoom in (=)" disabled={!has()} onClick={() => zoomBy(1.5)} />
+      <TB n="fit" title="Fit the whole edit (\)" disabled={!has()} onClick={fit} />
+    </div>
+  );
+}
+
+
+/** The dock header's buttons: preview, render, export, import and a new edit. */
+function HeadButtons() {
+  const has = () => !!view.tl;
+  return (
+    <div class="edhb" onDblClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        class="tbn ol edrb"
+        disabled={!has() || !!ed.rendering}
+        title="Render a quick 960 px preview of the edit and play it in the player"
+        onClick={() => void renderEdit("preview")}
+      >
+        <I n="play" s="xs" />
+        <span>{ed.rendering === "preview" ? `Rendering ${Math.round(ed.pct)}%` : previewStale() ? "Preview again" : "Preview"}</span>
+      </button>
+      <button type="button" class="tbn ol edrb" disabled={!has() || !!ed.rendering} title="Render the finished edit into the film's out folder" onClick={(e) => renderMenu(e.currentTarget)}>
+        <span>{ed.rendering === "final" ? `Rendering ${Math.round(ed.pct)}%` : "Render"}</span>
+        <I n="cd" s="xs" />
+      </button>
+      <button type="button" class="tbn ol edrb" disabled={!has()} title="Export the edit for DaVinci Resolve, Final Cut Pro or Premiere Pro" onClick={(e) => exportMenu(e.currentTarget)}>
+        <span>Export</span>
+        <I n="cd" s="xs" />
+      </button>
+      <button type="button" class="tbn ol edrb" disabled={!film.path} title="Import a timeline (.otio, .fcpxml, .xml or .edl) from the film's folder" onClick={(e) => importMenu(e.currentTarget)}>
+        <span>Import</span>
+        <I n="cd" s="xs" />
+      </button>
+      <button type="button" class="tbn ol edrb" disabled={!film.path} title="Start a new edit from the film's clips or assets" onClick={(e) => newMenu(e.currentTarget)}>
+        <span>New</span>
+        <I n="cd" s="xs" />
+      </button>
+    </div>
+  );
+}
+
+function Body() {
+  let root: HTMLDivElement | undefined;
+  let fitted: string | null = null;
+  onMount(() => {
+    const ro = new ResizeObserver(() => scroller && setViewW(scroller.clientWidth));
+    if (scroller) ro.observe(scroller);
+    onCleanup(() => ro.disconnect());
+  });
+  // A newly loaded edit fits the view once.
+  createEffect(
+    on(
+      () => [ed.path, !!view.tl] as const,
+      ([path, has]) => {
+        if (has && path && fitted !== path) {
+          fitted = path;
+          queueMicrotask(fit);
+        }
+      },
+    ),
+  );
+  // While playing, the view follows the playhead.
+  createEffect(() => {
+    const x = ph() * pps();
+    if (!scroller || !isPlaying()) return;
+    const w = viewW() - HEAD;
+    if (x < scrollX() || x > scrollX() + w - 20) scroller.scrollLeft = Math.max(0, x - w * 0.1);
+  });
+  // The player shows this edit's preview: the playhead follows it.
+  createEffect(() => {
+    if (playerOnEdit()) {
+      const t = film.playhead;
+      if (Math.abs(t - ph()) > 1e-3) seekEditQuiet(t);
+    }
+  });
+  // The source lengths the asset index knows.
+  createEffect(() => {
+    const p = ed.path;
+    if (!p) return;
+    if (!bins[p]?.index) void loadAssets(p);
+    for (const a of bins[p]?.index?.assets ?? []) knowLength(a.file, a.duration_ms ? a.duration_ms / 1000 : null);
+  });
+  let scrollRaf = 0;
+  const onScroll = () => {
+    cancelAnimationFrame(scrollRaf);
+    scrollRaf = requestAnimationFrame(() => scroller && setScrollX(scroller.scrollLeft));
+  };
+  const onWheel = (e: WheelEvent) => {
+    if (!e.ctrlKey || !scroller) return;
+    e.preventDefault();
+    const r = scroller.getBoundingClientRect();
+    const ax = e.clientX - r.left - HEAD;
+    zoomTo(pps() * (e.deltaY < 0 ? 1.25 : 0.8), (scrollX() + ax) / pps(), ax);
+  };
+  return (
+    <div class="edtl" classList={{ [`tool-${tool()}`]: true }} tabIndex={0} ref={root} aria-label="The edit's tracks">
+      <div class="edscroll" ref={scroller} onScroll={onScroll} onWheel={onWheel} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={cancelDrag}>
+        <div class="edcontent" style={{ width: `${HEAD + contentW()}px`, height: `${contentH()}px` }}>
+          <div class="edrrow">
+            <div class="edcorner" title={isPlaying() ? "Playing" : playerOnEdit() ? "The playhead. The player shows this edit's preview." : "The playhead. Preview renders the edit and plays it in the player."}>
+              <span class="num">{tc(view.tl, ph())}</span>
+            </div>
+            <Ruler />
+          </div>
+          <For each={tracks()}>
+            {(t) => (
+              <div class="edrow" classList={{ first: t === tracks().find((x) => x.kind === "audio") }} style={{ height: `${hOf(t)}px` }}>
+                <TrackHead track={t} />
+                <Lane track={t} />
+              </div>
+            )}
+          </For>
+          <div class="edadd">
+            <button type="button" class="tbn sm" onClick={() => commit(ops.addTrack(committed()!, "video"))}>
+              <I n="plus" s="xs" />
+              Video track
+            </button>
+            <button type="button" class="tbn sm" onClick={() => commit(ops.addTrack(committed()!, "audio"))}>
+              <I n="plus" s="xs" />
+              Audio track
+            </button>
+          </div>
+          <u class="edph" style={{ left: `${HEAD + ph() * pps()}px`, height: `${tracksH()}px` }} />
+          <Show when={snapLine() !== null}>
+            <u class="edsnap" style={{ left: `${HEAD + snapLine()! * pps()}px`, height: `${tracksH()}px` }} />
+          </Show>
+          <Show when={marquee()}>
+            {(m) => (
+              <u
+                class="edmarq"
+                style={{ left: `${Math.min(m().x0, m().x1)}px`, top: `${Math.min(m().y0, m().y1)}px`, width: `${Math.abs(m().x1 - m().x0)}px`, height: `${Math.abs(m().y1 - m().y0)}px` }}
+              />
+            )}
+          </Show>
+        </div>
+      </div>
+    </div>
+  );
+}
+/** Follow the player without seeking it back (the player leads here). */
+function seekEditQuiet(t: number) {
+  batch(() => {
+    ownPlay(0);
+    setPh(t);
+  });
+}
+
+export function EditDock() {
+  const clips = () => (view.tl ? view.tl.tracks.reduce((a, t) => a + t.items.length, 0) : 0);
+  const sub = () => {
+    if (!view.tl) return film.path ? film.name : "";
+    const bits = [`${plural(clips(), "item")}`, tc(view.tl, totalT())];
+    if (ed.saving) bits.push("saving");
+    return bits.join(" · ");
+  };
+  return (
+    <div class="editband" classList={{ folded: isCollapsed("edit") }}>
+      <DockFrame id="edit" sub={sub()} head={<HeadButtons />}>
+        <div class="ed" onKeyDown={onKey}>
+          <Toolbar />
+          <Show when={ed.note || ed.rendering}>
+            <div class="ednote" role="status">
+              <Show when={ed.rendering}>
+                <span class="edprog">
+                  <i style={{ width: `${Math.round(ed.pct)}%` }} />
+                </span>
+                <span>{ed.rendering === "preview" ? "Rendering a preview of the edit" : "Rendering the edit"} · {Math.round(ed.pct)}%</span>
+              </Show>
+              <Show when={!ed.rendering && ed.note}>
+                <span class="grow">{ed.note}</span>
+                <button type="button" class="edx" title="Dismiss" onClick={() => say(null)}>
+                  <I n="x" s="xs" />
+                </button>
+              </Show>
+            </div>
+          </Show>
+          <Show when={view.tl} fallback={<Empty />}>
+            <Body />
+            <Inspector />
+          </Show>
+        </div>
+      </DockFrame>
+    </div>
+  );
+}

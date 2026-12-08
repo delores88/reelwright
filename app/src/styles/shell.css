@@ -67,6 +67,21 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .mb .wt-film b { color: var(--text); }
 .mb .wt > span { white-space: pre; margin-left: calc(-1 * var(--sp-1)); flex: none; }
 .mb .r { margin-left: 0; flex: none; }
+/* The workspace switcher (0.7.0): Edit, Library, Machines, Socials, the one showing raised like the
+   theme toggle's choice. Narrow windows keep the icons and drop the words. */
+.mb .vsw { flex: none; display: flex; gap: 2px; padding: 2px; margin-left: var(--sp-2); border-radius: calc(var(--r-ctl) + 2px); background: var(--step); }
+.dark .mb .vsw { background: var(--surf); box-shadow: inset 0 0 0 1px var(--hair); }
+.mb .vsw button { height: var(--ctl-h-compact); display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: var(--r-ctl); color: var(--muted); white-space: nowrap; }
+.mb .vsw button:hover:not(.on) { color: var(--text); background: var(--fill-hover); }
+.mb .vsw button.on { background: var(--raise); color: var(--text); box-shadow: var(--elev-ctl); }
+.mb .vsw button.on .i { color: var(--accent); }
+@media (max-width: 1320px) { .mb .vsw button { padding: 0 8px; } .mb .vsw button span { display: none; } }
+.mb .wt-back { display: inline-flex; align-items: center; gap: 4px; color: var(--text); }
+.mb .wt-back .i { flex: none; color: var(--accent); }
+.mb .wt-back b { overflow: hidden; text-overflow: ellipsis; }
+.keys .ph { display: flex; align-items: center; padding-right: 4px; }
+.axbar .axsep { flex: none; width: 1px; height: 18px; background: var(--hair); }
+.axbar > .tbn.pl { margin-left: -6px; }
 .theme button { width: 32px; height: var(--ctl-h-compact); display: flex; align-items: center; justify-content: center; color: var(--faint); border-radius: var(--r-ctl); }
 .theme button:hover:not(.on) { color: var(--text); }
 .theme button.on { background: var(--raise); color: var(--accent); box-shadow: var(--elev-ctl); }
