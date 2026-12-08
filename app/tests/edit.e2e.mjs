@@ -49,18 +49,16 @@ const FRAME = 1 / 30;
 
 const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
 
-/** `size`: the window, and the Edit band's saved height (editHeight) when a check needs one. */
-async function open(query = "", theme = process.env.RW_THEME || "light", size = {}) {
-  const page = await browser.newPage({ viewport: { width: size.width ?? 1600, height: size.height ?? 1000 } });
+async function open(query = "", theme = process.env.RW_THEME || "light") {
+  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   // The preview's engine mock shows every shot as /preview-clip.mp4, which app/public doesn't carry
   // (it is git-ignored): the test serves its own synthetic copy, so a fresh checkout runs as is.
   await page.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }));
-  await page.addInitScript(([theme, editHeight]) => {
-    const state = { theme, view: "studio", mode: "auto", open: { auto: ["director", "edit"], manual: ["director", "edit"] }, onboarded: true };
-    localStorage.setItem("reelwright.window.v1", JSON.stringify(editHeight ? { ...state, editHeight } : state));
-  }, [theme, size.editHeight ?? null]);
+  await page.addInitScript((theme) => {
+    localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme, view: "studio", mode: "auto", open: { auto: ["director", "edit"], manual: ["director", "edit"] }, onboarded: true }));
+  }, theme);
   await page.goto(URL0 + query);
   await page.waitForSelector(".edtl, .edempty", { timeout: 30000 });
   return { page, errors };
@@ -633,9 +631,24 @@ await check("240 shots stay quick: only what is on screen is drawn", async () =>
 // wide. 190 px is the shortest band 0.7.0 kept (a saved editHeight); the band now keeps more than that.
 const THEME = process.env.RW_THEME || "light";
 const SMALL = { width: 960, height: 1064 };
+/** As open(), in a window of `size`, with the Edit band's saved height (editHeight) when it has one. */
+async function openSized(query, size) {
+  const opened = await open(query, THEME);
+  await opened.page.setViewportSize({ width: size.width, height: size.height });
+  if (size.editHeight) {
+    // After open()'s own init script, on every load: the saved window state gets the band's height.
+    await opened.page.addInitScript((h) => {
+      const key = "reelwright.window.v1";
+      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), editHeight: h }));
+    }, size.editHeight);
+  }
+  await opened.page.reload();
+  await opened.page.waitForSelector(".edtl, .edempty", { timeout: 30000 });
+  return opened;
+}
 
 await check("at 960 px every Edit header control is clickable, and Preview, Render, Export, Import and New each open with a real click", async () => {
-  const { page: p, errors: e5 } = await open("", THEME, SMALL);
+  const { page: p, errors: e5 } = await openSized("", SMALL);
   await p.waitForSelector('[data-item="clip-1"]');
   const head = '[data-dock="edit"] .dh';
   const shown = await p.locator(`${head} button`).evaluateAll((bs) => bs.filter((b) => b.checkVisibility()).map((b) => (b.textContent.trim() || b.getAttribute("aria-label") || "").slice(0, 40)));
@@ -689,7 +702,7 @@ await check("at 960 px every Edit header control is clickable, and Preview, Rend
 
 for (const size of [{ width: 1707, height: 1066 }, SMALL]) {
   await check(`the shortest Edit band at ${size.width}x${size.height} shows a whole track under the ruler: a V1 clip's centre takes a real click`, async () => {
-    const { page: p, errors: e6 } = await open("", THEME, { ...size, editHeight: 190 });
+    const { page: p, errors: e6 } = await openSized("", { ...size, editHeight: 190 });
     await p.waitForSelector('[data-item="clip-1"]');
     const band = await box(p, ".editwrap");
     const room = await p.locator(".edscroll").evaluate((s) => s.clientHeight - document.querySelector(".edrrow").offsetHeight);
@@ -714,7 +727,7 @@ for (const size of [{ width: 1707, height: 1066 }, SMALL]) {
 }
 
 await check("no edit yet, the shortest band at 960 px: every button of the empty Edit dock takes a real click", async () => {
-  const { page: p, errors: e7 } = await open("?edit=none", THEME, { ...SMALL, editHeight: 190 });
+  const { page: p, errors: e7 } = await openSized("?edit=none", { ...SMALL, editHeight: 190 });
   await p.waitForSelector(".edempty button");
   const names = await p.locator(".edempty button").allInnerTexts();
   const bad = [];
