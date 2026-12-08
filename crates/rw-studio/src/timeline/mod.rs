@@ -1049,13 +1049,32 @@ pub fn starting(film: &Path, from: Start, probe: impl Fn(&Path) -> Option<Media>
         at2 += frames;
     }
     t.tracks[0].items = video;
+    // Audio tracks are named by what goes on them (a stems export names its files after them).
+    t.tracks[1].name = "Dialogue".into();
     t.tracks[1].items = sound;
     if !music.is_empty() {
         let mut a2 = Track::new("A2", TrackKind::Audio);
+        let effects_only = music.iter().all(|i| matches!(i, Item::Clip(c) if sound_effect(&c.source, c.out - c.src_in)));
+        a2.name = if effects_only { "Effects" } else { "Music" }.into();
         a2.items = music;
         t.tracks.push(a2);
     }
     t
+}
+
+/// Whether an audio asset is a sound effect rather than music: by the words in its path
+/// (`sfx/whoosh.wav`, `foley`, `music/`, `song`), else by length (under 20 seconds).
+fn sound_effect(source: &str, seconds: f64) -> bool {
+    let lower = source.to_ascii_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    if has(&["sfx", "fx", "foley", "effect", "effects", "whoosh", "swoosh", "impact", "riser", "stinger"]) {
+        return true;
+    }
+    if has(&["music", "song", "songs", "score", "bgm", "soundtrack", "theme", "bed"]) {
+        return false;
+    }
+    seconds < 20.0
 }
 
 /// Start a new edit (any edit already there is kept as a version, so Undo brings it back).

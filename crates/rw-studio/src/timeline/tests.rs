@@ -269,6 +269,53 @@ fn new_edits_start_from_the_chats_clips_or_the_assets() {
     assert_eq!(source_name(film, Path::new("D:/elsewhere/x.mov")), "D:/elsewhere/x.mov");
 }
 
+/// A new edit's audio tracks are named by what goes on them, so a stems export writes
+/// dialogue/music/effects files; their ids stay A1 and A2.
+#[test]
+fn new_edits_name_audio_tracks_by_what_goes_on_them() {
+    let names = |t: &Timeline| t.tracks.iter().map(|tr| (tr.id.clone(), tr.name.clone())).collect::<Vec<_>>();
+    let pair = |id: &str, name: &str| (id.to_owned(), name.to_owned());
+    let probe = |p: &Path| -> Option<Media> {
+        let seconds = match p.file_name()?.to_str()? {
+            "A.mov" => 4.0,
+            "song.wav" | "whoosh.wav" | "boom.wav" => 3.0,
+            _ => 95.0,
+        };
+        let video = p.extension().is_some_and(|e| e == "mov");
+        Some(Media { seconds, width: 1280, height: 720, fps: Some(25.0), video, audio: true, ..Default::default() })
+    };
+    // (files in assets/, the second audio track's name): a word in the path decides, else the
+    // length (under 20 s is an effect).
+    let cases: [(&[&str], &str); 5] = [
+        (&["music/intro.wav"], "Music"),
+        (&["song.wav"], "Music"),
+        (&["sfx/whoosh.wav", "boom.wav"], "Effects"),
+        (&["ambience.wav"], "Music"),
+        (&["boom.wav", "theme.wav"], "Music"),
+    ];
+    for (audio, a2) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        for f in std::iter::once(&"A.mov").chain(audio.iter()) {
+            let path = film.join("assets").join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+        let t = starting(film, Start::Assets, probe);
+        assert_eq!(names(&t), [pair("V1", "V1"), pair("A1", "Dialogue"), pair("A2", a2)], "{audio:?}");
+        validate(&t).unwrap();
+    }
+    // From the chat's clips: their own sound, on A1.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("out")).unwrap();
+    std::fs::write(dir.path().join("out/shot-1.mp4"), b"x").unwrap();
+    let t = starting(dir.path(), Start::Clips, |_| Some(Media { seconds: 2.0, width: 1280, height: 720, video: true, audio: true, ..Default::default() }));
+    assert_eq!(names(&t), [pair("V1", "V1"), pair("A1", "Dialogue")]);
+    assert_eq!(t.tracks[1].items.len(), 1);
+    // An empty edit has nothing to name its tracks after.
+    assert_eq!(names(&starting(dir.path(), Start::Empty, |_| None)), [pair("V1", "V1"), pair("A1", "A1")]);
+}
+
 #[test]
 fn reads_ffmpegs_description_of_a_source() {
     let text = "Input #0, mov,mp4\n  Duration: 00:01:02.50, start: 0.000000, bitrate: 1 kb/s\n  Stream #0:0[0x1](und): Video: h264 (High 4:2:2) (avc1 / 0x31637661), yuv422p10le(tv, bt709, progressive), 3840x2160 [SAR 1:1 DAR 16:9], 45000 kb/s, 29.97 fps, 29.97 tbr, 30k tbn (default)\n  Stream #0:1[0x2](und): Audio: aac (LC), 48000 Hz, stereo, fltp, 320 kb/s\n";
