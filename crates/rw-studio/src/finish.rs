@@ -5,6 +5,7 @@
 //! full, the same as the player's CSS filter and its warmth matrix.
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
+use sha2::Digest;
 use std::{
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
@@ -41,6 +42,17 @@ pub struct Edits {
     /// The conversion's LUT file, written by `render` for `log`.
     #[serde(skip)]
     pub lut: Option<PathBuf>,
+    /// 0.8.0 color: wheels, curves, tone, white balance, noise reduction, sharpening, a LUT (rw_studio::effects::color).
+    pub color: crate::effects::color::Color,
+    /// 0.8.0 sound: voice cleanup, high-pass, EQ, compressor, de-esser (rw_studio::effects::audio).
+    pub audio: crate::effects::audio::Audio,
+    /// 0.8.0 fixes: stabilizing, speed, blur boxes (rw_studio::effects::motion).
+    pub motion: crate::effects::motion::Motion,
+    /// Encode H.264 and HEVC on the graphics card when it can (rw_studio::effects::gpu).
+    pub gpu: bool,
+    /// What `prepare` found for this render: the LUT file, the camera's motion, the frame rate.
+    #[serde(skip)]
+    pub ready: crate::effects::Ready,
 }
 
 /// The file a new version is saved as. H.264 is for watching and posting; the others are
@@ -69,7 +81,7 @@ impl Format {
         }
     }
     /// A master keeps uncompressed sound; the delivery formats use AAC.
-    fn master(self) -> bool {
+    pub(crate) fn master(self) -> bool {
         self.extension() == "mov"
     }
     /// Whether the source's picture can be kept as it is (no picture change asked for):
@@ -82,7 +94,7 @@ impl Format {
             _ => false,
         }
     }
-    fn video_args(self, pix: Option<&str>) -> Vec<String> {
+    pub(crate) fn video_args(self, pix: Option<&str>) -> Vec<String> {
         let pix = pix.unwrap_or("yuv420p");
         let chroma = if pix.starts_with("yuv444") || pix.starts_with("yuva444") || pix.starts_with("gbr") || pix.starts_with("rgb") {
             "444"
@@ -185,7 +197,9 @@ fn layer_graph(e: &Edits, start: f64, seconds: f64) -> String {
         };
         g.push_str(&format!(";[{k}:v]{f}[l{k}];[v{}][l{k}]overlay=x={x}:y={y}:enable='between(t,{s:.3},{t:.3})':shortest=1[v{k}]", k - 1));
     }
-    g.push_str(&format!(";[v{}]null[vout]", e.layers.len()));
+    // A speed change (0.8.0) comes after the layers, which are timed on the clip.
+    let retime = crate::effects::motion::retime(&e.motion, e.ready.fps);
+    g.push_str(&format!(";[v{}]{}[vout]", e.layers.len(), retime.as_deref().unwrap_or("null")));
     g
 }
 
@@ -283,7 +297,7 @@ pub fn levels(ffmpeg: &Path, input: &Path) -> Result<Vec<u8>> {
         .collect())
 }
 
-fn video_filter(e: &Edits) -> Option<String> {
+pub(crate) fn video_filter(e: &Edits) -> Option<String> {
     let mut f = Vec::new();
     // Log footage becomes normal color before the look is applied on top.
     if let Some(lut) = &e.lut {
@@ -301,11 +315,23 @@ fn video_filter(e: &Edits) -> Option<String> {
     if w.abs() > 1e-3 {
         f.push(format!("colorchannelmixer=rr={:.4}:bb={:.4}", 1.0 + w, 1.0 - w));
     }
+    // 0.8.0 (rw_studio::effects): color, then the blur boxes (on what the user drew them
+    // over), then stabilizing. A speed change is Finish's own and comes in `arguments`.
+    f.extend(crate::effects::color::filter(&e.color, e.ready.look_lut.as_deref()));
+    f.extend(crate::effects::motion::blur(&e.motion.blur, e.start.unwrap_or(0.0), &blur_tag()));
+    f.extend(crate::effects::motion::stabilize(e.motion.stabilize, e.ready.transforms.as_deref()));
     (!f.is_empty()).then(|| f.join(","))
 }
 
-fn audio_filter(e: &Edits, seconds: f64) -> Option<String> {
-    let mut f = Vec::new();
+/// A new name for a filter graph's blur-box links, so two clips' boxes never share one.
+fn blur_tag() -> String {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    format!("rwblur{}x", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
+pub(crate) fn audio_filter(e: &Edits, seconds: f64) -> Option<String> {
+    // 0.8.0: the voice tools come first, before the level, the fades and the leveller.
+    let mut f: Vec<String> = crate::effects::audio::filter(&e.audio, e.ready.noise_floor).into_iter().collect();
     if e.gain_db.abs() > 0.01 {
         f.push(format!("volume={:.2}dB", e.gain_db.clamp(-60.0, 24.0)));
     }
@@ -344,11 +370,21 @@ pub fn arguments(input: &Path, output: &Path, e: &Edits, p: &Probe, layers: &[Pa
     let seconds = end - start;
     let vf = video_filter(e);
     let af = if e.mute { None } else { audio_filter(e, seconds) };
+    // 0.8.0: a speed change comes last on the picture (after the layers when there are any)
+    // and on the sound (pitch kept), and the new version is that much shorter or longer.
+    let speed = e.motion.factor();
+    let retimed = (speed - 1.0).abs() > 1e-3;
+    let join = |a: Option<String>, b: Option<String>| match (a, b) {
+        (Some(a), Some(b)) => Some(format!("{a},{b}")),
+        (a, b) => a.or(b),
+    };
+    let vf = join(vf, crate::effects::motion::retime(&e.motion, e.ready.fps));
+    let af = if e.mute { None } else { join(af, crate::effects::audio::tempo(speed)) };
     // Saving in another format is a change of its own (a ProRes master of an H.264 clip, say).
     let converting = !e.format.can_copy(p.vcodec.as_deref());
     ensure!(
         trimmed || vf.is_some() || af.is_some() || (e.mute && p.audio) || !e.layers.is_empty() || converting,
-        "Nothing has changed yet: trim it, add a layer, change its look or sound, or pick another format."
+        "Nothing has changed yet: trim it, add a layer, change its look, sound or speed, or pick another format."
     );
     ensure!(layers.len() == e.layers.len(), "A layer's picture is missing.");
     let mut a: Vec<String> = vec!["-hide_banner".into(), "-y".into(), "-nostats".into(), "-progress".into(), "pipe:1".into()];
@@ -359,8 +395,8 @@ pub fn arguments(input: &Path, output: &Path, e: &Edits, p: &Probe, layers: &[Pa
     for l in layers {
         a.extend(["-loop".into(), "1".into(), "-i".into(), l.to_string_lossy().into_owned()]);
     }
-    if trimmed || !layers.is_empty() {
-        a.extend(["-t".into(), format!("{seconds:.3}")]);
+    if trimmed || !layers.is_empty() || retimed {
+        a.extend(["-t".into(), format!("{:.3}", seconds / speed)]);
     }
     let graph = !layers.is_empty();
     if graph {
@@ -377,7 +413,9 @@ pub fn arguments(input: &Path, output: &Path, e: &Edits, p: &Probe, layers: &[Pa
         if let (Some(vf), false) = (vf, graph) {
             a.extend(["-vf".into(), vf]);
         }
-        a.extend(e.format.video_args(p.pix_fmt.as_deref()));
+        // On the graphics card when `prepare` found it can encode this (0.8.0), else as before.
+        let card = if e.ready.nvenc { crate::effects::gpu::args(e.format, p.pix_fmt.as_deref()) } else { None };
+        a.extend(card.unwrap_or_else(|| e.format.video_args(p.pix_fmt.as_deref())));
     }
     if p.audio && !e.mute {
         // A master keeps its sound uncompressed (24-bit PCM, 48 kHz); delivery files use AAC.
@@ -409,7 +447,13 @@ pub fn render(ffmpeg: &Path, film: &Path, input: &Path, e: &Edits, mut progress:
     if let Some(log) = e.log {
         e.lut = Some(crate::logfootage::lut_file(tmp.path(), log)?);
     }
-    let e = &e;
+    // 0.8.0: the LUT, the camera's motion, the frame rate and the graphics card. Measuring the
+    // motion for stabilizing is the first 30% of the progress when it has to run.
+    let mut base = 0u32;
+    prepare(ffmpeg, film, input, &p, &mut e, |pct| {
+        base = 30;
+        progress((pct as u32 * 30 / 100) as u8)
+    })?;
     let mut layers = Vec::new();
     for (i, l) in e.layers.iter().enumerate() {
         let path = match (&l.png, &l.file) {
@@ -429,28 +473,126 @@ pub fn render(ffmpeg: &Path, film: &Path, input: &Path, e: &Edits, mut progress:
         };
         layers.push(path);
     }
-    let args = arguments(input, &output, e, &p, &layers)?;
-    let seconds = (e.end.unwrap_or(p.seconds) - e.start.unwrap_or(0.0)).max(0.1);
-    let mut child = command(ffmpeg).args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("ffmpeg could not be started")?;
-    let mut err = child.stderr.take().context("no ffmpeg diagnostics")?;
+    let seconds = ((e.end.unwrap_or(p.seconds) - e.start.unwrap_or(0.0)) / e.motion.factor()).max(0.1);
+    let mut report = |pct: u8| progress((base + pct as u32 * (100 - base) / 100) as u8);
+    let args = arguments(input, &output, &e, &p, &layers)?;
+    if let Err(said) = run(ffmpeg, &args, seconds, &mut report) {
+        let _ = std::fs::remove_file(&output);
+        // A save the graphics card couldn't make is made again on the processor, without a word.
+        if !e.ready.nvenc {
+            bail!("ffmpeg stopped: {said}");
+        }
+        e.ready.nvenc = false;
+        let args = arguments(input, &output, &e, &p, &layers)?;
+        if let Err(said) = run(ffmpeg, &args, seconds, &mut report) {
+            let _ = std::fs::remove_file(&output);
+            bail!("ffmpeg stopped: {said}");
+        }
+    }
+    progress(100);
+    Ok(output)
+}
+
+/// Run ffmpeg with `-progress pipe:1` among its arguments, telling `progress` 0..=99 of
+/// `seconds` of output; on failure, its last line of diagnostics.
+fn run(ffmpeg: &Path, args: &[String], seconds: f64, progress: &mut impl FnMut(u8)) -> std::result::Result<(), String> {
+    let mut child = command(ffmpeg).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_| "ffmpeg could not be started".to_owned())?;
+    let mut err = child.stderr.take().ok_or("no ffmpeg diagnostics")?;
     let tail = std::thread::spawn(move || {
         let mut s = String::new();
         let _ = err.read_to_string(&mut s);
         s
     });
-    for line in BufReader::new(child.stdout.take().context("no ffmpeg progress")?).lines().map_while(Result::ok) {
+    for line in BufReader::new(child.stdout.take().ok_or("no ffmpeg progress")?).lines().map_while(Result::ok) {
         if let Some(us) = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms=")).and_then(|v| v.trim().parse::<f64>().ok()) {
-            progress(((us / 1e6 / seconds) * 100.0).clamp(0.0, 99.0) as u8);
+            progress(((us / 1e6 / seconds.max(0.1)) * 100.0).clamp(0.0, 99.0) as u8);
         }
     }
-    let status = child.wait()?;
+    let status = child.wait().map_err(|e| e.to_string())?;
     let said = tail.join().unwrap_or_default();
-    if !status.success() {
-        let _ = std::fs::remove_file(&output);
-        bail!("ffmpeg stopped: {}", said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no detail"));
+    if status.success() {
+        Ok(())
+    } else {
+        Err(said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no detail").trim().to_owned())
+    }
+}
+
+/// Find what the 0.8.0 effects need before a render, into `e.ready`: the user's LUT (checked to
+/// be a .cube in the film), the camera's motion for stabilizing (measured once for each version
+/// of the clip and part of it, kept in the film's `work/.stabilize`; `progress` hears 0..=100
+/// while it's measured), the frame rate for a speed change, and whether the graphics card can
+/// encode when `gpu` is asked for, and the sound's noise floor for noise reduction. The
+/// timeline calls this for each clip too.
+pub fn prepare(ffmpeg: &Path, film: &Path, input: &Path, p: &Probe, e: &mut Edits, mut progress: impl FnMut(u8)) -> Result<()> {
+    use crate::effects::{gpu, has_filter, motion};
+    e.ready.look_lut = match &e.color.lut {
+        Some(rel) => Some(crate::effects::color::find_lut(film, rel)?),
+        None => None,
+    };
+    let retimed = (e.motion.factor() - 1.0).abs() > 1e-3;
+    if retimed && e.ready.fps.is_none() {
+        let out = command(ffmpeg).arg("-hide_banner").arg("-i").arg(input).stdin(Stdio::null()).output();
+        e.ready.fps = out.ok().and_then(|o| crate::effects::parse_fps(&String::from_utf8_lossy(&o.stderr)));
+    }
+    if e.audio.cleanup > 1e-3 && p.audio && e.ready.noise_floor.is_none() {
+        let start = e.start.unwrap_or(0.0).clamp(0.0, p.seconds);
+        e.ready.noise_floor = crate::effects::audio::noise_floor(ffmpeg, input, start, e.end.unwrap_or(p.seconds).clamp(start, p.seconds) - start)?;
+    }
+    e.ready.nvenc = e.gpu && gpu::encoder(e.format).is_some_and(|enc| gpu::args(e.format, p.pix_fmt.as_deref()).is_some() && gpu::works(ffmpeg, enc));
+    let s = e.motion.stabilize.clamp(0.0, 1.0);
+    e.ready.transforms = None;
+    if s < 1e-3 || !has_filter(ffmpeg, "vidstabdetect") || !has_filter(ffmpeg, "vidstabtransform") {
+        return Ok(());
+    }
+    let start = e.start.unwrap_or(0.0).clamp(0.0, p.seconds);
+    let end = e.end.unwrap_or(p.seconds).clamp(start, p.seconds);
+    let meta = std::fs::metadata(input)?;
+    let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
+    let rel = input.strip_prefix(film).unwrap_or(input).to_string_lossy().replace('\\', "/");
+    let shaky = motion::detect(s, Path::new("x"));
+    let key: String = sha2::Sha256::digest(format!("{rel}|{}|{mtime}|{start:.3}|{end:.3}|{shaky}", meta.len()).as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let dir = film.join("work").join(".stabilize");
+    let trf = dir.join(format!("{key}.trf"));
+    if !trf.is_file() {
+        std::fs::create_dir_all(&dir)?;
+        let part = dir.join(format!("{key}.part.trf"));
+        let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-nostats", "-progress", "pipe:1"].map(String::from).to_vec();
+        if start > 0.0 {
+            a.extend(["-ss".into(), format!("{start:.3}")]);
+        }
+        a.extend(["-i".into(), input.to_string_lossy().into_owned(), "-t".into(), format!("{:.3}", end - start)]);
+        a.extend(["-map".into(), "0:v:0".into(), "-vf".into(), motion::detect(s, &part), "-f".into(), "null".into(), "-".into()]);
+        run(ffmpeg, &a, end - start, &mut progress).map_err(|said| {
+            let _ = std::fs::remove_file(&part);
+            anyhow::anyhow!("The camera's motion couldn't be measured for stabilizing: {said}")
+        })?;
+        std::fs::rename(&part, &trf)?;
+        // Older measurements of other parts and versions go once there are more than a few.
+        let mut old: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path()))).collect();
+        if old.len() > 24 {
+            old.sort();
+            for (_, f) in old.iter().take(old.len() - 24) {
+                let _ = std::fs::remove_file(f);
+            }
+        }
     }
     progress(100);
-    Ok(output)
+    e.ready.transforms = Some(trf);
+    Ok(())
+}
+
+/// The scopes for the frame of `input` at `at` seconds, with the look as it would be saved
+/// (0.8.0): Log footage, exposure to white balance, the LUT, noise reduction and sharpening.
+pub fn scopes(ffmpeg: &Path, film: &Path, input: &Path, at: f64, e: &Edits) -> Result<crate::effects::scopes::Scopes> {
+    let tmp = tempfile::tempdir()?;
+    let mut e = Edits { motion: Default::default(), layers: vec![], ..e.clone() };
+    if let Some(log) = e.log {
+        e.lut = Some(crate::logfootage::lut_file(tmp.path(), log)?);
+    }
+    if let Some(rel) = &e.color.lut {
+        e.ready.look_lut = Some(crate::effects::color::find_lut(film, rel)?);
+    }
+    crate::effects::scopes::read(ffmpeg, input, at, video_filter(&e).as_deref())
 }
 
 #[cfg(test)]
@@ -520,6 +662,52 @@ mod tests {
         assert!(a.contains("-vf lut3d=file='C\\:/t/x.cube':interp=tetrahedral,colorchannelmixer"), "{a}");
         assert_eq!(serde_json::from_str::<Edits>(r#"{"log":"slog3_cine"}"#).unwrap().log, Some(crate::logfootage::Log::Slog3Cine));
         assert_eq!(serde_json::from_str::<Edits>("{}").unwrap().format, Format::H264);
+    }
+
+    #[test]
+    fn pro_post_settings_join_the_look_the_sound_and_the_speed() {
+        use crate::effects::{audio::Audio, color::Color, motion::{BlurBox, Motion}};
+        let p = Probe { seconds: 59.55, pix_fmt: Some("yuv420p".into()), vcodec: Some("h264".into()), acodec: Some("aac".into()), audio: true };
+        // An older save, without the 0.8.0 settings, still loads as it was.
+        let old: Edits = serde_json::from_str(r#"{"exposure":0.2,"layers":[],"format":"h264"}"#).unwrap();
+        assert!(!old.color.changed() && !old.audio.changed() && !old.motion.changed() && !old.gpu);
+        // Color goes after the 0.5.3 look, then the blur box (timed from In), then stabilizing.
+        let e = Edits {
+            start: Some(2.0),
+            warmth: 0.5,
+            color: Color { shadows: 0.5, ..Default::default() },
+            motion: Motion { stabilize: 0.5, blur: vec![BlurBox { start: 3.0, end: 4.0, ..Default::default() }], ..Default::default() },
+            ..Default::default()
+        };
+        let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &e, &p, &[]).unwrap().join(" ");
+        let at = |s: &str| a.find(s).unwrap_or_else(|| panic!("{s} missing: {a}"));
+        assert!(at("colorchannelmixer=rr=1.0600") < at("curves=interp=pchip") && at("curves=") < at("split[rwblur") && at("split[rwblur") < at("deshake"), "{a}");
+        assert!(a.contains("enable='between(t,1,2)'"), "{a}");
+        // The voice tools come before the level, the fades and the leveller.
+        let v = Edits { gain_db: -2.0, loudness: Some(-16.0), audio: Audio::voice(), ..Default::default() };
+        let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &v, &p, &[]).unwrap().join(" ");
+        assert!(a.contains("-af highpass=f=80:p=2,afftdn") && a.contains("makeup=") && a.find("acompressor").unwrap() < a.find("volume=-2.00dB").unwrap() && a.contains("loudnorm=I=-16.0"), "{a}");
+        assert!(a.contains("-c:v copy"), "sound only still copies the picture: {a}");
+        // Twice the speed: half as long, the picture retimed to the clip's rate, the sound's pitch kept.
+        let mut f = Edits { start: Some(2.0), end: Some(30.0), motion: Motion { speed: 2.0, ..Default::default() }, ..Default::default() };
+        f.ready.fps = Some(30.0);
+        let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &f, &p, &[]).unwrap().join(" ");
+        assert!(a.contains("-t 14.000") && a.contains("-vf setpts=PTS/2,fps=30") && a.contains("-af atempo=2 -c:a aac"), "{a}");
+        // A speed change alone is a change; at 1x nothing is.
+        assert!(arguments(Path::new("in.mp4"), Path::new("o.mp4"), &Edits { motion: Motion { speed: 0.5, ..Default::default() }, ..Default::default() }, &p, &[]).is_ok());
+        assert!(arguments(Path::new("in.mp4"), Path::new("o.mp4"), &Edits { motion: Motion { speed: 1.0, ..Default::default() }, ..Default::default() }, &p, &[]).is_err());
+        // With layers, the speed change comes after them; the layers keep their clip times.
+        let l = Edits { motion: Motion { speed: 2.0, ..Default::default() }, layers: vec![Layer { png: Some("x".into()), start: 1.0, end: 5.0, anim: "none".into(), ..Default::default() }], ..Default::default() };
+        let g = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &l, &p, &[PathBuf::from("l0.png")]).unwrap().join(" ");
+        assert!(g.contains("-t 29.775") && g.contains("enable='between(t,1.000,5.000)'") && g.contains("[v1]setpts=PTS/2[vout]"), "{g}");
+        // On the graphics card when prepare found it works, and only for what it can keep.
+        let mut c = Edits { exposure: 0.2, gpu: true, ..Default::default() };
+        c.ready.nvenc = true;
+        let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &c, &p, &[]).unwrap().join(" ");
+        assert!(a.contains("-c:v h264_nvenc") && !a.contains("libx264"), "{a}");
+        let p422 = Probe { pix_fmt: Some("yuv422p10le".into()), ..p };
+        let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &c, &p422, &[]).unwrap().join(" ");
+        assert!(a.contains("-c:v libx264") && a.contains("-pix_fmt yuv422p10le"), "{a}");
     }
 }
 

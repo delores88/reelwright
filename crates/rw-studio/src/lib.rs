@@ -33,6 +33,8 @@ pub mod artifacts;
 pub mod assets;
 pub mod attach;
 pub mod edit;
+/// Pro post tools (0.8.0): color, sound and motion effects for Finish and the timeline.
+pub mod effects;
 pub mod engine_setup;
 pub mod finishing;
 pub mod hardware;

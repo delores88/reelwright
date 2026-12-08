@@ -6,6 +6,9 @@
 //! instead: H.264 4:2:0 at up to 1920 px wide with AAC sound, kept in the film's
 //! `work/.previews` folder and remade when the original changes. Trims, looks, layers, finishing
 //! and renders always read the original; the copy is only for watching.
+//!
+//! 0.8.0: copies are made in the background as soon as the film's assets are indexed
+//! ([`warm`]), not when a clip is first played, and on the graphics card (NVENC) when it can.
 use crate::finish::{self, Probe};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
@@ -72,6 +75,11 @@ fn names(film: &Path, file: &Path, len: u64, mtime: u64, log: Option<crate::logf
 /// `making` is told before a copy is made, which can take a while for long 4K footage. Without
 /// ffmpeg the file itself is returned.
 pub fn for_player(ffmpeg: Option<&Path>, film: &Path, file: &Path, making: impl FnOnce(&Probe)) -> Result<PathBuf> {
+    shown(ffmpeg, film, file, making, false)
+}
+
+/// The preview copy for `file`, or the file itself, made at a lower priority when `background`.
+fn shown(ffmpeg: Option<&Path>, film: &Path, file: &Path, making: impl FnOnce(&Probe), background: bool) -> Result<PathBuf> {
     let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let Some(ffmpeg) = ffmpeg.filter(|_| is_video(&ext)) else {
         return Ok(file.to_path_buf());
@@ -107,8 +115,24 @@ pub fn for_player(ffmpeg: Option<&Path>, film: &Path, file: &Path, making: impl 
         Some(log) => Some(crate::logfootage::lut_file(&film.join("work").join(".luts"), log)?),
         None => None,
     };
-    let result = finish::command(ffmpeg).args(arguments(file, &part, probe.audio, lut.as_deref())).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).output();
-    let output = result.context("ffmpeg could not be started")?;
+    let make = |card: bool| {
+        let mut c = finish::command(ffmpeg);
+        #[cfg(windows)]
+        if background {
+            use std::os::windows::process::CommandExt;
+            // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS: the Studio stays quick meanwhile.
+            c.creation_flags(0x0800_0000 | 0x0000_4000);
+        }
+        #[cfg(not(windows))]
+        let _ = background;
+        c.args(arguments_on(file, &part, probe.audio, lut.as_deref(), card)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).output()
+    };
+    // On the graphics card when it can; on the processor when it can't or the card fails.
+    let card = crate::effects::gpu::works(ffmpeg, "h264_nvenc");
+    let mut output = make(card).context("ffmpeg could not be started")?;
+    if card && !output.status.success() {
+        output = make(false).context("ffmpeg could not be started")?;
+    }
     if !output.status.success() {
         let _ = std::fs::remove_file(&part);
         let why = String::from_utf8_lossy(&output.stderr);
@@ -130,6 +154,11 @@ pub fn for_player(ffmpeg: Option<&Path>, film: &Path, file: &Path, making: impl 
 /// The preview: H.264 4:2:0 up to 1920 px wide at the clip's own frame rate, AAC stereo, with
 /// the index up front so the player can start before the whole file is read.
 pub fn arguments(input: &Path, output: &Path, audio: bool, lut: Option<&Path>) -> Vec<String> {
+    arguments_on(input, output, audio, lut, false)
+}
+
+/// The preview's arguments, encoded on the graphics card (NVENC) when `card`.
+pub fn arguments_on(input: &Path, output: &Path, audio: bool, lut: Option<&Path>, card: bool) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-v", "error", "-i"].map(String::from).to_vec();
     a.push(input.to_string_lossy().into_owned());
     let scale = "scale='min(1920,iw)':-2:flags=bicubic,format=yuv420p";
@@ -138,13 +167,61 @@ pub fn arguments(input: &Path, output: &Path, audio: bool, lut: Option<&Path>) -
         None => scale.to_owned(),
     };
     a.extend(["-map".into(), "0:v:0".into(), "-vf".into(), vf]);
-    a.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"].map(String::from));
+    if card {
+        a.extend(["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "23", "-b:v", "0"].map(String::from));
+    } else {
+        a.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"].map(String::from));
+    }
     if audio {
         a.extend(["-map", "0:a:0", "-c:a", "aac", "-b:a", "160k", "-ac", "2"].map(String::from));
     }
     a.extend(["-movflags", "+faststart"].map(String::from));
     a.push(output.to_string_lossy().into_owned());
     a
+}
+
+/// Files queued or being made in the background, so a film indexed again doesn't queue them twice.
+static WARMING: LazyLock<Mutex<std::collections::HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
+
+/// The film's video files in an asset index (`rw assets index`): rows of kind "video" by their
+/// `file` in the film, plainly inside it.
+pub fn videos_in_index(film: &Path, index: &serde_json::Value) -> Vec<PathBuf> {
+    index["assets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["kind"] == "video")
+        .filter_map(|a| a["file"].as_str())
+        .filter(|f| {
+            let p = Path::new(f);
+            !f.is_empty() && !p.is_absolute() && p.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+        })
+        .map(|f| film.join(f))
+        .collect()
+}
+
+/// Make the preview copies `files` need, one after another on a background thread at a lower
+/// priority, so a clip plays at once when it's first opened (0.8.0). Files already queued are
+/// skipped; `ready` hears each file a copy was made for. Failures are left for the player to
+/// report when the clip is opened.
+pub fn warm(ffmpeg: PathBuf, film: PathBuf, files: Vec<PathBuf>, ready: impl Fn(&Path) + Send + 'static) -> Option<std::thread::JoinHandle<()>> {
+    let files: Vec<PathBuf> = {
+        let mut queued = WARMING.lock().unwrap_or_else(|e| e.into_inner());
+        files.into_iter().filter(|f| queued.insert(f.clone())).collect()
+    };
+    if files.is_empty() {
+        return None;
+    }
+    Some(std::thread::spawn(move || {
+        for f in files {
+            let mut made = false;
+            let _ = shown(Some(&ffmpeg), &film, &f, |_| made = true, true);
+            WARMING.lock().unwrap_or_else(|e| e.into_inner()).remove(&f);
+            if made {
+                ready(&f);
+            }
+        }
+    }))
 }
 
 #[cfg(test)]
@@ -189,6 +266,24 @@ mod tests {
         assert!(!arguments(Path::new("in.mov"), Path::new("p.mp4"), false, None).join(" ").contains("0:a:0"));
         let l = arguments(Path::new("in.mp4"), Path::new("p.mp4"), true, Some(Path::new("x.cube"))).join(" ");
         assert!(l.contains("-vf lut3d=file='x.cube':interp=tetrahedral,scale="), "{l}");
+        // On the graphics card: the same picture and sound, NVENC in place of x264.
+        let g = arguments_on(Path::new("in.mov"), Path::new("p.mp4"), true, None, true).join(" ");
+        assert!(g.contains("-c:v h264_nvenc") && !g.contains("libx264") && g.contains("format=yuv420p") && g.contains("+faststart"), "{g}");
+    }
+
+    #[test]
+    fn the_index_names_the_videos_to_warm() {
+        let film = Path::new("F");
+        let index = serde_json::json!({"version":1,"assets":[
+            {"file":"assets/A.mov","kind":"video"},
+            {"file":"assets/logo.png","kind":"logo"},
+            {"file":"../x.mov","kind":"video"},
+            {"file":"assets/B cam.mxf","kind":"video"}
+        ]});
+        assert_eq!(videos_in_index(film, &index), vec![film.join("assets/A.mov"), film.join("assets/B cam.mxf")]);
+        assert!(videos_in_index(film, &serde_json::json!({})).is_empty());
+        // Nothing to make: no thread.
+        assert!(warm(PathBuf::from("ffmpeg"), film.to_path_buf(), vec![], |_| {}).is_none());
     }
 }
 
