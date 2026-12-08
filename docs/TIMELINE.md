@@ -52,6 +52,14 @@ All take `path` (the film, as the Library gives it) and return `StudioError` on 
 | `timeline_undo` | `path` | `{ timeline, revision }` from the newest version |
 | `transcript_words` | `path, source` | `[{ "w": "word", "s": start, "e": end }]` for a clip, from the asset index's transcript |
 
+A new edit from clips or assets names its audio tracks by what is on them, so a stems export finds dialogue, music and effects. The ids stay `A1`, `A2`, ...
+- `A1` holds the clips' own sound: **Dialogue**.
+- Audio files from the assets go on further tracks, one per kind, in the order Dialogue, Music, Effects (a kind with no files gets no track). Each file keeps its place: one after another, in name order. A file is:
+  - **Music** if it is in `assets/music/`. This matches the asset index's music role, so a song with words stays music.
+  - **Effects** if it is in `assets/effects/` or `assets/sfx/`.
+  - Otherwise **Dialogue** if the asset index heard speech in it (a transcript with at least one word), else **Music**. A file the index has not transcribed yet counts as Music.
+- An empty edit's tracks keep their ids as names.
+
 The Studio watches `edit/timeline.json` and emits `timeline-changed { path, revision }` when someone else (the chat) writes it.
 
 ## 4. Rendering
