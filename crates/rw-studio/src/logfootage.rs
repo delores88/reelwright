@@ -161,7 +161,9 @@ pub(crate) fn filter_path(p: &Path) -> String {
         out
     };
     let p = p.to_string_lossy().replace('\\', "/");
-    escape(&escape(&p, &['\\', '\'', ':']), &['\\', '\'', '[', ']', ',', ';'])
+    // '=' too: ffmpeg reads a leading run of letters, digits and `- _ / .` up to an '=' as an
+    // option's name, so a share's //nas/video/my=film would name an option.
+    escape(&escape(&p, &['\\', '\'', ':', '=']), &['\\', '\'', '[', ']', ',', ';'])
 }
 
 #[cfg(test)]
@@ -186,6 +188,15 @@ mod tests {
         assert_eq!(filter(Path::new(r"C:\films\a\work\.luts\x.cube")), r"lut3d=file=C\\:/films/a/work/.luts/x.cube:interp=tetrahedral");
         // Each level's special characters, escaped once for the option and once for the graph.
         assert_eq!(filter_path(Path::new(r"C:\Users\O'Brien [1], a;b\x.cube")), r"C\\:/Users/O\\\'Brien \[1\]\, a\;b/x.cube");
+    }
+
+    /// A share's path starts with letters and slashes, which ffmpeg reads as an option's name up
+    /// to the first '=' (`movie=//nas/video/my=film/...` names an option "//nas/video/my"), so
+    /// '=' is escaped for the option level too.
+    #[test]
+    fn a_share_path_with_an_equals_sign_stays_one_value() {
+        assert_eq!(filter_path(Path::new(r"\\nas\video\my=film\assets\a.mp4")), r"//nas/video/my\\=film/assets/a.mp4");
+        assert_eq!(filter(Path::new(r"\\nas\v\a=b\x.cube")), r"lut3d=file=//nas/v/a\\=b/x.cube:interp=tetrahedral");
     }
 
     #[test]

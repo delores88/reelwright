@@ -970,6 +970,27 @@ mod real {
         assert!(sound(&ff, &out, 0.5, 1.0).0 > 0.05, "the sound");
     }
 
+    /// A path that starts with letters and slashes up to an '=' (a share like
+    /// \\nas\video\my=film, or a relative my=film) reaches ffmpeg as one file name: a real file
+    /// opens, and a share that isn't there fails on that whole name, not as an unknown option.
+    #[test]
+    #[ignore]
+    fn real_filter_paths_with_an_equals_sign_reach_the_file() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        make(&ff, &dir.path().join("my=film/a.mp4"), &["-f", "lavfi", "-i", "color=c=red:s=64x36:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+        let run = |graph: String| {
+            let out = Command::new(&ff).current_dir(dir.path()).args(["-hide_banner", "-v", "error", "-filter_complex", &graph, "-frames:v", "1", "-f", "null", "-"]).output().unwrap();
+            (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+        };
+        let (ok, said) = run(format!("movie={},trim=end_frame=1", crate::logfootage::filter_path(Path::new("my=film/a.mp4"))));
+        assert!(ok, "the relative file: {said}");
+        let share = Path::new(r"\\localhost\rw-no-such-share\my=film\a.mp4");
+        let (ok, said) = run(format!("movie={},trim=end_frame=1", crate::logfootage::filter_path(share)));
+        println!("{said}");
+        assert!(!ok && !said.contains("Option not found") && said.contains("//localhost/rw-no-such-share/my=film/a.mp4"), "{said}");
+    }
+
     /// Measuring harness for a long edit (prints, checks only the frame count): RW_MEASURE_CLIPS
     /// (150) clips of 60 frames at 29.97, each with its sound, cut out of order from
     /// RW_MEASURE_FILM's assets/src.mp4 (RW_MEASURE_SOURCE_SECONDS long, 600), at RW_MEASURE_SIZE
