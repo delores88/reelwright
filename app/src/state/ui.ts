@@ -23,7 +23,8 @@ export type DockId =
   | "recorder"
   | "accounts"
   | "projects"
-  | "details";
+  | "details"
+  | "edit";
 
 export const DOCK_NAMES: Record<DockId, string> = {
   director: "Director",
@@ -31,7 +32,7 @@ export const DOCK_NAMES: Record<DockId, string> = {
   issues: "Issues",
   scenes: "Scenes",
   contents: "Layers",
-  effects: "Timeline",
+  effects: "Animation timeline",
   mixer: "Audio mixer",
   look: "Look",
   export: "Export",
@@ -41,6 +42,7 @@ export const DOCK_NAMES: Record<DockId, string> = {
   accounts: "Publish",
   projects: "Projects",
   details: "Details",
+  edit: "Edit",
 };
 
 /** Docks that sit in the row under the player, in their default order. */
@@ -61,6 +63,8 @@ interface UiState {
   directorWidth: Record<View, number>;
   directorSide: "right" | "left";
   rowHeight: number;
+  /** The Edit dock's height: a full-width band under the player (0.7.0). */
+  editHeight: number;
   libraryView: "grid" | "list";
   /** The Director dock's tab when Notes or Issues are stacked with it. */
   directorTab: "director" | "notes" | "issues";
@@ -94,6 +98,7 @@ const DEFAULTS: UiState = {
   directorWidth: { studio: 440, library: 366, machines: 440, socials: 440 },
   directorSide: "right",
   rowHeight: 246,
+  editHeight: 380,
   libraryView: "grid",
   directorTab: "director",
   reviewScript: "stop",
@@ -175,6 +180,7 @@ export function resetDocks() {
       s.directorWidth = { ...DEFAULTS.directorWidth };
       s.directorSide = "right";
       s.rowHeight = DEFAULTS.rowHeight;
+      s.editHeight = DEFAULTS.editHeight;
       s.directorTab = "director";
     }),
   );

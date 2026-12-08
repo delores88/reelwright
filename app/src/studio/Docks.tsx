@@ -28,7 +28,7 @@ import { AssetsDock } from "./Assets";
 
 let dragging: DockId | null = null;
 
-export function DockFrame(props: { id: DockId; sub?: string; width?: number; grow?: boolean; children: JSX.Element; row?: boolean }) {
+export function DockFrame(props: { id: DockId; sub?: string; width?: number; grow?: boolean; children: JSX.Element; row?: boolean; head?: JSX.Element }) {
   const [over, setOver] = createSignal(false);
   return (
     <Show
@@ -74,6 +74,7 @@ export function DockFrame(props: { id: DockId; sub?: string; width?: number; gro
             <span class="sub">{props.sub}</span>
           </Show>
           <span class="grow" />
+          {props.head}
           <IB n="x" title={`Close ${DOCK_NAMES[props.id]} (Docks menu reopens it)`} onClick={() => setDock(props.id, false)} disabled={ui.locked} />
         </div>
         {props.children}
