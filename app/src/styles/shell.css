@@ -165,6 +165,14 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .dh .t:hover { color: var(--text); }
 .dockrow { min-height: 0; overflow-x: auto; overflow-y: hidden; }
 .dockrow > .dock { min-height: 0; }
+/* The player keeps its picture: the stage never goes under 160 px. The docks under it (Studio.tsx
+   .under: the Edit band, the Back-in-Auto question, the row) give way first, each down to its own
+   least height (the band's EDIT_MIN, the row's 150 px), then scroll as one. */
+.col > .stage { min-height: 160px; }
+.under { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; }
+.under > .editwrap { flex: 0 1 auto; min-height: 224px; }
+.under > .editwrap:has(> .editband.folded) { min-height: 0; }
+.under > .dockrow { flex: 0 1 auto; min-height: 150px; }
 /* Manual's docks keep their widths from Docks.tsx (ROW_WIDTHS) as a floor; Body-sized text needs a
    little more, so each has a minimum here (the row scrolls sideways when they do not all fit). */
 .dockrow > .dock[data-dock="scenes"] { min-width: 248px; }
