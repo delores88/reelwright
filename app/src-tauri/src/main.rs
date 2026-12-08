@@ -32,6 +32,7 @@ mod socials;
 mod sound;
 mod studio;
 mod timeline;
+mod transcript;
 mod update_helper;
 mod update_storage;
 #[cfg(test)]
@@ -870,6 +871,9 @@ fn main() {
             assets::assets_add_staged,
             assets::assets_remove,
             assets::tray_preferences,
+            transcript::transcript_words,
+            transcript::transcript_cut,
+            transcript::transcript_suggest,
             studio::scene_add,
             studio::scene_move,
             studio::scene_remove,
