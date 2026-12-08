@@ -302,6 +302,30 @@ await check("a narrow window keeps the switcher as icons, nothing overlaps", asy
   return f;
 });
 
+await check("a first run opens in dark; a theme picked before stays", async () => {
+  const fresh = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+  const p1 = await fresh.newPage();
+  await p1.goto(URL0);
+  await p1.waitForSelector(".vsw");
+  const first = await p1.evaluate(() => ({
+    dark: document.documentElement.classList.contains("dark"),
+    scheme: document.documentElement.style.colorScheme,
+    win: getComputedStyle(document.documentElement).getPropertyValue("--win").trim(),
+    // The title bar's theme pair, sun then moon (their tooltips move out of the title attribute).
+    picked: ["Light", "Dark"][[...document.querySelectorAll(".theme button")].findIndex((b) => b.getAttribute("aria-checked") === "true")] ?? null,
+  }));
+  assert(first.dark && first.scheme === "dark" && first.win === "#16171a", `a first run is not dark: ${JSON.stringify(first)}`);
+  assert(first.picked === "Dark", `the title bar marks ${first.picked}, not Dark`);
+  const f = join(SHOTS, "nav-first-run.png");
+  await p1.screenshot({ path: f });
+  await fresh.close();
+  const { page: p2, ctx: c2 } = await open({ theme: "light" });
+  const kept = await p2.evaluate(() => document.documentElement.classList.contains("dark"));
+  await c2.close();
+  assert(!kept, "a saved light theme turned dark");
+  return `first run dark (--win ${first.win}, title bar marks '${first.picked}'); saved light stays light; ${f}`;
+});
+
 await check("no page errors", async () => {
   assert(errors.length === 0, errors.join(" | "));
 });
