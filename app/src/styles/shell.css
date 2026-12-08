@@ -342,18 +342,23 @@ input.cwords::placeholder { color: var(--faint); }
 
 /* the transport row: timecode, scene, the transport centred between them and the tools; nothing
    runs under anything, the scene name shortens first */
-.pbar { container-type: inline-size; }
-.trow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) auto auto auto auto; }
+.pbar { container: pbar / inline-size; }
+.trow { display: grid; grid-template-columns: auto 1fr auto minmax(0, 1fr) auto auto auto auto; }
 .trow .mid { position: static; transform: none; }
-.trow .snav { max-width: none; }
-@container (max-width: 680px) {
+/* .pbar: slice2.css's older cap (from when the transport floated) loads later and squeezed the scene
+   slot to 0 px, the Scenes button under the transport; the slot keeps room for its button, and its
+   labels show whole or not at all (the scene's name first, then its number) */
+.pbar .trow .snav { max-width: none; min-width: var(--ctl-h); container: snav / inline-size; }
+@container snav (max-width: 179px) { .trow .snav .muted { display: none; } }
+@container snav (max-width: 94px) { .trow .snav b { display: none; } }
+@container pbar (max-width: 680px) {
   .trow .tc small { display: none; }
   .trow .tbn .kbd { display: none; }
   .cstrip .mode svg { display: none; }
   .cstrip .mode { padding-left: 2px; }
   .cstrip .ctlg small { display: none; }
 }
-@container (max-width: 560px) {
+@container pbar (max-width: 560px) {
   .trow .snav .muted { display: none; }
   .trow .tbn { padding: 0 var(--sp-2); }
   .trow { gap: 2px; }
@@ -361,6 +366,22 @@ input.cwords::placeholder { color: var(--faint); }
   .cstrip { gap: var(--sp-1); }
   .cstrip .ro { display: none; }
   .cstrip .ctlg button, .cstrip .mode button, .cstrip > .tbn { padding: 0 var(--sp-2); }
+  .pbar .trow .snav { min-width: 28px; }
+}
+/* beside the Director in a smaller window: Add note keeps its icon, the scene its button */
+@container pbar (max-width: 500px) {
+  .trow .tbn .tbn-t { display: none; }
+  .trow .tbn { width: 28px; padding: 0; justify-content: center; }
+}
+/* narrower still (a 960 px window): the transport takes a row of its own, the timecode and the tools
+   go under it; the gear goes, as the MANUAL switch beside it opens the same */
+@container pbar (max-width: 440px) {
+  .trow { height: auto; grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto; row-gap: var(--sp-1); }
+  .trow .mid { grid-row: 1; grid-column: 1 / -1; justify-self: center; }
+  .trow > :not(.mid) { grid-row: 2; }
+  .trow .snav { margin-left: 0; }
+  .cstrip > .ib { display: none; }
+  .cstrip .ctlg button, .cstrip .mode button, .cstrip > .tbn { padding: 0 6px; }
 }
 
 /* the Library's list: the least needed columns go first as it narrows */

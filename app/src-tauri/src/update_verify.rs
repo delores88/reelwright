@@ -176,9 +176,10 @@ pub fn installer_name(version: &str) -> String {
 /// services/api/src/catalog.ts:66 and :126); the release review signs the
 /// same declaration into its rights evidence (static-review.ts:347), and
 /// admission refuses a review whose rights differ from the manifest
-/// (release-admission.ts:220). A private-source release (Reelwright's own
-/// contract, tools/release/manifest.template.json) is signed "private" in
-/// both places; anything other than "public" or "private" is refused.
+/// (release-admission.ts:220). Reelwright's own release is public-source
+/// (tools/release/manifest.template.json); a private-source release is signed
+/// "private" in both places; anything other than "public" or "private" is
+/// refused.
 fn source_visibility(artifact: &Value) -> Result<&'static str> {
     match artifact.get("sourceVisibility") {
         None => Ok("public"),
@@ -586,30 +587,33 @@ mod tests {
         let offered = artifact(&raw)?;
         verify_with_keys(&sign(&metadata, &outer, "test-acquisition"), &offered, now, &o, &i)
     }
-    /// Codex review of d79eaca (P1): Reelwright's release is private-source
-    /// (tools/release/manifest.template.json, docs/MARKETPLACE.md), and the
-    /// Marketplace signs "private" into both the artifact and the release
-    /// review's rights. The updater accepts exactly that, with free use,
-    /// Marketplace distribution, both signatures and every binding intact.
+    /// Reelwright's release is public-source (the repository is public;
+    /// tools/release/manifest.template.json), and the Marketplace signs
+    /// "public" into both the artifact and the release review's rights. The
+    /// updater accepts exactly that, with free use, Marketplace distribution,
+    /// both signatures and every binding intact. (Until 0.5.7 the release was
+    /// private-source; a private release signed "private" on both sides is
+    /// still accepted.)
     #[test]
-    fn accepts_reelwrights_private_source_release_signed_private_on_both_sides() {
+    fn accepts_reelwrights_public_source_release_signed_public_on_both_sides() {
         let manifest: Value = serde_json::from_str(include_str!("../../../tools/release/manifest.template.json")).unwrap();
-        assert_eq!(manifest["sourceVisibility"], "private");
+        assert_eq!(manifest["sourceVisibility"], "public");
         assert_eq!(manifest["distributionAuthorization"], json!({"freeUse": true, "marketplaceDistribution": true}));
-        assert_eq!(kit::release_visibility(), "private");
+        assert_eq!(kit::release_visibility(), "public");
         // The shared fixture (and so every end-to-end test) uses that contract.
         let (a, m, k, r, now) = fixture();
-        assert_eq!(a.raw["sourceVisibility"], "private");
+        assert_eq!(a.raw["sourceVisibility"], "public");
         let nested: Envelope = serde_json::from_value(m["releaseReview"].clone()).unwrap();
         let review: Value = serde_json::from_slice(&STANDARD.decode(nested.payload).unwrap()).unwrap();
-        assert_eq!(review["report"]["evidence"]["rights"], json!({"freeUse": true, "marketplaceDistribution": true, "sourceVisibility": "private"}));
+        assert_eq!(review["report"]["evidence"]["rights"], json!({"freeUse": true, "marketplaceDistribution": true, "sourceVisibility": "public"}));
         let (outer, inner) = maps(&k, &r);
         verify_with_keys(&sign(&m, &k, "test-acquisition"), &a, now, &outer, &inner).unwrap();
+        signed_visibility(Some(json!("public")), |_| {}).unwrap();
         signed_visibility(Some(json!("private")), |_| {}).unwrap();
         // Discovery offers it.
         let catalog = json!({"app":{"id":APP,"slug":APP},"artifacts":[a.raw]});
         assert!(select(&catalog, "0.2.0").unwrap().is_some());
-        // Both signatures still matter for a private release.
+        // Both signatures still matter for a public release.
         assert!(verify_with_keys(&sign(&m, &k, "test-acquisition"), &a, now, &BTreeMap::new(), &inner).is_err());
         assert!(verify_with_keys(&sign(&m, &k, "test-acquisition"), &a, now, &outer, &BTreeMap::new()).is_err());
     }
@@ -644,12 +648,14 @@ mod tests {
             assert!(signed_visibility(visibility, rights).is_err(), "{case} was accepted");
         }
         // The signed acquisition must also carry the very artifact the catalog
-        // offered: a private offer answered with a public artifact is refused.
+        // offered: a public offer (the fixture's, as Reelwright's manifest
+        // declares) answered with a private artifact is refused.
         let (a, m, k, r, now) = fixture();
+        assert_eq!(a.raw["sourceVisibility"], "public");
         let (outer, inner) = maps(&k, &r);
-        let mut public = m.clone();
-        public["artifact"]["sourceVisibility"] = json!("public");
-        assert!(verify_with_keys(&sign(&public, &k, "test-acquisition"), &a, now, &outer, &inner).is_err());
+        let mut private = m.clone();
+        private["artifact"]["sourceVisibility"] = json!("private");
+        assert!(verify_with_keys(&sign(&private, &k, "test-acquisition"), &a, now, &outer, &inner).is_err());
     }
     #[test]
     fn authenticates_both_purposes_and_retains_historical_immutable_review() {
