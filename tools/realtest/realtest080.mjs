@@ -476,8 +476,9 @@ await step("connect to the app", async () => {
   } else {
     browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
     const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
-    // No saved view: the preview opens its sample film, which ?clip=1 gives a clip and a LUT.
-    await ctx.addInitScript(() => localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: "light", onboarded: true })));
+    // No saved view: the preview opens its sample film, which ?clip=1 gives a clip and a LUT. No
+    // saved theme either, as on a first run: the app opens dark.
+    await ctx.addInitScript(() => localStorage.setItem("reelwright.window.v1", JSON.stringify({ onboarded: true })));
     // The preview's mock shows every shot as /preview-clip.mp4, which app/public doesn't carry (it
     // is git-ignored): serve the copy committed for app/tests, as edit.e2e does, so any checkout runs.
     const clip = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "app", "tests", "fixtures", "preview-clip.mp4");
@@ -491,7 +492,8 @@ await step("connect to the app", async () => {
   // A dialog left open (What's new, a question) would take the clicks.
   for (let i = 0; i < 3 && (await page.locator(".dlg").count()); i++) await page.keyboard.press("Escape");
   listening = await listen();
-  return `${page.url()}; ${listening ? "hearing what Save sends the engine" : "can't hear what Save sends (the steps check the files only)"}`;
+  const theme = (await page.evaluate(() => document.documentElement.classList.contains("dark"))) ? "dark" : "light";
+  return `${page.url()}; the ${theme} theme; ${listening ? "hearing what Save sends the engine" : "can't hear what Save sends (the steps check the files only)"}`;
 });
 
 await step("make the test media with ffmpeg", async () => {

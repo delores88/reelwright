@@ -48,6 +48,7 @@ import { createRequire } from "node:module";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { checkClipStartsAt, checkExportLinks, checkFrameCount, checkPeakMemory, checkUprightPortrait, gb, makePhoneClip, videoFps, watchMemory } from "./checks.mjs";
 
 /* ------------------------------------------------------------ arguments */
@@ -300,9 +301,14 @@ await step("connect to the app", async () => {
   } else {
     browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
     const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+    // No theme saved, as on a first run: the app opens dark.
     await ctx.addInitScript(() => {
-      localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: "light", view: "library", mode: "auto", onboarded: true }));
+      localStorage.setItem("reelwright.window.v1", JSON.stringify({ view: "library", mode: "auto", onboarded: true }));
     });
+    // The preview's mock renders the edit as /preview-clip.mp4, which app/public doesn't carry (it is
+    // git-ignored): serve the copy committed for app/tests, as edit.e2e does, so any checkout runs.
+    const clip = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "app", "tests", "fixtures", "preview-clip.mp4");
+    if (fs.existsSync(clip)) await ctx.route("**/preview-clip.mp4", (route) => route.fulfill({ path: clip, contentType: "video/mp4" }));
     page = await ctx.newPage();
     const url = new URL(PREVIEW);
     url.searchParams.set("edit", "none"); // a new film starts with no edit, as in the app
@@ -313,7 +319,8 @@ await step("connect to the app", async () => {
   assert(!(await page.locator("[data-screen=setup]").count()), "the app is showing its setup screen; finish setup in the app first");
   // A dialog left open (What's new, a question) would take the clicks.
   for (let i = 0; i < 3 && (await page.locator(".dlg").count()); i++) await page.keyboard.press("Escape");
-  return page.url();
+  const theme = (await page.evaluate(() => document.documentElement.classList.contains("dark"))) ? "dark" : "light";
+  return `${page.url()}; the ${theme} theme`;
 });
 
 await step("make two synthetic clips with ffmpeg", async () => {
