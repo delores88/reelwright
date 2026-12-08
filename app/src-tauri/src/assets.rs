@@ -16,6 +16,20 @@ fn ffmpeg(places: &tools::Places) -> Option<std::path::PathBuf> {
     tools::find(places, "ffmpeg").ok()
 }
 
+/// Make the preview copies the film's video assets need in the background, right after they
+/// are indexed (0.8.0), so a clip plays at once when it's first opened. Each finished copy is
+/// announced as "preview-ready" with the file's path in the film.
+fn warm_previews(app: &tauri::AppHandle, ffmpeg: Option<std::path::PathBuf>, film: &std::path::Path, index: &Value) {
+    use tauri::Emitter;
+    let Some(ffmpeg) = ffmpeg else { return };
+    let files = rw_studio::playable::videos_in_index(film, index);
+    let (app, root) = (app.clone(), film.to_path_buf());
+    rw_studio::playable::warm(ffmpeg, film.to_path_buf(), files, move |f| {
+        let file = f.strip_prefix(&root).unwrap_or(f).to_string_lossy().replace('\\', "/");
+        let _ = app.emit("preview-ready", serde_json::json!({ "file": file }));
+    });
+}
+
 /// Scan the film's assets folder and return its index (each row with `poster_media`).
 #[tauri::command]
 pub async fn assets_index(app: tauri::AppHandle, path: String) -> StudioResult<Value> {
@@ -24,7 +38,10 @@ pub async fn assets_index(app: tauri::AppHandle, path: String) -> StudioResult<V
     let places = places(&app);
     blocking(move || {
         let dir = intake::film_dir(&root, &path)?;
-        assets::index(&tools::find(&places, "rw")?, ffmpeg(&places).as_deref(), &dir)
+        let ff = ffmpeg(&places);
+        let index = assets::index(&tools::find(&places, "rw")?, ff.as_deref(), &dir)?;
+        warm_previews(&app, ff, &dir, &index);
+        Ok(index)
     })
     .await
 }
@@ -55,6 +72,9 @@ pub async fn assets_add_pick(app: tauri::AppHandle, path: String) -> StudioResul
         for file in chosen.into_iter().take(64).filter_map(|f| f.into_path().ok()) {
             last = Some(assets::add(&rw, ff.as_deref(), &dir, &file)?);
         }
+        if let Some(index) = &last {
+            warm_previews(&app, ff, &dir, index);
+        }
         Ok(last)
     })
     .await
@@ -70,7 +90,10 @@ pub async fn assets_add_staged(app: tauri::AppHandle, path: String, staged: Stri
     blocking(move || {
         let dir = intake::film_dir(&root, &path)?;
         let source = assets::staged_source(&inbox, std::path::Path::new(&staged))?;
-        assets::add(&tools::find(&places, "rw")?, ffmpeg(&places).as_deref(), &dir, &source)
+        let ff = ffmpeg(&places);
+        let index = assets::add(&tools::find(&places, "rw")?, ff.as_deref(), &dir, &source)?;
+        warm_previews(&app, ff, &dir, &index);
+        Ok(index)
     })
     .await
 }

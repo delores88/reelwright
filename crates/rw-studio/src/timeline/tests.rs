@@ -174,6 +174,55 @@ fn saves_with_revisions_versions_and_undo() {
     assert_eq!(load(film).unwrap_err().kind, "timeline");
 }
 
+/// Undo never gets stuck on a version it can't read, the chat's broken writes are never kept as
+/// versions, and a save that can't replace the file leaves no Undo step behind.
+#[test]
+fn undo_steps_over_unreadable_versions_and_failed_saves_keep_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let mut t = parse(SAMPLE.as_bytes()).unwrap();
+    let r1 = save(film, &t, "").unwrap().revision;
+    t.markers[0].name = "Bridge".into();
+    let r2 = save(film, &t, &r1).unwrap().revision;
+    // An unreadable version on top (a torn write, or a hand edit): Undo sets it aside and goes on
+    // to the one before.
+    std::fs::write(film.join(VERSIONS).join("timeline-2.json"), b"{ torn").unwrap();
+    let u = undo(film).unwrap();
+    assert_eq!(u.revision, r1);
+    assert_eq!(revision_of(&std::fs::read(film.join(FILE)).unwrap()), r1);
+    assert!(versions(film).is_empty(), "{:?}", versions(film));
+    assert!(undo(film).is_err());
+    // The chat writes a broken file (the watcher remembers it), then a good one: only good edits
+    // become versions.
+    assert_eq!(changed_outside(film), None);
+    std::fs::write(film.join(FILE), b"{ half written").unwrap();
+    assert!(changed_outside(film).is_some());
+    let good = to_bytes(&t).unwrap();
+    std::fs::write(film.join(FILE), &good).unwrap();
+    assert_eq!(changed_outside(film), Some(r2.clone()));
+    let kept: Vec<_> = versions(film).iter().map(|(_, p)| parse(&std::fs::read(p).unwrap()).map(|_| ()).is_ok()).collect();
+    assert_eq!(kept, [true], "versions: {:?}", versions(film));
+    // A save that can't replace the file (here: read-only; on users' machines OneDrive or an
+    // antivirus holding it) fails without leaving a version that would make Undo do nothing.
+    #[cfg(windows)]
+    {
+        let before = versions(film).len();
+        let path = film.join(FILE);
+        let mut p = std::fs::metadata(&path).unwrap().permissions();
+        p.set_readonly(true);
+        std::fs::set_permissions(&path, p.clone()).unwrap();
+        t.markers[0].name = "Outro".into();
+        let e = save(film, &t, &r2);
+        #[allow(clippy::permissions_set_readonly_false)]
+        p.set_readonly(false);
+        std::fs::set_permissions(&path, p).unwrap();
+        assert!(e.is_err(), "the read-only file was replaced");
+        assert_eq!(versions(film).len(), before, "a failed save kept a version");
+        assert_eq!(revision_of(&std::fs::read(&path).unwrap()), r2);
+        assert_eq!(changed_outside(film), None);
+    }
+}
+
 #[test]
 fn new_edits_start_from_the_chats_clips_or_the_assets() {
     let dir = tempfile::tempdir().unwrap();
@@ -188,8 +237,8 @@ fn new_edits_start_from_the_chats_clips_or_the_assets() {
         Some(match name.as_str() {
             "song.wav" => Media { seconds: 10.0, audio: true, ..Default::default() },
             "logo.png" => Media { video: true, width: 400, height: 200, ..Default::default() },
-            "shot-2.mp4" => Media { seconds: 3.0, width: 1280, height: 720, fps: Some(23.976), video: true, audio: false, pix_fmt: None },
-            _ => Media { seconds: 2.5, width: 1280, height: 720, fps: Some(23.976), video: true, audio: true, pix_fmt: None },
+            "shot-2.mp4" => Media { seconds: 3.0, width: 1280, height: 720, fps: Some(23.976), video: true, audio: false, ..Default::default() },
+            _ => Media { seconds: 2.5, width: 1280, height: 720, fps: Some(23.976), video: true, audio: true, ..Default::default() },
         })
     };
     let t = starting(film, Start::Clips, probe);
@@ -220,21 +269,132 @@ fn new_edits_start_from_the_chats_clips_or_the_assets() {
     assert_eq!(source_name(film, Path::new("D:/elsewhere/x.mov")), "D:/elsewhere/x.mov");
 }
 
+/// A new edit's audio tracks are named by what is on them (docs/TIMELINE.md section 3), so a
+/// stems export finds dialogue, music and effects; ids stay A1, A2, ...
+#[test]
+fn new_edits_name_audio_tracks_by_what_is_on_them() {
+    let tracks = |t: &Timeline| t.tracks.iter().map(|tr| format!("{} {}", tr.id, tr.name)).collect::<Vec<_>>();
+    let placed = |t: &Timeline| {
+        let mut out = Vec::new();
+        for tr in t.tracks.iter().filter(|tr| tr.id != "V1") {
+            for i in &tr.items {
+                if let Item::Clip(c) = i {
+                    out.push(format!("{} {} {}", tr.id, c.source, c.at));
+                }
+            }
+        }
+        out
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let seconds = [("A.mov", 4.0), ("bed.wav", 20.0), ("hit.wav", 2.0), ("vocals.wav", 8.0), ("door.wav", 1.0), ("song.wav", 10.0), ("voice.wav", 3.0)];
+    for f in ["out/shot-1.mp4", "assets/A.mov", "assets/bed.wav", "assets/effects/hit.wav", "assets/music/vocals.wav", "assets/sfx/door.wav", "assets/song.wav", "assets/voice.wav"] {
+        std::fs::create_dir_all(film.join(f).parent().unwrap()).unwrap();
+        std::fs::write(film.join(f), b"x").unwrap();
+    }
+    let probe = |p: &Path| -> Option<Media> {
+        let name = p.file_name()?.to_str()?;
+        let video = name.ends_with(".mov") || name.ends_with(".mp4");
+        let seconds = seconds.iter().find(|(n, _)| *n == name).map_or(2.0, |(_, s)| *s);
+        Some(Media { seconds, width: 1280, height: 720, fps: Some(25.0), video, audio: true, ..Default::default() })
+    };
+    // From the chat's clips: their own sound is dialogue.
+    let t = starting(film, Start::Clips, probe);
+    assert_eq!(tracks(&t), ["V1 V1", "A1 Dialogue"]);
+    assert_eq!(placed(&t), ["A1 out/shot-1.mp4 0"]);
+    validate(&t).unwrap();
+    // From the assets, before they are indexed: audio files are music, unless they are in an
+    // effects or sfx folder.
+    let t = starting(film, Start::Assets, probe);
+    assert_eq!(tracks(&t), ["V1 V1", "A1 Dialogue", "A2 Music", "A3 Effects"]);
+    validate(&t).unwrap();
+    // Once the index has heard speech in a file, it is dialogue; the music folder stays music
+    // (sung words); a transcript that failed says nothing. Every file keeps its place: one after
+    // another in name order, as before.
+    let row = |file: &str, status: &str, words: Value| json!({ "file": file, "kind": "audio", "transcript": { "status": status, "language": "en-US", "words": words } });
+    let said = json!([{ "text": "Hello", "start_ms": 100, "end_ms": 400 }]);
+    let index = json!({ "version": 1, "assets": [
+        row("assets/voice.wav", "ready", said.clone()),
+        row("assets/music/vocals.wav", "ready", said.clone()),
+        row("assets/song.wav", "no_speech", json!([])),
+        row("assets/bed.wav", "unavailable", json!([])),
+        row("assets/sfx/door.wav", "ready", said),
+    ] });
+    std::fs::write(film.join("asset-index.json"), index.to_string()).unwrap();
+    let t = starting(film, Start::Assets, probe);
+    assert_eq!(tracks(&t), ["V1 V1", "A1 Dialogue", "A2 Dialogue", "A3 Music", "A4 Effects"]);
+    assert_eq!(
+        placed(&t),
+        [
+            "A1 assets/A.mov 0",
+            "A2 assets/voice.wav 41",
+            "A3 assets/bed.wav 0",
+            "A3 assets/music/vocals.wav 22",
+            "A3 assets/song.wav 31",
+            "A4 assets/effects/hit.wav 20",
+            "A4 assets/sfx/door.wav 30",
+        ]
+    );
+    validate(&t).unwrap();
+    // One song is one Music track, as before (same id, same place).
+    std::fs::remove_dir_all(film.join("assets")).unwrap();
+    std::fs::create_dir_all(film.join("assets")).unwrap();
+    std::fs::write(film.join("assets/song.wav"), b"x").unwrap();
+    let t = starting(film, Start::Assets, probe);
+    assert_eq!(tracks(&t), ["V1 V1", "A1 Dialogue", "A2 Music"]);
+    assert_eq!(placed(&t), ["A2 assets/song.wav 0"]);
+    // Effects alone are one Effects track, also A2.
+    std::fs::remove_file(film.join("assets/song.wav")).unwrap();
+    std::fs::create_dir_all(film.join("assets/sfx")).unwrap();
+    std::fs::write(film.join("assets/sfx/door.wav"), b"x").unwrap();
+    let t = starting(film, Start::Assets, probe);
+    assert_eq!(tracks(&t), ["V1 V1", "A1 Dialogue", "A2 Effects"]);
+    assert_eq!(placed(&t), ["A2 assets/sfx/door.wav 0"]);
+    validate(&t).unwrap();
+    // An empty edit has nothing on its tracks to name them by.
+    assert_eq!(tracks(&starting(film, Start::Empty, probe)), ["V1 V1", "A1 A1"]);
+}
+
 #[test]
 fn reads_ffmpegs_description_of_a_source() {
     let text = "Input #0, mov,mp4\n  Duration: 00:01:02.50, start: 0.000000, bitrate: 1 kb/s\n  Stream #0:0[0x1](und): Video: h264 (High 4:2:2) (avc1 / 0x31637661), yuv422p10le(tv, bt709, progressive), 3840x2160 [SAR 1:1 DAR 16:9], 45000 kb/s, 29.97 fps, 29.97 tbr, 30k tbn (default)\n  Stream #0:1[0x2](und): Audio: aac (LC), 48000 Hz, stereo, fltp, 320 kb/s\n";
-    assert_eq!(parse_media(text), Media { seconds: 62.5, width: 3840, height: 2160, fps: Some(29.97), video: true, audio: true, pix_fmt: Some("yuv422p10le".into()) });
+    assert_eq!(parse_media(text), Media { seconds: 62.5, width: 3840, height: 2160, fps: Some(29.97), video: true, audio: true, pix_fmt: Some("yuv422p10le".into()), start: 0.0, timecode: None });
+    // An MPEG-TS's timestamps start later: in points count from there.
+    assert_eq!(parse_media("  Duration: 00:00:30.03, start: 1.400000, bitrate: 9 kb/s\n").start, 1.4);
     let mp3 = "  Duration: 00:00:10.00, start: 0\n  Stream #0:0: Audio: mp3, 44100 Hz\n  Stream #0:1: Video: mjpeg (Baseline), yuvj420p(pc), 500x500, 90k tbr (attached pic)\n";
     let m = parse_media(mp3);
     assert!(m.audio && !m.video);
 }
 
+/// ffmpeg prints rates to two decimals (23.976 as "23.98", 47.952 as "47.95"); each is read as
+/// the NTSC rate it stands for, whether it comes as fps or only as tbr.
+#[test]
+fn reads_ffmpegs_two_decimal_rates_as_ntsc() {
+    let cases = [("23.98", 24000, 1001, 23.976), ("29.97", 30000, 1001, 29.97), ("59.94", 60000, 1001, 59.94), ("47.95", 48000, 1001, 47.952), ("119.88", 120000, 1001, 119.88), ("25", 25, 1, 25.0), ("24", 24, 1, 24.0), ("12.50", 25, 2, 12.5)];
+    for (printed, num, den, label) in cases {
+        for unit in ["fps", "tbr"] {
+            let text = format!("  Duration: 00:00:10.00, start: 0.000000, bitrate: 1 kb/s\n  Stream #0:0[0x1](und): Video: h264 (High), yuv420p(tv, bt709, progressive), 1920x1080 [SAR 1:1 DAR 16:9], 8000 kb/s, {printed} {unit}, 90k tbn (default)\n");
+            let fps = parse_media(&text).fps.unwrap();
+            let r = Rate::of(fps);
+            assert_eq!((r.num, r.den, r.label(), fps), (num, den, label, label), "\"{printed} {unit}\"");
+        }
+    }
+    // A new edit from 23.976 footage is a 23.976 edit.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("out")).unwrap();
+    std::fs::write(dir.path().join("out/a.mp4"), b"x").unwrap();
+    let t = starting(dir.path(), Start::Clips, |_| Some(Media { seconds: 2.0, width: 1920, height: 1080, fps: Some(23.98), video: true, ..Default::default() }));
+    assert_eq!((t.fps, t.rate()), (23.976, Rate { num: 24000, den: 1001 }));
+}
+
 fn media() -> HashMap<String, Media> {
-    let v = Media { seconds: 60.0, width: 1920, height: 1080, fps: Some(29.97), video: true, audio: true, pix_fmt: Some("yuv420p".into()) };
+    let v = Media { seconds: 60.0, width: 1920, height: 1080, fps: Some(29.97), video: true, audio: true, pix_fmt: Some("yuv420p".into()), start: 0.0, timecode: None };
     let mut m = HashMap::new();
     for s in ["assets/A.mov", "assets/B.mov", "assets/C.mov"] {
         m.insert(s.to_owned(), v.clone());
     }
+    // B's timestamps start at 1.4 s, as an MPEG-TS's do.
+    m.insert("assets/B.mov".into(), Media { start: 1.4, ..v.clone() });
     m.insert("assets/ten.mov".into(), Media { pix_fmt: Some("yuv422p10le".into()), ..v.clone() });
     m.insert("assets/music.wav".into(), Media { video: false, audio: true, ..Default::default() });
     m
@@ -294,23 +454,27 @@ fn render_builds_one_filter_graph() {
     assert!(f.starts_with("color=c=black:s=1920x1080:r=30000/1001:d=17.684333,format=yuv420p[base]"), "{f}");
     assert!((g.seconds - 530.0 * 1001.0 / 30000.0).abs() < 1e-9);
     // Clip A: seek to its in point, trim to the frame, normalise, place at 0.
-    assert_eq!(g.inputs[0], ["-ss", "2.002", "-t", "6.005", "-i", "C:/films/demo\\assets/A.mov"]);
-    assert!(f.contains("[0:v]trim=duration=5.005,setpts=PTS-STARTPTS,fps=30000/1001,trim=end_frame=150,scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1,format=yuva420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black@0[v1]"), "{f}");
+    // Read in the graph (no -i), the path escaped for the option and again for the graph.
+    assert!(f.contains("\nmovie=C\\\\:/films/demo/assets/A.mov:seek_point=2.002:dec_threads=2,trim=start=2.002:duration=5.005,tpad=stop_mode=clone:stop=1,setpts=PTS-STARTPTS,fps=30000/1001,trim=end_frame=150,scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1,format=yuva420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black@0[v1]"), "{f}");
     // A and B are one run: B dissolves in at 135 frames (4.5045 s) for 15 frames (0.5005 s).
     assert!(f.contains("xfade=transition=fade:duration=0.5005:offset=4.5045"), "{f}");
+    // B's in point counts from its first timestamp, for its picture and its sound.
+    assert!(f.contains("movie=C\\\\:/films/demo/assets/B.mov:seek_point=1.001:dec_threads=2,trim=start=2.401:duration=5.005,"), "{f}");
+    assert!(f.contains("amovie=C\\\\:/films/demo/assets/B.mov:seek_point=1.001:dec_threads=2,atrim=start=2.401:duration=5.005,asetpts=PTS-STARTPTS,"), "{f}");
     // C plays at 2x: twice the source per frame, its look from Finish's builder.
-    assert!(f.contains("trim=duration=3.003,setpts=PTS-STARTPTS,setpts=PTS/2,fps=30000/1001,trim=end_frame=45"), "{f}");
+    assert!(f.contains("trim=start=0:duration=3.003,tpad=stop_mode=clone:stop=1,setpts=PTS-STARTPTS,setpts=PTS/2,fps=30000/1001,trim=end_frame=45"), "{f}");
     assert!(f.contains("colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892"), "{f}");
     assert!(f.contains("setpts=PTS-STARTPTS+400["), "{f}");
-    assert!(f.contains(":eof_action=pass:enable='between(t,13.346667,14.848167)'"), "{f}");
+    assert!(f.contains(":eof_action=pass:enable='between(t,13.329983,14.831483)'"), "{f}");
     // The title is drawn like Finish's Layers, from text files, sliding in.
     assert!(f.contains("drawbox=") && f.contains("color=0x080f26@0.84:t=fill:replace=1"), "{f}");
-    assert!(f.contains("drawtext=fontfile='C\\:/Windows/Fonts/seguisb.ttf':textfile="), "{f}");
+    assert!(f.contains("drawtext=fontfile=C\\\\:/Windows/Fonts/seguisb.ttf:textfile="), "{f}");
     assert!(f.contains("expansion=none:fontsize=49:fontcolor=0xf3f6ff"), "{f}");
     assert!(f.contains("fade=t=in:st=0:d=0.4:alpha=1"), "{f}");
     assert!(f.contains("overlay=x=0:y='H*0.04*(1-min(1,max(0,(t-1.001)/0.4)))"), "{f}");
     assert_eq!(g.files.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["Ada Lovelace", "Engineer"]);
-    // The logo, scaled, at its place and opacity.
+    // The logo, one picture repeated at the edit's rate, scaled, at its place and opacity.
+    assert!(f.contains("movie=C\\\\:/films/demo/assets/logo.png,loop=loop=-1:size=1,settb=expr=1001/30000,setpts=N,trim=end_frame=30,"), "{f}");
     assert!(f.contains("scale=180:80,setsar=1,format=rgba,colorchannelmixer=aa=0.85"), "{f}");
     assert!(f.contains("overlay=x=1700:y=40:format=yuv420"), "{f}");
     // Sound: trimmed, retimed with atempo, delayed to its place in samples, mixed over silence.
@@ -324,6 +488,7 @@ fn render_builds_one_filter_graph() {
     // Encoded like Finish: H.264 delivery, or a master's codec and depth.
     let out = Path::new("out/timeline-1.mp4");
     let a = render::arguments(&g, Quality::Final, Format::H264, 48000, Path::new("g.txt"), out).join(" ");
+    assert!(a.starts_with("-hide_banner -y -nostats -progress pipe:1 -/filter_complex g.txt -map"), "{a}");
     assert!(a.contains("-/filter_complex g.txt -map [vout] -map [aout] -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -c:a aac -b:a 320k -ar 48000 -t 17.684333"), "{a}");
     let g10 = render::graph(film, &t, Quality::Final, Format::ProresHq, &media(), &fonts, scratch.path()).unwrap();
     assert!(g10.filter.contains("format=yuva422p10le") && g10.filter.contains("format=yuv422p10"), "{}", g10.filter);
@@ -486,14 +651,17 @@ fn edl_round_trips_the_first_video_track_to_the_frame() {
     for fps in [29.97, 23.976, 24.0] {
         let t = sample(fps);
         let text = interchange::write(film, &t, Kind::Edl, &probed());
-        assert!(text.starts_with("TITLE: demo\nFCM: NON-DROP FRAME\n"), "{text}");
+        // Nothing but TITLE and FCM before the first event (strict readers refuse anything else).
+        assert!(text.starts_with("TITLE: demo\nFCM: NON-DROP FRAME\n\n001  "), "{text}");
         if fps == 29.97 {
             assert!(text.contains("001  AX       V     C        00:00:02:00 00:00:06:15 00:00:00:00 00:00:04:15\n* FROM CLIP NAME: A.mov\n"), "{text}");
             assert!(text.contains("002  AX       V     C        00:00:06:15 00:00:06:15 00:00:04:15 00:00:04:15\n002  AX       V     D    015 00:00:01:00 00:00:06:00 00:00:04:15 00:00:09:15\n"), "{text}");
+            // C at 2x: 90 source frames over 45 record frames, and the speed in M2.
+            assert!(text.contains("003  AX       V     C        00:00:00:00 00:00:03:00 00:00:13:10 00:00:14:25\n"), "{text}");
             assert!(text.contains("M2   AX       060.0"), "{text}");
             assert!(text.contains("* SOURCE FILE: C:/films/demo/assets/B.mov"), "{text}");
         }
-        let back = interchange::read_edl(film, &text, 30.0).unwrap();
+        let back = interchange::read_edl(film, &text, 30.0, |_| None).unwrap();
         assert_eq!(back.fps, t.fps);
         assert_eq!(frames_of(&back, true), frames_of(&t, true), "{fps}");
     }
@@ -513,7 +681,7 @@ fn import_reads_by_extension_and_keeps_the_edit_before() {
     for kind in [Kind::Otio, Kind::Fcpxml, Kind::Xml, Kind::Edl] {
         let rel = interchange::export(film, kind, |_| None).unwrap();
         assert!(rel.starts_with("out/") && rel.ends_with(kind.extension()), "{rel}");
-        let o = interchange::import(film, &rel).unwrap();
+        let o = interchange::import(film, &rel, |_| None).unwrap();
         let back = o.timeline.unwrap();
         assert_eq!(frames_of(&back, true), frames_of(&t, true), "{kind:?}");
         // The saved edit is what came back (an unchanged edit saves nothing new).
@@ -521,7 +689,26 @@ fn import_reads_by_extension_and_keeps_the_edit_before() {
     }
     // The EDL carries V1 only, so that import changed the edit and the edit before is kept.
     assert!(!versions(film).is_empty());
-    assert!(interchange::import(film, "../x.otio").is_err());
+    assert!(interchange::import(film, "../x.otio", |_| None).is_err());
+}
+
+/// Writes the sample edit's exports at 29.97, 23.976 and 25 for other readers to check (the official
+/// OpenTimelineIO adapters, an editor): RW_INTERCHANGE_OUT=<folder> cargo test -p rw-studio --lib
+/// timeline::tests::writes_the_sample_exports -- --ignored
+#[test]
+#[ignore]
+fn writes_the_sample_exports() {
+    let dir = PathBuf::from(std::env::var("RW_INTERCHANGE_OUT").expect("RW_INTERCHANGE_OUT names a folder"));
+    std::fs::create_dir_all(&dir).unwrap();
+    // 25 too: the official FCPXML adapter truncates 29.97 and 23.976 to whole rates.
+    for (fps, label) in [(29.97, "2997"), (23.976, "23976"), (25.0, "25")] {
+        let t = sample(fps);
+        for kind in [Kind::Otio, Kind::Fcpxml, Kind::Xml, Kind::Edl] {
+            let name = format!("sample-{label}.{}", if kind == Kind::Xml { "premiere.xml" } else { kind.extension() });
+            std::fs::write(dir.join(&name), interchange::write(&dir, &t, kind, &probed())).unwrap();
+            println!("wrote {name}");
+        }
+    }
 }
 
 /// Real renders with ffmpeg (synthetic sources):
@@ -742,5 +929,130 @@ mod real {
         assert!(rms > 0.05 && (800.0..960.0).contains(&zc));
         let (rms, _) = sound(&ff, &out, 2.2, 1.5);
         assert!(rms < 0.002, "silence after the clip: {rms}");
+    }
+
+    /// Every decoded frame's average colour.
+    fn frame_colors(ff: &Path, video: &Path) -> Vec<[u8; 3]> {
+        let out = Command::new(ff).args(["-v", "error", "-i"]).arg(video).args(["-map", "0:v", "-vf", "scale=1:1:flags=area,format=rgb24", "-f", "rawvideo", "pipe:1"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        out.stdout.as_chunks::<3>().0.to_vec()
+    }
+
+    /// Clips placed at frames whose times don't round evenly keep their first and last frame,
+    /// at 30 and 29.97: the frame before and after each one is the clip next to it, or black.
+    #[test]
+    #[ignore]
+    fn real_render_places_clips_on_their_first_and_last_frame() {
+        let ff = ff();
+        for (fps, r) in [(30.0, "30"), (29.97, "30000/1001")] {
+            let dir = tempfile::tempdir().unwrap();
+            let film = dir.path();
+            for c in ["red", "blue"] {
+                make(&ff, &film.join(format!("assets/{c}.mp4")), &["-f", "lavfi", "-i", &format!("color=c={c}:s=64x36:r={r}:d=20"), "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+            }
+            let mut t = Timeline { fps, width: 64, height: 36, ..Timeline::default() };
+            let rate = t.rate();
+            // (colour, at, frames): odd starts, a cut from one clip to the next, and one far in.
+            let spans = [("red", 62, 13), ("blue", 75, 10), ("red", 101, 7), ("blue", 302, 9), ("red", 400, 11)];
+            t.tracks[0].items = spans.iter().enumerate().map(|(k, (c, at, n))| Item::Clip(clip(&format!("c{k}"), &format!("assets/{c}.mp4"), 0.0, rate.seconds(*n), rate.seconds(*at)))).collect();
+            let rel = render::render(&ff, film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
+            let got = frame_colors(&ff, &film.join(rel));
+            assert_eq!(got.len(), 411, "{fps}: every frame of the edit");
+            let want = |n: i64| spans.iter().find(|(_, at, len)| (*at..at + len).contains(&n)).map(|s| s.0).unwrap_or("black");
+            let seen = |c: [u8; 3]| match c {
+                [r, g, b] if r > 150 && g < 80 && b < 80 => "red",
+                [r, g, b] if b > 150 && r < 80 && g < 80 => "blue",
+                [r, g, b] if r < 40 && g < 40 && b < 40 => "black",
+                _ => "other",
+            };
+            let mut wrong = Vec::new();
+            for (_, at, n) in spans {
+                for f in [at - 1, at, at + n - 1, at + n] {
+                    if let Some(c) = got.get(f as usize)
+                        && seen(*c) != want(f)
+                    {
+                        wrong.push(format!("frame {f}: {} {c:?}, expected {}", seen(*c), want(f)));
+                    }
+                }
+            }
+            println!("{fps} fps: {} frames, {} wrong", got.len(), wrong.len());
+            assert!(wrong.is_empty(), "{fps} fps:\n{}", wrong.join("\n"));
+        }
+    }
+
+    /// A long edit (300 clips with their sound, from 2 files: what pause removal makes of one
+    /// interview) renders: the command line doesn't grow with the clips.
+    #[test]
+    #[ignore]
+    fn real_render_300_clips_from_two_sources() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        for (c, hz) in [("red", 440), ("blue", 880)] {
+            make(&ff, &film.join(format!("assets/{c}.mp4")), &["-f", "lavfi", "-i", &format!("color=c={c}:s=64x36:r=30:d=40"), "-f", "lavfi", "-i", &format!("sine=frequency={hz}:sample_rate=48000:duration=40"), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"]);
+        }
+        let mut t = Timeline { fps: 30.0, width: 64, height: 36, ..Timeline::default() };
+        let rate = t.rate();
+        let (mut v, mut a) = (Vec::new(), Vec::new());
+        // Clip k: 4 frames from 4k frames into red (even k) or blue (odd k), at 4k frames.
+        for k in 0..300i64 {
+            let source = if k % 2 == 0 { "assets/red.mp4" } else { "assets/blue.mp4" };
+            let mut c = clip(&format!("v{k}"), source, rate.seconds(4 * k), rate.seconds(4 * k + 4), rate.seconds(4 * k));
+            let mut s = c.clone();
+            s.id = format!("a{k}");
+            c.link = Some(s.id.clone());
+            s.link = Some(c.id.clone());
+            v.push(Item::Clip(c));
+            a.push(Item::Clip(s));
+        }
+        t.tracks[0].items = v;
+        t.tracks[1].items = a;
+        let started = std::time::Instant::now();
+        let rel = render::render(&ff, film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
+        println!("300 clips + 300 sounds rendered in {:.1}s", started.elapsed().as_secs_f64());
+        let out = film.join(rel);
+        let got = frame_colors(&ff, &out);
+        assert_eq!(got.len(), 1200);
+        for k in [0usize, 1, 137, 298, 299] {
+            for f in [4 * k, 4 * k + 3] {
+                let c = got[f];
+                let ok = if k % 2 == 0 { c[0] > 150 && c[2] < 80 } else { c[2] > 150 && c[0] < 80 };
+                assert!(ok, "clip {k}, frame {f}: {c:?}");
+            }
+        }
+        // Each clip's own tone: red's 440 Hz, blue's 880 Hz (inside one 4-frame clip each).
+        let (rms, zc) = sound(&ff, &out, rate.seconds(4 * 100) + 0.01, 0.1);
+        assert!(rms > 0.05 && (800.0..960.0).contains(&zc), "red's 440 Hz at clip 100: {rms} {zc}");
+        let (rms, zc) = sound(&ff, &out, rate.seconds(4 * 101) + 0.01, 0.1);
+        assert!(rms > 0.05 && (1650.0..1900.0).contains(&zc), "blue's 880 Hz at clip 101: {rms} {zc}");
+    }
+
+    /// Folders with an apostrophe, brackets, a comma and a semicolon in their names: the film's,
+    /// and the scratch folder where titles and LUTs go (a user folder like O'Brien's %TEMP%).
+    #[test]
+    #[ignore]
+    fn real_render_from_folders_with_quotes_and_brackets() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path().join("it's [a], b;c");
+        let scratch = dir.path().join("O'Brien [x], y;z").join("Temp");
+        std::fs::create_dir_all(&scratch).unwrap();
+        make(&ff, &film.join("assets/grey's.mp4"), &["-f", "lavfi", "-i", "color=c=0x808080:s=320x180:r=30:d=2", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"]);
+        let mut t = Timeline { fps: 30.0, width: 320, height: 180, ..Timeline::default() };
+        let mut log = clip("log", "assets/grey's.mp4", 0.0, 1.0, 0.0);
+        log.effects.insert("log".into(), json!("slog3_cine"));
+        let plain = clip("plain", "assets/grey's.mp4", 0.0, 1.0, 1.0);
+        t.tracks[0].items = vec![Item::Clip(log), Item::Clip(plain)];
+        t.tracks[1].items = vec![Item::Clip(clip("s", "assets/grey's.mp4", 0.0, 2.0, 0.0))];
+        let mut v2 = Track::new("V2", TrackKind::Video);
+        v2.items = vec![Item::Title(Title { id: "hi".into(), text: "Hello".into(), sub: String::new(), style: "title".into(), pos: "mc".into(), at: 0.0, duration: 2.0, anim: "none".into(), extra: Map::new() })];
+        t.tracks.insert(1, v2);
+        let rel = render::render_in(&scratch, &ff, &film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
+        let out = film.join(rel);
+        let corner = (0, 0, 40, 40);
+        let (converted, plain) = (color(&ff, &out, 15, corner), color(&ff, &out, 45, corner));
+        assert!(converted[0] as i32 - plain[0] as i32 > 20, "log conversion: {converted:?} vs {plain:?}");
+        assert!(color(&ff, &out, 45, (142, 84, 36, 11))[1] > 160, "the title's white text over grey");
+        assert!(sound(&ff, &out, 0.5, 1.0).0 > 0.05, "the sound");
     }
 }

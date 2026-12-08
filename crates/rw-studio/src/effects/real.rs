@@ -1,0 +1,580 @@
+//! The effects on real ffmpeg, measured on made-up sources (0.8.0). Each test makes a source
+//! with ffmpeg's generators, saves it through Finish (`finish::render`, the same path the Studio
+//! takes) and measures what changed.
+//!
+//! RW_FFMPEG=<ffmpeg.exe> cargo test -p rw-studio --lib effects::real -- --ignored --nocapture --test-threads=1
+use crate::effects::{audio::Audio, color::{Color, Curves, Wheel}, motion::{BlurBox, Motion}};
+use crate::finish::{self, Edits};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+fn ff() -> PathBuf {
+    PathBuf::from(std::env::var("RW_FFMPEG").expect("set RW_FFMPEG to an ffmpeg.exe"))
+}
+
+/// Run ffmpeg quietly; panic with its last line when it fails.
+fn ffmpeg(args: &[&str]) {
+    let out = Command::new(ff()).args(["-hide_banner", "-nostdin", "-y", "-v", "error"]).args(args).stdin(Stdio::null()).output().unwrap();
+    assert!(out.status.success(), "ffmpeg {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// Decode with ffmpeg into raw bytes on stdout.
+fn decode(input: &Path, args: &[&str]) -> Vec<u8> {
+    let out = Command::new(ff()).args(["-hide_banner", "-nostdin", "-v", "error", "-i"]).arg(input).args(args).arg("pipe:1").stdin(Stdio::null()).output().unwrap();
+    assert!(out.status.success(), "decode {}: {}", input.display(), String::from_utf8_lossy(&out.stderr));
+    out.stdout
+}
+
+/// Mono float samples at 48 kHz, after `af` (or as they are).
+fn samples(input: &Path, af: Option<&str>) -> Vec<f32> {
+    let mut a = vec!["-vn"];
+    if let Some(af) = af {
+        a.extend(["-af", af]);
+    }
+    a.extend(["-ac", "1", "-ar", "48000", "-f", "f32le"]);
+    decode(input, &a).as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
+}
+
+fn rms_db(s: &[f32]) -> f64 {
+    let ms = s.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / s.len().max(1) as f64;
+    10.0 * ms.max(1e-20).log10()
+}
+fn peak_db(s: &[f32]) -> f64 {
+    20.0 * (s.iter().fold(0f32, |m, v| m.max(v.abs())) as f64).max(1e-10).log10()
+}
+
+/// Grey frames (w x h each) of a video.
+fn grey_frames(input: &Path, w: usize, h: usize) -> Vec<Vec<u8>> {
+    decode(input, &["-vf", &format!("scale={w}:{h}"), "-f", "rawvideo", "-pix_fmt", "gray"]).chunks_exact(w * h).map(<[u8]>::to_vec).collect()
+}
+
+/// One RGB frame at `t` seconds.
+fn rgb_at(input: &Path, t: f64) -> (Vec<u8>, usize, usize) {
+    let text = Command::new(ff()).arg("-hide_banner").arg("-i").arg(input).stdin(Stdio::null()).output().unwrap();
+    let line = String::from_utf8_lossy(&text.stderr).lines().find(|l| l.contains("Video:")).unwrap().to_owned();
+    let size = line.split([',', ' ']).find_map(|w| {
+        let (a, b) = w.split_once('x')?;
+        Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?))
+    });
+    let (w, h) = size.unwrap();
+    let out = Command::new(ff()).args(["-hide_banner", "-nostdin", "-v", "error", "-ss", &format!("{t:.3}"), "-i"]).arg(input).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]).output().unwrap();
+    assert!(out.status.success());
+    (out.stdout, w, h)
+}
+
+/// A film folder with a clip in it.
+fn film_with(name: &str, make: &[&str]) -> (tempfile::TempDir, PathBuf) {
+    let film = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(film.path().join("assets")).unwrap();
+    let clip = film.path().join("assets").join(name);
+    let mut a: Vec<&str> = make.to_vec();
+    let c = clip.to_string_lossy().into_owned();
+    a.push(&c);
+    ffmpeg(&a);
+    (film, clip)
+}
+
+fn save(film: &Path, clip: &Path, e: &Edits) -> PathBuf {
+    let t = std::time::Instant::now();
+    let out = finish::render(&ff(), film, clip, e, |_| {}).unwrap();
+    println!("  saved {} in {:.1}s", out.file_name().unwrap().to_string_lossy(), t.elapsed().as_secs_f64());
+    out
+}
+
+#[test]
+#[ignore]
+fn noise_reduction_lowers_the_noise_floor() {
+    // Speech-like: a 1 kHz tone at -9 dBFS for half of each second, pauses between, and white
+    // noise at about -36 dBFS under all of it.
+    let (film, clip) = film_with("talk.mov", &[
+        "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=6",
+        "-f", "lavfi", "-i", "aevalsrc=exprs='0.5*sin(2*PI*1000*t)*gt(mod(t\\,1)\\,0.5)':s=48000:d=6",
+        "-f", "lavfi", "-i", "anoisesrc=c=white:a=0.03:r=48000:d=6:seed=7",
+        "-filter_complex", "[1:a][2:a]amix=inputs=2:normalize=0[a]", "-map", "0:v", "-map", "[a]",
+        "-c:v", "libx264", "-crf", "20", "-c:a", "pcm_s16le", "-ar", "48000",
+    ]);
+    let floor = crate::effects::audio::noise_floor(&ff(), &clip, 0.0, 6.0).unwrap().unwrap();
+    let out = save(film.path(), &clip, &Edits { audio: Audio { cleanup: 0.8, ..Default::default() }, ..Default::default() });
+    // The pauses (0.1-0.4 s of each second) and the tone (0.6-0.9 s), from the second second on.
+    let parts = |f: &Path| {
+        let s = samples(f, None);
+        let (mut gap, mut tone) = (vec![], vec![]);
+        for sec in 1..6 {
+            gap.extend_from_slice(&s[sec * 48_000 + 4_800..sec * 48_000 + 19_200]);
+            tone.extend_from_slice(&s[sec * 48_000 + 28_800..sec * 48_000 + 43_200]);
+        }
+        (rms_db(&gap), rms_db(&tone))
+    };
+    let ((g0, t0), (g1, t1)) = (parts(&clip), parts(&out));
+    println!("measured floor {floor:.1} dBFS; noise in the pauses {g0:.1} -> {g1:.1} dB ({:.1} dB lower); the tone {t0:.1} -> {t1:.1} dB", g0 - g1);
+    assert!((floor - g0).abs() < 3.0, "the floor measured {floor:.1}, the pauses are {g0:.1}");
+    assert!(g0 - g1 >= 10.0, "the noise fell only {:.1} dB", g0 - g1);
+    assert!((t0 - t1).abs() <= 1.5, "the tone itself moved {:.1} dB", t1 - t0);
+}
+
+#[test]
+#[ignore]
+fn the_compressor_lowers_peak_to_rms() {
+    // A 440 Hz tone whose level rises and falls between 0.1 and 0.9 every two seconds, like phrases.
+    let (film, clip) = film_with("dyn.mov", &[
+        "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=6",
+        "-f", "lavfi", "-i", "aevalsrc=exprs='sin(2*PI*440*t)*(0.5+0.4*sin(2*PI*0.5*t))':s=48000:d=6",
+        "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-crf", "20", "-c:a", "pcm_s16le",
+    ]);
+    let out = save(film.path(), &clip, &Edits { audio: Audio { compress: 1.0, ..Default::default() }, ..Default::default() });
+    let crest = |f: &Path| {
+        let s = samples(f, None);
+        let s = &s[9_600..s.len() - 9_600];
+        (peak_db(s) - rms_db(s), peak_db(s), rms_db(s))
+    };
+    let (before, after) = (crest(&clip), crest(&out));
+    println!("peak-to-RMS {:.2} dB -> {:.2} dB ({:.2} dB lower); peak {:.1} -> {:.1} dBFS, RMS {:.1} -> {:.1} dBFS", before.0, after.0, before.0 - after.0, before.1, after.1, before.2, after.2);
+    assert!(before.0 - after.0 >= 1.5, "peak-to-RMS fell only {:.2} dB", before.0 - after.0);
+    // A sudden jump from quiet to loud: the limiter after the compressor keeps the make-up gain's overshoot under -1 dBFS.
+    let (film, jump) = film_with("jump.mov", &[
+        "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=4",
+        "-f", "lavfi", "-i", "aevalsrc=exprs='sin(2*PI*440*t)*(0.1+0.8*gt(mod(t\\,1)\\,0.5))':s=48000:d=4",
+        "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-crf", "20", "-c:a", "pcm_s16le",
+    ]);
+    let out = save(film.path(), &jump, &Edits { audio: Audio { compress: 1.0, ..Default::default() }, format: finish::Format::ProresHq, ..Default::default() });
+    let peak = peak_db(&samples(&out, None));
+    println!("sudden jumps: peak {peak:.2} dBFS after compression");
+    assert!(peak <= -0.5, "the make-up gain pushed a jump to {peak:.2} dBFS");
+}
+
+/// Mean absolute difference between neighbouring frames, inside a margin.
+fn motion(frames: &[Vec<u8>], w: usize, h: usize) -> f64 {
+    let (mx, my) = (w / 8, h / 8);
+    let mut total = 0.0;
+    let mut n = 0.0;
+    for pair in frames[5..frames.len() - 5].windows(2) {
+        let mut d = 0u64;
+        for y in my..h - my {
+            for x in mx..w - mx {
+                d += (pair[0][y * w + x] as i32 - pair[1][y * w + x] as i32).unsigned_abs() as u64;
+            }
+        }
+        total += d as f64 / ((w - 2 * mx) * (h - 2 * my)) as f64;
+        n += 1.0;
+    }
+    total / n
+}
+
+#[test]
+#[ignore]
+fn stabilizing_reduces_frame_to_frame_motion() {
+    // testsrc2's first frame held for 4 s, cut out at a position that jumps every frame: a shaky camera on a still scene.
+    let (film, clip) = film_with("shaky.mp4", &[
+        "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30,trim=end_frame=1,loop=loop=119:size=1,setpts=N/30/TB",
+        "-vf", "crop=w=560:h=300:x='40+22*sin(n*2.1)+9*sin(n*5.3)':y='30+16*sin(n*1.7)+6*sin(n*4.1)'",
+        "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p",
+    ]);
+    // This ffmpeg's filter list is read (its layout differs from 7 to 8 and later), and its help
+    // agrees: vid.stab is there, a made-up filter isn't.
+    let fx = ff();
+    let listed = crate::effects::parse_filters(&String::from_utf8_lossy(&Command::new(&fx).args(["-hide_banner", "-filters"]).output().unwrap().stdout));
+    println!("-filters: {} filters read, vid.stab among them: {}", listed.len(), listed.iter().any(|f| f == "vidstabdetect"));
+    assert!(listed.len() > 100 && listed.iter().any(|f| f == "vidstabdetect"), "vid.stab not read from this ffmpeg's -filters");
+    assert!(crate::effects::has_filter(&fx, "vidstabdetect") && crate::effects::has_filter(&fx, "vidstabtransform"));
+    assert!(crate::effects::described(&fx, "vidstabdetect") && !crate::effects::described(&fx, "nosuchfilter"));
+    let (w, h) = (280, 150);
+    let before = motion(&grey_frames(&clip, w, h), w, h);
+    let e = Edits { motion: Motion { stabilize: 1.0, ..Default::default() }, ..Default::default() };
+    let out = save(film.path(), &clip, &e);
+    let after = motion(&grey_frames(&out, w, h), w, h);
+    let measured: Vec<_> = std::fs::read_dir(film.path().join("work/.stabilize")).unwrap().flatten().map(|f| f.file_name()).collect();
+    println!("vid.stab: frame-to-frame motion {before:.2} -> {after:.2} ({:.0}% less); measured once into {measured:?}", 100.0 * (1.0 - after / before));
+    assert!(after < before * 0.5, "vid.stab left {after:.2} of {before:.2}");
+    assert_eq!(measured.len(), 1);
+    // The second save of the same part reads the measurement again (no new file).
+    let _ = save(film.path(), &clip, &e);
+    assert_eq!(std::fs::read_dir(film.path().join("work/.stabilize")).unwrap().count(), 1);
+    // The one-pass fallback, for an ffmpeg without vid.stab.
+    let one = film.path().join("deshake.mp4");
+    let f = crate::effects::motion::stabilize(1.0, None).unwrap();
+    ffmpeg(&["-i", &clip.to_string_lossy(), "-vf", &f, "-c:v", "libx264", "-crf", "12", &one.to_string_lossy()]);
+    let d = motion(&grey_frames(&one, w, h), w, h);
+    println!("deshake: frame-to-frame motion {before:.2} -> {d:.2} ({:.0}% less)", 100.0 * (1.0 - d / before));
+    assert!(d < before, "deshake made it shakier: {d:.2} vs {before:.2}");
+}
+
+#[test]
+#[ignore]
+fn a_lut_moves_known_pixels_to_its_values() {
+    let (film, clip) = film_with("flat.mp4", &["-f", "lavfi", "-i", "color=c=0x336699:s=320x240:r=30:d=1", "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv444p"]);
+    // A 2-point cube that inverts every channel, dropped in the film.
+    let mut cube = String::from("TITLE \"Invert\"\nLUT_3D_SIZE 2\n");
+    for b in 0..2 {
+        for g in 0..2 {
+            for r in 0..2 {
+                cube.push_str(&format!("{} {} {}\n", 1 - r, 1 - g, 1 - b));
+            }
+        }
+    }
+    std::fs::write(film.path().join("assets/Invert.cube"), cube).unwrap();
+    let (src, w, h) = rgb_at(&clip, 0.5);
+    let e = Edits { color: Color { lut: Some("assets/Invert.cube".into()), ..Default::default() }, ..Default::default() };
+    let out = save(film.path(), &clip, &e);
+    let (got, _, _) = rgb_at(&out, 0.5);
+    let at = |px: &[u8], i: usize| [px[i * 3], px[i * 3 + 1], px[i * 3 + 2]];
+    let mid = (h / 2) * w + w / 2;
+    let (s, g) = (at(&src, mid), at(&got, mid));
+    let want = s.map(|v| 255 - v);
+    println!("source pixel {s:?}, the LUT's value {want:?}, saved {g:?}");
+    for c in 0..3 {
+        assert!((g[c] as i32 - want[c] as i32).abs() <= 6, "channel {c}: {g:?} vs {want:?}");
+    }
+    // A LUT outside the film is refused before anything runs.
+    let bad = Edits { color: Color { lut: Some("../x.cube".into()), ..Default::default() }, ..Default::default() };
+    assert!(finish::render(&ff(), film.path(), &clip, &bad, |_| {}).is_err());
+}
+
+/// A grey ramp, 0..255 left to right, 4:4:4 so nothing is shared between columns.
+fn ramp() -> (tempfile::TempDir, PathBuf) {
+    film_with("ramp.mp4", &["-f", "lavfi", "-i", "color=s=256x32:r=30:d=1,format=gbrp,geq=r='X':g='X':b='X'", "-c:v", "libx264", "-crf", "4", "-pix_fmt", "yuv444p"])
+}
+
+/// Each channel along the ramp's middle row.
+fn row(file: &Path) -> Vec<[u8; 3]> {
+    let (px, w, h) = rgb_at(file, 0.2);
+    (0..w).map(|x| {
+        let i = ((h / 2) * w + x) * 3;
+        [px[i], px[i + 1], px[i + 2]]
+    })
+    .collect()
+}
+
+#[test]
+#[ignore]
+fn wheels_and_curves_move_a_grey_ramp_as_set() {
+    let (film, clip) = ramp();
+    let src = row(&clip);
+    // Wheels: lift, gamma and gain on all channels, and a blue push in the gain.
+    let wheels = Color { lift: Wheel { y: 0.4, ..Default::default() }, gamma: Wheel { y: 0.6, ..Default::default() }, gain: Wheel { y: -0.4, b: 0.5, ..Default::default() }, ..Default::default() };
+    let out = row(&save(film.path(), &clip, &Edits { color: wheels.clone(), ..Default::default() }));
+    let mut worst = 0i32;
+    for x in 4..252 {
+        for c in 0..3 {
+            let k = -0.4 + if c == 2 { 0.5 } else { 0.0 };
+            let want = (crate::effects::color::lgg(src[x][c] as f64 / 255.0, 0.4, 0.6, k) * 255.0).round() as i32;
+            worst = worst.max((out[x][c] as i32 - want).abs());
+        }
+    }
+    println!("wheels: black {:?} -> {:?}, mid {:?} -> {:?}, white {:?} -> {:?}; worst miss {worst} of 255", src[0], out[0], src[128], out[128], src[255], out[255]);
+    assert!(worst <= 4, "the wheels missed the formula by {worst}");
+    assert!(out[128][2] > out[128][0] + 10, "the gain wheel's blue push didn't show: {:?}", out[128]);
+    // Curves: the master bent up through 0.5 -> 0.7, ends kept.
+    let master = Color { curves: Curves { master: vec![[0.0, 0.0], [0.5, 0.7], [1.0, 1.0]], ..Default::default() }, ..Default::default() };
+    let out = row(&save(film.path(), &clip, &Edits { color: master, ..Default::default() }));
+    let x = (0..256).min_by_key(|&x| (src[x][1] as i32 - 128).abs()).unwrap();
+    println!("master curve: {:?} -> {:?} (the knot is 0.5 -> 0.7, 178), ends {:?} -> {:?} and {:?} -> {:?}", src[x], out[x], src[2], out[2], src[253], out[253]);
+    assert!((out[x][1] as f64 - 178.5).abs() <= 5.0 && (out[x][0] as f64 - 178.5).abs() <= 5.0, "master knot: {:?}", out[x]);
+    assert!(out.windows(2).skip(2).take(250).all(|p| p[1][1] + 1 >= p[0][1]), "the master curve isn't monotone");
+    assert!(out[2][1] <= 8 && out[253][1] >= 247, "the master curve's ends moved: {:?} {:?}", out[2], out[253]);
+    assert!((4..252).all(|x| out[x][1] as i32 >= src[x][1] as i32 - 2), "a curve bent up lowered something");
+    // Red alone pulled into 0.2..0.8 (two points: a straight line); green and blue untouched.
+    let red = Color { curves: Curves { r: vec![[0.0, 0.2], [1.0, 0.8]], ..Default::default() }, ..Default::default() };
+    let out = row(&save(film.path(), &clip, &Edits { color: red, ..Default::default() }));
+    let mut worst = 0f64;
+    for x in 4..252 {
+        let want = (0.2 + 0.6 * src[x][0] as f64 / 255.0) * 255.0;
+        worst = worst.max((out[x][0] as f64 - want).abs()).max((out[x][1] as f64 - src[x][1] as f64).abs());
+    }
+    println!("red curve: {:?} -> {:?}, {:?} -> {:?}; worst miss {worst:.1} of 255", src[4], out[4], src[251], out[251]);
+    assert!(worst <= 5.0, "the red curve missed by {worst:.1}");
+}
+
+/// Standard base64 back to bytes (the scopes' data: links).
+fn unbase64(text: &str) -> Vec<u8> {
+    let mut out = vec![];
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in text.bytes().filter(|c| *c != b'=') {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            _ => 63,
+        } as u32;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    out
+}
+
+fn zero_crossings_hz(s: &[f32]) -> f64 {
+    let n = s.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+    n as f64 / (s.len() as f64 / 48_000.0)
+}
+
+#[test]
+#[ignore]
+fn twice_the_speed_is_half_as_long_with_the_pitch_kept() {
+    let (film, clip) = film_with("talk.mp4", &[
+        "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=4", "-f", "lavfi", "-i", "sine=f=440:sample_rate=48000:d=4",
+        "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-crf", "20", "-c:a", "aac", "-b:a", "320k",
+    ]);
+    let src = finish::probe(&ff(), &clip).unwrap();
+    let out = save(film.path(), &clip, &Edits { motion: Motion { speed: 2.0, ..Default::default() }, ..Default::default() });
+    let p = finish::probe(&ff(), &out).unwrap();
+    let s = samples(&out, None);
+    let hz = zero_crossings_hz(&s[4800..s.len() - 4800]);
+    let frames = grey_frames(&out, 32, 24).len();
+    println!("2x: {:.2}s -> {:.2}s, sound at {hz:.1} Hz (the source is 440 Hz), {frames} frames", src.seconds, p.seconds);
+    assert!((p.seconds - src.seconds / 2.0).abs() < 0.1, "{} s", p.seconds);
+    assert!((hz - 440.0).abs() < 440.0 * 0.03, "the pitch moved to {hz:.1} Hz");
+    assert!((frames as f64 - 60.0).abs() <= 2.0, "{frames} frames at 30 fps for 2 s");
+    // Half speed with smooth slow motion: twice as long, every frame of it new.
+    let slow = save(film.path(), &clip, &Edits { start: Some(0.0), end: Some(2.0), motion: Motion { speed: 0.5, smooth: true, ..Default::default() }, ..Default::default() });
+    let p = finish::probe(&ff(), &slow).unwrap();
+    let f = grey_frames(&slow, 160, 120);
+    let repeats = f.windows(2).filter(|w| w[0] == w[1]).count();
+    let s = samples(&slow, None);
+    let hz = zero_crossings_hz(&s[4800..s.len() - 4800]);
+    println!("0.5x smooth: 2.00s -> {:.2}s, {} frames, {repeats} repeated, sound at {hz:.1} Hz", p.seconds, f.len());
+    assert!((p.seconds - 4.0).abs() < 0.15);
+    assert!(repeats * 10 < f.len(), "{repeats} of {} frames repeat: not smooth", f.len());
+    assert!((hz - 440.0).abs() < 440.0 * 0.03);
+}
+
+#[test]
+#[ignore]
+fn scopes_are_pictures_of_the_graded_frame() {
+    let (film, clip) = film_with("bars.mp4", &["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=2", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p"]);
+    let t = std::time::Instant::now();
+    let s = finish::scopes(&ff(), film.path(), &clip, 1.0, &Edits::default()).unwrap();
+    println!("scopes in {:.2}s: waveform {}x{}, vectorscope {}x{}, histogram {}x{}", t.elapsed().as_secs_f64(), s.waveform.width, s.waveform.height, s.vectorscope.width, s.vectorscope.height, s.histogram.width, s.histogram.height);
+    for p in [&s.waveform, &s.vectorscope, &s.histogram] {
+        assert!(p.png.starts_with("data:image/png;base64,iVBORw0KGgo") && p.png.len() > 1000 && p.width >= 256 && p.height >= 160, "{}x{} {}", p.width, p.height, p.png.len());
+    }
+    // Darker on the Look, darker on the waveform: its trace moves down the picture.
+    let dark = finish::scopes(&ff(), film.path(), &clip, 1.0, &Edits { exposure: -1.0, color: Color { gain: Wheel { y: -0.6, ..Default::default() }, ..Default::default() }, ..Default::default() }).unwrap();
+    let centre = |p: &crate::effects::Picture| {
+        let file = film.path().join("w.png");
+        let b64 = p.png.split_once(',').unwrap().1;
+        std::fs::write(&file, unbase64(b64)).unwrap();
+        let px = decode(&file, &["-f", "rawvideo", "-pix_fmt", "gray"]);
+        let (w, h) = (p.width as usize, p.height as usize);
+        let (mut sum, mut weight) = (0.0, 0.0);
+        for y in 0..h {
+            for x in 0..w {
+                let v = px[y * w + x] as f64;
+                if v > 40.0 {
+                    sum += y as f64 * v;
+                    weight += v;
+                }
+            }
+        }
+        sum / weight.max(1.0)
+    };
+    let (a, b) = (centre(&s.waveform), centre(&dark.waveform));
+    println!("waveform trace centre at row {a:.0} as made, {b:.0} darkened (of {})", s.waveform.height);
+    assert!(b > a + 10.0, "the darker grade didn't move the waveform down: {a:.0} vs {b:.0}");
+}
+
+#[test]
+#[ignore]
+fn a_blur_box_hides_its_part_for_its_time() {
+    let (film, clip) = film_with("faces.mp4", &["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=3", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p"]);
+    let b = BlurBox { x: 0.25, y: 0.25, w: 0.5, h: 0.5, start: 1.0, end: 2.0, strength: 1.0 };
+    let out = save(film.path(), &clip, &Edits { motion: Motion { blur: vec![b], ..Default::default() }, ..Default::default() });
+    // The fine detail (second differences along each row) of a part of a frame, and how much of
+    // the made clip's fine detail is still there: their correlation, 1 untouched, 0 gone.
+    let detail = |file: &Path, t: f64, inside: bool| {
+        let (px, w, h) = rgb_at(file, t);
+        let (x0, x1, y0, y1) = if inside { (w * 3 / 10, w * 7 / 10, h * 3 / 10, h * 7 / 10) } else { (2, w / 5, 2, h - 2) };
+        let mut v = vec![];
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = (y * w + x) * 3 + 1;
+                v.push(px[i - 3] as f64 - 2.0 * px[i] as f64 + px[i + 3] as f64);
+            }
+        }
+        v
+    };
+    let kept = |a: &[f64], b: &[f64]| {
+        let (ma, mb) = (a.iter().sum::<f64>() / a.len() as f64, b.iter().sum::<f64>() / b.len() as f64);
+        let cov: f64 = a.iter().zip(b).map(|(x, y)| (x - ma) * (y - mb)).sum();
+        let (va, vb): (f64, f64) = (a.iter().map(|x| (x - ma).powi(2)).sum(), b.iter().map(|y| (y - mb).powi(2)).sum());
+        cov / (va * vb).sqrt().max(1e-9)
+    };
+    let during = kept(&detail(&clip, 1.5, true), &detail(&out, 1.5, true));
+    let after = kept(&detail(&clip, 2.5, true), &detail(&out, 2.5, true));
+    let outside = kept(&detail(&clip, 1.5, false), &detail(&out, 1.5, false));
+    println!("fine detail kept in the box: {during:.2} while blurred, {after:.2} after it ends; outside it {outside:.2}");
+    assert!(during < 0.1, "the box still shows the picture's detail: {during:.2}");
+    assert!(after > 0.8, "the blur outlasted its time: {after:.2}");
+    assert!(outside > 0.8, "outside the box changed: {outside:.2}");
+}
+
+#[test]
+#[ignore]
+fn the_graphics_card_encodes_when_it_can() {
+    let ok = crate::effects::gpu::works(&ff(), "h264_nvenc");
+    println!("h264_nvenc works here: {ok}; hevc_nvenc: {}", crate::effects::gpu::works(&ff(), "hevc_nvenc"));
+    if !ok {
+        println!("no NVENC on this PC: the processor encodes, which every other test covers");
+        return;
+    }
+    let (film, clip) = film_with("hd.mp4", &["-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=8", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p"]);
+    let e = Edits { exposure: 0.2, ..Default::default() };
+    let t = std::time::Instant::now();
+    let cpu = save(film.path(), &clip, &e);
+    let cpu_s = t.elapsed().as_secs_f64();
+    let t = std::time::Instant::now();
+    let gpu = save(film.path(), &clip, &Edits { gpu: true, ..e.clone() });
+    let gpu_s = t.elapsed().as_secs_f64();
+    let said = |f: &Path| String::from_utf8_lossy(&Command::new(ff()).arg("-hide_banner").arg("-i").arg(f).output().unwrap().stderr).to_string();
+    println!("8 s of 1080p: processor {cpu_s:.1}s, graphics card {gpu_s:.1}s");
+    assert!(said(&gpu).contains("h264_nvenc") && !said(&cpu).contains("nvenc"));
+    let p = finish::probe(&ff(), &gpu).unwrap();
+    assert!(p.vcodec.as_deref() == Some("h264") && (p.seconds - 8.0).abs() < 0.1);
+    // A 10-bit 4:2:2 clip stays on the processor, with its depth and chroma.
+    let (film2, deep) = film_with("deep.mov", &["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=1", "-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le"]);
+    let out = save(film2.path(), &deep, &Edits { exposure: 0.1, gpu: true, ..Default::default() });
+    let p = finish::probe(&ff(), &out).unwrap();
+    assert_eq!(p.pix_fmt.as_deref(), Some("yuv422p10le"));
+    assert!(!said(&out).contains("nvenc"));
+}
+
+/// The graphics card's H.264 encoder takes frames up to 4096 px wide and tall (NVENC's limit).
+/// A save or a preview copy of a bigger frame fails there, really, and is made again on the
+/// processor without a word: the same length, codec, pixel format and size as one made on the
+/// processor from the start.
+#[test]
+#[ignore]
+fn what_the_card_refuses_is_made_on_the_processor() {
+    if !crate::effects::gpu::works(&ff(), "h264_nvenc") {
+        println!("no NVENC on this PC: there is no card to fall back from");
+        return;
+    }
+    let said = |f: &Path| String::from_utf8_lossy(&Command::new(ff()).arg("-hide_banner").arg("-i").arg(f).output().unwrap().stderr).to_string();
+    // Why the encoder stopped, in its own words where it gave them, else ffmpeg's last line.
+    let last = |o: &std::process::Output| {
+        let text = String::from_utf8_lossy(&o.stderr).to_string();
+        let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let own = |l: &&&str| l.contains("nvenc @") || (l.contains("nvenc") && (l.contains("Invalid") || l.contains("rror")));
+        lines.iter().find(own).or(lines.last()).copied().unwrap_or("").to_owned()
+    };
+
+    // A save: a panorama 4352 px wide, with sound, saved with "Save faster on the graphics card".
+    let (film, clip) = film_with("pano.mp4", &[
+        "-f", "lavfi", "-i", "testsrc2=s=4352x256:r=30:d=3", "-f", "lavfi", "-i", "sine=f=440:d=3:sample_rate=48000",
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+    ]);
+    let e = Edits { exposure: 0.2, gpu: true, ..Default::default() };
+    let p = finish::probe(&ff(), &clip).unwrap();
+    // The save is set for the card...
+    let mut set = e.clone();
+    finish::prepare(&ff(), film.path(), &clip, &p, &mut set, |_| {}).unwrap();
+    assert!(set.ready.nvenc, "the graphics card should have been chosen");
+    let args = finish::arguments(&clip, &film.path().join("tried.mp4"), &set, &p, &[]).unwrap();
+    assert!(args.iter().any(|a| a == "h264_nvenc"), "{args:?}");
+    // ...and the card refuses it.
+    let tried = Command::new(ff()).args(&args).stdin(Stdio::null()).output().unwrap();
+    println!("the card on the 4352x256 save: {}", last(&tried));
+    assert!(!tried.status.success(), "the card made a 4352 px wide frame after all");
+    // Saving it anyway works, on the processor, and matches a save made there from the start.
+    let fell = save(film.path(), &clip, &e);
+    let cpu = save(film.path(), &clip, &Edits { gpu: false, ..e.clone() });
+    let (a, b) = (finish::probe(&ff(), &fell).unwrap(), finish::probe(&ff(), &cpu).unwrap());
+    let (sa, sb) = ((rgb_at(&fell, 1.0).1, rgb_at(&fell, 1.0).2), (rgb_at(&cpu, 1.0).1, rgb_at(&cpu, 1.0).2));
+    println!(
+        "saved after the card refused: {:.2}s {:?} {:?} {:?} {}x{} (encoded by {}); on the processor from the start: {:.2}s {:?} {:?} {:?} {}x{}",
+        a.seconds, a.vcodec, a.pix_fmt, a.acodec, sa.0, sa.1, if said(&fell).contains("nvenc") { "the graphics card" } else { "the processor" },
+        b.seconds, b.vcodec, b.pix_fmt, b.acodec, sb.0, sb.1
+    );
+    assert!(!said(&fell).contains("nvenc") && said(&fell).contains("libx264"), "{}", said(&fell));
+    assert_eq!(fell.extension(), cpu.extension());
+    assert_eq!((&a.vcodec, &a.pix_fmt, &a.acodec, sa), (&b.vcodec, &b.pix_fmt, &b.acodec, sb));
+    assert!((a.seconds - b.seconds).abs() < 0.05 && (a.seconds - 3.0).abs() < 0.1, "{} vs {}", a.seconds, b.seconds);
+    assert_eq!(sa, (4352, 256));
+
+    // A preview copy: a ProRes clip 4352 px tall (scaled to at most 1920 px wide, so still too tall).
+    let (film2, tall) = film_with("tall.mov", &["-f", "lavfi", "-i", "testsrc2=s=256x4352:r=30:d=2", "-c:v", "prores_ks", "-profile:v", "0", "-pix_fmt", "yuv422p10le"]);
+    let tried = Command::new(ff()).args(crate::playable::arguments_on(&tall, &film2.path().join("tried.mp4"), false, None, true)).stdin(Stdio::null()).output().unwrap();
+    println!("the card on the 256x4352 preview: {}", last(&tried));
+    assert!(!tried.status.success(), "the card made a 4352 px tall frame after all");
+    let shown = crate::playable::for_player(Some(&ff()), film2.path(), &tall, |_| {}).unwrap();
+    let (src, pv) = (finish::probe(&ff(), &tall).unwrap(), finish::probe(&ff(), &shown).unwrap());
+    let size = (rgb_at(&shown, 1.0).1, rgb_at(&shown, 1.0).2);
+    println!(
+        "preview after the card refused: {} {:.2}s (the clip {:.2}s) {:?} {:?} {}x{} (encoded by {})",
+        shown.file_name().unwrap().to_string_lossy(), pv.seconds, src.seconds, pv.vcodec, pv.pix_fmt, size.0, size.1,
+        if said(&shown).contains("nvenc") { "the graphics card" } else { "the processor" }
+    );
+    assert!(shown != tall && crate::playable::playable("mp4", &pv) && !said(&shown).contains("nvenc"));
+    assert!((pv.seconds - src.seconds).abs() < 0.05 && size == (256, 4352));
+}
+
+#[test]
+#[ignore]
+fn stems_come_out_of_the_timeline_lined_up() {
+    let film = tempfile::tempdir().unwrap();
+    let f = film.path();
+    std::fs::create_dir_all(f.join("assets")).unwrap();
+    std::fs::create_dir_all(f.join("edit")).unwrap();
+    let a = f.join("assets/voice.wav").to_string_lossy().into_owned();
+    let m = f.join("assets/song.wav").to_string_lossy().into_owned();
+    let v = f.join("assets/A.mp4").to_string_lossy().into_owned();
+    ffmpeg(&["-f", "lavfi", "-i", "sine=f=300:sample_rate=48000:d=5", &a]);
+    ffmpeg(&["-f", "lavfi", "-i", "sine=f=1200:sample_rate=48000:d=10", &m]);
+    ffmpeg(&["-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=8", "-c:v", "libx264", &v]);
+    let timeline = serde_json::json!({
+        "version": 1, "fps": 30, "width": 320, "height": 240, "sample_rate": 48000,
+        "tracks": [
+            { "id": "V1", "kind": "video", "name": "V1", "items": [ { "id": "v", "kind": "clip", "source": "assets/A.mp4", "in": 0, "out": 8, "at": 0, "speed": 1 } ] },
+            { "id": "A1", "kind": "audio", "name": "Dialogue", "items": [ { "id": "d", "kind": "clip", "source": "assets/voice.wav", "in": 1, "out": 4, "at": 2, "speed": 1, "volume_db": 0, "effects": { "audio": { "highpass": 80 } } } ] },
+            { "id": "A2", "kind": "audio", "name": "Music", "items": [ { "id": "m", "kind": "clip", "source": "assets/song.wav", "in": 0, "out": 8, "at": 0, "speed": 1, "volume_db": -6 } ] }
+        ]
+    });
+    std::fs::write(f.join("edit/timeline.json"), serde_json::to_string_pretty(&timeline).unwrap()).unwrap();
+    let mut heard = vec![];
+    let written = crate::effects::stems::export(&ff(), f, |s| heard.push(s.to_owned())).unwrap();
+    println!("stems: {written:?}");
+    assert_eq!(written, ["out/stems/dialogue.wav", "out/stems/music.wav"]);
+    assert_eq!(heard, ["dialogue", "music"]);
+    let d = samples(&f.join(&written[0]), None);
+    let mu = samples(&f.join(&written[1]), None);
+    println!("dialogue {:.2}s, music {:.2}s; dialogue before 2 s {:.1} dB, from 2.5 to 4.5 s {:.1} dB at {:.0} Hz; music at {:.0} Hz, {:.1} dB", d.len() as f64 / 48e3, mu.len() as f64 / 48e3, rms_db(&d[..96_000]), rms_db(&d[120_000..216_000]), zero_crossings_hz(&d[120_000..216_000]), zero_crossings_hz(&mu[48_000..96_000]), rms_db(&mu[48_000..96_000]));
+    // Both the edit's length (8 s), so they line up; the voice only from its place at 2 s, for 3 s.
+    assert!((d.len() as f64 / 48e3 - 8.0).abs() < 0.02 && (mu.len() as f64 / 48e3 - 8.0).abs() < 0.02);
+    let voice = rms_db(&samples(Path::new(&a), None)[48_000..192_000]);
+    assert!(rms_db(&d[..90_000]) < -80.0 && (rms_db(&d[120_000..216_000]) - voice).abs() < 0.5 && rms_db(&d[260_000..]) < -80.0, "the voice at {voice:.1} dB in its source");
+    assert!((zero_crossings_hz(&d[120_000..216_000]) - 300.0).abs() < 6.0);
+    assert!((zero_crossings_hz(&mu[48_000..96_000]) - 1200.0).abs() < 12.0);
+    // The music's -6 dB: a full-scale-0.125 sine (-21 dBFS RMS) at -27.
+    assert!((rms_db(&mu[48_000..96_000]) - (rms_db(&samples(Path::new(&m), None)[48_000..96_000]) - 6.0)).abs() < 0.5);
+    // A second export goes beside the first.
+    assert_eq!(crate::effects::stems::export(&ff(), f, |_| {}).unwrap()[0], "out/stems-2/dialogue.wav");
+}
+
+#[test]
+#[ignore]
+fn previews_are_made_in_the_background_after_indexing() {
+    // A ProRes clip doesn't play in the WebView, so it needs a preview copy.
+    let (film, clip) = film_with("A cam.mov", &["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=3", "-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le"]);
+    let index = serde_json::json!({"version":1,"assets":[{"file":"assets/A cam.mov","kind":"video"}]});
+    let files = crate::playable::videos_in_index(film.path(), &index);
+    let t = std::time::Instant::now();
+    let ready = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let r = ready.clone();
+    let worker = crate::playable::warm(ff(), film.path().to_path_buf(), files.clone(), move |f| r.lock().unwrap().push(f.to_path_buf())).unwrap();
+    // Asking again while it works queues nothing twice.
+    assert!(crate::playable::warm(ff(), film.path().to_path_buf(), files, |_| {}).is_none());
+    worker.join().unwrap();
+    println!("background preview made in {:.1}s for {:?}", t.elapsed().as_secs_f64(), ready.lock().unwrap());
+    assert_eq!(*ready.lock().unwrap(), std::slice::from_ref(&clip));
+    // Playing it now is the copy, at once, made by nobody.
+    let t = std::time::Instant::now();
+    let shown = crate::playable::for_player(Some(&ff()), film.path(), &clip, |_| panic!("made at first play")).unwrap();
+    let p = finish::probe(&ff(), &shown).unwrap();
+    let said = String::from_utf8_lossy(&Command::new(ff()).arg("-hide_banner").arg("-i").arg(&shown).output().unwrap().stderr).to_string();
+    println!("first play {:.0} ms: {} ({:?} {:?}, encoded by {})", t.elapsed().as_secs_f64() * 1000.0, shown.file_name().unwrap().to_string_lossy(), p.vcodec, p.pix_fmt, if said.contains("nvenc") { "the graphics card" } else { "the processor" });
+    assert!(shown != clip && crate::playable::playable("mp4", &p) && t.elapsed().as_millis() < 1500);
+}

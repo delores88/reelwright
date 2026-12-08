@@ -52,6 +52,14 @@ All take `path` (the film, as the Library gives it) and return `StudioError` on 
 | `timeline_undo` | `path` | `{ timeline, revision }` from the newest version |
 | `transcript_words` | `path, source` | `[{ "w": "word", "s": start, "e": end }]` for a clip, from the asset index's transcript |
 
+A new edit from clips or assets names its audio tracks by what is on them, so a stems export finds dialogue, music and effects. The ids stay `A1`, `A2`, ...
+- `A1` holds the clips' own sound: **Dialogue**.
+- Audio files from the assets go on further tracks, one per kind, in the order Dialogue, Music, Effects (a kind with no files gets no track). Each file keeps its place: one after another, in name order. A file is:
+  - **Music** if it is in `assets/music/`. This matches the asset index's music role, so a song with words stays music.
+  - **Effects** if it is in `assets/effects/` or `assets/sfx/`.
+  - Otherwise **Dialogue** if the asset index heard speech in it (a transcript with at least one word), else **Music**. A file the index has not transcribed yet counts as Music.
+- An empty edit's tracks keep their ids as names.
+
 The Studio watches `edit/timeline.json` and emits `timeline-changed { path, revision }` when someone else (the chat) writes it.
 
 ## 4. Rendering
@@ -61,6 +69,8 @@ The Studio watches `edit/timeline.json` and emits `timeline-changed { path, revi
 ## 5. Interchange
 
 Written natively in Rust (no Python): OpenTimelineIO JSON (`.otio`, which DaVinci Resolve imports and exports), Final Cut Pro X FCPXML 1.10, Premiere Pro's FCP7 XML (`xmeml`), and CMX 3600 EDL (one video track). Media references are absolute paths to the film's files, so the other editor relinks nothing. Import reads `.otio` and FCPXML fully, and EDL video events. Tests round-trip each format and check clip times to the frame.
+
+Timecode: source times in OTIO, FCPXML and the EDL are in each file's own timecode when its camera wrote one (ffmpeg's `timecode` tag), as Resolve, Final Cut and Premiere read them; Premiere's XML counts from the file's start. For a file at another rate than the edit, the EDL keeps the timecode's digits (an EDL has one rate), and OTIO and FCPXML keep its start in seconds. EDL import takes the whole hours before the first event off the record side (Resolve and Premiere start sequences at 01:00:00:00), or all the time before it when it is more than ten minutes past the hour (bars and a slate before the programme); and each file's start timecode off the source side, unless the source times count from the file's start or wrap past midnight. A drop-frame header applies to a file's source times only when its camera's timecode is drop-frame too, or unknown. OTIO import takes the media's `available_range` start off. The EDL is always written non-drop-frame, so a drop-frame camera timecode is written frame-exact in NDF digits.
 
 ## 6. Transcript editing
 

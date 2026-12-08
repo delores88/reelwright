@@ -143,8 +143,25 @@ pub fn lut_file(dir: &Path, log: Log) -> anyhow::Result<PathBuf> {
 
 /// The ffmpeg filter that applies a LUT file (its path escaped for a filtergraph).
 pub fn filter(lut: &Path) -> String {
-    let p = lut.to_string_lossy().replace('\\', "/").replace(':', "\\:").replace('\'', "\\'");
-    format!("lut3d=file='{p}':interp=tetrahedral")
+    format!("lut3d=file={}:interp=tetrahedral", filter_path(lut))
+}
+
+/// A file path as a filter option's value in a filtergraph: forward slashes, then escaped for
+/// the option parser (`\ ' :`) and again for the graph parser (`\ ' [ ] , ;`), so any folder
+/// name (an apostrophe, brackets, a comma) reaches ffmpeg as it is.
+pub(crate) fn filter_path(p: &Path) -> String {
+    let escape = |s: &str, special: &[char]| {
+        let mut out = String::with_capacity(s.len() + 8);
+        for c in s.chars() {
+            if special.contains(&c) {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out
+    };
+    let p = p.to_string_lossy().replace('\\', "/");
+    escape(&escape(&p, &['\\', '\'', ':']), &['\\', '\'', '[', ']', ',', ';'])
 }
 
 #[cfg(test)]
@@ -166,7 +183,9 @@ mod tests {
         let c = cube(Log::Slog3Cine);
         assert!(c.contains("LUT_3D_SIZE 33"));
         assert_eq!(c.lines().filter(|l| l.split(' ').count() == 3 && !l.starts_with('#') && !l.starts_with("LUT") && !l.starts_with("TITLE")).count(), 33 * 33 * 33);
-        assert_eq!(filter(Path::new(r"C:\films\a\work\.luts\x.cube")), r"lut3d=file='C\:/films/a/work/.luts/x.cube':interp=tetrahedral");
+        assert_eq!(filter(Path::new(r"C:\films\a\work\.luts\x.cube")), r"lut3d=file=C\\:/films/a/work/.luts/x.cube:interp=tetrahedral");
+        // Each level's special characters, escaped once for the option and once for the graph.
+        assert_eq!(filter_path(Path::new(r"C:\Users\O'Brien [1], a;b\x.cube")), r"C\\:/Users/O\\\'Brien \[1\]\, a\;b/x.cube");
     }
 
     #[test]

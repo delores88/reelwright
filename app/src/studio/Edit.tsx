@@ -95,7 +95,7 @@ bindPlayer(
   () => sessionClip(),
   async (path, rel, at) => {
     const url = mediaUrl(await studio.harnessMedia(path, rel));
-    setSessionClip({ film: path, path: rel, title: "Edit preview", url, edit: true });
+    setSessionClip({ film: path, path: rel, title: "Edit preview", url, edit: true, fps: view.tl?.fps ?? 30 });
     setFilm("playhead", at);
     refreshSource();
     setTimeout(() => {
@@ -614,12 +614,47 @@ function renameMarker(index: number, x: number, y: number) {
     ),
   });
 }
+function renameTrack(id: string, x: number, y: number) {
+  const tr = tl()?.tracks.find((t) => t.id === id);
+  if (!tr) return;
+  openOverlay({
+    x,
+    y,
+    width: 260,
+    render: () => (
+      <div class="edname">
+        <label>Track name</label>
+        <input
+          value={tr.name}
+          maxLength={60}
+          aria-label={`New name for ${tr.name}`}
+          ref={(el) => queueMicrotask(() => el.select())}
+          onKeyDown={(ev) => {
+            if (ev.key === "Enter") {
+              const name = ev.currentTarget.value.trim();
+              closeOverlay();
+              const base = committed();
+              const now = base?.tracks.find((t) => t.id === id);
+              if (base && now && name && name !== now.name) commit(ops.setTrack(base, id, { name }));
+            }
+            if (ev.key === "Escape") closeOverlay();
+          }}
+        />
+        <Show when={tr.kind === "audio"}>
+          <small>Stems are made by name: Dialogue, Music and Effects tracks each export as that stem.</small>
+        </Show>
+      </div>
+    ),
+  });
+}
 function headMenu(e: MouseEvent, tr: TlTrack) {
   const base = tl();
   if (!base) return;
   e.preventDefault();
   const last = base.tracks.filter((t) => t.kind === tr.kind).length < 2;
   contextMenu(e, () => [
+    { label: `Rename ${tr.name}...`, run: () => renameTrack(tr.id, e.clientX, e.clientY) },
+    { sep: true },
     { label: "Add a video track", icon: "plus", run: () => commit(ops.addTrack(base, "video")) },
     { label: "Add an audio track", icon: "plus", run: () => commit(ops.addTrack(base, "audio")) },
     { sep: true },
@@ -914,8 +949,8 @@ function TrackHead(props: { track: TlTrack }) {
     if (base) commit(ops.setTrack(base, t().id, patch));
   };
   return (
-    <div class="edhead" onContextMenu={(e) => headMenu(e, t())} title={`${t().name}: right-click to add or remove tracks`}>
-      <b>{t().name}</b>
+    <div class="edhead" onContextMenu={(e) => headMenu(e, t())} title={`${t().name}: double-click the name to rename it, right-click to add or remove tracks`}>
+      <b onDblClick={(e) => renameTrack(t().id, e.clientX, e.clientY)}>{t().name}</b>
       <span class="grow" />
       <button
         type="button"
