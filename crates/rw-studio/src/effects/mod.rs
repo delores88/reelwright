@@ -55,7 +55,8 @@ pub(crate) fn num(v: f64) -> String {
     if s == "-0" { "0".into() } else { s.to_owned() }
 }
 
-/// Whether this ffmpeg has a filter, asked once per ffmpeg.
+/// Whether this ffmpeg has a filter, asked once per ffmpeg. If its list can't be read (its
+/// layout has changed before), it is asked about the one filter instead.
 pub fn has_filter(ffmpeg: &Path, name: &str) -> bool {
     static FILTERS: LazyLock<Mutex<HashMap<PathBuf, Vec<String>>>> = LazyLock::new(Mutex::default);
     let mut known = FILTERS.lock().unwrap_or_else(|e| e.into_inner());
@@ -63,10 +64,22 @@ pub fn has_filter(ffmpeg: &Path, name: &str) -> bool {
         let out = crate::finish::command(ffmpeg).args(["-hide_banner", "-filters"]).stdin(Stdio::null()).stderr(Stdio::null()).output();
         out.map(|o| parse_filters(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
     });
+    if list.is_empty() {
+        return described(ffmpeg, name);
+    }
     list.iter().any(|f| f == name)
 }
 
+/// Whether `ffmpeg -h filter=NAME` describes the filter: "Filter vidstabdetect" when it has it,
+/// "Unknown filter 'NAME'." when it doesn't (the same in ffmpeg 7 and 9).
+pub(crate) fn described(ffmpeg: &Path, name: &str) -> bool {
+    let out = crate::finish::command(ffmpeg).args(["-hide_banner", "-h", &format!("filter={name}")]).stdin(Stdio::null()).stderr(Stdio::null()).output();
+    out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().next().is_some_and(|l| l.trim() == format!("Filter {name}")))
+}
+
 /// The filter names in `ffmpeg -filters`: " TSC afftdn  A->A  Denoise audio..." gives "afftdn".
+/// The flags column is 3 characters up to ffmpeg 7 (timeline, slice threads, commands) and 2
+/// from ffmpeg 8, which dropped the commands flag: " TS afftdn  A->A ...".
 fn parse_filters(text: &str) -> Vec<String> {
     text.lines()
         .filter_map(|l| {
@@ -74,7 +87,8 @@ fn parse_filters(text: &str) -> Vec<String> {
             let flags = w.next()?;
             let name = w.next()?;
             let io = w.next()?;
-            (flags.len() == 3 && io.contains("->")).then(|| name.to_owned())
+            let flags_ok = (2..=3).contains(&flags.len()) && flags.chars().all(|c| matches!(c, 'T' | 'S' | 'C' | '.'));
+            (flags_ok && io.contains("->")).then(|| name.to_owned())
         })
         .collect()
 }
@@ -126,8 +140,15 @@ mod tests {
         assert_eq!(num(-0.00001), "0");
         assert_eq!(num(0.12345), "0.1235");
         assert_eq!(num(-2.5), "-2.5");
-        let list = " ... vidstabdetect     V->V       Extract relative transformations\n TSC afftdn            A->A       Denoise audio samples using FFT.\nFilters:\n  T.. = Timeline support";
-        assert_eq!(parse_filters(list), vec!["vidstabdetect", "afftdn"]);
+        // Real lines from ffmpeg 7.1 (3 flag characters) and 9.0.2 (2), legend included.
+        let v7 = "Filters:\n  T.. = Timeline support\n  .S. = Slice threading\n  ..C = Command support\n  A = Audio input/output\n  | = Source or sink filter\n TSC afftdn            A->A       Denoise audio samples using FFT.\n ..C atempo            A->A       Adjust audio tempo.\n T.. deesser           A->A       Apply de-essing to the audio.\n ... vidstabdetect     V->V       Extract relative transformations, pass 1 of 2 for stabilization (see vidstabtransform for pass 2).\n ... vidstabtransform  V->V       Transform the frames, pass 2 of 2 for stabilization (see vidstabdetect for pass 1).\n .SC waveform          V->V       Video waveform monitor.\n";
+        let v9 = "Filters:\n  T.. = Timeline support\n  .S. = Slice threading\n  A = Audio input/output\n  V = Video input/output\n  N = Dynamic number and/or type of input/output\n  | = Source or sink filter\n  ------\n TS aap               AA->A      Apply Affine Projection algorithm to first audio stream.\n TS afftdn            A->A       Denoise audio samples using FFT.\n .. atempo            A->A       Adjust audio tempo.\n T. deesser           A->A       Apply de-essing to the audio.\n .. vidstabdetect     V->V       Extract relative transformations, pass 1 of 2 for stabilization (see vidstabtransform for pass 2).\n .. vidstabtransform  V->V       Transform the frames, pass 2 of 2 for stabilization (see vidstabdetect for pass 1).\n .S waveform          V->V       Video waveform monitor.\n";
+        let wanted = ["afftdn", "atempo", "deesser", "vidstabdetect", "vidstabtransform", "waveform"];
+        assert_eq!(parse_filters(v7), wanted);
+        assert_eq!(parse_filters(v9)[1..], wanted);
+        assert_eq!(parse_filters(v9)[0], "aap");
+        // Not filters: prose, or a flags column that isn't one.
+        assert!(parse_filters("ffmpeg version 9.0.2 Copyright\n XYZ name A->A text\n T name\n").is_empty());
         let probe = "  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1920x1080, 8000 kb/s, 29.97 fps, 29.97 tbr, 30k tbn (default)\n";
         assert_eq!(parse_fps(probe), Some(29.97));
         assert_eq!(parse_fps("  Stream #0:1: Audio: aac, 48000 Hz"), None);

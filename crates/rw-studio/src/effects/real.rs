@@ -169,6 +169,14 @@ fn stabilizing_reduces_frame_to_frame_motion() {
         "-vf", "crop=w=560:h=300:x='40+22*sin(n*2.1)+9*sin(n*5.3)':y='30+16*sin(n*1.7)+6*sin(n*4.1)'",
         "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p",
     ]);
+    // This ffmpeg's filter list is read (its layout differs from 7 to 8 and later), and its help
+    // agrees: vid.stab is there, a made-up filter isn't.
+    let fx = ff();
+    let listed = crate::effects::parse_filters(&String::from_utf8_lossy(&Command::new(&fx).args(["-hide_banner", "-filters"]).output().unwrap().stdout));
+    println!("-filters: {} filters read, vid.stab among them: {}", listed.len(), listed.iter().any(|f| f == "vidstabdetect"));
+    assert!(listed.len() > 100 && listed.iter().any(|f| f == "vidstabdetect"), "vid.stab not read from this ffmpeg's -filters");
+    assert!(crate::effects::has_filter(&fx, "vidstabdetect") && crate::effects::has_filter(&fx, "vidstabtransform"));
+    assert!(crate::effects::described(&fx, "vidstabdetect") && !crate::effects::described(&fx, "nosuchfilter"));
     let (w, h) = (280, 150);
     let before = motion(&grey_frames(&clip, w, h), w, h);
     let e = Edits { motion: Motion { stabilize: 1.0, ..Default::default() }, ..Default::default() };
