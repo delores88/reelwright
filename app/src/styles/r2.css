@@ -8,8 +8,8 @@
 :root{
   --win:#e7eaf0; --surf:#f4f5f8; --raise:#fdfdfe; --step:#e9ecf2; --step2:#d9deea;
   --hair:rgba(15,27,67,.10);
-  --text:#101c44; --muted:#56638b; --faint:#8d97b3;
-  --accent:#1667dc; --accent-fill:var(--rw-accent); --accent-soft:#dbe8fe; --on-accent:var(--rw-on-accent);
+  --text:#101c44; --muted:#56638b; --faint:#61677b; /* faint is still text: 4.5:1 or more on every surface down to --win */
+  --accent:#1563d3; /* accent text (plain buttons, links) at 4.5:1 or more on --win */ --accent-fill:var(--rw-accent); --accent-soft:#dbe8fe; --on-accent:var(--rw-on-accent);
   --hl:var(--rw-highlight-strong); --hl-soft:#dbe8fe; --hl-text:#0b3d91; --hl-line:#8fb7f5; /* cards that need you are blue, never yellow (Ben) */
   --ok:#12925a; --warn:#a87400;
   --stage:#0a0a0c; --stage2:#151619;   /* the stage is neutral near-black in both modes */

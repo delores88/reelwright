@@ -3,7 +3,7 @@
 // clips, the inspector, the track rename box, its menus), the Transcript dock, Look (wheels,
 // curves, LUT, scopes, Fix), the Audio mixer (Voice, Stems), the view switcher and Back to the
 // film. In each, every element on screen is measured in the page:
-//   - no light background (a hard-coded light colour shows as a pale patch in the dark);
+//   - in dark, no light background (a hard-coded light colour shows as a pale patch);
 //   - text at 4.5:1 or more against what is really behind it (its own background and its
 //     ancestors', composited, with the element's opacity), disabled controls excepted;
 //   - no red (text, fill or border) and no yellow card.
@@ -15,7 +15,7 @@
 // then:                                node tests/dark.e2e.mjs
 // Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL (default http://localhost:1479/), RW_SHOTS (default
 // tests/out), RW_BROWSER (default msedge), RW_THEME (default dark; "light" runs the same scenes
-// in the light theme and checks only that nothing is red or a yellow card there).
+// in the light theme, with every check but the light-background one).
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -181,7 +181,6 @@ function measure([roots, dark]) {
         if (!text) continue;
         const fg = parse(cs.color);
         if (isRed(fg)) out.push(`red text ${hex(fg)} on ${where}${say}`);
-        if (!dark) continue;
         // Inactive controls and their labels are exempt from the contrast rule (WCAG 1.4.3).
         const disabled = el.closest(":disabled, [aria-disabled=true], fieldset:disabled, label:has(:disabled)");
         const { c: bg, image } = behind(el);
@@ -198,7 +197,7 @@ function measure([roots, dark]) {
 async function audit(page, what, roots, shot) {
   for (const sel of roots) assert((await page.locator(sel).count()) > 0, `${what}: ${sel} is not on screen`);
   await page.waitForTimeout(150);
-  if (shot) await page.screenshot({ path: join(SHOTS, `dark-${shot}.png`) });
+  if (shot) await page.screenshot({ path: join(SHOTS, `${THEME}-${shot}.png`) });
   const off = await page.evaluate(measure, [roots, DARK]);
   assert(!off.length, `${what}: ${off.length} thing(s) off:\n    ${[...new Set(off)].slice(0, 40).join("\n    ")}${off.length > 40 ? "\n    …" : ""}`);
   return `${what}: nothing off`;
@@ -290,9 +289,9 @@ for (const [width, height] of [
     const docks = ['[data-dock="look"]', '[data-dock="mixer"]'];
     await audit(page, "Look and the mixer on a film clip", docks, `${at}-look-mixer`);
     // The docks scroll: a picture of each group, for checking by eye.
-    for (const g of ["wheels", "curves", "lut", "scopes", "fix", "voice"]) await page.locator(`[data-group="${g}"]`).first().screenshot({ path: join(SHOTS, `dark-${at}-group-${g}.png`) });
-    await page.locator('[data-dock="mixer"] [data-stems]').screenshot({ path: join(SHOTS, `dark-${at}-group-stems.png`) });
-    await page.locator('[data-dock="look"] .fbar').first().screenshot({ path: join(SHOTS, `dark-${at}-look-save.png`) });
+    for (const g of ["wheels", "curves", "lut", "scopes", "fix", "voice"]) await page.locator(`[data-group="${g}"]`).first().screenshot({ path: join(SHOTS, `${THEME}-${at}-group-${g}.png`) });
+    await page.locator('[data-dock="mixer"] [data-stems]').screenshot({ path: join(SHOTS, `${THEME}-${at}-group-stems.png`) });
+    await page.locator('[data-dock="look"] .fbar').first().screenshot({ path: join(SHOTS, `${THEME}-${at}-look-save.png`) });
     // A timeline clip: Preview, then pick a clip on the edit (the docks say which clip they change).
     await page.locator(".edhb button", { hasText: "Preview" }).first().click();
     await page.waitForFunction(() => ![...document.querySelectorAll(".edhb button")].some((b) => /Rendering/.test(b.textContent ?? "")), null, { timeout: 15000 });
