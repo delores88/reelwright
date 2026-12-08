@@ -7,7 +7,8 @@
 // would go, to check first. Find looks for a word or phrase.
 import { createEffect, createMemo, createSelector, createSignal, For, on, onCleanup, Show } from "solid-js";
 import "../styles/transcript.css";
-import { film, mmss, seek } from "../state/film";
+import { film, mmss } from "../state/film";
+import { committed, ph, seekEdit, setPh } from "../state/edit";
 import {
   applyReview, clipAt, cutRanges, findWords, loadTimeline, loadWords, plural, runOf, secs, setTx, shownWords, startReview, transcriptFocus, tx, undoCut, type Piece,
 } from "../state/transcript";
@@ -22,6 +23,16 @@ function timeOf(run: Piece[], s: number): number | null {
   return p ? p.at + (Math.max(s, p.inn) - p.inn) / p.speed : null;
 }
 
+/**
+ * The edit's playhead (timeline time, state/edit.ts), not the film player's: the player follows it
+ * while it shows the edit's preview. Before the Edit dock has read the edit there is nothing to clamp
+ * against, so the playhead is set as is.
+ */
+function seekTo(t: number) {
+  if (committed()) seekEdit(t);
+  else setPh(Math.max(0, t));
+}
+
 export function TranscriptDock(props: { width: number }) {
   createEffect(on(() => film.path, (p) => void loadTimeline(p)));
 
@@ -31,7 +42,7 @@ export function TranscriptDock(props: { width: number }) {
     const tl = tx.timeline;
     if (!tl) return null;
     const f = transcriptFocus();
-    const id = f && runOf(tl, f).length ? f : clipAt(tl, film.playhead);
+    const id = f && runOf(tl, f).length ? f : clipAt(tl, ph());
     return id ? (runOf(tl, id)[0]?.id ?? null) : null;
   });
   const run = createMemo(() => (tx.timeline && targetId() ? runOf(tx.timeline, targetId()!) : []));
@@ -46,7 +57,7 @@ export function TranscriptDock(props: { width: number }) {
   // The word being played: the last one started, while it (or a short breath after it) lasts.
   const nowIndex = createMemo(() => {
     const ws = words();
-    const t = film.playhead;
+    const t = ph();
     let lo = 0;
     let hi = ws.length - 1;
     let found = -1;
@@ -104,7 +115,7 @@ export function TranscriptDock(props: { width: number }) {
     setCur(n);
     setAnchor(h[n][0]);
     setHead(h[n][1]);
-    seek(words()[h[n][0]].t);
+    seekTo(words()[h[n][0]].t);
     reveal(h[n][0]);
   };
 
@@ -143,7 +154,7 @@ export function TranscriptDock(props: { width: number }) {
       const h = Math.max(0, Math.min(ws.length - 1, (head() ?? (step > 0 ? -1 : ws.length)) + step));
       if (!e.shiftKey || anchor() === null) setAnchor(h);
       setHead(h);
-      if (!e.shiftKey) seek(ws[h].t);
+      if (!e.shiftKey) seekTo(ws[h].t);
       reveal(h);
     }
   };
@@ -247,7 +258,7 @@ export function TranscriptDock(props: { width: number }) {
                                         setHead(w.i);
                                       }}
                                       onMouseUp={(e) => {
-                                        if (!moved && !e.shiftKey) seek(w.t);
+                                        if (!moved && !e.shiftKey) seekTo(w.t);
                                       }}
                                     >
                                       {w.w}
@@ -290,7 +301,7 @@ export function TranscriptDock(props: { width: number }) {
                     onClick={(e) => {
                       e.preventDefault();
                       const t = timeOf(run(), g.s);
-                      if (t !== null) seek(t);
+                      if (t !== null) seekTo(t);
                     }}
                   >
                     {mmss(timeOf(run(), g.s) ?? 0)}
