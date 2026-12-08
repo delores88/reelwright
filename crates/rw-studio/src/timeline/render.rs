@@ -82,10 +82,13 @@ struct Depth {
     layer: &'static str,
     /// overlay's `format`.
     overlay: &'static str,
+    /// The layer format of clips joined by dissolves: xfade takes only 4:4:4, so they are made
+    /// 4:4:4 whether or not a window holds the clip they dissolve with.
+    run: &'static str,
 }
 
 fn depth(quality: Quality, format: Format, ten_bit_sources: bool) -> Depth {
-    let d = |pix, layer, overlay| Depth { pix, layer, overlay };
+    let d = |pix, layer: &'static str, overlay| Depth { pix, layer, overlay, run: if layer.contains("10") { "yuva444p10le" } else { "yuva444p" } };
     match (quality, format) {
         (Quality::Preview, _) => d("yuv420p", "yuva420p", "yuv420"),
         (_, Format::H264) if !ten_bit_sources => d("yuv420p", "yuva420p", "yuv420"),
@@ -319,8 +322,9 @@ impl Builder<'_> {
 
     /// One video clip from `skip` frames into it, `frames` long, at the canvas size with alpha
     /// around the picture. Its frames keep the clip's own times (frame `skip` first) until it is
-    /// placed. The one builder of a clip's picture chain: effects go in here.
-    fn video_clip(&mut self, c: &Clip, skip: i64, frames: i64, fade_in: Option<i64>) -> Result<String, StudioError> {
+    /// placed. The one builder of a clip's picture chain: effects go in here. `in_run`: the clip
+    /// dissolves with another (in this window or not).
+    fn video_clip(&mut self, c: &Clip, skip: i64, frames: i64, fade_in: Option<i64>, in_run: bool) -> Result<String, StudioError> {
         let mut f = vec![self.picture(c, skip, frames)];
         if (c.speed - 1.0).abs() > 1e-6 {
             f.push(format!("setpts=PTS/{}", num(c.speed)));
@@ -333,7 +337,7 @@ impl Builder<'_> {
         if let Some(look) = self.look(c)? {
             f.push(look);
         }
-        f.push(format!("format={}", self.depth.layer));
+        f.push(format!("format={}", if in_run { self.depth.run } else { self.depth.layer }));
         f.push(format!("pad={}:{}:(ow-iw)/2:(oh-ih)/2:color=black@0", self.w, self.h));
         if let Some(d) = fade_in {
             f.push(format!("fade=t=in:st=0:d={}:alpha=1", self.secs(d)));
@@ -369,12 +373,12 @@ impl Builder<'_> {
     /// (clip, where it starts in the window, frames before the window, frames in it).
     fn run(&mut self, run: &[(&Clip, i64, i64, i64)], fade_in: Option<i64>) -> Result<String, StudioError> {
         let (first, start, skip, frames) = run[0];
-        let mut acc = self.video_clip(first, skip, frames, fade_in)?;
+        let mut acc = self.video_clip(first, skip, frames, fade_in, true)?;
         let mut acc_end = start + frames;
         for &(c, at, skip, frames) in &run[1..] {
             let overlap = (acc_end - at).max(0);
             let d = overlap.min(self.f(c.transition_in.as_ref().map(|t| t.duration).unwrap_or(0.0))).min(frames).max(1);
-            let next = self.video_clip(c, skip, frames, None)?;
+            let next = self.video_clip(c, skip, frames, None, true)?;
             let out = self.label("x");
             let kind = c.transition_in.as_ref().map(|t| xfade_name(&t.kind)).unwrap_or("fade");
             self.chains.push(format!("[{acc}][{next}]xfade=transition={kind}:duration={}:offset={}[{out}]", self.secs(d), self.secs(at - start)));
@@ -644,7 +648,7 @@ pub fn video(film: &Path, t: &Timeline, quality: Quality, format: Format, media:
                     let last = members[members.len() - 1];
                     // A transition with nothing before it to dissolve from fades in over what is beneath.
                     let fade = c.transition_in.as_ref().map(|t| b.f(t.duration).min(frames)).filter(|d| *d > 0 && std::ptr::eq(first, c));
-                    let layer = if members.len() == 1 { b.video_clip(first, skip, n, fade)? } else { b.run(&members, fade)? };
+                    let layer = if members.len() == 1 { b.video_clip(first, skip, n, fade, run.len() > 1)? } else { b.run(&members, fade)? };
                     picture = b.place(picture, layer, start, last.1 + last.3 - start, ("0".into(), "0".into()));
                 }
                 Item::Title(x) => {

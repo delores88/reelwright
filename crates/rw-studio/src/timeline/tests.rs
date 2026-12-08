@@ -374,8 +374,9 @@ fn render_builds_a_window_graph_and_the_sound_graph() {
     let a = path("assets/A.mov");
     assert_eq!(g.inputs[0], ["-threads", "2", "-ss", "2.002", "-t", "6.038367", "-i", a.as_str()]);
     // Its times count from the in point (frames before it are trimmed), put on the edit's grid
-    // from 0, the last kept for `fps`, then sized and padded.
-    assert!(f.contains("\n[0:v]trim=start=0:end=5.038367,tpad=stop_mode=clone:stop=1,fps=30000/1001:start_time=0,trim=end_frame=150,scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1,format=yuva420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black@0[v1]"), "{f}");
+    // from 0, the last kept for `fps`, then sized and padded: 4:4:4, as xfade takes it, since it
+    // dissolves into B.
+    assert!(f.contains("\n[0:v]trim=start=0:end=5.038367,tpad=stop_mode=clone:stop=1,fps=30000/1001:start_time=0,trim=end_frame=150,scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1,format=yuva444p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black@0[v1]"), "{f}");
     // B's file starts at 1.4 s; `-ss` counts from there, so it seeks to its in point as is.
     let b = path("assets/B.mov");
     assert_eq!(g.inputs[1], ["-threads", "2", "-ss", "1.001", "-t", "6.038367", "-i", b.as_str()]);
@@ -387,7 +388,7 @@ fn render_builds_a_window_graph_and_the_sound_graph() {
     let c = path("assets/C.mov");
     assert_eq!(g.inputs[2], ["-threads", "2", "-ss", "0", "-t", "4.036367", "-i", c.as_str()]);
     assert!(f.contains("\n[2:v]trim=start=0:end=3.036367,tpad=stop_mode=clone:stop=1,setpts=PTS/2,fps=30000/1001:start_time=0,trim=end_frame=45,"), "{f}");
-    assert!(f.contains("colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892"), "{f}");
+    assert!(f.contains("colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892,format=yuva420p,pad="), "{f}");
     assert!(f.contains("setpts=PTS-STARTPTS+400[") && f.contains(":eof_action=pass:enable='between(t,13.329983,14.831483)'"), "{f}");
     // The title is drawn like Finish's Layers, from text files, sliding in and out.
     assert!(f.contains("drawbox=") && f.contains("color=0x080f26@0.84:t=fill:replace=1"), "{f}");
@@ -496,6 +497,9 @@ fn render_windows_cut_clips_and_titles_on_their_own_frames() {
     assert!(f.contains("fade=t=in:st=0:d=0.4:alpha=1,fade=t=out:st=1.602:d=0.4:alpha=1,trim=start_frame=30:end_frame=60[t"), "{f}");
     assert!(f.contains(":y='H*0.04*(1-min(1,max(0,(t+1.001)/0.4)))+H*0.04*min(1,max(0,(t-0.601)/0.4))':format=yuv420:eof_action=pass:enable='between(t,-0.016683,0.984317)'"), "{f}");
     assert!(g.files.iter().all(|(p, _)| p.file_name().unwrap().to_string_lossy().starts_with("title-60-")), "{:?}", g.files);
+    // A window with A and not B still makes A 4:4:4, as the whole edit does (xfade would).
+    let g = render::video(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), (0, 100)).unwrap();
+    assert!(g.filter.contains("trim=end_frame=100,scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1,format=yuva444p,pad=") && !g.filter.contains("xfade"), "{}", g.filter);
     // A window after the title has none of it, and no input for what it doesn't show.
     let g = render::video(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), (300, 530)).unwrap();
     assert!(g.files.is_empty() && !g.filter.contains("drawbox"), "{}", g.filter);
