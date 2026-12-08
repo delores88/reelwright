@@ -109,8 +109,8 @@ await check("the Docks menu names both timelines", async () => {
   const text = await page.locator(".pop.menu-dd").first().innerText();
   await page.keyboard.press("Escape");
   assert(text.includes("Animation timeline"), "no 'Animation timeline' in the Docks menu");
-  assert(/\bEdit\b/.test(text), "no 'Edit' in the Docks menu");
-  return "Docks menu has Edit and Animation timeline";
+  assert(text.includes("Edit timeline"), "no 'Edit timeline' in the Docks menu");
+  return "Docks menu has Edit timeline and Animation timeline";
 });
 
 await check("the fixture is drawn: tracks, clips with poster frames, waveforms, titles", async () => {
@@ -343,6 +343,77 @@ await check("the title tool (T) puts a title where clicked and the inspector edi
   const tl2 = await saved(page, r1);
   assert(find(tl2, added.id).text === "Opening day", "the title text did not save");
   return `${added.id} on ${added.track} at ${added.at.toFixed(2)} s, text saved`;
+});
+
+await check("snapping on: an item dropped 5 px from the playhead lands on it", async () => {
+  await focusLanes(page);
+  await page.keyboard.press("v");
+  await page.locator('.edbar button[aria-label^="Snapping is off"]').click();
+  const before = await disk(page);
+  // The longest item on V2 (earlier splits leave some slivers), grabbed in its middle.
+  const it = before.tracks.find((t) => t.id === "V2").items.slice().sort((x, y) => dur(y) - dur(x))[0];
+  const p = await pps(page, it.id);
+  assert(5 / p > 2 * FRAME, `5 px is only ${(5 / p).toFixed(3)} s at this zoom; the check would prove nothing`);
+  // A playhead time where nothing else (an edge on any track, a marker) is within 12 px of the drop,
+  // so the only thing to snap to is the playhead.
+  const others = [...before.tracks.flatMap((t) => t.items.filter((i) => i.id !== it.id).flatMap((i) => [i.at, i.at + dur(i)])), ...before.markers.map((m) => m.at)];
+  const clear = (t) => others.every((e) => Math.abs(e - (t + 5 / p)) * p > 12 && Math.abs(e - (t + 5 / p + dur(it))) * p > 12);
+  const want = [2, 2.5, 3, 3.5, 4, 1.5, 4.5, 5].map((k) => it.at - k).find((t) => t > 0.5 && clear(t));
+  assert(want !== undefined, "no clear spot for the playhead");
+  const ruler = await box(page, ".edruler");
+  const lane = await box(page, '.edlane[data-track="V2"]');
+  await page.mouse.click(lane.x + want * p, ruler.y + ruler.height - 6);
+  const [h, m, s, f] = (await corner(page)).split(":").map(Number);
+  const T = h * 3600 + m * 60 + s + f / 30;
+  const b = await box(page, `[data-item="${it.id}"]`);
+  const r0 = await rev(page);
+  await drag(page, b.x + b.width / 2, b.y + b.height / 2, b.x + b.width / 2 + (T - it.at) * p + 5, b.y + b.height / 2);
+  const tl = await saved(page, r0);
+  near(find(tl, it.id).at, T, FRAME / 2, `${it.id}.at (snapped to the playhead)`);
+  return `${it.id}: playhead ${T.toFixed(3)} s; dropped ${(5 / p).toFixed(2)} s off, landed at ${find(tl, it.id).at.toFixed(3)} s`;
+});
+
+await check("mute A2 and lock V2 from their heads; a locked track does not move", async () => {
+  let r0 = await rev(page);
+  await page.locator('.edhead button[aria-label="Mute A2"]').click();
+  let tl = await saved(page, r0);
+  assert(tl.tracks.find((t) => t.id === "A2").muted === true, "A2 is not muted in the file");
+  r0 = await rev(page);
+  await page.locator('.edhead button[aria-label^="Lock V2"]').click();
+  tl = await saved(page, r0);
+  assert(tl.tracks.find((t) => t.id === "V2").locked === true, "V2 is not locked in the file");
+  // A drag on the locked track changes nothing and saves nothing.
+  const it = tl.tracks.find((t) => t.id === "V2").items.slice().sort((x, y) => dur(y) - dur(x))[0];
+  const b = await box(page, `[data-item="${it.id}"]`);
+  const r1 = await rev(page);
+  await drag(page, b.x + b.width / 2, b.y + b.height / 2, b.x + b.width / 2 - 120, b.y + b.height / 2);
+  await page.waitForTimeout(300);
+  assert((await rev(page)) === r1, "a save happened for a drag on a locked track");
+  near(find(await disk(page), it.id).at, it.at, 1e-9, `${it.id}.at on the locked track`);
+  r0 = await rev(page);
+  await page.locator('.edhead button[aria-label="Unlock V2"]').click();
+  await saved(page, r0);
+  r0 = await rev(page);
+  await page.locator('.edhead button[aria-label="Unmute A2"]').click();
+  tl = await saved(page, r0);
+  assert(!tl.tracks.find((t) => t.id === "V2").locked && !tl.tracks.find((t) => t.id === "A2").muted, "unlock or unmute did not save");
+  return "A2 muted, V2 locked (drag refused, no save), both undone";
+});
+
+await check("add a video track, then remove it from its head's menu", async () => {
+  let r0 = await rev(page);
+  await page.locator(".edadd button", { hasText: "Video track" }).click();
+  let tl = await saved(page, r0);
+  const added = tl.tracks.filter((t) => t.kind === "video").map((t) => t.id).find((id) => !["V1", "V2"].includes(id));
+  assert(added, `no new video track: ${tl.tracks.map((t) => t.id)}`);
+  const heads = await page.locator(".edhead b").allInnerTexts();
+  assert(heads[0] === added, `the new track is not drawn on top: ${heads}`);
+  r0 = await rev(page);
+  await page.locator(".edhead", { hasText: added }).first().click({ button: "right" });
+  await page.locator(".pop button, .pop [role=menuitem]", { hasText: `Remove ${added}` }).first().click();
+  tl = await saved(page, r0);
+  assert(!tl.tracks.some((t) => t.id === added), `${added} is still in the file`);
+  return `${added} added on top, then removed`;
 });
 
 await check("the chat edits the file: the dock reloads and keeps the selection", async () => {

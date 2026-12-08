@@ -322,4 +322,15 @@ createRoot(() => {
       say("The chat changed the edit. It now shows that version; your selection is kept.");
     });
   }
+  // The Transcript panel cut words (transcript_cut saved the file): take its timeline as it is.
+  window.addEventListener("rw-timeline-saved", (ev) => {
+    const d = (ev as CustomEvent<{ path: string; timeline: Timeline; revision: Revision }>).detail;
+    if (!d || !ed.path || d.path !== ed.path || d.revision === ed.revision) return;
+    void settled().then(() => {
+      if (ed.path !== d.path) return;
+      redoStack = [];
+      setEd({ revision: d.revision, canUndo: true });
+      setCurrent(d.timeline);
+    });
+  });
 });

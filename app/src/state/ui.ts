@@ -7,6 +7,8 @@ import { createStore, produce } from "solid-js/store";
 import type { ReviewPolicies } from "../engine";
 
 export type View = "studio" | "library" | "machines" | "socials";
+/** What each workspace is called in the title bar's switcher and the View menu. "studio" is the edit view: the open film with its player, chat and docks. */
+export const VIEW_NAMES: Record<View, string> = { studio: "Edit", library: "Library", machines: "Machines", socials: "Socials" };
 export type Mode = "auto" | "manual";
 export type DockId =
   | "director"
@@ -42,7 +44,7 @@ export const DOCK_NAMES: Record<DockId, string> = {
   accounts: "Publish",
   projects: "Projects",
   details: "Details",
-  edit: "Edit",
+  edit: "Edit timeline",
 };
 
 /** Docks that sit in the row under the player, in their default order. */
@@ -82,6 +84,8 @@ interface UiState {
    * Codex are signed in, because it uses the other subscription's usage.
    */
   secondOpinion: boolean;
+  /** The film that was open, reopened at the next start (the Library opens when it is gone). */
+  lastFilm: { path: string; name: string } | null;
   /** The first-run Claude Code step was seen (it opens once; Settings > Claude Code has it after). */
   onboarded: boolean;
 }
@@ -103,6 +107,7 @@ const DEFAULTS: UiState = {
   directorTab: "director",
   reviewScript: "stop",
   secondOpinion: false,
+  lastFilm: null,
   onboarded: false,
   // The default for a new user: stop at the script and at the cut.
   reviews: { storyboard: "skip", voice: "skip", music: "skip", cut: "stop" },

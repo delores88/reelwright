@@ -907,6 +907,8 @@ function Lane(props: { track: TlTrack }) {
 function TrackHead(props: { track: TlTrack }) {
   const t = () => props.track;
   const video = () => t().kind === "video";
+  const muteTip = () => (video() ? (t().muted ? `Show ${t().name} in the render` : `Hide ${t().name} in the render`) : t().muted ? `Unmute ${t().name}` : `Mute ${t().name}`);
+  const lockTip = () => (t().locked ? `Unlock ${t().name}` : `Lock ${t().name}: nothing on it can change`);
   const toggle = (patch: Partial<Pick<TlTrack, "muted" | "locked">>) => {
     const base = committed();
     if (base) commit(ops.setTrack(base, t().id, patch));
@@ -919,13 +921,14 @@ function TrackHead(props: { track: TlTrack }) {
         type="button"
         class="edtg"
         classList={{ off: t().muted }}
-        title={video() ? (t().muted ? `Show ${t().name} in the render` : `Hide ${t().name} in the render`) : t().muted ? `Unmute ${t().name}` : `Mute ${t().name}`}
+        title={muteTip()}
+        aria-label={muteTip()}
         aria-pressed={t().muted}
         onClick={() => toggle({ muted: !t().muted })}
       >
         <I n={video() ? (t().muted ? "eyeoff" : "eye") : t().muted ? "mute" : "vol"} s="s" />
       </button>
-      <button type="button" class="edtg" classList={{ on: t().locked }} title={t().locked ? `Unlock ${t().name}` : `Lock ${t().name}: nothing on it can change`} aria-pressed={t().locked} onClick={() => toggle({ locked: !t().locked })}>
+      <button type="button" class="edtg" classList={{ on: t().locked }} title={lockTip()} aria-label={lockTip()} aria-pressed={t().locked} onClick={() => toggle({ locked: !t().locked })}>
         <I n={t().locked ? "lock" : "unlock"} s="s" />
       </button>
     </div>

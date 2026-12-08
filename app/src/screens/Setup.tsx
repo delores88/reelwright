@@ -4,7 +4,8 @@
 // each comes from, its license), downloads with progress, Cancel and Resume,
 // and shows a clear error card. It fills the window's body like a workspace,
 // inside the same title bar and status bar; nothing here opens a window.
-import { For, Show } from "solid-js";
+import { For, onCleanup, onMount, Show } from "solid-js";
+import { film } from "../state/film";
 import { setUi } from "../state/ui";
 import { bytesText } from "../engine/slice4";
 import { cancelDownload, checkEngine, downloadEngine, keptBytes, setSetup, setup } from "../state/slice4";
@@ -26,8 +27,18 @@ export default function Setup() {
   const enough = () => s()?.free_bytes == null || (s()!.free_bytes ?? 0) >= needed();
   const leave = () => {
     setSetup({ open: false, skipped: true });
-    setUi("view", "library");
+    // Back to where you were; with no film open that is the Library.
+    if (!film.path) setUi("view", "library");
   };
+  // Escape is "Not now" (or "Open Reelwright" once everything is here); never during a download.
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || e.defaultPrevented || busy() || document.querySelector(".dlg, .pop.ov")) return;
+    e.preventDefault();
+    if (s()?.ready) setSetup("open", false);
+    else leave();
+  };
+  onMount(() => window.addEventListener("keydown", onKey));
+  onCleanup(() => window.removeEventListener("keydown", onKey));
   return (
     <div class="col grow setupw" data-screen="setup">
       <div class="surf setup">

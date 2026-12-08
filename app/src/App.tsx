@@ -4,7 +4,8 @@
 // click away and remembered (state/ui.ts).
 import { createEffect, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { COMMANDS, runShortcut } from "./shell/commands";
-import { openOverlay } from "./shell/overlay";
+import { closeOverlay, openOverlay } from "./shell/overlay";
+import { IB } from "./ui/icons";
 import { OverlayHost } from "./shell/overlay";
 import { PreviewHost } from "./studio/Preview";
 import { PhoneHost } from "./studio/Phone";
@@ -39,7 +40,11 @@ function Shortcuts() {
   const rows = Object.values(COMMANDS).filter((c) => c.accel);
   return (
     <div class="keys">
-      <div class="ph">Keyboard shortcuts</div>
+      <div class="ph">
+        Keyboard shortcuts
+        <span class="grow" />
+        <IB n="x" title="Close (Esc)" onClick={closeOverlay} />
+      </div>
       <div class="kgrid">
         <For each={rows}>
           {(c) => (
@@ -127,13 +132,19 @@ export default function App() {
     // On start with no film open, the Library opens (BRIEF item 6). The
     // browser preview opens its sample film instead, like the mockups.
     await scan();
-    const want = new URLSearchParams(location.search).get("film") ?? "Shelf Reset Basics";
+    const asked = new URLSearchParams(location.search).get("film");
+    const want = asked ?? "Shelf Reset Basics";
     const sample = isPreview() ? lib.data?.films.find((f) => f.name === want) : null;
-    if (sample && ui.view !== "library") {
+    // The film that was open last time comes back, whichever workspace was showing, so the title
+    // bar's "Back to" goes to it (a film that was moved or deleted is skipped).
+    const last = ui.lastFilm ? lib.data?.films.find((f) => f.path === ui.lastFilm!.path) : null;
+    if (last && !asked) {
+      await openFilm(last.path, last.name, last.review).catch(() => setUi("lastFilm", null));
+      void loadReview(last.path);
+    } else if (sample && ui.view !== "library") {
       await openFilm(sample.path, sample.name, sample.review);
-    } else if (!film.path && ui.view === "studio") {
-      setUi("view", "library");
     }
+    if (!film.path && ui.view === "studio") setUi("view", "library");
   });
   onCleanup(() => {
     window.removeEventListener("keydown", onKey);
