@@ -11,6 +11,7 @@ import type { Format } from "./finish";
 import { film, seek as seekPlayer } from "./film";
 import { isOpen } from "./ui";
 import * as ops from "./editops";
+import { setTranscriptFocus } from "./transcript";
 
 interface EdState {
   /** The film whose edit is loaded. */
@@ -315,6 +316,16 @@ function probe(source: string) {
 /* ------------------------------------------------------------ wiring */
 
 createRoot(() => {
+  // The Transcript panel shows the words of the selected clip (its picture before its sound), or
+  // follows the playhead when nothing selected has words: only footage dropped into the film's assets does.
+  createEffect(
+    on(sel, (ids) => {
+      const tl = current;
+      const hits = tl ? ids.map((id) => ops.find(tl, id)).filter((h) => !!h && h.item.kind === "clip" && h.item.source.startsWith("assets/")) : [];
+      const pick = hits.find((h) => h!.track.kind === "video") ?? hits[0];
+      setTranscriptFocus(pick?.item.id ?? null);
+    }),
+  );
   // Load the edit while the dock is open, for the film that is open.
   createEffect(
     on(

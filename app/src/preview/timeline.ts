@@ -4,9 +4,12 @@
 // stale base is refused like the engine refuses it, Undo restores the newest version, and the
 // headless checks can make "the chat" change the file (timeline-changed) behind the dock's back.
 //
-// URL switches: ?edit=none (the film has no edit yet), ?edit=big (240 shots, for speed checks).
+// URL switches: ?edit=none (the film has no edit yet), ?edit=big (240 shots, for speed checks),
+// ?edit=talk (the Transcript panel's sample: a talking-head take with its words, preview/transcript.ts).
 import { emit } from "@tauri-apps/api/event";
 import type { Interchange, NewFrom, Timeline, TlClip, TlItem, TlTrack } from "../engine/timeline";
+// A circular import (transcript.ts cuts through editStore below); neither module uses the other while loading.
+import { talkTimeline } from "./transcript";
 
 interface FilmEdit {
   tl: Timeline | null;
@@ -93,8 +96,9 @@ function bigEdit(): Timeline {
   ]);
 }
 
-function fresh(from: NewFrom | "big"): Timeline {
+function fresh(from: NewFrom | "big" | "talk"): Timeline {
   if (from === "big") return bigEdit();
+  if (from === "talk") return talkTimeline() as unknown as Timeline;
   if (from === "empty") return base([track("V1", "video"), track("A1", "audio")]);
   if (from === "assets") {
     // Every asset in a row, each its whole length (the shots, then the logo as a 5-second still).
@@ -114,7 +118,7 @@ function filmOf(path: string): FilmEdit {
   lastPath = path;
   if (!films[path]) {
     const q = new URLSearchParams(location.search).get("edit");
-    films[path] = { tl: q === "none" ? null : fresh(q === "big" ? "big" : "clips"), rev: 1, versions: [] };
+    films[path] = { tl: q === "none" ? null : fresh(q === "big" ? "big" : q === "talk" ? "talk" : "clips"), rev: 1, versions: [] };
   }
   return films[path];
 }

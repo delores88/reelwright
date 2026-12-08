@@ -1,9 +1,9 @@
 // Edit by transcript in the browser preview (development only, never in the
 // app), answered as the host answers it (docs/TIMELINE.md sections 3 and 6,
-// rw_studio::transcript):
-// - timeline_get / timeline_undo: the sample film's edit, a talking-head take
-//   and its sound, a second shot, a lower third and a music bed; every save
-//   keeps the previous edit, so Undo goes back one;
+// rw_studio::transcript). The edit itself lives in the Edit dock's preview
+// store (preview/timeline.ts answers timeline_get / timeline_undo):
+// - talkTimeline: the sample edit for ?edit=talk, a talking-head take and its
+//   sound, a second shot, a lower third and a music bed;
 // - transcript_words: the take's words with the recognizer's kind of timing
 //   (fillers, a few long pauses), and the arrival shot's few words;
 // - transcript_suggest: filler words and pauses, by the same rules as Rust;
@@ -11,9 +11,9 @@
 //   (the take's run, frame snapping, 0.1 s blips merged, linked sound in
 //   sync, ripple that never overlaps, 10 ms fades at sound joins).
 // Every call is recorded with its arguments (window.__rwPreview.transcript()).
-// ?edit=none: the film has no edit yet. ?words=error: the take has no transcript.
+// ?edit=talk: the sample above. ?words=error: the take has no transcript.
 import type { CutSuggestion, Timeline, TlItem, TranscriptWord } from "../engine/transcript";
-import { hex64 } from "./slice5";
+import { editStore } from "./timeline";
 
 const TAKE = "assets/shop/walkthrough.mov";
 const ARRIVAL = "assets/shop/arrival.mp4";
@@ -56,7 +56,8 @@ const clip = (id: string, source: string, inn: number, out: number, at: number, 
   id, kind: "clip", source, in: inn, out, at, speed: 1, volume_db: 0, muted: false, link, transition_in: null, effects: {},
 });
 
-function sampleTimeline(): Timeline {
+/** The sample edit for ?edit=talk (preview/timeline.ts keeps it, with its revision and versions). */
+export function talkTimeline(): Timeline {
   const take = WORDS[TAKE];
   const out = Math.round((take[take.length - 1].e + 0.6) * FPS) / FPS;
   const inn = 2.0;
@@ -73,16 +74,8 @@ function sampleTimeline(): Timeline {
   };
 }
 
-const edits: Record<string, { tl: Timeline; versions: Timeline[] }> = {};
 const calls: { cmd: string; args: Record<string, unknown>; result?: unknown }[] = [];
 const q = () => new URLSearchParams(location.search);
-const has = (path: string) => path.endsWith("Shelf Reset Basics") && q().get("edit") !== "none";
-const rev = (tl: Timeline) => hex64(JSON.stringify(tl));
-
-function editOf(path: string) {
-  if (!edits[path]) edits[path] = { tl: sampleTimeline(), versions: [] };
-  return edits[path];
-}
 
 const refuse = (kind: string, title: string, detail: string, fix: string) => {
   throw { kind, title, detail, fix };
@@ -286,7 +279,7 @@ const later = <T>(value: () => T, ms = 120) => new Promise<T>((go, fail) => setT
 
 /** The preview's answers; undefined for any other command. */
 export function answer(cmd: string, args: Record<string, unknown>): unknown {
-  if (!["timeline_get", "timeline_undo", "transcript_words", "transcript_suggest", "transcript_cut"].includes(cmd)) return undefined;
+  if (!["transcript_words", "transcript_suggest", "transcript_cut"].includes(cmd)) return undefined;
   const path = String(args.path ?? "");
   const call: (typeof calls)[number] = { cmd, args: structuredClone(args) };
   calls.push(call);
@@ -296,16 +289,6 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
       return r;
     });
   switch (cmd) {
-    case "timeline_get":
-      return done(() => (has(path) ? { timeline: structuredClone(editOf(path).tl), revision: rev(editOf(path).tl) } : { timeline: null, revision: "" }), 60);
-    case "timeline_undo":
-      return done(() => {
-        const e = editOf(path);
-        const back = e.versions.pop();
-        if (!back) refuse("refused", "Nothing to undo", "The edit has no earlier version.", "Make a change first.");
-        e.tl = back!;
-        return { timeline: structuredClone(e.tl), revision: rev(e.tl) };
-      });
     case "transcript_words":
       return done(() => {
         const source = String(args.source);
@@ -324,28 +307,33 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
       });
     case "transcript_cut":
       return done(() => {
-        const e = editOf(path);
-        if (args.base && args.base !== rev(e.tl))
-          refuse("refused", "The edit changed since you opened it", "The chat or another window saved the timeline first.", "The edit reloads; make the cut again.");
-        const next = structuredClone(e.tl);
+        const now = editStore.get(path);
+        if (!now) return refuse("transcript", "This film has no edit yet", "Cutting words changes the edit timeline, and the film does not have one.", "Open the Edit dock to start the edit, then try again.");
+        if (args.base != null && args.base !== "" && args.base !== now.revision)
+          refuse("stale", "The edit changed since you opened it", "The film's chat, or another window, saved the edit after you opened it. Your change was not saved.", "The edit reloads; make the cut again.");
+        const next = structuredClone(now.timeline) as unknown as Timeline;
         const r = cutTimeline(next, String(args.item), (args.remove as [number, number][]) ?? []);
-        e.versions.push(e.tl);
-        e.tl = next;
-        return { timeline: structuredClone(next), revision: rev(next), ...r };
+        const revision = editStore.put(path, next as never);
+        return { timeline: structuredClone(next), revision, ...r };
       }, 180);
   }
   return undefined;
 }
 
-/** Every transcript and timeline call with its arguments and answer, and the edit as it is now. */
+/** Every transcript call with its arguments and answer, and the edit as the store holds it now. */
 export function previewTranscript(path?: string) {
-  const p = path ?? Object.keys(edits)[0];
-  return { calls: structuredClone(calls), timeline: p && edits[p] ? structuredClone(edits[p].tl) : null, versions: p && edits[p] ? edits[p].versions.length : 0 };
+  const p = path ?? String(calls.at(-1)?.args.path ?? "");
+  return { calls: structuredClone(calls), timeline: p ? (editStore.get(p)?.timeline ?? null) : null };
 }
 
-/** The chat writes the edit behind the window's back (for the stale-revision path). */
+/**
+ * The chat writes the edit behind the window's back, before the watcher has noticed (no
+ * timeline-changed), so the next cut carries a stale base: the refused-and-reload path.
+ */
 export function previewChatEdit(path: string) {
-  const e = editOf(path);
-  e.versions.push(structuredClone(e.tl));
-  e.tl.markers = [...(e.tl.markers ?? []), { at: 3, name: "From the chat", color: "blue" }];
+  const now = editStore.get(path);
+  if (!now) return null;
+  const tl = now.timeline;
+  tl.markers = [...(tl.markers ?? []), { at: 3, name: "From the chat", color: "blue" }];
+  return editStore.put(path, tl);
 }
