@@ -317,3 +317,98 @@ export function checkStem(ffmpeg, file, { hz, other, length }) {
   assert(mine >= theirs * 10, `${file} carries the other stem's ${other} Hz (${theirs.toFixed(4)}) nearly as much as its own ${hz} Hz (${mine.toFixed(4)})`);
   return { ...info, seconds: d, mine, theirs };
 }
+
+/* ------------------------------------------------------------ values set by hand (edit/timeline.json) */
+// The rule (ARCHITECTURE D17): the AI sets every setting; what the user sets by hand stays theirs. Each
+// timeline item lists its paths set by hand in effects.set_by_hand (a sorted list of unique dotted
+// paths into its effects, or "item." and one of its own fields). These checks read the edit file
+// itself, as the app saved it or as the film's chat wrote it.
+
+const itemsOf = (tl) => (tl?.tracks ?? []).flatMap((t) => t.items ?? []);
+function itemOf(tl, id) {
+  const it = itemsOf(tl).find((i) => i.id === id);
+  assert(it, `the edit has no item ${id}`);
+  return it;
+}
+/** An item's paths set by hand, as the file has them (missing: none). */
+export const handOf = (it) => it?.effects?.set_by_hand ?? [];
+/** The value at a path on an item: "item.speed" is its own field, "audio.cleanup" is in its effects. */
+export const valueAt = (it, p) => (p.startsWith("item.") ? it?.[p.slice(5)] : p.split(".").reduce((o, k) => (o && typeof o === "object" ? o[k] : undefined), it?.effects ?? {}));
+const same = (a, b) => (typeof a === "number" && typeof b === "number" ? Math.abs(a - b) <= 1e-9 : JSON.stringify(a) === JSON.stringify(b));
+const shown = (v) => (v === undefined ? "not set" : JSON.stringify(v));
+
+/** The item lists these paths as set by hand, in a sorted list of unique paths; returns its list. */
+export function checkSetByHand(tl, id, paths) {
+  const it = itemOf(tl, id);
+  const l = handOf(it);
+  assert(Array.isArray(l), `${id}'s set_by_hand is ${JSON.stringify(l)}, not a list`);
+  const missing = paths.filter((p) => !l.includes(p));
+  assert(!missing.length, `${id} lists ${JSON.stringify(l)} as set by hand, without ${missing.join(", ")}`);
+  assert(l.every((p, i) => typeof p === "string" && (i === 0 || l[i - 1] < p)), `${id}'s set_by_hand ${JSON.stringify(l)} is not a sorted list of unique paths`);
+  return l;
+}
+
+/**
+ * After the film's chat wrote the edit: each `taken` path has the chat's value, unlisted as before (it
+ * was the AI's to set); each `kept` path has the user's value again and is still listed as set by hand.
+ */
+export function checkKept(tl, id, { kept = {}, taken = {} }) {
+  const it = itemOf(tl, id);
+  const off = [];
+  for (const [p, v] of Object.entries(taken)) {
+    if (!same(valueAt(it, p), v)) off.push(`${p} is ${shown(valueAt(it, p))}, not the chat's ${shown(v)}`);
+    if (handOf(it).includes(p)) off.push(`${p} is listed as set by hand though the chat set it`);
+  }
+  for (const [p, v] of Object.entries(kept)) {
+    if (!same(valueAt(it, p), v)) off.push(`${p} is ${shown(valueAt(it, p))}: the chat's write over the value set by hand was not put back to ${shown(v)}`);
+    if (!handOf(it).includes(p)) off.push(`${p} is no longer listed as set by hand`);
+  }
+  assert(!off.length, `${id}: ${off.join("; ")}`);
+}
+
+/** "Let the AI set this": the path is off the item's list and its value is `value` (the one it had). */
+export function checkReleased(tl, id, p, value) {
+  const it = itemOf(tl, id);
+  assert(!handOf(it).includes(p), `${id} still lists ${p} as set by hand: ${JSON.stringify(handOf(it))}`);
+  assert(same(valueAt(it, p), value), `${id}'s ${p} is ${shown(valueAt(it, p))}, not ${shown(value)}: letting the AI set it changed the value`);
+}
+
+/** The edit with every set_by_hand list taken out (and a title's or image's effects that held only one). */
+function withoutHand(tl) {
+  return JSON.stringify(tl, function (k, v) {
+    if (k === "set_by_hand") return undefined;
+    if (k === "effects" && this && this.kind !== "clip" && v && typeof v === "object" && Object.keys(v).every((x) => x === "set_by_hand")) return undefined;
+    return v;
+  });
+}
+/** "Let Auto choose": no item lists a path, and every value is as it was in `before`. Returns how many paths went. */
+export function checkAllReleased(before, after) {
+  const left = itemsOf(after).filter((it) => it.effects?.set_by_hand !== undefined);
+  assert(!left.length, `still listed as set by hand: ${left.map((it) => `${it.id} ${JSON.stringify(it.effects.set_by_hand)}`).join(", ")}`);
+  const a = JSON.parse(withoutHand(before));
+  const b = JSON.parse(withoutHand(after));
+  const changed = [];
+  for (const it of itemsOf(a)) {
+    const now = itemsOf(b).find((x) => x.id === it.id);
+    if (!now) changed.push(`${it.id} is gone`);
+    else if (JSON.stringify(it) !== JSON.stringify(now)) changed.push(`${it.id} ${JSON.stringify(it.effects ?? {}).slice(0, 120)} became ${JSON.stringify(now.effects ?? {}).slice(0, 120)}`);
+  }
+  assert(!changed.length, `letting Auto choose changed values: ${changed.join("; ")}`);
+  return itemsOf(before).reduce((n, it) => n + handOf(it).length, 0);
+}
+
+/**
+ * What the app did with the chat's write over a value set by hand, from the edit file and the dock's
+ * quiet line: "kept" (the user's value back in the file, and the line names it); "none" (the chat's value
+ * stayed and nothing was said: a build without te-ai-settings' keeper). Anything between is a broken
+ * keeper and throws.
+ */
+export function keeperOutcome(tl, id, p, { hand, chat, label }, line = "") {
+  const v = valueAt(itemOf(tl, id), p);
+  const said = new RegExp(`Kept your .*\\b${label}\\b`).test(line);
+  if (same(v, hand) && said) return "kept";
+  if (same(v, chat) && !line) return "none";
+  if (same(v, hand)) throw new Error(`${id}'s ${p} is back to ${shown(hand)} in the file, but the dock ${line ? `says "${line}", not that it kept your ${label}` : "says nothing about keeping it"}`);
+  if (same(v, chat)) throw new Error(`the dock says "${line}" but ${id}'s ${p} is still the chat's ${shown(chat)} in the file`);
+  throw new Error(`${id}'s ${p} is ${shown(v)}: neither the value set by hand (${shown(hand)}) nor the chat's (${shown(chat)})`);
+}
