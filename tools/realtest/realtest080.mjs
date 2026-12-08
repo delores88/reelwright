@@ -48,6 +48,8 @@
 //                                   the steps check the controls and what Save sends the engine,
 //                                   and a step whose name promises a check on a saved file says
 //                                   CTRL (controls only) instead of PASS
+//   --size <WxH>                    the window for --preview (default 1600x1000); the installed
+//                                   app opens at 1200x660, its least size is 960x600
 //   --skip <step>                   skip a step by its number or a word of its name; repeatable
 //   RW_PLAYWRIGHT                   a node_modules folder that holds playwright
 //   RW_BROWSER                      the browser channel for --preview (default msedge)
@@ -62,14 +64,14 @@ import { checkFrameCount, checkPeakMemory, checkUprightPortrait, gb, makePhoneCl
 /* ------------------------------------------------------------ arguments */
 
 function usage(problem) {
-  console.error(`realtest080: ${problem}\nUsage: node tools/realtest/realtest080.mjs <screenshots folder> [--ffmpeg <path>] [--cdp <url>] [--app-pid <id>] [--preview <url>] [--skip <step>]...`);
+  console.error(`realtest080: ${problem}\nUsage: node tools/realtest/realtest080.mjs <screenshots folder> [--ffmpeg <path>] [--cdp <url>] [--app-pid <id>] [--preview <url> [--size <WxH>]] [--skip <step>]...`);
   process.exit(2);
 }
 const flags = { skip: [] };
 const rest = [];
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
-  if (["--ffmpeg", "--cdp", "--app-pid", "--preview", "--skip"].includes(a)) {
+  if (["--ffmpeg", "--cdp", "--app-pid", "--preview", "--skip", "--size"].includes(a)) {
     const v = process.argv[++i];
     if (v === undefined) usage(`${a} needs a value`);
     if (a === "--skip") flags.skip.push(v.toLowerCase());
@@ -83,6 +85,9 @@ const FFMPEG = flags.ffmpeg ?? process.env.RW_FFMPEG ?? "ffmpeg";
 const CDP = flags.cdp ?? process.env.RW_CDP ?? "http://127.0.0.1:9333";
 const PREVIEW = flags.preview ?? null;
 const REAL = !PREVIEW;
+if (REAL && flags.size) usage("--size is for --preview; the installed app keeps its own window");
+const SIZE = /^(\d+)x(\d+)$/.exec(flags.size ?? "1600x1000");
+if (!SIZE) usage(`--size wants WxH, such as 1200x660, not ${flags.size}`);
 fs.mkdirSync(SHOTS, { recursive: true });
 
 const pw = process.env.RW_PLAYWRIGHT ? createRequire(path.join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
@@ -415,9 +420,22 @@ function writeEdit(tl) {
   fs.writeFileSync(`${file}.realtest`, JSON.stringify(tl, null, 2));
   fs.renameSync(`${file}.realtest`, file);
 }
+/**
+ * One of the Edit dock's header actions, by its own button or, in a narrow dock (the app's first window,
+ * 1200x660, beside the Director), by its row in More: below 568 px of dock Render, Export, Import and New
+ * fold into More, below 360 px Preview too. As in realtest070.
+ */
+async function editAction(name, row) {
+  const own = page.locator(".edhb button", { hasText: new RegExp(`^\\s*${name}`) }).first();
+  if (await own.isVisible()) return own.click();
+  const more = page.locator(".edhb button", { hasText: /^\s*More/ }).first();
+  assert(await more.isVisible(), `the Edit dock shows neither ${name} nor More`);
+  await more.click();
+  await page.locator(".pop .pr", { hasText: row }).first().click();
+}
 /** Presses Preview in the Edit dock and waits for the render; on the app, returns the newest preview file. */
 async function previewRender() {
-  await page.locator(".edhb button", { hasText: "Preview" }).first().click();
+  await editAction("Preview", "Preview");
   await page.waitForFunction(() => [...document.querySelectorAll(".edhb button")].some((b) => /Rendering/.test(b.textContent ?? "")), null, { timeout: 10000 }).catch(() => {});
   await page.waitForFunction(() => ![...document.querySelectorAll(".edhb button")].some((b) => /Rendering/.test(b.textContent ?? "")), null, { timeout: REAL ? 600000 : 15000 });
   const said = await edNote();
@@ -431,7 +449,7 @@ async function previewRender() {
 /** Render > H.264 (MP4) in the Edit dock; waits for the note and returns the file, film-relative, and the time it took. */
 async function renderH264(timeout = 1800000) {
   const t0 = Date.now();
-  await page.locator(".edhb button", { hasText: "Render" }).first().click();
+  await editAction("Render", "Render…");
   await page.locator(".pop >> text=H.264 (MP4)").first().click();
   await page.waitForFunction(() => /Rendered to .+\.|could not/i.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: REAL ? timeout : 20000, polling: 500 });
   const said = await edNote();
@@ -481,7 +499,7 @@ await step("connect to the app", async () => {
     assert(page, "connected, but the app has no window");
   } else {
     browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
-    const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+    const ctx = await browser.newContext({ viewport: { width: Number(SIZE[1]), height: Number(SIZE[2]) } });
     // No saved view: the preview opens its sample film, which ?clip=1 gives a clip and a LUT. No
     // saved theme either, as on a first run: the app opens dark.
     await ctx.addInitScript(() => localStorage.setItem("reelwright.window.v1", JSON.stringify({ onboarded: true })));
@@ -499,7 +517,9 @@ await step("connect to the app", async () => {
   for (let i = 0; i < 3 && (await page.locator(".dlg").count()); i++) await page.keyboard.press("Escape");
   listening = await listen();
   const theme = (await page.evaluate(() => document.documentElement.classList.contains("dark"))) ? "dark" : "light";
-  return `${page.url()}; the ${theme} theme; ${listening ? "hearing what Save sends the engine" : "can't hear what Save sends (the steps check the files only)"}`;
+  // The window's size decides which dock buttons show, which fold into More, and how far the docks under the player scroll.
+  const win = await page.evaluate(() => `${window.innerWidth}x${window.innerHeight}`);
+  return `${page.url()}, window ${win}; the ${theme} theme; ${listening ? "hearing what Save sends the engine" : "can't hear what Save sends (the steps check the files only)"}`;
 });
 
 await step("make the test media with ffmpeg", async () => {
@@ -723,7 +743,8 @@ await step("import an edit with Dialogue and Music tracks from the Edit dock", a
   let item = null;
   for (let tries = 0; tries < 4 && !item; tries++) {
     const open = page.locator(".edempty button", { hasText: "Import a timeline" });
-    await ((await open.count()) ? open : page.locator(".edhb button", { hasText: "Import" })).first().click();
+    if (await open.count()) await open.first().click();
+    else await editAction("Import", "Import a timeline…");
     const entry = page.locator(".pop button, .pop [role=menuitem]", { hasText: OTIO }).first();
     if (await entry.count()) item = entry;
     else {
@@ -870,7 +891,7 @@ await step("a portrait phone clip (stored landscape, display rotation 90) previe
   const before = (await readEdit())?.revision ?? null;
   if (await page.locator(".edempty").count()) await page.locator(".edempty button", { hasText: "From its assets" }).first().click();
   else {
-    await page.locator(".edhb button", { hasText: "New" }).first().click();
+    await editAction("New", "New edit…");
     await page.locator(".pop >> text=From the film's assets").first().click();
   }
   const tl = await editWhere((_, rev) => rev !== before, "a new edit from the film's assets");
