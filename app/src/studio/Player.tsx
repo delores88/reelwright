@@ -9,7 +9,7 @@
 // rwmedia protocol (studio/player-state.ts owns it). Nothing outside the
 // stage touches the element.
 import { createEffect, createRoot, createSignal, For, on, Show } from "solid-js";
-import { film, mmss, sceneAt, seek, timecode } from "../state/film";
+import { film, mmss, sceneAt, seek } from "../state/film";
 import { pinnedWords, readout, settings } from "../state/settings";
 import { ui } from "../state/ui";
 import { addNote, makeFilm, manualFor, setMode, stopJob } from "../shell/actions";
@@ -20,7 +20,7 @@ import { finishText, jobFor, lastJobFor } from "../state/jobs";
 import { isPreview, pending } from "../engine";
 import { frameArt } from "../ui/art";
 import { I, IB } from "../ui/icons";
-import { attachVideo, playing, refreshSource, sessionClip, shuttle, source, speed, toggle } from "./player-state";
+import { attachVideo, clock, playing, refreshSource, sessionClip, shuttle, source, speed, toggle } from "./player-state";
 import { autoClip } from "./SessionClips";
 import { bindPreview, ClipStrip, Lanes, LayerPreview, Ruler, WarmFilter } from "./Finish";
 
@@ -380,7 +380,7 @@ export function PlayerBar(props: { narrow: boolean }) {
       <Scrub />
       <div class="trow">
         <span class="tc num">
-          {timecode(film.playhead)} <small>/ {timecode(film.total)}</small>
+          {clock(film.playhead)} <small>/ {clock(film.total)}</small>
         </span>
         <span class="snav">
           <IB n="list" title="Scenes (Ctrl+Alt+S)" onClick={() => COMMANDS["dock.scenes"].run()} />

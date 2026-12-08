@@ -408,6 +408,67 @@ await check("mute A2 and lock V2 from their heads; a locked track does not move"
   return "A2 muted, V2 locked (drag refused, no save), both undone";
 });
 
+await check("rename A1 to Dialogue by double-clicking its name and A2 to Music from its menu; Esc, an empty name and Undo", async () => {
+  const head = (name) => page.locator(".edhead b").filter({ hasText: new RegExp(`^${name}$`) });
+  const field = (name) => page.locator(`.edname input[aria-label="New name for ${name}"]`);
+  const nameOf = (tl, id) => tl.tracks.find((t) => t.id === id).name;
+  // Esc leaves the name alone and saves nothing; so does an emptied name.
+  let r0 = await rev(page);
+  await head("A1").dblclick();
+  await field("A1").waitFor();
+  await page.keyboard.type("Nope");
+  await page.keyboard.press("Escape");
+  await field("A1").waitFor({ state: "detached" });
+  await head("A1").dblclick();
+  await field("A1").waitFor();
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Enter");
+  await field("A1").waitFor({ state: "detached" });
+  await page.waitForTimeout(300);
+  assert((await rev(page)) === r0, "Esc or an empty name saved the edit");
+  assert(nameOf(await disk(page), "A1") === "A1", "A1 was renamed by Esc or an empty name");
+  // Double-click the name, type, Enter: timeline_save writes the new name, the id stays.
+  await head("A1").dblclick();
+  await field("A1").waitFor();
+  const hint = await page.locator(".edname small").innerText();
+  assert(/Dialogue, Music and Effects/.test(hint), `no stems hint on an audio track: ${hint}`);
+  const saves = async () => (await calls(page)).filter((c) => c.cmd === "timeline_save");
+  const s0 = (await saves()).length;
+  await page.keyboard.type("Dialogue");
+  await page.keyboard.press("Enter");
+  let tl = await saved(page, r0);
+  assert(nameOf(tl, "A1") === "Dialogue", `A1 is named ${nameOf(tl, "A1")} in the file`);
+  const sent = await saves();
+  assert(sent.length === s0 + 1 && nameOf(sent.at(-1).args.timeline, "A1") === "Dialogue", "the rename was not one timeline_save carrying the new name");
+  await head("Dialogue").waitFor();
+  // The head's menu renames A2.
+  r0 = await rev(page);
+  await page.locator(".edhead", { has: page.locator("b", { hasText: /^A2$/ }) }).click({ button: "right" });
+  await page.locator(".pop button, .pop [role=menuitem]", { hasText: "Rename A2" }).first().click();
+  await field("A2").waitFor();
+  await page.keyboard.type("Music");
+  await page.keyboard.press("Enter");
+  tl = await saved(page, r0);
+  assert(nameOf(tl, "A2") === "Music" && nameOf(tl, "A1") === "Dialogue", `names in the file: ${tl.tracks.map((t) => t.name)}`);
+  const heads = await page.locator(".edhead b").allInnerTexts();
+  assert(heads.includes("Dialogue") && heads.includes("Music"), `heads: ${heads}`);
+  // Undo takes each rename back through timeline_undo, newest first.
+  const n0 = (await calls(page)).filter((c) => c.cmd === "timeline_undo").length;
+  await focusLanes(page);
+  r0 = await rev(page);
+  await page.keyboard.press("Control+z");
+  tl = await saved(page, r0);
+  assert(nameOf(tl, "A2") === "A2" && nameOf(tl, "A1") === "Dialogue", `after one undo: ${tl.tracks.map((t) => t.name)}`);
+  await head("A2").waitFor();
+  r0 = await rev(page);
+  await page.keyboard.press("Control+z");
+  tl = await saved(page, r0);
+  assert(nameOf(tl, "A1") === "A1", `after two undos A1 is ${nameOf(tl, "A1")}`);
+  await head("A1").waitFor();
+  assert((await calls(page)).filter((c) => c.cmd === "timeline_undo").length === n0 + 2, "timeline_undo was not called twice");
+  return `A1 -> Dialogue (double-click), A2 -> Music (menu), saved; Esc and an empty name saved nothing; two undos put A1 and A2 back`;
+});
+
 await check("add a video track, then remove it from its head's menu", async () => {
   let r0 = await rev(page);
   await page.locator(".edadd button", { hasText: "Video track" }).click();
@@ -499,6 +560,43 @@ await check("Preview renders and plays the edit in the player", async () => {
   assert(call.args.format === "h264", `preview format ${call.args.format}`);
   await page.waitForFunction(() => [...document.querySelectorAll("video")].some((v) => v.src.includes("preview-clip.mp4")), null, { timeout: 8000 });
   return "timeline_render(preview, h264) → the player's video is the render";
+});
+
+await check("with the edit's preview in the player, the transport counts the edit's frames: the same timecode as the Edit dock", async () => {
+  const transport = async () => (await page.locator(".pbar .tc").innerText()).split("/")[0].trim();
+  const seen = [];
+  const same = async (what) => {
+    await page.waitForTimeout(150);
+    const [a, b] = [await corner(page), await transport()];
+    seen.push(`${what} ${a}`);
+    assert(a === b, `${what}: the Edit dock says ${a}, the player ${b}`);
+    return a;
+  };
+  // The preview starts playing in the player; K stops it, so the playhead stays put.
+  await page.waitForTimeout(700);
+  await focusLanes(page);
+  await page.keyboard.press("k");
+  await page.waitForFunction(() => [...document.querySelectorAll("video")].find((v) => v.src.includes("preview-clip.mp4"))?.paused, null, { timeout: 5000 });
+  // 5 s and 21 frames at the edit's 30 fps: the instant the installed 0.7.0 showed as 05:41 in the player.
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+  for (let i = 0; i < 21; i++) await page.keyboard.press("ArrowRight");
+  const at = await same("Edit dock keys to");
+  assert(at === "00:00:05:21", `the Edit dock's playhead is ${at}, not 00:00:05:21`);
+  // The transport's own frame buttons step one of the edit's frames, and the two still agree.
+  const fwd = page.locator('.pbar button[aria-label^="Forward one frame"]');
+  const back = page.locator('.pbar button[aria-label^="Back one frame"]');
+  await fwd.click();
+  assert((await same("transport +1 frame")) === "00:00:05:22", "Forward one frame did not step one edit frame");
+  await fwd.click();
+  assert((await same("transport +1 frame")) === "00:00:05:23", "Forward one frame did not step one edit frame");
+  await back.click();
+  assert((await same("transport -1 frame")) === "00:00:05:22", "Back one frame did not step one edit frame");
+  // A click on the Edit dock's ruler, between frames.
+  const ruler = await box(page, ".edruler");
+  await page.mouse.click(ruler.x + 97, ruler.y + 14);
+  await same("ruler click");
+  return seen.join("; ");
 });
 
 await check("Render final uses Finish's format list (ProRes 422 HQ)", async () => {

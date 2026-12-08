@@ -3,7 +3,7 @@
 // writer and the Director read the assets themselves; the bin only shows them
 // and takes files in.
 import { createStore } from "solid-js/store";
-import { inTauri, studio, type HarnessArtifact } from "../engine";
+import { inTauri, isPreview, studio, type HarnessArtifact } from "../engine";
 import { assets as api, type Asset, type AssetIndex, type AssetKind } from "../engine/assets";
 import { addParts, addToComposer, hooks, sizeText } from "./chat";
 
@@ -27,13 +27,20 @@ const set = (path: string, b: Partial<Bin>) => setBins(path, (old) => ({ ...EMPT
 /** What the film session (0.4) made in the film's folder, by film: storyboards, stills, renders, music, notes. */
 export const [made, setMade] = createStore<Record<string, HarnessArtifact[]>>({});
 export async function loadMade(path: string | null) {
-  if (!path || !inTauri()) return;
+  // The browser preview answers harness_artifacts too (preview/tray.ts).
+  if (!path || !(inTauri() || isPreview())) return;
   try {
     setMade(path, await studio.harnessArtifacts(path));
   } catch {
     // The list stays as it was.
   }
 }
+/** Sent on the window when files are dropped, picked or removed in a film's asset bin, with the
+ *  film's path. The film's files are read again on it, so the Scenes dock and the Look dock's LUT
+ *  list show what was dropped without the bin's refresh button. */
+export const ASSETS_CHANGED = "rw-assets-changed";
+const assetsChanged = (path: string) => window.dispatchEvent(new CustomEvent(ASSETS_CHANGED, { detail: { path } }));
+if (typeof window !== "undefined") window.addEventListener(ASSETS_CHANGED, (ev) => void loadMade((ev as CustomEvent<{ path?: string }>).detail?.path ?? null));
 hooks.harnessDone = (path) => {
   void loadMade(path);
   void loadAssets(path);
@@ -59,7 +66,10 @@ export async function addPicked(path: string | null) {
     set(path, { busy: false, error: null, ...(index ? { index } : {}) });
     // The same note a drop leaves in the conversation (0.3.2): the picked files the index gained.
     const added = (index?.assets ?? []).filter((a) => !before.has(a.file)).map(nameOf);
-    if (added.length) addedNote(path, added);
+    if (added.length) {
+      addedNote(path, added);
+      assetsChanged(path);
+    }
   } catch (e) {
     set(path, { busy: false });
     hooks.tell(why(e, "Those files could not be added."));
@@ -86,7 +96,10 @@ export async function addDropped(path: string | null, list: FileList | File[]) {
     }
   }
   set(path, { busy: false });
-  if (added.length) addedNote(path, added);
+  if (added.length) {
+    addedNote(path, added);
+    assetsChanged(path);
+  }
   // One plain message for every file a busy film kept out (0.3.2), not one toast per file.
   if (waiting.length)
     hooks.tell(`Not added yet: ${waiting.join(", ")}. Something else is working on this film right now, such as a make or the writer. When it finishes or you stop it in the Jobs dock, drop ${waiting.length === 1 ? "it" : "them"} again.`);
@@ -114,6 +127,7 @@ export async function removeAsset(path: string, a: Asset) {
   try {
     set(path, { index: await api.remove(path, a.file, a.id), error: null });
     hooks.tell(`Removed ${nameOf(a)} from the film's assets.`);
+    assetsChanged(path);
   } catch (e) {
     hooks.tell(why(e, "It could not be removed."));
     void loadAssets(path);
