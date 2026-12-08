@@ -49,7 +49,7 @@
 .edrow { display: flex; box-shadow: 0 1px 0 var(--hair); }
 .edrow.first { border-top: 3px solid var(--step2); }
 .edhead { position: sticky; left: 0; z-index: 5; flex: none; width: 128px; display: flex; align-items: center; gap: 1px; padding: 0 4px 0 10px; background: var(--surf); box-shadow: 1px 0 0 var(--hair); font-size: var(--fs-caption); }
-.edhead b { font-weight: var(--fw-strong); }
+.edhead b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-strong); cursor: text; }
 .edtg { flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--r-ctl); color: var(--faint); }
 .edtg:hover { background: var(--fill-hover); color: var(--text); }
 .edtg.off, .edtg.on { color: var(--accent); background: var(--accent-soft); }
@@ -126,4 +126,5 @@
 /* renaming a marker */
 .edname { display: flex; flex-direction: column; gap: 6px; padding: var(--sp-3); }
 .edname label { font-size: var(--fs-caption); color: var(--muted); }
+.edname small { font-size: var(--fs-caption); color: var(--muted); line-height: 1.4; }
 .edname input { height: var(--ctl-h); padding: 0 var(--sp-2); border-radius: var(--r-ctl); border: 1px solid var(--stroke-ctl); background: var(--raise); color: var(--text); font: inherit; }
