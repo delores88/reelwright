@@ -409,7 +409,7 @@ fn render_builds_a_window_graph_and_the_sound_graph() {
     // The window's ffmpeg writes its frames raw.
     let w = render::window_arguments(&g, Path::new("w.txt")).join(" ");
     assert!(w.starts_with(&format!("-hide_banner -nostats -loglevel error -threads 2 -ss 2.002 -t 6.038367 -i {a} -threads 2")), "{w}");
-    assert!(w.ends_with("-/filter_complex w.txt -map [vout] -fps_mode passthrough -frames:v 530 -f rawvideo pipe:1"), "{w}");
+    assert!(w.ends_with("-/filter_complex w.txt -map [vout] -fps_mode passthrough -frames:v 530 -thread_queue_size 1 -f rawvideo pipe:1"), "{w}");
 
     // Sound: each clip read in the graph, trimmed, retimed with atempo, delayed to its place in
     // samples, mixed over silence as long as the edit.

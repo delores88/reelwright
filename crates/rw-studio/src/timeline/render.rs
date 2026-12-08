@@ -109,8 +109,10 @@ const DEC_THREADS: u32 = 2;
 /// Seconds of source a piece of a clip is read from before its first frame.
 const PRE_ROLL: f64 = 0.5;
 
-/// What a window's clips may hold, by `clip_cost`'s estimate.
-pub const WINDOW_BYTES: u64 = 1536 << 20;
+/// What a window's clips may hold, by `clip_cost`'s estimate: about 12 1080p clips, or one 4K
+/// 10-bit clip (measured on ffmpeg 9.0.2: about 50 MB a 1080p H.264 clip, 550 MB a 4K HEVC 10-bit
+/// one, mostly decoded frames queued for the graph). The encoder's own memory comes on top.
+pub const WINDOW_BYTES: u64 = 1 << 30;
 
 /// At most this many `-i` inputs in one window, so its command line stays short.
 const WINDOW_INPUTS: usize = 48;
@@ -813,14 +815,14 @@ pub fn windows(t: &Timeline, media: &HashMap<String, Media>, quality: Quality, f
 }
 
 /// One window's ffmpeg: its clips as inputs, its graph read from `script`, its frames raw on
-/// standard output.
+/// standard output (one frame queued for the pipe, not ffmpeg's default eight: 200 MB at 4K).
 pub fn window_arguments(g: &Graph, script: &Path) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-nostats", "-loglevel", "error"].map(String::from).to_vec();
     for i in &g.inputs {
         a.extend(i.iter().cloned());
     }
     a.extend(["-/filter_complex".into(), script.to_string_lossy().into_owned(), "-map".into(), "[vout]".into(), "-fps_mode".into(), "passthrough".into()]);
-    a.extend(["-frames:v".into(), g.frames.to_string(), "-f".into(), "rawvideo".into(), "pipe:1".into()]);
+    a.extend(["-frames:v".into(), g.frames.to_string(), "-thread_queue_size".into(), "1".into(), "-f".into(), "rawvideo".into(), "pipe:1".into()]);
     a
 }
 
