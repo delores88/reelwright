@@ -11,16 +11,18 @@
 //
 // The steps: make two synthetic clips with ffmpeg (testsrc2 pictures, sine tones); New film >
 // Just make the folder ("realtest-070-<time>"); drop the clips on the Assets dock; a new edit from
-// the film's assets; move a clip, trim a clip, close the gap and add a dissolve at the cut; Preview,
-// and check the player plays the render; export OTIO and FCPXML and check the files in out/; open
-// the Transcript dock (the clip's words, or the empty state that matches the film's asset index:
-// "No speech was heard in this clip." for these tone-only clips); from
-// Library, Socials and Machines get back to the edit in one click, and from the animation editor
-// with Esc. A screenshot of every step goes to the folder, with realtest070.json. The film stays in
-// the Library to look at; delete it there afterwards.
+// the film's assets; move a clip, trim a clip, close the gap and add a dissolve at the cut; trim the
+// first clip's head to frame 62 (an odd frame); Preview, check the player plays the render, and that
+// the render's frame 62 shows the clip while frame 61 is still black; export OTIO, FCPXML, Premiere
+// XML and EDL, check the files in out/ and that their media links name files that exist, with no
+// \\?\ prefix (checks.mjs, tried on good and broken files by checks.test.mjs); open the Transcript
+// dock (the clip's words, or the empty state that matches the film's asset index: "No speech was
+// heard in this clip." for these tone-only clips); from Library, Socials and Machines get back to the
+// edit in one click, and from the animation editor with Esc. A screenshot of every step goes to the
+// folder, with realtest070.json. The film stays in the Library to look at; delete it there afterwards.
 //
 // Options (each also as an environment variable):
-//   --ffmpeg <path>   RW_FFMPEG     ffmpeg for the clips (default: ffmpeg on PATH)
+//   --ffmpeg <path>   RW_FFMPEG     ffmpeg for the clips and the frame check (default: ffmpeg on PATH)
 //   --cdp <url>       RW_CDP        the app's DevTools address (default http://127.0.0.1:9333)
 //   --preview <url>                 dry run against the browser preview (the vite dev server) in
 //                                   headless Edge instead; the engine is the preview's mock, so
@@ -32,6 +34,7 @@ import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { checkClipStartsAt, checkExportLinks, videoFps } from "./checks.mjs";
 
 /* ------------------------------------------------------------ arguments */
 
@@ -84,6 +87,13 @@ async function finish(code) {
   if (PREVIEW && browser) await browser.close().catch(() => {});
   process.exit(code);
 }
+/** A step's answer when it can only run on the installed app (the preview's engine writes no files). */
+class Skipped {
+  constructor(why) {
+    this.why = why;
+  }
+}
+const realOnly = () => new Skipped("checks the film's files, so it runs only on the installed app");
 async function step(name, fn) {
   n++;
   const id = String(n).padStart(2, "0");
@@ -96,6 +106,11 @@ async function step(name, fn) {
   const t0 = Date.now();
   try {
     const note = (await fn()) ?? "";
+    if (note instanceof Skipped) {
+      results.push({ step: n, name, result: "skipped", note: note.why });
+      console.log(`SKIP ${id} ${name}: ${note.why}`);
+      return;
+    }
     const shot = path.join(SHOTS, `${id}-${slug}.png`);
     if (page) await page.screenshot({ path: shot }).catch(() => {});
     results.push({ step: n, name, result: "pass", ms: Date.now() - t0, note });
@@ -424,6 +439,41 @@ await step("add a dissolve at the cut", async () => {
   return `${d.toFixed(3)} s dissolve into ${b1.id}`;
 });
 
+// An odd frame: a clip that starts on one must show its picture from that frame on (the first-frame bug).
+const ODD = 62;
+await step(`trim the first clip's head to frame ${ODD}`, async () => {
+  const tl0 = (await readEdit()).timeline;
+  const fps = tl0.fps || 30;
+  const a = itemById(tl0, ids.a);
+  assert(a.at < ODD / fps && endOf(a) > ODD / fps, `${a.id} (${a.at.toFixed(2)}-${endOf(a).toFixed(2)} s) does not cover frame ${ODD}`);
+  // The playhead to the frame with the keys (Home, Shift+Right a second, Right a frame) ...
+  await page.evaluate(() => {
+    const el = document.querySelector(".edscroll");
+    if (el) el.scrollLeft = 0;
+  });
+  await page.locator(".edtl").focus();
+  await page.keyboard.press("Home");
+  const big = Math.round(fps);
+  for (let i = 0; i < Math.floor(ODD / big); i++) await page.keyboard.press("Shift+ArrowRight");
+  for (let i = 0; i < ODD % big; i++) await page.keyboard.press("ArrowRight");
+  const tc = (await page.locator(".edcorner span").innerText()).trim();
+  const want = `00:00:${String(Math.floor(ODD / big)).padStart(2, "0")}:${String(ODD % big).padStart(2, "0")}`;
+  assert(tc === want, `the playhead is at ${tc}, not ${want}`);
+  // ... then the clip's start edge dragged to just past it: snapping lands it on the playhead.
+  const p = await pps(a);
+  const ax = await box(`[data-item="${a.id}"]`);
+  const rev0 = (await readEdit()).revision;
+  await drag(ax.x + 2, ax.y + ax.height / 2, ax.x + (ODD / fps - a.at) * p + 3, ax.y + ax.height / 2);
+  const tl = await savedAfter(rev0, "head trim");
+  const a1 = itemById(tl, a.id);
+  near(a1.at, ODD / fps, 1e-3, `${a.id} start (frame ${ODD})`);
+  near(a1.in - a.in, (ODD / fps - a.at) * (a.speed || 1), 1e-3, `${a.id} in point (moved with its start)`);
+  near(endOf(a1), endOf(a), 1e-3, `${a.id} end (unmoved)`);
+  if (a.link) near(itemById(tl, a.link).at, a1.at, 1e-3, `its sound ${a.link}`);
+  return `${a.id} starts at ${a1.at.toFixed(4)} s, frame ${Math.round(a1.at * fps)} (playhead ${tc})`;
+});
+
+let previewFile = null;
 await step("Preview: render the edit and play it in the player", async () => {
   const tl = (await readEdit()).timeline;
   const length = Math.max(...tl.tracks.flatMap((t) => t.items.map(endOf)));
@@ -452,15 +502,29 @@ await step("Preview: render the edit and play it in the player", async () => {
     const dir = path.join(filmPath, "edit", "previews");
     const made = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^preview-.*\.mp4$/.test(f)) : [];
     assert(made.length, `no preview render in ${dir}`);
+    previewFile = made.map((f) => path.join(dir, f)).sort((x, y) => fs.statSync(y).mtimeMs - fs.statSync(x).mtimeMs)[0];
   }
   return `playing ${p0.t.toFixed(2)} → ${p1.t.toFixed(2)} s of ${p1.d.toFixed(2)} s (the edit is ${length.toFixed(2)} s), ${p1.w} px wide`;
 });
 
-await step("export OTIO and FCPXML to out/", async () => {
+await step(`frame ${ODD} of the preview render is not black`, async () => {
+  if (!REAL) return realOnly();
+  const fps = (await readEdit()).timeline.fps || 30;
+  // The edit's frame ODD, counted at the render's own frame rate.
+  const rfps = videoFps(FFMPEG, previewFile) ?? fps;
+  const k = Math.round((ODD / fps) * rfps);
+  const { lit, before } = checkClipStartsAt(FFMPEG, previewFile, k);
+  return `${path.basename(previewFile)} at ${rfps} fps: frame ${k} mean level ${lit.toFixed(1)}, frame ${k - 1} (before the clip) ${before.toFixed(1)}`;
+});
+
+const exported = {};
+await step("export OTIO, FCPXML, Premiere XML and EDL to out/", async () => {
   const written = [];
   for (const [label, ext, looks] of [
     ["OpenTimelineIO", "otio", (s) => s.includes('"OTIO_SCHEMA"')],
     ["FCPXML for Final Cut Pro", "fcpxml", (s) => /<fcpxml\b/.test(s)],
+    ["XML for Premiere Pro", "xml", (s) => /<xmeml\b/.test(s)],
+    ["EDL (CMX 3600", "edl", (s) => /^TITLE:/m.test(s)],
   ]) {
     await page.locator(".edhb button", { hasText: "Export" }).click();
     await page.locator(".pop >> text=" + label).first().click();
@@ -474,10 +538,16 @@ await step("export OTIO and FCPXML to out/", async () => {
       assert(fs.existsSync(file), `${file} does not exist`);
       const text = fs.readFileSync(file, "utf8");
       assert(looks(text), `${file} is not a ${ext} file`);
+      exported[ext] = file;
       written.push(`${rel} (${text.length} bytes)`);
     } else written.push(rel);
   }
   return written.join(", ");
+});
+
+await step("the exported files link to the film's own media", async () => {
+  if (!REAL) return realOnly();
+  return checkExportLinks(exported, CLIPS.map((c) => c.name));
 });
 
 await step("open the Transcript dock on a clip", async () => {
