@@ -753,6 +753,9 @@ pub struct Media {
     pub audio: bool,
     /// The picture's pixel format ("yuv422p10le", ...).
     pub pix_fmt: Option<String>,
+    /// The start timecode the camera wrote (ffmpeg's `timecode` tag), "HH:MM:SS:FF" (";" before
+    /// the frames for drop-frame).
+    pub timecode: Option<String>,
 }
 
 /// Read ffmpeg's description of an input (its `-i` banner).
@@ -794,6 +797,9 @@ pub fn parse_media(text: &str) -> Media {
         }
         if l.starts_with("Stream #") && l.contains("Audio:") {
             m.audio = true;
+        }
+        if m.timecode.is_none() {
+            m.timecode = interchange::timecode_tag(l);
         }
     }
     m
@@ -1012,6 +1018,18 @@ pub fn replace(film: &Path, t: Timeline) -> Result<Opened> {
     Ok(Opened { timeline: Some(t), revision: saved.revision })
 }
 
+/// A path without Windows' verbatim prefix, as other editors and people write it: `\\?\C:\x` is
+/// `C:\x` and `\\?\UNC\server\share\x` is `\\server\share\x` (`fs::canonicalize`, which the
+/// Library opens films with, gives the verbatim forms). Any other path is unchanged.
+pub fn plain_path(path: &Path) -> PathBuf {
+    let Some(rest) = path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) else { return path.to_path_buf() };
+    if rest.get(..4).is_some_and(|p| p.eq_ignore_ascii_case(r"UNC\")) {
+        return PathBuf::from(format!(r"\\{}", &rest[4..]));
+    }
+    let b = rest.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' { PathBuf::from(rest) } else { path.to_path_buf() }
+}
+
 /// A source as a whole path (film-relative sources are inside the film).
 pub fn source_path(film: &Path, source: &str) -> PathBuf {
     let p = Path::new(source);
@@ -1019,9 +1037,9 @@ pub fn source_path(film: &Path, source: &str) -> PathBuf {
 }
 
 /// A whole path as the edit names it: film-relative with forward slashes when it is inside the
-/// film, else whole.
+/// film, else whole (plain, without `\\?\`).
 pub fn source_name(film: &Path, path: &Path) -> String {
-    let norm = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let norm = |p: &Path| plain_path(p).to_string_lossy().replace('\\', "/");
     let (f, p) = (norm(film), norm(path));
     let f = f.trim_end_matches('/');
     if p.len() > f.len() + 1 && p[..f.len()].eq_ignore_ascii_case(f) && p.as_bytes()[f.len()] == b'/' {

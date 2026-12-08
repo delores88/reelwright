@@ -188,8 +188,8 @@ fn new_edits_start_from_the_chats_clips_or_the_assets() {
         Some(match name.as_str() {
             "song.wav" => Media { seconds: 10.0, audio: true, ..Default::default() },
             "logo.png" => Media { video: true, width: 400, height: 200, ..Default::default() },
-            "shot-2.mp4" => Media { seconds: 3.0, width: 1280, height: 720, fps: Some(23.976), video: true, audio: false, pix_fmt: None },
-            _ => Media { seconds: 2.5, width: 1280, height: 720, fps: Some(23.976), video: true, audio: true, pix_fmt: None },
+            "shot-2.mp4" => Media { seconds: 3.0, width: 1280, height: 720, fps: Some(23.976), video: true, audio: false, pix_fmt: None, timecode: None },
+            _ => Media { seconds: 2.5, width: 1280, height: 720, fps: Some(23.976), video: true, audio: true, pix_fmt: None, timecode: None },
         })
     };
     let t = starting(film, Start::Clips, probe);
@@ -223,14 +223,14 @@ fn new_edits_start_from_the_chats_clips_or_the_assets() {
 #[test]
 fn reads_ffmpegs_description_of_a_source() {
     let text = "Input #0, mov,mp4\n  Duration: 00:01:02.50, start: 0.000000, bitrate: 1 kb/s\n  Stream #0:0[0x1](und): Video: h264 (High 4:2:2) (avc1 / 0x31637661), yuv422p10le(tv, bt709, progressive), 3840x2160 [SAR 1:1 DAR 16:9], 45000 kb/s, 29.97 fps, 29.97 tbr, 30k tbn (default)\n  Stream #0:1[0x2](und): Audio: aac (LC), 48000 Hz, stereo, fltp, 320 kb/s\n";
-    assert_eq!(parse_media(text), Media { seconds: 62.5, width: 3840, height: 2160, fps: Some(29.97), video: true, audio: true, pix_fmt: Some("yuv422p10le".into()) });
+    assert_eq!(parse_media(text), Media { seconds: 62.5, width: 3840, height: 2160, fps: Some(29.97), video: true, audio: true, pix_fmt: Some("yuv422p10le".into()), timecode: None });
     let mp3 = "  Duration: 00:00:10.00, start: 0\n  Stream #0:0: Audio: mp3, 44100 Hz\n  Stream #0:1: Video: mjpeg (Baseline), yuvj420p(pc), 500x500, 90k tbr (attached pic)\n";
     let m = parse_media(mp3);
     assert!(m.audio && !m.video);
 }
 
 fn media() -> HashMap<String, Media> {
-    let v = Media { seconds: 60.0, width: 1920, height: 1080, fps: Some(29.97), video: true, audio: true, pix_fmt: Some("yuv420p".into()) };
+    let v = Media { seconds: 60.0, width: 1920, height: 1080, fps: Some(29.97), video: true, audio: true, pix_fmt: Some("yuv420p".into()), timecode: None };
     let mut m = HashMap::new();
     for s in ["assets/A.mov", "assets/B.mov", "assets/C.mov"] {
         m.insert(s.to_owned(), v.clone());
@@ -496,7 +496,7 @@ fn edl_round_trips_the_first_video_track_to_the_frame() {
             assert!(text.contains("M2   AX       060.0"), "{text}");
             assert!(text.contains("* SOURCE FILE: C:/films/demo/assets/B.mov"), "{text}");
         }
-        let back = interchange::read_edl(film, &text, 30.0).unwrap();
+        let back = interchange::read_edl(film, &text, 30.0, |_| None).unwrap();
         assert_eq!(back.fps, t.fps);
         assert_eq!(frames_of(&back, true), frames_of(&t, true), "{fps}");
     }
@@ -516,7 +516,7 @@ fn import_reads_by_extension_and_keeps_the_edit_before() {
     for kind in [Kind::Otio, Kind::Fcpxml, Kind::Xml, Kind::Edl] {
         let rel = interchange::export(film, kind, |_| None).unwrap();
         assert!(rel.starts_with("out/") && rel.ends_with(kind.extension()), "{rel}");
-        let o = interchange::import(film, &rel).unwrap();
+        let o = interchange::import(film, &rel, |_| None).unwrap();
         let back = o.timeline.unwrap();
         assert_eq!(frames_of(&back, true), frames_of(&t, true), "{kind:?}");
         // The saved edit is what came back (an unchanged edit saves nothing new).
@@ -524,7 +524,7 @@ fn import_reads_by_extension_and_keeps_the_edit_before() {
     }
     // The EDL carries V1 only, so that import changed the edit and the edit before is kept.
     assert!(!versions(film).is_empty());
-    assert!(interchange::import(film, "../x.otio").is_err());
+    assert!(interchange::import(film, "../x.otio", |_| None).is_err());
 }
 
 /// Writes the sample edit's exports at 29.97, 23.976 and 25 for other readers to check (the official
