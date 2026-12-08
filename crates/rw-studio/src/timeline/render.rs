@@ -1,8 +1,9 @@
 //! Rendering an edit (docs/TIMELINE.md section 4).
 //!
 //! An ffmpeg gives back a clip's decoder and frames only when it ends, so the picture is cut into
-//! windows of a few clips each (`windows`), and each window is its own ffmpeg writing raw frames
-//! into one encoder: memory follows a window's clips, not the edit's.
+//! windows of a few clips each (`windows`), and each window is its own ffmpeg whose raw frames
+//! are passed on to one encoder: memory follows a window's clips, not the edit's. The next window
+//! starts while one plays (its clips open and decode meanwhile), so two run at once at most.
 //! - In a window, each clip is an `-i` input (`-ss` to seek, decoded on its own threads, turned
 //!   upright like any ffmpeg input), trimmed to the frame (`trim`), retimed (`setpts`), given its
 //!   effects with the filter builders Finish uses, and placed at its time over a black canvas of
@@ -27,15 +28,10 @@ use serde_json::{Map, Value};
 use std::{
     collections::HashMap,
     fmt::Write as _,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::Stdio,
 };
-
-#[cfg(unix)]
-use std::os::fd::OwnedFd as PipeEnd;
-#[cfg(windows)]
-use std::os::windows::io::OwnedHandle as PipeEnd;
 
 /// A quick look for the player, or the finished film.
 #[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,10 +105,11 @@ const DEC_THREADS: u32 = 2;
 /// Seconds of source a piece of a clip is read from before its first frame.
 const PRE_ROLL: f64 = 0.5;
 
-/// What a window's clips may hold, by `clip_cost`'s estimate: about 12 1080p clips, or one 4K
+/// What a window's clips may hold, by `clip_cost`'s estimate: about 6 1080p clips, or one 4K
 /// 10-bit clip (measured on ffmpeg 9.0.2: about 50 MB a 1080p H.264 clip, 550 MB a 4K HEVC 10-bit
-/// one, mostly decoded frames queued for the graph). The encoder's own memory comes on top.
-pub const WINDOW_BYTES: u64 = 1 << 30;
+/// one, mostly decoded frames queued for the graph). Two windows run at once (the next one
+/// starts early), and the encoder's own memory comes on top.
+pub const WINDOW_BYTES: u64 = 512 << 20;
 
 /// At most this many `-i` inputs in one window, so its command line stays short.
 const WINDOW_INPUTS: usize = 48;
@@ -889,6 +886,26 @@ fn last_said(said: &str) -> &str {
     said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no detail")
 }
 
+/// A window's ffmpeg, writing its frames to a pipe; stopped if it is dropped unfinished (a
+/// render that failed).
+struct Window(std::process::Child);
+
+impl Window {
+    fn start(ffmpeg: &Path, args: &[String]) -> anyhow::Result<Window> {
+        let child = finish::command(ffmpeg).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("ffmpeg could not be started")?;
+        Ok(Window(child))
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
 /// `render_in`, with the picture cut at the frames in `cuts` instead of where `windows` cuts it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_cut(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline, quality: Quality, format: Format, cuts: Option<&[i64]>, mut progress: impl FnMut(u8)) -> Result<String, StudioError> {
@@ -967,14 +984,16 @@ pub(crate) fn render_cut(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timelin
     let args = arguments(&pictures[0], quality, format, t.sample_rate, &sound_file, &part);
     let ffmpeg = ffmpeg.to_path_buf();
     let run = || -> anyhow::Result<()> {
-        // The sound first: one ffmpeg, saved raw.
+        // The first window starts with the sound, so its clips are open and decoding by the
+        // time the encoder wants frames.
+        let first = Window::start(&ffmpeg, &window_args[0])?;
         let said = finish::command(&ffmpeg).args(sound_arguments(&sound_script, &sound_file)).stdin(Stdio::null()).output().context("ffmpeg could not be started")?;
         if !said.status.success() {
             bail!("ffmpeg stopped on the sound: {}", last_said(&String::from_utf8_lossy(&said.stderr)));
         }
         // Then the encoder, and each window's frames into it, one window after another.
         let mut encoder = finish::command(&ffmpeg).args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("ffmpeg could not be started")?;
-        let sink: PipeEnd = encoder.stdin.take().context("no ffmpeg input")?.into();
+        let mut sink = encoder.stdin.take().context("no ffmpeg input")?;
         let mut err = encoder.stderr.take().context("no ffmpeg diagnostics")?;
         let tail = std::thread::spawn(move || {
             let mut s = String::new();
@@ -983,16 +1002,36 @@ pub(crate) fn render_cut(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timelin
         });
         let ff = ffmpeg.clone();
         let windows = std::thread::spawn(move || -> anyhow::Result<()> {
-            for (k, args) in window_args.iter().enumerate() {
-                let out = sink.try_clone().context("no pipe to the encoder")?;
-                let mut child = finish::command(&ff).args(args).stdin(Stdio::null()).stdout(Stdio::from(out)).stderr(Stdio::piped()).spawn().context("ffmpeg could not be started")?;
-                let mut said = String::new();
-                let _ = child.stderr.take().context("no ffmpeg diagnostics")?.read_to_string(&mut said);
-                if !child.wait()?.success() {
+            let mut next = Some(first);
+            let mut buf = vec![0u8; 1 << 20];
+            for k in 0..window_args.len() {
+                let mut w = next.take().expect("a started window");
+                // The next window starts now: its clips open and decode while this one plays,
+                // then it waits for its turn (its frames queued, so two windows' worth at most).
+                if k + 1 < window_args.len() {
+                    next = Some(Window::start(&ff, &window_args[k + 1])?);
+                }
+                let mut out = w.0.stdout.take().context("no ffmpeg output")?;
+                let mut err = w.0.stderr.take().context("no ffmpeg diagnostics")?;
+                let said = std::thread::spawn(move || {
+                    let mut s = String::new();
+                    let _ = err.read_to_string(&mut s);
+                    s
+                });
+                loop {
+                    match out.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => sink.write_all(&buf[..n]).context("the encoder stopped taking frames")?,
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(e) => return Err(e).context("reading a part of the picture"),
+                    }
+                }
+                let said = said.join().unwrap_or_default();
+                if !w.0.wait()?.success() {
                     bail!("ffmpeg stopped in part {} of {}: {}", k + 1, window_args.len(), last_said(&said));
                 }
             }
-            // The last end of the pipe closes here: the encoder finishes.
+            // The encoder's input closes here: it finishes.
             drop(sink);
             Ok(())
         });
