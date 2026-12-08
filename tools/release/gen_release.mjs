@@ -791,9 +791,36 @@ const NEWS = {
     "Take the edit to another editor: Export writes OpenTimelineIO (.otio) for DaVinci Resolve, FCPXML for Final Cut Pro, XML for Premiere Pro or a CMX 3600 EDL to the film's out folder. Import reads any of the four from the film's folder.",
     "A switcher in the title bar moves between Edit, Library, Machines and Socials (Ctrl+1 to Ctrl+4). Anywhere else, Back to the film's name returns to it in one click. Esc closes the animation editor and the setup screens, and Reelwright reopens the film you had open, with its docks, when it starts.",
   ],
+  "0.8.0": [
+    "Grade like a colorist in Look: color wheels for the shadows, midtones and highlights, curves for brightness and for red, green and blue, Shadows and Highlights, Temperature and Tint, and Sharpen and Noise. The player shows the wheels, curves, tone and white balance as you move them; Sharpen and Noise are applied when you save.",
+    "Bring your own look: drop a .cube LUT on the chat, then pick it in Look > LUT. Look > Scopes shows a waveform, a vectorscope and a histogram of the frame at the playhead, with your look on it.",
+    "Clear speech in one click: Voice in the Mixer takes out steady background noise such as fans and hum, cuts rumble, shapes the voice with a three-band EQ, evens it out with a compressor, softens sharp s sounds and levels it to -16 LUFS. Each of these has its own control as well.",
+    "Stems > Export in the Mixer saves the edit's dialogue, music and effects as separate 24-bit WAV files in the film's out folder, each as long as the edit, so they line up in another editor.",
+    "Fix, in Look, steadies a shaky shot, changes a clip's speed with the pitch kept (Smooth slow motion makes new frames in between), and blurs a face, a screen or a number plate with boxes you place on the player, for the whole clip or between two points.",
+    "On the Edit timeline, while the player shows the edit's preview, Look, Mixer and Fix change the selected clip: its grade, voice and stabilizing are saved in the edit and applied when it renders. Undo takes a change back, and the film's chat sees it.",
+    "Use the graphics card: on a PC with an NVIDIA card, Finish can save H.264 and HEVC on the card, and so can the edit's Render final. Preview copies of footage the player can't open are now made in the background as soon as the footage is added, on the card where there is one, so they're often ready before you play the clip.",
+  ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
 const KNOWN = {
+  "0.8.0": [
+    "Clean up measures each clip's noise first, from its quietest moments, so saving takes a little longer. It removes steady noise such as fans, hum and hiss. It isn't voice isolation (there's no speech-trained model), so it does little against music, traffic or other voices.",
+    "A LUT has to be a .cube file in the film: drop it on the chat, then pick it in Look > LUT. There's no file picker.",
+    "The player previews the wheels, curves, tone, white balance, speed and blur boxes. Sharpen, Noise, LUTs, stabilizing and the voice tools are applied only when you save or render. The live grade is drawn by the app, so it's close to the saved picture but not the same pixels.",
+    "Blur boxes stay where you put them: they don't follow a face or a plate that moves.",
+    "Smooth slow motion works out the frames in between from the movement, so fast movement can smear or wobble.",
+    "Stems are grouped by the audio tracks' names: tracks named for dialogue, voice or narration, for music, or for effects, foley or ambience go into those stems, and any other track becomes a stem of its own.",
+    "On the Edit timeline, a clip's speed is set in the Edit inspector, not in Fix, and the Mixer's level adds to the clip's volume in the inspector.",
+    "Use the graphics card needs an NVIDIA card. The card is used only where it keeps the picture as the processor would: 4:2:2 footage, 10-bit H.264 and the ProRes and DNxHR masters stay on the processor. If the card refuses a clip (wider than 4096 pixels, for example), it's saved on the processor without a message. A processor with many cores can be as quick as the card.",
+    "The wheels, curves, LUTs, scopes, Clean up, the compressor, Stabilize, speed, Smooth slow motion, blur boxes and stems were measured on test clips with ffmpeg 7.1 and 9.0. Shadows, Highlights, Temperature, Tint, Sharpen, Noise, Low cut, the EQ and De-ess are so far checked only by the ffmpeg settings they make.",
+    "The exports are read back to the frame by the official OpenTimelineIO readers (OTIO, Premiere XML and EDL at 23.976, 25 and 29.97 fps; FCPXML at 25), but haven't been opened in DaVinci Resolve, Final Cut Pro or Premiere Pro themselves yet. The Premiere XML leaves out titles and pictures, and the EDL carries one video track.",
+    "An EDL is always written in non-drop-frame timecode, so a clip from a drop-frame camera (29.97 or 59.94) lands on the right frame, but its source timecode reads differently from the camera's.",
+    "Titles in a rendered edit are drawn by ffmpeg, so their box and bar can differ slightly from the timeline's own drawing.",
+    "Word times come from Windows' own speech recognizer, so a cut can land a little before or after a word. The recognizer may not write \"um\" or \"uh\" at all, so Remove filler words can find few on real footage.",
+    "The Transcript dock has words for footage you added to the film, not for shots Reelwright rendered itself.",
+    "Camera RAW (BRAW, R3D, ARRIRAW) isn't supported yet: export ProRes or DNxHR from your camera's software first.",
+    "One message runs at a time: a message in another chat waits until the running one finishes.",
+  ],
   "0.7.0": [
     "The exports are read back to the frame by the official OpenTimelineIO readers (OTIO, Premiere XML and EDL at 23.976, 25 and 29.97 fps; FCPXML at 25), but haven't been opened in DaVinci Resolve, Final Cut Pro or Premiere Pro themselves yet. The Premiere XML leaves out titles and pictures, and the EDL carries one video track.",
     "An EDL is always written in non-drop-frame timecode, so a clip from a drop-frame camera (29.97 or 59.94) lands on the right frame, but its source timecode reads differently from the camera's.",
