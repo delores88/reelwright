@@ -174,6 +174,55 @@ fn saves_with_revisions_versions_and_undo() {
     assert_eq!(load(film).unwrap_err().kind, "timeline");
 }
 
+/// Undo never gets stuck on a version it can't read, the chat's broken writes are never kept as
+/// versions, and a save that can't replace the file leaves no Undo step behind.
+#[test]
+fn undo_steps_over_unreadable_versions_and_failed_saves_keep_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let mut t = parse(SAMPLE.as_bytes()).unwrap();
+    let r1 = save(film, &t, "").unwrap().revision;
+    t.markers[0].name = "Bridge".into();
+    let r2 = save(film, &t, &r1).unwrap().revision;
+    // An unreadable version on top (a torn write, or a hand edit): Undo sets it aside and goes on
+    // to the one before.
+    std::fs::write(film.join(VERSIONS).join("timeline-2.json"), b"{ torn").unwrap();
+    let u = undo(film).unwrap();
+    assert_eq!(u.revision, r1);
+    assert_eq!(revision_of(&std::fs::read(film.join(FILE)).unwrap()), r1);
+    assert!(versions(film).is_empty(), "{:?}", versions(film));
+    assert!(undo(film).is_err());
+    // The chat writes a broken file (the watcher remembers it), then a good one: only good edits
+    // become versions.
+    assert_eq!(changed_outside(film), None);
+    std::fs::write(film.join(FILE), b"{ half written").unwrap();
+    assert!(changed_outside(film).is_some());
+    let good = to_bytes(&t).unwrap();
+    std::fs::write(film.join(FILE), &good).unwrap();
+    assert_eq!(changed_outside(film), Some(r2.clone()));
+    let kept: Vec<_> = versions(film).iter().map(|(_, p)| parse(&std::fs::read(p).unwrap()).map(|_| ()).is_ok()).collect();
+    assert_eq!(kept, [true], "versions: {:?}", versions(film));
+    // A save that can't replace the file (here: read-only; on users' machines OneDrive or an
+    // antivirus holding it) fails without leaving a version that would make Undo do nothing.
+    #[cfg(windows)]
+    {
+        let before = versions(film).len();
+        let path = film.join(FILE);
+        let mut p = std::fs::metadata(&path).unwrap().permissions();
+        p.set_readonly(true);
+        std::fs::set_permissions(&path, p.clone()).unwrap();
+        t.markers[0].name = "Outro".into();
+        let e = save(film, &t, &r2);
+        #[allow(clippy::permissions_set_readonly_false)]
+        p.set_readonly(false);
+        std::fs::set_permissions(&path, p).unwrap();
+        assert!(e.is_err(), "the read-only file was replaced");
+        assert_eq!(versions(film).len(), before, "a failed save kept a version");
+        assert_eq!(revision_of(&std::fs::read(&path).unwrap()), r2);
+        assert_eq!(changed_outside(film), None);
+    }
+}
+
 #[test]
 fn new_edits_start_from_the_chats_clips_or_the_assets() {
     let dir = tempfile::tempdir().unwrap();
