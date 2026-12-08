@@ -56,7 +56,7 @@ The Studio watches `edit/timeline.json` and emits `timeline-changed { path, revi
 
 ## 4. Rendering
 
-`rw_studio::timeline::render` builds one ffmpeg filter graph: each clip trimmed (`trim`/`atrim`, `setpts`, speed by `setpts`/`atempo`), its effects applied with the same filter builders Finish uses, placed at `at` over a black canvas of the timeline size (`overlay` with `enable`, `xfade` for transitions), titles and images as overlays, audio tracks `adelay`ed and `amix`ed, then encoded like Finish (H.264 for preview and delivery, or the chosen master format). The preview render is what the player shows; a final render goes to `out/`.
+`rw_studio::timeline::render` renders the picture in windows of a few clips each, one ffmpeg per window, so memory follows what is on screen rather than how long the edit is (an ffmpeg frees a clip's decoder only when it ends). In a window each clip is an `-i` input (seeked with `-ss`, turned upright like any ffmpeg input), trimmed (`trim`, `setpts`, speed by `setpts`), its effects applied with the same filter builders Finish uses, and placed at `at` over a black canvas of the timeline size (`overlay` with `enable`, `xfade` for transitions); titles and images are overlays too. No window boundary falls inside a dissolve or a fade in, and a clip or title cut by one keeps its own times, so the joins change no frame. Each window writes raw frames into one encoder. The sound is one ffmpeg before them: audio tracks trimmed (`atrim`, speed by `atempo`), `adelay`ed and `amix`ed, saved raw. The encoder makes the file like Finish (H.264 for preview and delivery, or the chosen master format). The preview render is what the player shows; a final render goes to `out/`.
 
 ## 5. Interchange
 
