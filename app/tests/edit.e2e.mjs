@@ -498,6 +498,27 @@ await check("the chat edits the file: the dock reloads and keeps the selection",
   return "title-chat appeared; clip-1 still selected";
 });
 
+await check("Alt-click picks a clip without its sound and opens no menu; Alt pressed alone still opens File", async () => {
+  const b = await box(page, '[data-item="clip-2"]');
+  await page.keyboard.down("Alt");
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height - 8);
+  await page.keyboard.up("Alt");
+  await page.waitForTimeout(300);
+  const sel = await page.locator(".edit.on").evaluateAll((els) => els.map((e) => e.getAttribute("data-item")));
+  const opened = await page.locator(".pop.menu-dd").count();
+  if (opened) await page.keyboard.press("Escape");
+  assert(JSON.stringify(sel) === '["clip-2"]', `Alt-click selected ${sel.join(", ") || "nothing"} (expected clip-2 without its sound)`);
+  assert(opened === 0, "Alt-click on a clip opened the File menu");
+  // Alt on its own, the Windows way, still opens the first menu.
+  await page.keyboard.press("Alt");
+  await page.locator(".pop.menu-dd").waitFor({ timeout: 2000 });
+  const items = await page.locator(".pop.menu-dd").innerText();
+  await page.keyboard.press("Escape");
+  await page.locator(".pop.menu-dd").waitFor({ state: "detached", timeout: 2000 });
+  assert(/New film/.test(items), `Alt alone opened: ${items.slice(0, 60)}`);
+  return "clip-2 alone selected, no menu; Alt alone opened File";
+});
+
 await check("a save on a stale base is refused and the newest version shows", async () => {
   await page.evaluate(() => window.__rwPreview.chatEditsTimeline(undefined, "Silent chat change", true));
   const b = await box(page, '[data-item="title-2"]');

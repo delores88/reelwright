@@ -107,13 +107,17 @@ export default function TitleBar() {
     }
     if (e.type === "keydown" && e.key !== "Alt") setAltHeld(false);
   };
+  // A press while Alt is held (Alt-click or Alt-drag on the edit) is not "Alt alone": no menu on release.
+  const onPress = () => setAltHeld(false);
   onMount(() => {
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKey);
+    window.addEventListener("pointerdown", onPress, true);
   });
   onCleanup(() => {
     window.removeEventListener("keydown", onKey);
     window.removeEventListener("keyup", onKey);
+    window.removeEventListener("pointerdown", onPress, true);
   });
 
   const title = () => {
