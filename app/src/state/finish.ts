@@ -231,7 +231,7 @@ export async function saveVersion(): Promise<string | null> {
         layers.push({ file: l.file, x, y, w, h, start: l.start, end: l.end, anim: l.anim, opacity: l.opacity });
       } else layers.push({ png: layerPng(l, W, H), start: l.start, end: l.end, anim: l.anim, opacity: 1 });
     }
-    const rel = await studio.finishClip(film.path, c.path, { ...fin.edits, layers, format: fin.format });
+    const rel = await studio.finishClip(film.path, c.path, { ...fin.edits, gpu: useCard(), layers, format: fin.format });
     await loadMade(film.path);
     const m = await import("../studio/SessionClips");
     await m.playClip({ path: rel, title: rel.split("/").pop() ?? rel, kind: "video", bytes: 0, modified_ms: Date.now(), pinned: false, final_artifact: false, changed: true, order: null });

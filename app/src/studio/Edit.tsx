@@ -9,6 +9,7 @@ import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMo
 import { mediaUrl, studio } from "../engine";
 import type { Timeline, TlClip, TlItem, TlTrack } from "../engine/timeline";
 import { FORMATS } from "../state/finish";
+import { cardWorks, checkCard, setUseCard, useCard } from "../state/card";
 import { film, setFilm } from "../state/film";
 import { bins, loadAssets, loadMade, made } from "../state/assets";
 import { isCollapsed } from "../state/ui";
@@ -658,7 +659,20 @@ function newMenu(el: HTMLElement) {
   );
 }
 function renderMenu(el: HTMLElement) {
-  menuAt(el, () => [{ head: "Render the edit to out/" }, ...FORMATS.map((f) => ({ label: f.label, detail: f.note, run: () => void renderEdit("final", f.id) }))], { width: 380 });
+  const path = ed.path ?? film.path;
+  checkCard(path);
+  menuAt(
+    el,
+    (): MenuItem[] => [
+      { head: "Render the edit to out/" },
+      ...FORMATS.map((f) => ({ label: f.label, detail: f.note, run: () => void renderEdit("final", f.id) })),
+      // The same choice as Finish's checkbox; shown once the card has encoded here.
+      ...(cardWorks(path)
+        ? [{ sep: true }, { label: "Use the graphics card", detail: "H.264 and HEVC on the NVIDIA card; masters and 10-bit H.264 stay on the processor", icon: "chip", checked: useCard(), run: () => setUseCard(!useCard()) }]
+        : []),
+    ],
+    { width: 380 },
+  );
 }
 function exportMenu(el: HTMLElement) {
   menuAt(el, () => [{ head: "Export for another editor (to out/)" }, ...EXPORTS.map((x) => ({ label: x.label, detail: x.note, run: () => void exportEdit(x.to) }))], { width: 360 });
