@@ -10,6 +10,8 @@ import { made } from "../state/assets";
 import { addBlur, applyVoice, audioChanged, fin, fixChanged, gradeTables, removeBlur, resetFix, setFin, updateBlur, voiceSet, type BlurBox } from "../state/finish";
 import { cleanPoints, CURVES, dotFromPush, pchip, pushFromDot, type Curves, type Pt, type Wheel } from "../state/grade";
 import { sessionClip } from "./player-state";
+import { blurClock, onEdit, target } from "../state/clipfx";
+import { previewStale } from "../state/edit";
 import { I } from "../ui/icons";
 import "../styles/propost.css";
 
@@ -46,6 +48,33 @@ function Group(props: { name: string; set?: boolean; open?: boolean; children: J
 
 /** A note on what the player can't show. */
 const OnSave = (props: { children: JSX.Element }) => <div class="faint pp-note">{props.children}</div>;
+/** When what the player can't show is made: on Save, or (a timeline clip) when the edit is rendered. */
+const whenMade = () => (onEdit() ? "when the edit is rendered" : "when you save");
+
+/* ------------------------------------------------------------ a timeline clip (0.8.0) */
+
+/** Over the Look or Mixer tools while the player shows the edit: the clip they change, or why none. */
+export function EditHead(props: { part: "pic" | "snd" }) {
+  const why = () => (props.part === "pic" ? target().picWhy : target().sndWhy);
+  return (
+    <div class="pp-edhead" data-edit-target={props.part}>
+      <Show when={!why()} fallback={<span class="pp-why">{why()}</span>}>
+        <b class="ell">{target().name}</b>
+        <span class="faint">{props.part === "pic" ? "picture" : "sound"}, in the edit</span>
+      </Show>
+    </div>
+  );
+}
+
+/** In place of Save while the player shows the edit: changes go into the edit as they are made. */
+export function EditNote() {
+  return (
+    <div class="fbar" data-edit-note>
+      <div class="faint fask">{previewStale() ? "Saved in the edit. Preview it again to see everything." : "Changes are saved in the edit as you make them. Undo in the Edit dock takes them back."}</div>
+      <div class="faint fask">For anything else, ask the chat.</div>
+    </div>
+  );
+}
 
 /* ------------------------------------------------------------ live preview */
 
@@ -64,7 +93,10 @@ export function GradeSvg() {
   );
 }
 
-const live = (b: BlurBox) => b.end <= b.start || (film.playhead >= b.start && film.playhead < b.end);
+const live = (b: BlurBox) => {
+  const k = blurClock();
+  return k.on && (b.end <= b.start || (k.now >= b.start && k.now < b.end));
+};
 
 /** Blur boxes over the player, blurred live while their time is on; the selected one drags and sizes. */
 export function BlurOverlay() {
@@ -388,7 +420,7 @@ export function LookTools() {
           <input type="checkbox" checked={c().denoise_hq} disabled={c().denoise === 0} onChange={(e) => setC("denoise_hq", e.currentTarget.checked)} />
           Cleaner and slower
         </label>
-        <OnSave>Sharpening and noise reduction are applied when you save.</OnSave>
+        <OnSave>Sharpening and noise reduction are applied {whenMade()}.</OnSave>
       </Group>
       <Group name="LUT" set={!!c().lut} id="lut">
         <label class="lyf">
@@ -398,7 +430,7 @@ export function LookTools() {
             <For each={filmLuts()}>{(l) => <option value={l.path} title={l.path}>{l.path.split("/").pop()}</option>}</For>
           </select>
         </label>
-        <OnSave>{filmLuts().length ? "A .cube LUT from the film, applied after Log footage and the sliders when you save." : "Drop a .cube LUT on the chat to add it to the film, then pick it here. It's applied when you save."}</OnSave>
+        <OnSave>{filmLuts().length ? `A .cube LUT from the film, applied after Log footage and the sliders ${whenMade()}.` : `Drop a .cube LUT on the chat to add it to the film, then pick it here. It's applied ${whenMade()}.`}</OnSave>
       </Group>
       <ScopesView />
       <FixGroup />
@@ -413,25 +445,32 @@ const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 function FixGroup() {
   const m = () => fin.edits.motion;
   const sel = () => (fin.blurSel !== null ? (m().blur[fin.blurSel] ?? null) : null);
+  const add = () => {
+    const k = blurClock();
+    addBlur(k.now, k.lo, k.hi);
+  };
   return (
     <Group name="Fix" set={fixChanged()} id="fix">
       <Row label="Stabilize" value={m().stabilize} min={0} max={1} step={0.05} show={pct} onInput={(v) => setFin("edits", "motion", "stabilize", v)} title="Smooths a shaky camera. It zooms in a little to hide the moving edges." />
-      <label class="lyf">
-        <span>Speed</span>
-        <select value={String(m().speed)} onChange={(e) => setFin("edits", "motion", "speed", Number(e.currentTarget.value))} aria-label="Speed">
-          <For each={SPEEDS}>{(s) => <option value={String(s)}>{s === 1 ? "Normal (1x)" : `${s}x${s < 1 ? " slower" : " faster"}`}</option>}</For>
-        </select>
-      </label>
-      <Show when={m().speed < 1}>
-        <label class="pp-check" title="Makes new frames in between, so slow motion doesn't stutter. Saving takes longer.">
-          <input type="checkbox" checked={m().smooth} onChange={(e) => setFin("edits", "motion", "smooth", e.currentTarget.checked)} />
-          Smooth slow motion
+      {/* A timeline clip's speed is the Edit dock's (its inspector), not an effect. */}
+      <Show when={!onEdit()}>
+        <label class="lyf">
+          <span>Speed</span>
+          <select value={String(m().speed)} onChange={(e) => setFin("edits", "motion", "speed", Number(e.currentTarget.value))} aria-label="Speed">
+            <For each={SPEEDS}>{(s) => <option value={String(s)}>{s === 1 ? "Normal (1x)" : `${s}x${s < 1 ? " slower" : " faster"}`}</option>}</For>
+          </select>
         </label>
+        <Show when={m().speed < 1}>
+          <label class="pp-check" title="Makes new frames in between, so slow motion doesn't stutter. Saving takes longer.">
+            <input type="checkbox" checked={m().smooth} onChange={(e) => setFin("edits", "motion", "smooth", e.currentTarget.checked)} />
+            Smooth slow motion
+          </label>
+        </Show>
       </Show>
       <div class="frow">
         <span class="faint">{m().blur.length ? `${m().blur.length} blur box${m().blur.length === 1 ? "" : "es"}` : "Blur a face, a screen or a plate"}</span>
         <span class="grow" />
-        <button type="button" class="tbn sm" onClick={addBlur}>
+        <button type="button" class="tbn sm" onClick={add}>
           <I n="plus" s="xs" />
           Blur box
         </button>
@@ -442,7 +481,7 @@ function FixGroup() {
             <div class="lyl-row" classList={{ sel: fin.blurSel === i() }} onClick={() => setFin("blurSel", i())}>
               <I n="eyeoff" s="xs" />
               <span class="ell grow">Blur {i() + 1}</span>
-              <span class="faint lyl-t">{b.end > b.start ? `${t1(b.start)}–${t1(b.end)}` : "Whole clip"}</span>
+              <span class="faint lyl-t">{b.end > b.start ? `${t1(blurClock().show(b.start))}–${t1(blurClock().show(b.end))}` : "Whole clip"}</span>
               <button type="button" class="tgb" title="Remove" onClick={(e) => (e.stopPropagation(), removeBlur(i()))}>
                 <I n="trash" s="xs" />
               </button>
@@ -456,10 +495,10 @@ function FixGroup() {
             <Row label="Strength" value={b().strength} min={0} max={1} step={0.05} show={(v) => `${Math.round(v * 100)}%`} onInput={(v) => updateBlur(fin.blurSel!, { strength: v })} reset={1} />
             <div class="pp-times">
               <span>Shows</span>
-              <button type="button" class="tbn sm" title="Start at the playhead" onClick={() => updateBlur(fin.blurSel!, { start: Math.min(film.playhead, b().end > b().start ? b().end - 0.2 : film.playhead) })}>
+              <button type="button" class="tbn sm" title="Start at the playhead" onClick={() => updateBlur(fin.blurSel!, { start: Math.min(blurClock().now, b().end > b().start ? b().end - 0.2 : blurClock().now) })}>
                 From here
               </button>
-              <button type="button" class="tbn sm" title="End at the playhead" onClick={() => updateBlur(fin.blurSel!, { end: Math.max(film.playhead, b().start + 0.2) })}>
+              <button type="button" class="tbn sm" title="End at the playhead" onClick={() => updateBlur(fin.blurSel!, { end: Math.max(blurClock().now, b().start + 0.2) })}>
                 To here
               </button>
               <button type="button" class="tbn sm pl" title="Blur it for the whole clip" onClick={() => updateBlur(fin.blurSel!, { start: 0, end: 0 })}>
@@ -471,7 +510,7 @@ function FixGroup() {
         )}
       </Show>
       <div class="frow">
-        <span class="faint pp-note">{m().stabilize > 0 ? "Stabilizing is measured and applied when you save." : m().speed !== 1 ? "The player shows the speed; the sound keeps its pitch." : ""}</span>
+        <span class="faint pp-note">{m().stabilize > 0 ? `Stabilizing is measured and applied ${whenMade()}.` : m().speed !== 1 && !onEdit() ? "The player shows the speed; the sound keeps its pitch." : ""}</span>
         <span class="grow" />
         <button type="button" class="tbn sm" disabled={!fixChanged()} onClick={resetFix}>
           Reset
@@ -518,28 +557,30 @@ export function SoundTools() {
   const nice = (n: string) => n.charAt(0).toUpperCase() + n.slice(1);
   return (
     <div class="pp-groups" data-pro-sound>
-      <Group name="Voice" set={audioChanged()} id="voice" open>
-        <div class="frow">
-          <button type="button" class="tbn sm" classList={{ on: voiceSet() }} aria-pressed={voiceSet()} onClick={applyVoice} title="Rumble off, noise down, clearer and steadier speech, levelled to -16 LUFS">
-            <I n="voice" s="xs" />
-            Voice
-          </button>
-          <span class="faint">One click for clear speech</span>
-        </div>
-        <Row label="Clean up" value={a().cleanup} min={0} max={1} step={0.05} show={pct} onInput={(v) => setA("cleanup", v)} title="Takes out steady background noise (fans, hum, hiss), measured from the clip's quiet moments" />
-        <label class="lyf">
-          <span>Low cut</span>
-          <select value={String(a().highpass)} onChange={(e) => setA("highpass", Number(e.currentTarget.value))} aria-label="Low cut">
-            <For each={HIGHPASS}>{(h) => <option value={String(h)}>{h ? `Below ${h} Hz` : "Off"}</option>}</For>
-          </select>
-        </label>
-        <Row label="Low" value={a().low_db} min={-12} max={12} step={0.5} show={db} onInput={(v) => setA("low_db", v)} title="Bass, below 120 Hz" />
-        <Row label="Mid" value={a().mid_db} min={-12} max={12} step={0.5} show={db} onInput={(v) => setA("mid_db", v)} title="Presence, around 1.5 kHz" />
-        <Row label="High" value={a().high_db} min={-12} max={12} step={0.5} show={db} onInput={(v) => setA("high_db", v)} title="Air, above 6 kHz" />
-        <Row label="Compress" value={a().compress} min={0} max={1} step={0.05} show={pct} onInput={(v) => setA("compress", v)} title="Evens out loud and quiet parts; a limiter keeps peaks under -1 dBFS" />
-        <Row label="De-ess" value={a().deess} min={0} max={1} step={0.05} show={pct} onInput={(v) => setA("deess", v)} title="Softens sharp s and sh sounds" />
-        <OnSave>The voice tools are heard once the clip is saved.</OnSave>
-      </Group>
+      <fieldset class="pp-fs" disabled={onEdit() && !!target().sndWhy}>
+        <Group name="Voice" set={audioChanged()} id="voice" open>
+          <div class="frow">
+            <button type="button" class="tbn sm" classList={{ on: voiceSet() }} aria-pressed={voiceSet()} onClick={applyVoice} title="Rumble off, noise down, clearer and steadier speech, levelled to -16 LUFS">
+              <I n="voice" s="xs" />
+              Voice
+            </button>
+            <span class="faint">One click for clear speech</span>
+          </div>
+          <Row label="Clean up" value={a().cleanup} min={0} max={1} step={0.05} show={pct} onInput={(v) => setA("cleanup", v)} title="Takes out steady background noise (fans, hum, hiss), measured from the clip's quiet moments" />
+          <label class="lyf">
+            <span>Low cut</span>
+            <select value={String(a().highpass)} onChange={(e) => setA("highpass", Number(e.currentTarget.value))} aria-label="Low cut">
+              <For each={HIGHPASS}>{(h) => <option value={String(h)}>{h ? `Below ${h} Hz` : "Off"}</option>}</For>
+            </select>
+          </label>
+          <Row label="Low" value={a().low_db} min={-12} max={12} step={0.5} show={db} onInput={(v) => setA("low_db", v)} title="Bass, below 120 Hz" />
+          <Row label="Mid" value={a().mid_db} min={-12} max={12} step={0.5} show={db} onInput={(v) => setA("mid_db", v)} title="Presence, around 1.5 kHz" />
+          <Row label="High" value={a().high_db} min={-12} max={12} step={0.5} show={db} onInput={(v) => setA("high_db", v)} title="Air, above 6 kHz" />
+          <Row label="Compress" value={a().compress} min={0} max={1} step={0.05} show={pct} onInput={(v) => setA("compress", v)} title="Evens out loud and quiet parts; a limiter keeps peaks under -1 dBFS" />
+          <Row label="De-ess" value={a().deess} min={0} max={1} step={0.05} show={pct} onInput={(v) => setA("deess", v)} title="Softens sharp s and sh sounds" />
+          <OnSave>{onEdit() ? "The voice tools are heard once the edit is rendered." : "The voice tools are heard once the clip is saved."}</OnSave>
+        </Group>
+      </fieldset>
       <Show when={plan()}>
         {(p) => (
           <div class="pp-stems" data-stems>
@@ -562,13 +603,13 @@ export function SoundTools() {
   );
 }
 
-/** Save on the graphics card, where this PC can (H.264 and HEVC only). */
+/** Encode on the graphics card, where this PC can (H.264 and HEVC only). */
 export function GpuOption() {
   return (
     <Show when={fin.gpuOk && (fin.format === "h264" || fin.format === "hevc10")}>
-      <label class="pp-check" title="NVIDIA graphics cards save H.264 and HEVC several times faster. 10-bit 4:2:2 clips stay on the processor, which keeps them as they are.">
+      <label class="pp-check" title="Encodes H.264 and HEVC on an NVIDIA graphics card, often faster than the processor (a many-core processor can be as quick). 10-bit 4:2:2 clips stay on the processor, which keeps them as they are.">
         <input type="checkbox" checked={fin.edits.gpu} disabled={fin.busy} onChange={(e) => setFin("edits", "gpu", e.currentTarget.checked)} />
-        Save faster on the graphics card
+        Use the graphics card
       </label>
     </Show>
   );

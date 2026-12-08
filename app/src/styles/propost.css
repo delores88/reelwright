@@ -63,3 +63,11 @@
 .pp-blur.sel { outline: 1px dashed var(--accent); outline-offset: 0; }
 .pp-blur.idle { -webkit-backdrop-filter: none; backdrop-filter: none; outline-color: var(--muted); }
 .pp-h { position: absolute; right: -5px; bottom: -5px; width: 10px; height: 10px; border-radius: 2px; background: var(--surf); box-shadow: 0 0 0 1px var(--accent); cursor: nwse-resize; }
+
+/* A timeline clip's tools (0.8.0): the clip they change, and the tools off until one is selected. */
+.pp-fs { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.pp-fs:disabled { opacity: .5; }
+.pp-fs:disabled .pp-pad, .pp-fs:disabled .pp-curve, .pp-fs:disabled .pp-pt { pointer-events: none; cursor: default; }
+.pp-edhead { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 2px 0 4px; border-bottom: 1px solid var(--hair); }
+.pp-edhead b { font-weight: 600; color: var(--text); }
+.pp-why { color: var(--text); }

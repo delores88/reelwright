@@ -89,6 +89,8 @@ const AUDIO: AudioFx = { cleanup: 0, highpass: 0, low_db: 0, mid_db: 0, high_db:
 export const VOICE: AudioFx = { cleanup: 0.35, highpass: 80, low_db: -2, mid_db: 2, high_db: 3, compress: 0.5, deess: 0.3 };
 const MOTION = (): MotionFx => ({ stabilize: 0, speed: 1, smooth: false, blur: [] });
 const none = (): Edits => ({ start: null, end: null, ...LOOK, ...SOUND, log: null, color: neutralColor(), audio: { ...AUDIO }, motion: MOTION(), gpu: false });
+/** Edits that change nothing (a clip as it was made). */
+export const noEdits = none;
 export const LOGS: { id: LogProfile | null; label: string }[] = [
   { id: null, label: "Not log (normal color)" },
   { id: "slog3_cine", label: "S-Log3 / S-Gamut3.Cine" },
@@ -159,10 +161,13 @@ export const resetFix = () => setFin("edits", "motion", MOTION());
 export const applyVoice = () => setFin("edits", { audio: { ...VOICE }, loudness: -16 });
 export const voiceSet = () => JSON.stringify(fin.edits.audio) === JSON.stringify(VOICE);
 
-/** Add a blur box at the playhead, for three seconds (or to the end of the clip). */
-export function addBlur() {
-  const t = Math.min(film.playhead, Math.max(0, (film.total || 3) - 0.5));
-  const end = film.total ? Math.min(film.total, t + 3) : t + 3;
+/**
+ * Add a blur box at the playhead, for three seconds (or to the end of the clip). `now`, `lo` and
+ * `hi` are on the clip's own clock: the player's time here, the source time on a timeline clip.
+ */
+export function addBlur(now = film.playhead, lo = 0, hi = film.total || 0) {
+  const t = Math.max(lo, hi ? Math.min(now, Math.max(lo, hi - 0.5)) : now);
+  const end = hi ? Math.min(hi, t + 3) : t + 3;
   setFin("edits", "motion", "blur", (b) => [...b, { x: 0.38, y: 0.32, w: 0.24, h: 0.3, start: t, end, strength: 1 }]);
   setFin("blurSel", fin.edits.motion.blur.length - 1);
 }

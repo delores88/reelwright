@@ -1,0 +1,194 @@
+// Headless checks for the Look, Mixer and Fix tools on a timeline clip (0.8.0): while the player
+// shows the Edit dock's preview, they change the selected clip's effects in edit/timeline.json
+// through timeline_save, and Undo takes a change back. Driven through the browser preview with
+// real pointer drags, then assertions on the timeline JSON the preview's mock of the engine holds
+// (preview/timeline.ts, read through window.__rwPreview). Screenshots go to RW_SHOTS.
+//
+// Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
+// then:                                node tests/clipfx.e2e.mjs
+// Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER, as tests/edit.e2e.mjs.
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const pw = process.env.RW_PLAYWRIGHT ? createRequire(join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
+const URL0 = process.env.RW_PREVIEW_URL ?? "http://localhost:1479/";
+const SHOTS = process.env.RW_SHOTS ?? join(here, "out");
+mkdirSync(SHOTS, { recursive: true });
+
+let failed = 0;
+async function check(name, fn) {
+  try {
+    const note = await fn();
+    console.log(`PASS ${name}${note ? ` — ${note}` : ""}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name} — ${e?.stack ?? e}`);
+  }
+}
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
+const page = await browser.newPage({ viewport: { width: 1700, height: 1100 } });
+const errors = [];
+page.on("pageerror", (e) => errors.push(String(e)));
+await page.addInitScript(() => {
+  localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: "light", view: "studio", mode: "manual", onboarded: true, open: { auto: ["director", "edit"], manual: ["edit", "look", "mixer"] } }));
+});
+await page.goto(URL0);
+await page.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
+
+/* ------------------------------------------------------------ helpers */
+
+const disk = () => page.evaluate(() => window.__rwPreview.timeline());
+const rev = () => page.evaluate(() => window.__rwPreview.timelineRevision());
+const saves = () => page.evaluate(() => window.__rwPreview.timelineSaves().length);
+async function saved(before) {
+  await page.waitForFunction((b) => window.__rwPreview.timelineRevision() > b, before, { timeout: 5000 });
+  await page.waitForTimeout(120);
+  return disk();
+}
+const find = (tl, id) => {
+  for (const t of tl.tracks) {
+    const it = t.items.find((i) => i.id === id);
+    if (it) return it;
+  }
+  return null;
+};
+const box = async (sel) => {
+  const b = await page.locator(sel).first().boundingBox();
+  assert(b, `${sel} is not on screen`);
+  return b;
+};
+const look = page.locator("[data-session-look]");
+const mixer = page.locator("[data-session-mixer]");
+const video = page.locator("video").first();
+async function select(id) {
+  const b = await box(`[data-item="${id}"]`);
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height - 8);
+}
+async function seekTo(id) {
+  const c = await box(`[data-item="${id}"]`);
+  const ruler = await box(".edruler");
+  await page.mouse.click(c.x + c.width / 2, ruler.y + ruler.height / 2);
+  await page.waitForTimeout(250);
+}
+
+/* ------------------------------------------------------------ the checks */
+
+const start = await disk();
+
+await check("the edit's preview in the player turns Look and Mixer to the timeline's clips, Save hidden", async () => {
+  await page.locator(".edhb button", { hasText: "Preview" }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll("video")].some((v) => v.src.includes("preview-clip.mp4")), null, { timeout: 8000 });
+  await page.waitForSelector("[data-session-look] [data-edit-target]", { timeout: 5000 });
+  const head = await look.locator("[data-edit-target]").innerText();
+  assert(head.includes("Select a clip on the Edit timeline"), `the Look dock says "${head}" with nothing selected`);
+  assert(await look.locator("fieldset.pp-fs").evaluate((f) => f.disabled), "the Look tools are not disabled with nothing selected");
+  assert(await mixer.locator("fieldset.pp-fs").first().evaluate((f) => f.disabled), "the Mixer tools are not disabled with nothing selected");
+  assert((await look.locator(".fsave").count()) === 0 && (await mixer.locator(".fsave").count()) === 0, "Save is still shown");
+  assert(await look.locator("[data-edit-note]").count(), "no note in place of Save");
+  assert((await look.locator('[aria-label="Speed"]').count()) === 0, "Fix still offers Speed for a timeline clip");
+  return `"${head.trim()}", tools disabled, Save hidden`;
+});
+
+let wheelTl;
+await check("a wheel drag on the selected clip saves its color into clip-2's effects (one save)", async () => {
+  await select("clip-2");
+  await page.waitForFunction(() => !document.querySelector("[data-session-look] fieldset.pp-fs")?.disabled, null, { timeout: 3000 });
+  const head = await look.locator("[data-edit-target]").innerText();
+  assert(head.includes("02-counter-wide.mp4"), `the Look dock names "${head}"`);
+  await look.locator('[data-group="wheels"] > summary').click();
+  const pad = await box("[data-session-look] .pp-pad >> nth=1");
+  const r0 = await rev();
+  const n0 = await saves();
+  // Midtones towards blue (240 degrees: down and to the left), in small steps like a hand.
+  await page.mouse.move(pad.x + pad.width / 2, pad.y + pad.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(pad.x + pad.width * (0.5 - 0.017 * i), pad.y + pad.height * (0.5 + 0.028 * i));
+  await page.mouse.up();
+  wheelTl = await saved(r0);
+  await page.waitForTimeout(500);
+  const c2 = find(wheelTl, "clip-2");
+  const g = c2.effects?.color?.gamma;
+  assert(g && g.b > 0.05 && g.r < 0, `clip-2's gamma wheel is ${JSON.stringify(g)}`);
+  assert(JSON.stringify(find(wheelTl, "sound-2").effects) === JSON.stringify(find(start, "sound-2").effects), "the picture's change touched sound-2");
+  for (const id of ["clip-1", "clip-3"]) assert(JSON.stringify(find(wheelTl, id).effects) === JSON.stringify(find(start, id).effects), `${id}'s effects changed`);
+  const n = (await saves()) - n0;
+  assert(n === 1, `${n} saves for one drag`);
+  const label = await look.locator(".pp-wl").nth(1).innerText();
+  return `gamma ${JSON.stringify(g)}, one timeline_save, "${label.replace(/\s+/g, " ")}"`;
+});
+
+await check("the player shows the grade live on clip-2 only", async () => {
+  await seekTo("clip-2");
+  const on2 = await video.evaluate((v) => v.style.filter);
+  await seekTo("clip-1");
+  const on1 = await video.evaluate((v) => v.style.filter);
+  await seekTo("clip-2");
+  assert(on2.includes("rw-grade"), `filter on clip-2: "${on2}"`);
+  assert(on1 === "", `filter on clip-1: "${on1}"`);
+  await page.screenshot({ path: join(SHOTS, "clipfx-graded-light.png") });
+  return `clip-2: ${on2}; clip-1: none`;
+});
+
+await check("Undo (Ctrl+Z) takes the wheel back: clip-2's effects and the wheel are as before", async () => {
+  const r0 = await rev();
+  await page.locator(".edtl").focus();
+  await page.keyboard.press("Control+z");
+  const tl = await saved(r0);
+  assert(JSON.stringify(find(tl, "clip-2").effects) === JSON.stringify(find(start, "clip-2").effects), `clip-2's effects after Undo: ${JSON.stringify(find(tl, "clip-2").effects)}`);
+  assert(JSON.stringify(tl) === JSON.stringify(start), "Undo did not restore the whole timeline");
+  await page.waitForFunction(() => document.querySelectorAll("[data-session-look] .pp-wl")[1]?.textContent?.includes("Midtones 0"), null, { timeout: 3000 });
+  const dot = await look.locator(".pp-pad").nth(1).getAttribute("aria-valuetext");
+  assert(dot === "0%", `the Midtones dot is at ${dot}`);
+  const filter = await video.evaluate((v) => v.style.filter);
+  assert(filter === "", `the player still shows a grade: "${filter}"`);
+  return "timeline back to the first revision, the wheel at 0%, no live grade";
+});
+
+await check("the Mixer's voice tools and mute go to the linked sound clip, not the picture", async () => {
+  const r0 = await rev();
+  const n0 = await saves();
+  await mixer.locator('[data-group="voice"] input[type=range]').first().evaluate((el) => {
+    el.value = "0.6";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const tl = await saved(r0);
+  const s2 = find(tl, "sound-2");
+  assert(s2.effects?.audio?.cleanup === 0.6, `sound-2's audio: ${JSON.stringify(s2.effects?.audio)}`);
+  assert(JSON.stringify(find(tl, "clip-2").effects) === JSON.stringify(find(start, "clip-2").effects), "the sound's change touched clip-2");
+  const r1 = await rev();
+  await mixer.locator(".fch-h button").click();
+  const tl2 = await saved(r1);
+  assert(find(tl2, "sound-2").muted === true, "sound-2 is not muted");
+  assert((await saves()) - n0 === 2, `${(await saves()) - n0} saves for two changes`);
+  return `sound-2: cleanup 0.6, then muted`;
+});
+
+await check("selecting another clip shows its own effects; a chat change reloads them", async () => {
+  await select("clip-3");
+  await page.waitForFunction(() => document.querySelector("[data-session-mixer] [data-edit-target]")?.textContent?.includes("03-shelves-reset.mp4"), null, { timeout: 3000 });
+  const cleanup = await mixer.locator('[data-group="voice"] input[type=range]').first().inputValue();
+  assert(Number(cleanup) === 0, `clip-3's sound shows cleanup ${cleanup}`);
+  // The chat writes an exposure on clip-3 behind the dock's back.
+  await page.evaluate(() => {
+    const p = window.__rwPreview;
+    const tl = p.timeline();
+    tl.tracks.find((t) => t.id === "V1").items.find((i) => i.id === "clip-3").effects = { exposure: 0.5 };
+    p.putTimeline(tl);
+    window.dispatchEvent(new CustomEvent("rw-timeline-saved", { detail: { path: p.timelinePath(), timeline: tl, revision: p.timelineRevision() } }));
+  });
+  await page.waitForFunction(() => [...document.querySelectorAll("[data-session-look] .fsl")].some((l) => l.textContent.includes("Exposure") && l.textContent.includes("+0.50")), null, { timeout: 3000 });
+  await look.screenshot({ path: join(SHOTS, "clipfx-look-light.png") });
+  await mixer.screenshot({ path: join(SHOTS, "clipfx-mixer-light.png") });
+  return "clip-3's cleanup 0; the chat's exposure +0.50 shown";
+});
+
+console.log(errors.length ? `page errors:\n${errors.join("\n")}` : "no page errors");
+await browser.close();
+if (failed || errors.length) process.exit(1);
