@@ -395,7 +395,7 @@ mod tests {
         // Windows OpenSSH `ssh-keygen -lf` on this public key prints exactly this.
         assert_eq!(fingerprint(BLOB).unwrap(), "SHA256:Mp/+7chdCKA18z2Nkc1AbQBK9Y0YoxlDfw9ZkdI/cfo");
         assert!(fingerprint("not base64!").is_err());
-        // Measured against AntonPC on 2026-11-24: ssh-keygen, ssh-keyscan and
+        // Measured against RenderPC on 2026-11-24: ssh-keygen, ssh-keyscan and
         // the pin RTX Bridge holds all print this for this key.
         assert_eq!(
             fingerprint("AAAAC3NzaC1lZDI1NTE5AAAAILgCCKgMb5HEZq30EmaKf9/xOiq2c7cGn0OzA8UBYBKW").unwrap(),
@@ -546,24 +546,24 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let key = state.path().join("helper_ed25519");
         fs::write(&key, "PRIVATE-KEY-BYTES").unwrap();
-        let mut helper = crate::profile::fixture("antonpc", "192.168.1.121");
-        helper.user = "benny".into();
+        let mut helper = crate::profile::fixture("renderpc", "192.168.1.121");
+        helper.user = "alex".into();
         helper.identity_file = Some(key.clone());
         let route = write_profile(state.path(), &helper).unwrap();
         write_pin(state.path(), &helper, BLOB).unwrap();
         let text = fs::read_to_string(&route.profile).unwrap();
         let known = ssh_path(&route.known_hosts);
         for line in [
-            "Host reelwright-antonpc".to_string(),
+            "Host reelwright-renderpc".to_string(),
             "HostName 192.168.1.121".to_string(),
-            "User benny".to_string(),
+            "User alex".to_string(),
             "Port 22".to_string(),
             format!("IdentityFile \"{}\"", ssh_path(&key)),
             "IdentitiesOnly yes".to_string(),
             "BatchMode yes".to_string(),
             "PasswordAuthentication no".to_string(),
             "KbdInteractiveAuthentication no".to_string(),
-            "HostKeyAlias reelwright-antonpc".to_string(),
+            "HostKeyAlias reelwright-renderpc".to_string(),
             "HostKeyAlgorithms ssh-ed25519".to_string(),
             format!("UserKnownHostsFile \"{known}\""),
             format!("GlobalKnownHostsFile {}", null_device()),
@@ -576,18 +576,18 @@ mod tests {
         assert!(!text.contains("PRIVATE-KEY-BYTES"));
         assert_eq!(
             fs::read_to_string(&route.known_hosts).unwrap(),
-            format!("reelwright-antonpc ssh-ed25519 {BLOB}\n")
+            format!("reelwright-renderpc ssh-ed25519 {BLOB}\n")
         );
-        assert_eq!(route.alias, "reelwright-antonpc");
-        assert!(route.profile.starts_with(state.path().join("helpers").join("antonpc")));
+        assert_eq!(route.alias, "reelwright-renderpc");
+        assert!(route.profile.starts_with(state.path().join("helpers").join("renderpc")));
         // Without a key reference no IdentityFile line is written.
         helper.identity_file = None;
         write_profile(state.path(), &helper).unwrap();
         assert!(!fs::read_to_string(&route.profile).unwrap().contains("IdentityFile"));
         // Forgetting removes the pin and the profile.
-        forget(state.path(), "antonpc").unwrap();
+        forget(state.path(), "renderpc").unwrap();
         assert!(!route.known_hosts.exists() && !route.profile.exists());
-        forget(state.path(), "antonpc").unwrap();
+        forget(state.path(), "renderpc").unwrap();
         assert!(forget(state.path(), "..").is_err());
         // A settings folder Windows won't let Reelwright examine is not
         // "already gone": the removal fails, stays unfinished, and finishes
@@ -597,18 +597,18 @@ mod tests {
             write_profile(state.path(), &helper).unwrap();
             {
                 let _denied = crate::test_acl::Denied::on(&state.path().join("helpers"));
-                assert!(fs::symlink_metadata(state.path().join("helpers").join("antonpc")).is_err());
-                assert!(forget(state.path(), "antonpc").is_err());
+                assert!(fs::symlink_metadata(state.path().join("helpers").join("renderpc")).is_err());
+                assert!(forget(state.path(), "renderpc").is_err());
             }
             assert!(route.profile.exists(), "nothing was taken as removed");
-            forget(state.path(), "antonpc").unwrap();
-            assert!(!state.path().join("helpers").join("antonpc").exists());
+            forget(state.path(), "renderpc").unwrap();
+            assert!(!state.path().join("helpers").join("renderpc").exists());
         }
     }
 
     #[test]
     fn names_resolve_to_ipv4_and_bad_names_are_refused_before_any_lookup() {
-        assert_eq!(resolve("192.168.1.56", 22).unwrap(), Ipv4Addr::new(192, 168, 1, 56));
+        assert_eq!(resolve("192.168.0.56", 22).unwrap(), Ipv4Addr::new(192, 168, 0, 56));
         assert_eq!(resolve("localhost", 22).unwrap(), Ipv4Addr::LOCALHOST);
         for bad in ["-oProxyCommand=x", "a b", "a;b", ""] {
             assert_eq!(resolve(bad, 22).unwrap_err().kind, ErrorKind::InvalidInput, "{bad}");

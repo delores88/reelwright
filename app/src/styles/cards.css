@@ -327,5 +327,8 @@
 /* Finish: what Save makes (0.6.0). */
 .ffmt { display: flex; align-items: center; gap: 6px; font-size: var(--fs-caption); }
 .ffmt select { max-width: 220px; }
-.flog { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: var(--fs-caption); }
-.flog select { max-width: 190px; }
+/* Log footage: the label never breaks; the picker (styled as the dock's other pickers) takes the
+   rest of the line, or the line below when the dock is too narrow for both and what sits beside it */
+.flog { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; margin-bottom: 6px; font-size: var(--fs-caption); }
+.flog > span:first-child { white-space: nowrap; }
+.flog select { flex: 1 1 150px; min-width: 0; max-width: 220px; height: var(--ctl-h-compact); border-radius: var(--r-ctl); border: 1px solid var(--stroke-ctl); background: var(--raise); color: var(--text); padding: 0 6px; font: inherit; }

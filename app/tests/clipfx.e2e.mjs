@@ -6,7 +6,7 @@
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/clipfx.e2e.mjs
-// Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER, as tests/edit.e2e.mjs.
+// Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER, as tests/edit.e2e.mjs; RW_THEME (default: none saved, so dark).
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -36,9 +36,11 @@ const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "m
 const page = await browser.newPage({ viewport: { width: 1700, height: 1100 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
-await page.addInitScript(() => {
-  localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: "light", view: "studio", mode: "manual", onboarded: true, open: { auto: ["director", "edit"], manual: ["edit", "look", "mixer"] } }));
-});
+// No theme saved: a first run, which opens dark. RW_THEME=light|dark picks one.
+const THEME = process.env.RW_THEME ?? "dark";
+await page.addInitScript((theme) => {
+  localStorage.setItem("reelwright.window.v1", JSON.stringify({ ...(theme ? { theme } : {}), view: "studio", mode: "manual", onboarded: true, open: { auto: ["director", "edit"], manual: ["edit", "look", "mixer"] } }));
+}, process.env.RW_THEME ?? null);
 await page.goto(URL0);
 await page.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
 
@@ -132,7 +134,7 @@ await check("the player shows the grade live on clip-2 only", async () => {
   await seekTo("clip-2");
   assert(on2.includes("rw-grade"), `filter on clip-2: "${on2}"`);
   assert(on1 === "", `filter on clip-1: "${on1}"`);
-  await page.screenshot({ path: join(SHOTS, "clipfx-graded-light.png") });
+  await page.screenshot({ path: join(SHOTS, `clipfx-graded-${THEME}.png`) });
   return `clip-2: ${on2}; clip-1: none`;
 });
 
@@ -184,9 +186,54 @@ await check("selecting another clip shows its own effects; a chat change reloads
     window.dispatchEvent(new CustomEvent("rw-timeline-saved", { detail: { path: p.timelinePath(), timeline: tl, revision: p.timelineRevision() } }));
   });
   await page.waitForFunction(() => [...document.querySelectorAll("[data-session-look] .fsl")].some((l) => l.textContent.includes("Exposure") && l.textContent.includes("+0.50")), null, { timeout: 3000 });
-  await look.screenshot({ path: join(SHOTS, "clipfx-look-light.png") });
-  await mixer.screenshot({ path: join(SHOTS, "clipfx-mixer-light.png") });
+  await look.screenshot({ path: join(SHOTS, `clipfx-look-${THEME}.png`) });
+  await mixer.screenshot({ path: join(SHOTS, `clipfx-mixer-${THEME}.png`) });
   return "clip-3's cleanup 0; the chat's exposure +0.50 shown";
+});
+
+/* ------------------------------------------------------------ the narrow Look dock */
+
+// Beside the Director the Look dock is 256 px wide. 0.8.0's Log footage row let the browser's own
+// picker take 168 of its 236 px, so the label broke onto two lines.
+await check("the narrow Look dock (960 px, beside the Director): Log footage on one line, its picker inside the dock with each choice whole; a choice turns Save on", async () => {
+  const p2 = await browser.newPage({ viewport: { width: 960, height: 1000 } });
+  const e2 = [];
+  p2.on("pageerror", (e) => e2.push(String(e)));
+  await p2.addInitScript((theme) => {
+    localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme, view: "studio", mode: "auto", onboarded: true, open: { auto: ["director", "look"], manual: ["director", "look"] } }));
+  }, THEME);
+  await p2.goto(`${URL0}?chats=1&clip=1`);
+  const sel = p2.locator("[data-session-look] .flog select");
+  await sel.waitFor({ timeout: 30000 });
+  const m = await p2.evaluate(() => {
+    const row = document.querySelector("[data-session-look] .flog");
+    const lab = row.querySelector("span");
+    const pick = row.querySelector("select");
+    const dock = row.closest(".dock");
+    const cs = getComputedStyle(pick);
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.font = cs.font;
+    // Room for a choice's words: the picker less its padding and its drop-down arrow (about 18 px).
+    const room = pick.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 18;
+    const widest = Math.max(...[...pick.options].map((o) => ctx.measureText(o.text).width));
+    const L = lab.getBoundingClientRect();
+    const S = pick.getBoundingClientRect();
+    const D = dock.getBoundingClientRect();
+    return { dock: Math.round(D.width), labelH: L.height, lineH: parseFloat(getComputedStyle(lab).lineHeight) || 16, picker: Math.round(S.width), inside: S.left >= D.left - 0.5 && S.right <= D.right + 0.5, room: Math.round(room), widest: Math.round(widest) };
+  });
+  assert(m.labelH < m.lineH * 1.5, `"Log footage" takes ${Math.round(m.labelH / m.lineH)} lines in the ${m.dock} px dock`);
+  assert(m.inside, `the picker reaches past the ${m.dock} px Look dock`);
+  assert(m.widest <= m.room, `the picker has ${m.room} px for its widest choice, which needs ${m.widest}`);
+  // A choice by the picker itself: the conversion is applied on Save, so Save as a new version comes on.
+  const save = p2.locator("button.fsave");
+  assert(await save.isDisabled(), "Save as a new version is on before any change");
+  await sel.selectOption({ label: "S-Log3 / S-Gamut3.Cine" });
+  await p2.waitForFunction(() => document.querySelector("button.fsave")?.disabled === false, null, { timeout: 3000 });
+  assert((await sel.inputValue()) === "slog3_cine", `the picker shows ${await sel.inputValue()}`);
+  await p2.locator("[data-session-look]").screenshot({ path: join(SHOTS, `look-narrow-${THEME}.png`) });
+  await p2.close();
+  assert(e2.length === 0, e2.join(" | "));
+  return `the dock ${m.dock} px: label on one line, picker ${m.picker} px (${m.room} px of words for a widest choice of ${m.widest}); S-Log3 picked, Save as a new version on`;
 });
 
 console.log(errors.length ? `page errors:\n${errors.join("\n")}` : "no page errors");

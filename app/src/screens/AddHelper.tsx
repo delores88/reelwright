@@ -180,7 +180,7 @@ export default function AddHelper(props: { onClose: (deferredEnrollment?: string
                     required
                     spellcheck={false}
                     autocomplete="off"
-                    placeholder="antonpc or 192.168.1.20"
+                    placeholder="renderpc or 192.168.1.20"
                     value={form.target}
                     onInput={(event) => {
                       setForm("target", event.currentTarget.value);
@@ -194,7 +194,7 @@ export default function AddHelper(props: { onClose: (deferredEnrollment?: string
                     name="name"
                     maxlength="40"
                     autocomplete="off"
-                    placeholder="AntonPC"
+                    placeholder="RenderPC"
                     value={form.name}
                     onInput={(event) => {
                       setNameTouched(true);

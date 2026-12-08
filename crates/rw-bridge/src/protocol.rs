@@ -587,7 +587,7 @@ mod tests {
 
     #[test]
     fn nvidia_smi_rows_parse_and_noise_is_skipped() {
-        // Measured on AntonPC and on this laptop, 2026-11-24.
+        // Measured on RenderPC and on this laptop, 2026-11-24.
         let output = "0, NVIDIA GeForce RTX 4090, 24564, 3739, 610.88, 2, 41\r\n";
         assert_eq!(
             parse_nvidia_smi(output),
@@ -747,7 +747,7 @@ mod tests {
         // The largest a worker can write: every field at its widest.
         let largest = line(receipt(128, u64::MAX));
         assert!(largest < MAX_RECEIPT_LINE / 2, "{largest}");
-        assert!(valid_owner(&"a".repeat(128)) && valid_owner("") && valid_owner("pinned-1764000000-anton-pc"));
+        assert!(valid_owner(&"a".repeat(128)) && valid_owner("") && valid_owner("pinned-1764000000-render-pc"));
         assert!(!valid_owner(&"a".repeat(129)) && !valid_owner("a b") && !valid_owner("a\"b"));
         // A receipt with no owner (written before owners) is bound by id and
         // digest alone, but nobody can claim it for a cancel or a clean.

@@ -184,7 +184,7 @@ mod tests {
 
     #[test]
     fn windows_version_lines_become_a_plain_label() {
-        // Measured on AntonPC, 2026-11-24.
+        // Measured on RenderPC, 2026-11-24.
         assert_eq!(
             windows_label("Microsoft Windows [Version 10.0.26200.9974]").as_deref(),
             Some("Windows 11 (build 26200)")
@@ -193,7 +193,7 @@ mod tests {
             windows_label("Microsoft Windows [Version 10.0.19045.5131]\r").as_deref(),
             Some("Windows 10 (build 19045)")
         );
-        for other in ["", "AntonPC", "Linux", "Microsoft Windows [Version x]"] {
+        for other in ["", "RenderPC", "Linux", "Microsoft Windows [Version x]"] {
             assert_eq!(windows_label(other), None, "{other}");
         }
     }

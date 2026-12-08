@@ -169,7 +169,7 @@ function simulateSwitch(path: string, provider: "claude" | "codex", done: (j: Jo
 const stopped = new Set<string>();
 
 /**
- * ?render=two: the native record holds two test renders on AntonPC that ended
+ * ?render=two: the native record holds two test renders on RenderPC that ended
  * while Machines was away: an older one whose outcome is unknown (revision 3)
  * and a newer one that finished (revision 7).
  */
@@ -183,12 +183,12 @@ function renderState(q: URLSearchParams) {
   if (started !== undefined) return started;
   if (q.get("render") === "race") return raceState();
   if (q.get("render") !== "two") return { active: [], finished: [] };
-  const base = { helper_id: "antonpc", passed: null, frames: [], thumbnails_skipped: 0, cancel: "not_requested", reconciled: null };
+  const base = { helper_id: "renderpc", passed: null, frames: [], thumbnails_skipped: 0, cancel: "not_requested", reconciled: null };
   return {
     active: [],
     finished: [
       {
-        helper_id: "antonpc",
+        helper_id: "renderpc",
         request_id: "test-render-old-3f1a",
         finished_at: 1764050100,
         revision: 3,
@@ -197,15 +197,15 @@ function renderState(q: URLSearchParams) {
           request_id: "test-render-old-3f1a",
           frames_verified: 0,
           folder: null,
-          error: { kind: "result_unknown", title: "The result of that job isn't known", detail: "The connection to AntonPC closed before the job said how it ended.", fix: "Choose Check result." },
+          error: { kind: "result_unknown", title: "The result of that job isn't known", detail: "The connection to RenderPC closed before the job said how it ended.", fix: "Choose Check result." },
         },
       },
       {
-        helper_id: "antonpc",
+        helper_id: "renderpc",
         request_id: "test-render-new-8b2c",
         finished_at: 1764050400,
         revision: 7,
-        result: { ...base, request_id: "test-render-new-8b2c", frames_verified: 10, folder: "C:\\Users\\Ben\\AppData\\Local\\Reelwright\\bridge\\data\\renders\\test-render-new-8b2c", error: null },
+        result: { ...base, request_id: "test-render-new-8b2c", frames_verified: 10, folder: "C:\\Users\\you\\AppData\\Local\\Reelwright\\bridge\\data\\renders\\test-render-new-8b2c", error: null },
       },
     ].filter((done) => !dismissed().includes(done.request_id)),
     revision: 7,
@@ -215,21 +215,21 @@ function renderState(q: URLSearchParams) {
 const dismissed = () => (window as unknown as { __dismissed?: string[] }).__dismissed ?? [];
 
 /**
- * ?render=race: the snapshot is taken while a test render on AntonPC is still
+ * ?render=race: the snapshot is taken while a test render on RenderPC is still
  * running (frame 4 of 10, revision 5), and its answer takes a while to arrive.
  * The job ends meanwhile: its render-done event arrives before the snapshot.
  */
 async function raceState() {
   const request_id = "test-render-race-5d1e";
   const snapshot = {
-    active: [{ helper_id: "antonpc", request_id, started_at: 1764050500, phase: "running", frame: 4, total: 10, message: "", frame_seconds: [1.1, 1.0, 1.2, 1.1], cancel: "not_requested", revision: 5 }],
+    active: [{ helper_id: "renderpc", request_id, started_at: 1764050500, phase: "running", frame: 4, total: 10, message: "", frame_seconds: [1.1, 1.0, 1.2, 1.1], cancel: "not_requested", revision: 5 }],
     finished: [],
     revision: 5,
   };
   setTimeout(() => {
     void emit("render-done", {
-      helper_id: "antonpc", request_id, passed: null, frames_verified: 10, frames: [], thumbnails_skipped: 0,
-      folder: `C:\\Users\\Ben\\AppData\\Local\\Reelwright\\bridge\\data\\renders\\${request_id}`, cancel: "not_requested", error: null, reconciled: null,
+      helper_id: "renderpc", request_id, passed: null, frames_verified: 10, frames: [], thumbnails_skipped: 0,
+      folder: `C:\\Users\\you\\AppData\\Local\\Reelwright\\bridge\\data\\renders\\${request_id}`, cancel: "not_requested", error: null, reconciled: null,
     });
   }, 300);
   await new Promise((r) => setTimeout(r, 1500));
@@ -713,9 +713,9 @@ export function installPreview() {
           // As rw_studio::attach: an SVG goes as its code, up to 4 MB.
           const svg = /\.svg$/i.test(name);
           const big = svg && Number(args.bytes) > 4 * 1024 * 1024;
-          disk.set(`C:\\Users\\Ben\\AppData\\Local\\DeloresStudio\\Reelwright\\inbox\\1\\${name}`, `${name} as dropped (${Number(args.bytes)} bytes)`);
+          disk.set(`C:\\Users\\you\\AppData\\Local\\DeloresStudio\\Reelwright\\inbox\\1\\${name}`, `${name} as dropped (${Number(args.bytes)} bytes)`);
           return {
-            path: `C:\\Users\\Ben\\AppData\\Local\\DeloresStudio\\Reelwright\\inbox\\1\\${name}`, name, bytes: Number(args.bytes), supported: !big && !/\.(exe|zip)$/i.test(name),
+            path: `C:\\Users\\you\\AppData\\Local\\DeloresStudio\\Reelwright\\inbox\\1\\${name}`, name, bytes: Number(args.bytes), supported: !big && !/\.(exe|zip)$/i.test(name),
             note: big ? "SVG files over 4 MB cannot be sent" : svg ? "The session reads its code; attach a PNG too if it should see the drawing" : null,
           };
         }
@@ -727,7 +727,7 @@ export function installPreview() {
             const content = keptCopies.get(k.id);
             if (content === undefined || contentId(content) !== k.id)
               throw { kind: "refused", title: "A file this message carried is gone", detail: `${k.name} is no longer kept with this film, or it changed, so the message cannot be sent again exactly as it was.`, fix: "Write the message again and attach the file again." };
-            const path = `C:\\Users\\Ben\\AppData\\Local\\DeloresStudio\\Reelwright\\inbox\\r${++restaged}\\${k.name}`;
+            const path = `C:\\Users\\you\\AppData\\Local\\DeloresStudio\\Reelwright\\inbox\\r${++restaged}\\${k.name}`;
             disk.set(path, content);
             out.push({ path, name: k.name, bytes: k.bytes, supported: true, note: null });
           }
@@ -836,7 +836,7 @@ export function installPreview() {
           (w.__reportSaves ??= []).push(String(args.token));
           const shown = lastReport;
           if (!shown || args.token !== shown.token) throw { kind: "stale", title: "That report is no longer the one shown", detail: "A newer report was prepared after it.", fix: "Look at the report shown now, then save it." };
-          return { path: "C:\\Users\\Ben\\Downloads\\" + shown.filename, name: shown.filename, page_opened: true };
+          return { path: "C:\\Users\\you\\Downloads\\" + shown.filename, name: shown.filename, page_opened: true };
         }
         case "report_open_page":
         case "report_show_file": {
@@ -1201,7 +1201,7 @@ export function installPreview() {
         // The Machines view's bridge commands.
         case "this_computer":
           return {
-            hostname: "BEN-LAPTOP",
+            hostname: "STUDIO-PC",
             gpus: [{ name: "NVIDIA GeForce RTX 4090 Laptop GPU", vendor: "nvidia", vram_total_mb: 16376, vram_used_mb: 2100, driver: "596.21" }],
             disk_free_bytes: 31e9,
             disk_total_bytes: 1.9e12,
