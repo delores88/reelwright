@@ -434,6 +434,76 @@ fn the_graphics_card_encodes_when_it_can() {
     assert!(!said(&out).contains("nvenc"));
 }
 
+/// The graphics card's H.264 encoder takes frames up to 4096 px wide and tall (NVENC's limit).
+/// A save or a preview copy of a bigger frame fails there, really, and is made again on the
+/// processor without a word: the same length, codec, pixel format and size as one made on the
+/// processor from the start.
+#[test]
+#[ignore]
+fn what_the_card_refuses_is_made_on_the_processor() {
+    if !crate::effects::gpu::works(&ff(), "h264_nvenc") {
+        println!("no NVENC on this PC: there is no card to fall back from");
+        return;
+    }
+    let said = |f: &Path| String::from_utf8_lossy(&Command::new(ff()).arg("-hide_banner").arg("-i").arg(f).output().unwrap().stderr).to_string();
+    // Why the encoder stopped, in its own words where it gave them, else ffmpeg's last line.
+    let last = |o: &std::process::Output| {
+        let text = String::from_utf8_lossy(&o.stderr).to_string();
+        let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let own = |l: &&&str| l.contains("nvenc @") || (l.contains("nvenc") && (l.contains("Invalid") || l.contains("rror")));
+        lines.iter().find(own).or(lines.last()).copied().unwrap_or("").to_owned()
+    };
+
+    // A save: a panorama 4352 px wide, with sound, saved with "Save faster on the graphics card".
+    let (film, clip) = film_with("pano.mp4", &[
+        "-f", "lavfi", "-i", "testsrc2=s=4352x256:r=30:d=3", "-f", "lavfi", "-i", "sine=f=440:d=3:sample_rate=48000",
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+    ]);
+    let e = Edits { exposure: 0.2, gpu: true, ..Default::default() };
+    let p = finish::probe(&ff(), &clip).unwrap();
+    // The save is set for the card...
+    let mut set = e.clone();
+    finish::prepare(&ff(), film.path(), &clip, &p, &mut set, |_| {}).unwrap();
+    assert!(set.ready.nvenc, "the graphics card should have been chosen");
+    let args = finish::arguments(&clip, &film.path().join("tried.mp4"), &set, &p, &[]).unwrap();
+    assert!(args.iter().any(|a| a == "h264_nvenc"), "{args:?}");
+    // ...and the card refuses it.
+    let tried = Command::new(ff()).args(&args).stdin(Stdio::null()).output().unwrap();
+    println!("the card on the 4352x256 save: {}", last(&tried));
+    assert!(!tried.status.success(), "the card made a 4352 px wide frame after all");
+    // Saving it anyway works, on the processor, and matches a save made there from the start.
+    let fell = save(film.path(), &clip, &e);
+    let cpu = save(film.path(), &clip, &Edits { gpu: false, ..e.clone() });
+    let (a, b) = (finish::probe(&ff(), &fell).unwrap(), finish::probe(&ff(), &cpu).unwrap());
+    let (sa, sb) = ((rgb_at(&fell, 1.0).1, rgb_at(&fell, 1.0).2), (rgb_at(&cpu, 1.0).1, rgb_at(&cpu, 1.0).2));
+    println!(
+        "saved after the card refused: {:.2}s {:?} {:?} {:?} {}x{} (encoded by {}); on the processor from the start: {:.2}s {:?} {:?} {:?} {}x{}",
+        a.seconds, a.vcodec, a.pix_fmt, a.acodec, sa.0, sa.1, if said(&fell).contains("nvenc") { "the graphics card" } else { "the processor" },
+        b.seconds, b.vcodec, b.pix_fmt, b.acodec, sb.0, sb.1
+    );
+    assert!(!said(&fell).contains("nvenc") && said(&fell).contains("libx264"), "{}", said(&fell));
+    assert_eq!(fell.extension(), cpu.extension());
+    assert_eq!((&a.vcodec, &a.pix_fmt, &a.acodec, sa), (&b.vcodec, &b.pix_fmt, &b.acodec, sb));
+    assert!((a.seconds - b.seconds).abs() < 0.05 && (a.seconds - 3.0).abs() < 0.1, "{} vs {}", a.seconds, b.seconds);
+    assert_eq!(sa, (4352, 256));
+
+    // A preview copy: a ProRes clip 4352 px tall (scaled to at most 1920 px wide, so still too tall).
+    let (film2, tall) = film_with("tall.mov", &["-f", "lavfi", "-i", "testsrc2=s=256x4352:r=30:d=2", "-c:v", "prores_ks", "-profile:v", "0", "-pix_fmt", "yuv422p10le"]);
+    let tried = Command::new(ff()).args(crate::playable::arguments_on(&tall, &film2.path().join("tried.mp4"), false, None, true)).stdin(Stdio::null()).output().unwrap();
+    println!("the card on the 256x4352 preview: {}", last(&tried));
+    assert!(!tried.status.success(), "the card made a 4352 px tall frame after all");
+    let shown = crate::playable::for_player(Some(&ff()), film2.path(), &tall, |_| {}).unwrap();
+    let (src, pv) = (finish::probe(&ff(), &tall).unwrap(), finish::probe(&ff(), &shown).unwrap());
+    let size = (rgb_at(&shown, 1.0).1, rgb_at(&shown, 1.0).2);
+    println!(
+        "preview after the card refused: {} {:.2}s (the clip {:.2}s) {:?} {:?} {}x{} (encoded by {})",
+        shown.file_name().unwrap().to_string_lossy(), pv.seconds, src.seconds, pv.vcodec, pv.pix_fmt, size.0, size.1,
+        if said(&shown).contains("nvenc") { "the graphics card" } else { "the processor" }
+    );
+    assert!(shown != tall && crate::playable::playable("mp4", &pv) && !said(&shown).contains("nvenc"));
+    assert!((pv.seconds - src.seconds).abs() < 0.05 && size == (256, 4352));
+}
+
 #[test]
 #[ignore]
 fn stems_come_out_of_the_timeline_lined_up() {
