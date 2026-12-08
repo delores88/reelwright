@@ -343,6 +343,14 @@ fn new_edits_name_audio_tracks_by_what_is_on_them() {
     let t = starting(film, Start::Assets, probe);
     assert_eq!(tracks(&t), ["V1 V1", "A1 Dialogue", "A2 Music"]);
     assert_eq!(placed(&t), ["A2 assets/song.wav 0"]);
+    // Effects alone are one Effects track, also A2.
+    std::fs::remove_file(film.join("assets/song.wav")).unwrap();
+    std::fs::create_dir_all(film.join("assets/sfx")).unwrap();
+    std::fs::write(film.join("assets/sfx/door.wav"), b"x").unwrap();
+    let t = starting(film, Start::Assets, probe);
+    assert_eq!(tracks(&t), ["V1 V1", "A1 Dialogue", "A2 Effects"]);
+    assert_eq!(placed(&t), ["A2 assets/sfx/door.wav 0"]);
+    validate(&t).unwrap();
     // An empty edit has nothing on its tracks to name them by.
     assert_eq!(tracks(&starting(film, Start::Empty, probe)), ["V1 V1", "A1 A1"]);
 }
