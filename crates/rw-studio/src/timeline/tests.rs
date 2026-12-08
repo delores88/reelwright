@@ -293,6 +293,96 @@ fn set_by_hand_lists_survive_load_and_save_and_the_clips_still_render() {
     assert_eq!(pic.effects["set_by_hand"].as_array().map(Vec::len), Some(4));
 }
 
+/// Set by hand, kept (docs/TIMELINE.md section 2): when the chat writes the edit itself and
+/// changes a value the user set by hand while its path is still listed, the watcher puts the
+/// user's value back in the file and says so; a write that also takes the path off the list (the
+/// user asked the chat) stays; items with hand-set values that the write took away are named.
+/// Undo still takes the chat's whole change back.
+#[test]
+fn the_watcher_keeps_hand_set_values_the_chat_changed_unasked() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let path = film.join(FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        r#"{ "version": 1, "fps": 30, "tracks": [
+  { "id": "V1", "kind": "video", "items": [
+    { "id": "c1", "kind": "clip", "source": "assets/A.mov", "in": 0, "out": 4, "at": 0, "speed": 1, "link": "c1a",
+      "effects": { "exposure": 0.4, "warmth": 0.1, "set_by_hand": ["exposure", "item.speed"] } } ] },
+  { "id": "V2", "kind": "video", "items": [
+    { "id": "t1", "kind": "title", "text": "Opening day", "at": 0, "duration": 3, "effects": { "set_by_hand": ["item.text"] } } ] },
+  { "id": "A1", "kind": "audio", "items": [
+    { "id": "c1a", "kind": "clip", "source": "assets/A.mov", "in": 0, "out": 4, "at": 0, "link": "c1",
+      "effects": { "audio": { "cleanup": 1 }, "set_by_hand": ["audio.cleanup"] } } ] } ] }"#,
+    )
+    .unwrap();
+    let opened = load(film).unwrap();
+    let user = opened.timeline.unwrap();
+    let json = |b: &[u8]| -> Value { serde_json::from_slice(b).unwrap() };
+    let on_disk = || json(&std::fs::read(&path).unwrap());
+    let chat_writes = |f: &dyn Fn(&mut Value)| {
+        let mut v = on_disk();
+        f(&mut v);
+        std::fs::write(&path, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+    };
+
+    // 1. The chat makes the sound "clean" and warmer, slows the clip down and retitles: cleanup,
+    // speed and the title's text were the user's, so they come back; warmth wasn't, so it stays.
+    chat_writes(&|v| {
+        v["tracks"][0]["items"][0]["speed"] = json!(0.5);
+        v["tracks"][0]["items"][0]["effects"]["warmth"] = json!(0.5);
+        v["tracks"][1]["items"][0]["text"] = json!("Grand opening");
+        v["tracks"][2]["items"][0]["effects"]["audio"]["cleanup"] = json!(0.35);
+    });
+    let o = outside_change(film).expect("the chat's write is seen");
+    let kept: Vec<(&str, &str, Value)> = o.by_hand.kept.iter().map(|k| (k.item.as_str(), k.field.as_str(), k.value.clone())).collect();
+    assert_eq!(kept, vec![("c1", "item.speed", json!(1.0)), ("t1", "item.text", json!("Opening day")), ("c1a", "audio.cleanup", json!(1))]);
+    assert!(o.by_hand.replaced.is_empty());
+    let now = on_disk();
+    assert_eq!(now["tracks"][0]["items"][0]["speed"], json!(1.0));
+    assert_eq!(now["tracks"][1]["items"][0]["text"], json!("Opening day"));
+    assert_eq!(now["tracks"][2]["items"][0]["effects"]["audio"]["cleanup"], json!(1));
+    assert_eq!(now["tracks"][0]["items"][0]["effects"]["warmth"], json!(0.5), "the chat's own setting stays");
+    assert_eq!(now["tracks"][2]["items"][0]["effects"]["set_by_hand"], json!(["audio.cleanup"]));
+    assert_eq!(o.revision, revision_of(&std::fs::read(&path).unwrap()), "the revision is the file as put back");
+    // The app's own write is not an outside change, and a save over that revision works.
+    assert_eq!(outside_change(film), None);
+    assert!(save(film, &parse(&std::fs::read(&path).unwrap()).unwrap(), &o.revision).is_ok());
+    // Undo takes the chat's change back to the user's edit.
+    assert_eq!(undo(film).unwrap().timeline.unwrap(), user);
+    assert!(undo(film).is_err(), "one Undo step for the chat's write and the app's putting back");
+    assert_eq!(outside_change(film), None);
+
+    // 2. The user asked the chat for less cleanup: it changed the value and took the path off the
+    // list, so the write stays as it is and nothing is reported.
+    chat_writes(&|v| {
+        let fx = &mut v["tracks"][2]["items"][0]["effects"];
+        fx["audio"]["cleanup"] = json!(0.5);
+        fx.as_object_mut().unwrap().remove("set_by_hand");
+    });
+    let written = std::fs::read(&path).unwrap();
+    let o = outside_change(film).expect("seen");
+    assert!(o.by_hand.is_empty(), "{:?}", o.by_hand);
+    assert_eq!(std::fs::read(&path).unwrap(), written, "the chat's write is left as it is");
+
+    // 3. The chat makes the edit anew: the clip and the title with hand-set values go. Nothing is
+    // put back into the new edit; both are named, and Undo brings them back.
+    let before = std::fs::read(&path).unwrap();
+    chat_writes(&|v| {
+        v["tracks"][0]["items"] = json!([{ "id": "n1", "kind": "clip", "source": "assets/A.mov", "in": 0, "out": 2, "at": 0 }]);
+        v["tracks"][1]["items"] = json!([]);
+    });
+    let written = std::fs::read(&path).unwrap();
+    let o = outside_change(film).expect("seen");
+    let gone: Vec<(&str, &str, Vec<String>)> = o.by_hand.replaced.iter().map(|r| (r.item.as_str(), r.kind.as_str(), r.fields.clone())).collect();
+    assert_eq!(gone, vec![("c1", "clip", vec!["exposure".to_owned(), "item.speed".to_owned()]), ("t1", "title", vec!["item.text".to_owned()])]);
+    assert!(o.by_hand.kept.is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(), written);
+    undo(film).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before, "Undo brings the items back");
+}
+
 #[test]
 fn new_edits_start_from_the_chats_clips_or_the_assets() {
     let dir = tempfile::tempdir().unwrap();

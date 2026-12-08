@@ -163,3 +163,16 @@ export function keptWords(kept: { field: string; value: unknown }[]): string {
   const list = uniq.length === 1 ? uniq[0] : `${uniq.slice(0, -1).join(", ")} and ${uniq[uniq.length - 1]}`;
   return `Kept your ${list}`;
 }
+
+/** "The chat replaced 2 clips and a title you'd adjusted by hand. Undo brings them back." */
+export function goneWords(gone: { kind: string }[]): string {
+  if (!gone.length) return "";
+  const count = new Map<string, number>();
+  for (const g of gone) count.set(g.kind, (count.get(g.kind) ?? 0) + 1);
+  const parts = [...count].map(([kind, n]) => {
+    const word = kind === "image" ? "picture" : kind;
+    return n === 1 ? `a ${word}` : `${n} ${word}s`;
+  });
+  const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  return `The chat replaced ${list} you'd adjusted by hand. Undo brings ${gone.length === 1 ? "it" : "them"} back.`;
+}

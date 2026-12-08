@@ -6,6 +6,7 @@
 //!
 //! - [`render`]: one ffmpeg filter graph for the whole edit, encoded like Finish.
 //! - [`interchange`]: OpenTimelineIO, FCPXML 1.10, Premiere's FCP7 XML and CMX 3600 EDL.
+//! - [`byhand`]: the values the user set by hand, which a write from the chat doesn't change unasked.
 //!
 //! Unknown keys anywhere in the file (and unknown item kinds) are kept as they are, so a newer
 //! Reelwright's or the chat's additions survive a save from this one.
@@ -20,6 +21,7 @@ use std::{
     time::SystemTime,
 };
 
+pub mod byhand;
 pub mod interchange;
 pub mod render;
 mod xml;
@@ -752,6 +754,22 @@ pub fn undo(film: &Path) -> Result<Opened> {
 /// edit since this process last read or wrote it. The edit as it was before their change is kept
 /// as a version, so Undo takes their change back. The first check of a film only remembers it.
 pub fn changed_outside(film: &Path) -> Option<String> {
+    outside_change(film).map(|o| o.revision)
+}
+
+/// What the watcher found when someone else (the chat) wrote the edit.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Outside {
+    /// The edit's revision now.
+    pub revision: String,
+    /// The user's hand-set values the app put back, and the items with such values that went.
+    pub by_hand: byhand::ByHand,
+}
+
+/// `changed_outside`, with what was kept of the values the user set by hand: one the write changed
+/// while its path is still in the item's `set_by_hand` is put back in the file, which the app
+/// then writes itself (docs/TIMELINE.md section 2).
+pub fn outside_change(film: &Path) -> Option<Outside> {
     let mut seen = seen_lock();
     let now = stamp(film);
     let known = seen.get(film);
@@ -769,9 +787,46 @@ pub fn changed_outside(film: &Path) -> Option<String> {
         k.stamp = now;
         return None;
     }
+    let before = known.bytes.clone();
+    let Some((on_disk, by_hand)) = keep_by_hand(film, before.as_deref(), bytes.as_deref()) else {
+        // Written again meanwhile: the next look starts from what was known before both writes.
+        return None;
+    };
     keep_before_outside_change(&seen, film, bytes.as_deref());
-    remember(&mut seen, film, bytes);
-    Some(revision)
+    let revision = on_disk.as_deref().map(revision_of).unwrap_or_default();
+    remember(&mut seen, film, on_disk);
+    Some(Outside { revision, by_hand })
+}
+
+/// An edit's file as JSON, with every key its model knows filled in, so two edits compare by
+/// what they say. None when it isn't an edit this version can read.
+fn as_json(bytes: &[u8]) -> Option<Value> {
+    serde_json::to_value(parse(bytes).ok()?).ok()
+}
+
+/// Put back the user's hand-set values that `now` (the chat's write) changed while their paths
+/// are still listed, and write the edit so. Returns the edit as it now is on disk and what was
+/// kept; None when a value was to be put back but the file was written again meanwhile.
+fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Option<(Option<Vec<u8>>, byhand::ByHand)> {
+    let as_written = now.map(<[u8]>::to_vec);
+    let (Some(old), Some(mut new)) = (before.and_then(as_json), now.and_then(as_json)) else {
+        return Some((as_written, byhand::ByHand::default()));
+    };
+    let mut kept = byhand::keep(&old, &mut new);
+    if kept.kept.is_empty() {
+        return Some((as_written, kept));
+    }
+    // Only over the very write that was read: a newer one is looked at next time.
+    if read(film).ok().flatten().as_deref() != now {
+        return None;
+    }
+    match serde_json::from_value::<Timeline>(new).ok().filter(|t| validate(t).is_ok()).and_then(|t| to_bytes(&t).ok()) {
+        Some(fixed) if write_atomic(film, &fixed).is_ok() => Some((Some(fixed), kept)),
+        _ => {
+            kept.kept.clear();
+            Some((as_written, kept))
+        }
+    }
 }
 
 /// What a new edit starts from.

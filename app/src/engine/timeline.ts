@@ -108,10 +108,12 @@ export const timeline = {
   onKept: (handler: (e: KeptByHand) => void): Promise<UnlistenFn> => listen<KeptByHand>("rw-kept-by-hand", (m) => handler(m.payload)),
 };
 
-/** `rw-kept-by-hand`: each value the chat wrote over a path set by hand, which the app kept. */
+/** `rw-kept-by-hand`: each value the chat wrote over a path set by hand, which the app kept, and
+ * the items with values set by hand that the chat's write took away (a clip with its sound is one). */
 export interface KeptByHand {
   path: string;
   kept: { item: string; field: string; value: unknown }[];
+  replaced?: { item: string; kind: string; fields: string[] }[];
 }
 
 /** True when a refusal is the stale-revision one (the file changed since it was read). */

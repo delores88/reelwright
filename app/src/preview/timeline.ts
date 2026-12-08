@@ -335,4 +335,6 @@ export const hooks = {
   },
   /** The app kept values set by hand that the chat changed unasked (te-ai-settings' rw-kept-by-hand). */
   keptByHand: (kept: { item: string; field: string; value: unknown }[], path = lastPath) => emit("rw-kept-by-hand", { path, kept }),
+  /** The chat's write took away items with values set by hand (the same event's `replaced`). */
+  goneByHand: (replaced: { item: string; kind: string; fields: string[] }[], path = lastPath) => emit("rw-kept-by-hand", { path, kept: [], replaced }),
 };

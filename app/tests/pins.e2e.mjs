@@ -265,6 +265,28 @@ await check("6. the app's kept-value event shows one quiet line in the dock it's
   return `"${text}" (faint, no box); then "${insText}" and "${lookText}"`;
 });
 
+await check("6b. items set by hand that a chat write took away get one quiet line in the Edit dock, which Undo answers", async () => {
+  // A clip and its sound count once (the engine joins them); two clips and a title here.
+  await page.evaluate(() =>
+    window.__rwPreview.goneByHand([
+      { item: "clip-2", kind: "clip", fields: ["exposure", "gain_db"] },
+      { item: "clip-3", kind: "clip", fields: ["audio.cleanup"] },
+      { item: "title-1", kind: "title", fields: ["item.text"] },
+    ]),
+  );
+  await page.waitForFunction(() => document.querySelector(".edins .kept")?.textContent?.includes("The chat replaced"), null, { timeout: 3000 });
+  const text = (await ins.locator(".kept").innerText()).trim();
+  assert(text === "The chat replaced 2 clips and a title you'd adjusted by hand. Undo brings them back.", `the inspector says "${text}"`);
+  assert(!(await look.locator(".kept").count()) && !(await mixer.locator(".kept").count()), "the Look or the Mixer shows it too");
+  // One item: "a clip ... brings it back".
+  await page.evaluate(() => window.__rwPreview.goneByHand([{ item: "clip-2", kind: "clip", fields: ["exposure"] }]));
+  await page.waitForFunction(() => document.querySelector(".edins .kept")?.textContent?.includes("brings it back"), null, { timeout: 3000 });
+  const one = (await ins.locator(".kept").innerText()).trim();
+  assert(one === "The chat replaced a clip you'd adjusted by hand. Undo brings it back.", `one item: "${one}"`);
+  await ins.screenshot({ path: join(SHOTS, `pins-replaced-${THEME}.png`) });
+  return `"${text}"; then "${one}"`;
+});
+
 await check("7. a change in the Edit inspector lists the item's field; its pin lets the AI set it again", async () => {
   await select("title-1");
   const text = ins.locator("label.edf", { hasText: "Text" }).locator("input");

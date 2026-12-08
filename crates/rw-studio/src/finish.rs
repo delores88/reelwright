@@ -50,6 +50,10 @@ pub struct Edits {
     pub motion: crate::effects::motion::Motion,
     /// Encode H.264 and HEVC on the graphics card when it can (rw_studio::effects::gpu).
     pub gpu: bool,
+    /// The paths of the values the user set by hand (`audio.cleanup`, `color.gain`), sorted; the
+    /// film's chat leaves those as they are unless the user asks it (docs/TIMELINE.md section 2).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub set_by_hand: Vec<String>,
     /// What `prepare` found for this render: the LUT file, the camera's motion, the frame rate.
     #[serde(skip)]
     pub ready: crate::effects::Ready,
@@ -656,6 +660,17 @@ pub fn scopes(ffmpeg: &Path, film: &Path, input: &Path, at: f64, e: &Edits) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Finish keeps the paths the user set by hand (docs/TIMELINE.md section 2): the dock sends
+    /// them with Save and they come back; edits without any have no list in their JSON.
+    #[test]
+    fn edits_keep_the_paths_set_by_hand() {
+        let e: Edits = serde_json::from_str(r#"{"exposure":0.3,"audio":{"cleanup":1},"set_by_hand":["audio.cleanup","exposure"]}"#).unwrap();
+        assert_eq!(e.set_by_hand, ["audio.cleanup", "exposure"]);
+        let back = serde_json::to_value(&e).unwrap();
+        assert_eq!(back["set_by_hand"], serde_json::json!(["audio.cleanup", "exposure"]));
+        assert!(serde_json::to_value(Edits::default()).unwrap().get("set_by_hand").is_none());
+    }
 
     /// Pruning keeps the newest measurements, never one in use, and never a half-made one.
     #[test]
