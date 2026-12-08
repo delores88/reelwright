@@ -177,7 +177,7 @@ export function chooseModel(key: string) {
 }
 
 /**
- * The AI that answers or writes: the composer's choice, or Auto's pick. Claude is the default (Ben,
+ * The AI that answers or writes: the composer's choice, or Auto's pick. Claude is the default (the owner,
  * 2026-11-25: "Claude is the marquee"): Auto picks Claude whenever Claude is signed in, and Codex only
  * when Claude is not and Codex is. With neither signed in it is Claude, so the sign-in card names Claude.
  */
@@ -911,7 +911,7 @@ export function previewCommandCard(key: string) {
     kind: "question",
     origin: "director",
     who: "Bash",
-    text: 'cd "C:/Users/Ben/Films/Launch" && mkdir -p out && ffmpeg -hide_banner -loglevel error -i review/01-the-maze.png -i review/02-the-fold.png -i review/03-the-exploded-app.png -i review/04-every-screen.png -filter_complex "[0:v]scale=960:540[a];[1:v]scale=960:540[b];[2:v]scale=960:540[c];[3:v]scale=960:540[d];[a][b][c][d]xstack=inputs=4:layout=0_0|w0_0|0_h0|w0_h0" -frames:v 1 out/3d-style-sheet.png',
+    text: 'cd "C:/Users/you/Films/Launch" && mkdir -p out && ffmpeg -hide_banner -loglevel error -i review/01-the-maze.png -i review/02-the-fold.png -i review/03-the-exploded-app.png -i review/04-every-screen.png -filter_complex "[0:v]scale=960:540[a];[1:v]scale=960:540[b];[2:v]scale=960:540[c];[3:v]scale=960:540[d];[a][b][c][d]xstack=inputs=4:layout=0_0|w0_0|0_h0|w0_h0" -frames:v 1 out/3d-style-sheet.png',
     options: ["Allow", "Deny"],
     allowText: false,
     qid: "harness:preview:approval-2",
@@ -947,7 +947,7 @@ async function runTurn(key: string, m: SentMessage, via: "claude" | "codex", lab
   let turn: DirectorTurn | null = null;
   try {
     if (isHarness(key) && !m.draft) {
-      // Every film chat bypasses permissions (Ben, 0.4.3: "All chats should be set to bypass permissions"),
+      // Every film chat bypasses permissions (the owner, 0.4.3: "All chats should be set to bypass permissions"),
       // as Claude Code and Codex allow: the session never stops to ask before a command.
       const cid = currentChat(key);
       const h = await studio.harnessSend(key, rid, cid, via, m.text, m.model, m.model ? m.effort : null, m.behavior, m.attach, "bypass");

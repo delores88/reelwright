@@ -4,7 +4,7 @@
 //! downloads, checks and installs Blender for the helper's user. Ignored unless asked for.
 //!
 //! ```text
-//! set RW_LIVE_TARGET=antonpc                (an entry in your SSH config)
+//! set RW_LIVE_TARGET=renderpc                (an entry in your SSH config)
 //! set RW_LIVE_FINGERPRINT=SHA256:...        (read on the helper itself)
 //! set RW_LIVE_WORKER=C:\...\rw-worker.exe
 //! cargo test -p rw-bridge --test live_blender -- --ignored --nocapture

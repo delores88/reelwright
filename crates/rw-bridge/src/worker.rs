@@ -864,16 +864,16 @@ mod tests {
             (codes::STORAGE, ErrorKind::WorkerFailed),
             ("<script>alert(1)</script>", ErrorKind::WorkerFailed),
         ] {
-            let card = coded("AntonPC", code);
+            let card = coded("RenderPC", code);
             assert_eq!(card.kind, kind, "{code}");
             // An unknown word is never echoed.
             assert!(!serde_json::to_string(&card).unwrap().contains("script"));
         }
         // An interrupted job is reported as unknown and never re-run.
-        assert!(coded("AntonPC", codes::INTERRUPTED).detail.contains("did not run it again"));
+        assert!(coded("RenderPC", codes::INTERRUPTED).detail.contains("did not run it again"));
         // "No record" is not advice to run the job again: absence is not
         // proof that it never ran.
-        let none = coded("AntonPC", codes::NOT_FOUND);
+        let none = coded("RenderPC", codes::NOT_FOUND);
         assert!(!none.fix.contains("again") && none.detail.contains("doesn't show whether it ran"), "{none:?}");
         // A worker built before the admission gate reports the same version
         // number; it is refused with a repair card, never used.
@@ -882,36 +882,36 @@ mod tests {
         ))
         .unwrap();
         assert!(!old.admission_gate);
-        let refused = current("AntonPC", old.clone()).unwrap_err();
+        let refused = current("RenderPC", old.clone()).unwrap_err();
         assert!(refused.kind == ErrorKind::WorkerFailed && refused.fix.contains("Repair worker"), "{refused:?}");
-        assert!(current("AntonPC", WorkerStatus { admission_gate: true, ..old.clone() }).is_err(), "gated, but from before whole inventories and owners");
+        assert!(current("RenderPC", WorkerStatus { admission_gate: true, ..old.clone() }).is_err(), "gated, but from before whole inventories and owners");
         // The seventh and eighth passes' workers report the same version and
         // protocol, and only the eighth retires cleaned ids: neither says so,
         // so both are sent to Repair (the follow-up to the eighth review).
         let eighth = WorkerStatus { admission_gate: true, protocol: crate::protocol::PROTOCOL, ..old.clone() };
-        let refused = current("AntonPC", eighth.clone()).unwrap_err();
+        let refused = current("RenderPC", eighth.clone()).unwrap_err();
         assert!(refused.title.ends_with("needs repair") && refused.fix.contains("Repair worker"), "{refused:?}");
         let other = WorkerStatus { capabilities: vec!["something_else".into()], ..eighth.clone() };
-        assert!(current("AntonPC", other).is_err());
+        assert!(current("RenderPC", other).is_err());
         // The ninth pass's worker retired cleaned ids but can't decode the
         // retiring cancel and clean: it is sent to Repair too.
         let ninth = WorkerStatus { capabilities: vec!["something_else".into(), crate::protocol::capability::RETIRES_CLEANED_IDS.into()], ..eighth.clone() };
-        assert!(current("AntonPC", ninth).unwrap_err().fix.contains("Repair worker"));
+        assert!(current("RenderPC", ninth).unwrap_err().fix.contains("Repair worker"));
         let capable = WorkerStatus {
             capabilities: vec!["something_else".into(), crate::protocol::capability::RETIRES_CLEANED_IDS.into(), crate::protocol::capability::RETIRING_REQUESTS.into()],
             ..eighth
         };
-        assert!(current("AntonPC", capable).is_ok());
+        assert!(current("RenderPC", capable).is_ok());
         // A cancel of a job that ended and a clean of one that hasn't each
         // say so, and neither is mistaken for a refusal that proves anything.
         for code in [codes::NOT_RUNNING, codes::NOT_FINISHED] {
-            let card = coded("AntonPC", code);
-            assert!(card.kind == ErrorKind::JobFailed && card.title.contains("AntonPC") && card.worker_code() == Some(code), "{card:?}");
+            let card = coded("RenderPC", code);
+            assert!(card.kind == ErrorKind::JobFailed && card.title.contains("RenderPC") && card.worker_code() == Some(code), "{card:?}");
         }
         // The card remembers the worker's word, so a caller can tell an
         // explicit "already running" from every other refusal.
-        assert_eq!(coded("AntonPC", codes::ALREADY_RUNNING).worker_code(), Some(codes::ALREADY_RUNNING));
-        assert_eq!(coded("AntonPC", "<script>").worker_code(), None);
+        assert_eq!(coded("RenderPC", codes::ALREADY_RUNNING).worker_code(), Some(codes::ALREADY_RUNNING));
+        assert_eq!(coded("RenderPC", "<script>").worker_code(), None);
     }
 
     #[test]

@@ -221,7 +221,7 @@ mod tests {
             (DialError::NotStarted, ErrorKind::Local),
         ];
         for (error, kind) in cases {
-            let card = explain("AntonPC", &error);
+            let card = explain("RenderPC", &error);
             assert_eq!(card.kind, kind, "{error:?}");
             assert!(!card.title.is_empty() && !card.detail.is_empty() && !card.fix.is_empty());
             let shown = serde_json::to_string(&card).unwrap();
@@ -236,7 +236,7 @@ mod tests {
     #[test]
     fn a_drop_after_sign_in_never_claims_the_task_stopped_or_failed() {
         let card = explain(
-            "AntonPC",
+            "RenderPC",
             &failed(Failure::Dropped(Phase::Session), "Connection reset by 192.0.2.5 port 22\r\n", true),
         );
         assert_eq!(card.kind, ErrorKind::ResultUnknown);

@@ -374,7 +374,7 @@ pub struct WriterProgress {
     pub budget_seconds: u32,
 }
 
-// Rough costs on Ben's laptop (spikes/s9-core): used until this run has measured its own.
+// Rough costs on the development laptop (spikes/s9-core): used until this run has measured its own.
 const SCRIPT_S: f64 = 14.0;
 const PREPARE_S: f64 = 2.0;
 /// rw hashes the 1 GB voice model once per film before the first narration (about 3 s, release build).
