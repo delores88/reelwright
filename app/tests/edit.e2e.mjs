@@ -443,6 +443,47 @@ await check("a save on a stale base is refused and the newest version shows", as
   return "refused save → note shown, the chat's version is on screen";
 });
 
+await check("the Transcript panel hears every save and undo (rw-timeline-saved), and the dock takes the panel's cuts", async () => {
+  await page.evaluate(() => {
+    window.__heard = [];
+    window.addEventListener("rw-timeline-saved", (e) => window.__heard.push(structuredClone(e.detail)));
+  });
+  const heard = () => page.evaluate(() => window.__heard);
+  const path = await page.evaluate(() => window.__rwPreview.timelinePath());
+  // A save from the dock (a marker) is announced with the file's new revision and timeline.
+  await focusLanes(page);
+  let r0 = await rev(page);
+  await page.keyboard.press("m");
+  let tl = await saved(page, r0);
+  await page.waitForFunction(() => window.__heard.length > 0);
+  let last = (await heard()).at(-1);
+  assert(last.path === path && last.revision === (await rev(page)), `save: event ${JSON.stringify([last.path, last.revision])}, file ${path} rev ${await rev(page)}`);
+  assert(JSON.stringify(last.timeline) === JSON.stringify(tl), "save: the event's timeline is not the file's");
+  // Undo too.
+  r0 = await rev(page);
+  await page.keyboard.press("Control+z");
+  tl = await saved(page, r0);
+  await page.waitForFunction((n) => window.__heard.length > n, (await heard()).length - 1);
+  last = (await heard()).at(-1);
+  assert(last.revision === (await rev(page)) && JSON.stringify(last.timeline) === JSON.stringify(tl), "undo was not announced with the file's revision");
+  // The panel cuts (here: the file is replaced and the event sent, as transcript_cut does). The dock
+  // shows it without reading the file again, and its next save is not refused.
+  const cut = await disk(page);
+  const t1 = cut.tracks.flatMap((t) => t.items).find((i) => i.id === "title-1");
+  t1.text = "Cut by the transcript";
+  const gets = (await calls(page)).filter((c) => c.cmd === "timeline_get").length;
+  const revision = await page.evaluate((tl) => window.__rwPreview.putTimeline(tl), cut);
+  await page.evaluate((d) => window.dispatchEvent(new CustomEvent("rw-timeline-saved", { detail: d })), { path, timeline: cut, revision });
+  await page.waitForFunction(() => [...document.querySelectorAll(".edit.k-ttl")].some((e) => e.textContent.includes("Cut by the transcript")), null, { timeout: 5000 });
+  assert((await calls(page)).filter((c) => c.cmd === "timeline_get").length === gets, "the dock read the file again instead of taking the event's timeline");
+  r0 = await rev(page);
+  await page.keyboard.press("m");
+  tl = await saved(page, r0);
+  assert(!/changed since you opened it/i.test((await page.locator(".ednote").textContent().catch(() => "")) ?? ""), "the next save was refused as stale");
+  assert(find(tl, "title-1").text === "Cut by the transcript", "the next save dropped the panel's change");
+  return `save and undo announced with the file's revision; the panel's cut shown without a reload, next save on revision ${revision} accepted`;
+});
+
 await check("Preview renders and plays the edit in the player", async () => {
   await page.locator(".edhb button", { hasText: "Preview" }).click();
   await page.waitForFunction(() => window.__rwPreview.timelineCalls().some((c) => c.cmd === "timeline_render" && c.args.quality === "preview"), null, { timeout: 5000 });

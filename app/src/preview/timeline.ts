@@ -118,6 +118,25 @@ function filmOf(path: string): FilmEdit {
   }
   return films[path];
 }
+/**
+ * This mock's store, for the other preview mocks that change the edit (the Transcript panel's
+ * transcript_cut): read a film's edit, and replace it the way a save does (the old one kept for
+ * Undo, a new revision). `put` returns the new revision, or null when the film has no edit.
+ */
+export const editStore = {
+  get: (path: string): { timeline: Timeline; revision: number } | null => {
+    const f = filmOf(path);
+    return f.tl ? { timeline: clone(f.tl), revision: f.rev } : null;
+  },
+  put: (path: string, timeline: Timeline): number | null => {
+    const f = filmOf(path);
+    if (!f.tl) return null;
+    f.versions.push(clone(f.tl));
+    f.tl = clone(timeline);
+    f.rev++;
+    return f.rev;
+  },
+};
 const refuse = (title: string, detail: string, fix: string, kind = "refused") => {
   throw { kind, title, detail, fix };
 };
@@ -226,6 +245,10 @@ export const hooks = {
   /** The film's edit as the pretend disk holds it now. */
   timeline: (path = lastPath) => clone(films[path]?.tl ?? null),
   timelineRevision: (path = lastPath) => films[path]?.rev ?? null,
+  /** The film path the dock last asked about (what rw-timeline-saved events carry). */
+  timelinePath: () => lastPath,
+  /** Another writer (a transcript cut) replaces the edit, as editStore.put. */
+  putTimeline: (timeline: Timeline, path = lastPath) => editStore.put(path, timeline),
   /** Every timeline command with its arguments, oldest first. */
   timelineCalls: () => clone(calls),
   /** Every accepted save: the base it carried, the revision it made, and the timeline. */

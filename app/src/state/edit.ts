@@ -113,6 +113,15 @@ export function commit(next: Timeline, keepRedo = false) {
   save(next);
 }
 
+/**
+ * Tell the rest of the window (the Transcript panel) that the file on disk is now this timeline at
+ * this revision, so its next change carries the right base. Every write from this store sends it;
+ * the listener below ignores a revision it already holds, so it does not loop.
+ */
+function announce(path: string, timeline: Timeline | null, revision: Revision) {
+  window.dispatchEvent(new CustomEvent("rw-timeline-saved", { detail: { path, timeline, revision } }));
+}
+
 function save(tl: Timeline) {
   const path = ed.path!;
   const g = gen;
@@ -121,7 +130,10 @@ function save(tl: Timeline) {
     try {
       if (g !== gen || ed.path !== path || ed.revision === null) return;
       const r = await api.save(path, tl, ed.revision);
-      if (g === gen) setEd("revision", r.revision);
+      if (g === gen) {
+        setEd("revision", r.revision);
+        announce(path, tl, r.revision);
+      }
     } catch (e) {
       if (g !== gen) return;
       // Anything queued behind this save was built on the refused state: it is dropped with it.
@@ -148,6 +160,7 @@ export async function undo() {
     redoStack.push(before);
     setEd({ revision: doc.revision, canUndo: true });
     setCurrent(doc.timeline);
+    announce(path, doc.timeline, doc.revision);
     say(null);
   } catch (e) {
     say(why(e, "Nothing to undo."));
@@ -175,6 +188,7 @@ export async function createEdit(from: NewFrom) {
     redoStack = [];
     setEd({ path, revision: doc.revision, loaded: true, canUndo: true, note: null });
     setCurrent(doc.timeline);
+    announce(path, doc.timeline, doc.revision);
     setSel([]);
     setPh(0);
   } catch (e) {
@@ -255,6 +269,7 @@ export async function importEdit(file: string) {
     redoStack = [];
     setEd({ path, revision: doc.revision, loaded: true, canUndo: true });
     setCurrent(doc.timeline);
+    announce(path, doc.timeline, doc.revision);
     setSel([]);
     say(`Imported ${file}. Undo puts the previous edit back.`);
   } catch (e) {
@@ -324,7 +339,7 @@ createRoot(() => {
   }
   // The Transcript panel cut words (transcript_cut saved the file): take its timeline as it is.
   window.addEventListener("rw-timeline-saved", (ev) => {
-    const d = (ev as CustomEvent<{ path: string; timeline: Timeline; revision: Revision }>).detail;
+    const d = (ev as CustomEvent<{ path: string; timeline: Timeline | null; revision: Revision }>).detail;
     if (!d || !ed.path || d.path !== ed.path || d.revision === ed.revision) return;
     void settled().then(() => {
       if (ed.path !== d.path) return;
