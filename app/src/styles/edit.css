@@ -70,6 +70,7 @@
 .edit.k-ttl .edlbl, .edit.k-img .edlbl { top: 50%; transform: translateY(-50%); background: none; }
 .edlbl .i { color: color-mix(in srgb, var(--k) 55%, var(--text)); }
 .edlbl em { flex: none; font-style: normal; color: var(--muted); }
+.dark .edlbl em { color: color-mix(in srgb, var(--muted) 40%, var(--text)); } /* the clip's colour sits under it: grey alone is too dim */
 .edit.narrow .edlbl { display: none; }
 .edstrip { position: absolute; left: 0; right: 0; top: 16px; bottom: 0; overflow: hidden; }
 .edth { position: absolute; top: 0; height: 100%; background: color-mix(in srgb, var(--k) 14%, var(--stage2)); box-shadow: inset -1px 0 0 rgba(0, 0, 0, .35); }
