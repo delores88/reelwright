@@ -403,9 +403,9 @@ export function PlayerBar(props: { narrow: boolean }) {
           <IB n="last" title="Go to end (End)" onClick={() => COMMANDS["play.last"].run()} />
         </div>
         <span class="grow" />
-        <button type="button" class="tbn pl" title="Add a note at the playhead (N)" onClick={addNote}>
+        <button type="button" class="tbn pl" title="Add a note at the playhead (N)" aria-label="Add note" aria-keyshortcuts="N" onClick={addNote}>
           <I n="noteadd" s="s" />
-          Add note <span class="kbd">N</span>
+          <span class="tbn-t">Add note</span> <span class="kbd">N</span>
         </button>
         <IB n="loop" title="Loop the scene (with the native player)" onClick={() => void pending.transport("loop")} />
         <IB n="vol" title="Volume (with the native player)" onClick={() => void pending.transport("volume")} />
