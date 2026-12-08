@@ -268,16 +268,24 @@ impl Builder<'_> {
         Ok(out)
     }
 
+    /// Half a frame before frame `frames`, in seconds: between two frames' times, so rounding
+    /// to microseconds can't move it past either.
+    fn half_before(&self, frames: i64) -> String {
+        num((frames as f64 - 0.5) * self.rate.den as f64 / self.rate.num as f64)
+    }
+
     /// Put a stream that starts at 0 onto the picture at `at` frames, for `frames`, its top left at x, y.
     fn place(&mut self, base: String, layer: String, at: i64, frames: i64, (x, y): (String, String)) -> String {
         let moved = self.label("p");
         self.chains.push(format!("[{layer}]setpts=PTS-STARTPTS+{at}[{moved}]"));
         let out = self.label("c");
+        // Shown from frame `at` to frame `at + frames - 1`: the window is half a frame wider at
+        // the start and half a frame shorter at the end than those frames' times.
         self.chains.push(format!(
             "[{base}][{moved}]overlay=x={x}:y={y}:format={}:eof_action=pass:enable='between(t,{},{})'[{out}]",
             self.depth.overlay,
-            self.secs(at),
-            self.secs(at + frames)
+            self.half_before(at),
+            self.half_before(at + frames)
         ));
         out
     }

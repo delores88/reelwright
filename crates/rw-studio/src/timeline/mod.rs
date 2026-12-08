@@ -347,6 +347,8 @@ fn gcd(a: u64, b: u64) -> u64 {
 
 impl Rate {
     /// 29.97 is 30000/1001, 23.976 is 24000/1001, 59.94 is 60000/1001; whole rates are n/1.
+    /// A rate within 0.006 of an NTSC rate is that rate: ffmpeg prints rates to two decimals
+    /// (23.976 as 23.98, 47.952 as 47.95), at most 0.005 away.
     pub fn of(fps: f64) -> Rate {
         if !fps.is_finite() || fps <= 0.0 {
             return Rate { num: 30, den: 1 };
@@ -355,7 +357,7 @@ impl Rate {
             return Rate { num: fps.round() as u32, den: 1 };
         }
         let n = (fps * 1.001).round();
-        if n >= 1.0 && (fps - n * 1000.0 / 1001.0).abs() < 0.0015 {
+        if n >= 1.0 && (fps - n * 1000.0 / 1001.0).abs() < 0.006 {
             return Rate { num: n as u32 * 1000, den: 1001 };
         }
         let (num, den) = ((fps * 1000.0).round() as u64, 1000u64);
@@ -782,13 +784,14 @@ pub fn parse_media(text: &str) -> Media {
                 {
                     (m.width, m.height) = (w, h);
                 }
-                if let Some(f) = part.strip_suffix(" fps").and_then(|f| f.trim().parse::<f64>().ok()) {
-                    m.fps = Some(f);
+                // As the rate it stands for (23.98 is 23.976).
+                if let Some(f) = part.strip_suffix(" fps").and_then(|f| f.trim().parse::<f64>().ok()).filter(|f| *f > 0.0) {
+                    m.fps = Some(Rate::of(f).label());
                 }
                 if m.fps.is_none()
-                    && let Some(f) = part.strip_suffix(" tbr").and_then(|f| f.trim().parse::<f64>().ok())
+                    && let Some(f) = part.strip_suffix(" tbr").and_then(|f| f.trim().parse::<f64>().ok()).filter(|f| *f > 0.0)
                 {
-                    m.fps = Some(f);
+                    m.fps = Some(Rate::of(f).label());
                 }
             }
         }

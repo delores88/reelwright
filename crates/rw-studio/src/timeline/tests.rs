@@ -229,6 +229,27 @@ fn reads_ffmpegs_description_of_a_source() {
     assert!(m.audio && !m.video);
 }
 
+/// ffmpeg prints rates to two decimals (23.976 as "23.98", 47.952 as "47.95"); each is read as
+/// the NTSC rate it stands for, whether it comes as fps or only as tbr.
+#[test]
+fn reads_ffmpegs_two_decimal_rates_as_ntsc() {
+    let cases = [("23.98", 24000, 1001, 23.976), ("29.97", 30000, 1001, 29.97), ("59.94", 60000, 1001, 59.94), ("47.95", 48000, 1001, 47.952), ("119.88", 120000, 1001, 119.88), ("25", 25, 1, 25.0), ("24", 24, 1, 24.0), ("12.50", 25, 2, 12.5)];
+    for (printed, num, den, label) in cases {
+        for unit in ["fps", "tbr"] {
+            let text = format!("  Duration: 00:00:10.00, start: 0.000000, bitrate: 1 kb/s\n  Stream #0:0[0x1](und): Video: h264 (High), yuv420p(tv, bt709, progressive), 1920x1080 [SAR 1:1 DAR 16:9], 8000 kb/s, {printed} {unit}, 90k tbn (default)\n");
+            let fps = parse_media(&text).fps.unwrap();
+            let r = Rate::of(fps);
+            assert_eq!((r.num, r.den, r.label(), fps), (num, den, label, label), "\"{printed} {unit}\"");
+        }
+    }
+    // A new edit from 23.976 footage is a 23.976 edit.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("out")).unwrap();
+    std::fs::write(dir.path().join("out/a.mp4"), b"x").unwrap();
+    let t = starting(dir.path(), Start::Clips, |_| Some(Media { seconds: 2.0, width: 1920, height: 1080, fps: Some(23.98), video: true, ..Default::default() }));
+    assert_eq!((t.fps, t.rate()), (23.976, Rate { num: 24000, den: 1001 }));
+}
+
 fn media() -> HashMap<String, Media> {
     let v = Media { seconds: 60.0, width: 1920, height: 1080, fps: Some(29.97), video: true, audio: true, pix_fmt: Some("yuv420p".into()) };
     let mut m = HashMap::new();
@@ -302,7 +323,7 @@ fn render_builds_one_filter_graph() {
     assert!(f.contains("trim=duration=3.003,setpts=PTS-STARTPTS,setpts=PTS/2,fps=30000/1001,trim=end_frame=45"), "{f}");
     assert!(f.contains("colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892"), "{f}");
     assert!(f.contains("setpts=PTS-STARTPTS+400["), "{f}");
-    assert!(f.contains(":eof_action=pass:enable='between(t,13.346667,14.848167)'"), "{f}");
+    assert!(f.contains(":eof_action=pass:enable='between(t,13.329983,14.831483)'"), "{f}");
     // The title is drawn like Finish's Layers, from text files, sliding in.
     assert!(f.contains("drawbox=") && f.contains("color=0x080f26@0.84:t=fill:replace=1"), "{f}");
     assert!(f.contains("drawtext=fontfile='C\\:/Windows/Fonts/seguisb.ttf':textfile="), "{f}");
@@ -764,5 +785,54 @@ mod real {
         assert!(rms > 0.05 && (800.0..960.0).contains(&zc));
         let (rms, _) = sound(&ff, &out, 2.2, 1.5);
         assert!(rms < 0.002, "silence after the clip: {rms}");
+    }
+
+    /// Every decoded frame's average colour.
+    fn frame_colors(ff: &Path, video: &Path) -> Vec<[u8; 3]> {
+        let out = Command::new(ff).args(["-v", "error", "-i"]).arg(video).args(["-map", "0:v", "-vf", "scale=1:1:flags=area,format=rgb24", "-f", "rawvideo", "pipe:1"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        out.stdout.as_chunks::<3>().0.to_vec()
+    }
+
+    /// Clips placed at frames whose times don't round evenly keep their first and last frame,
+    /// at 30 and 29.97: the frame before and after each one is the clip next to it, or black.
+    #[test]
+    #[ignore]
+    fn real_render_places_clips_on_their_first_and_last_frame() {
+        let ff = ff();
+        for (fps, r) in [(30.0, "30"), (29.97, "30000/1001")] {
+            let dir = tempfile::tempdir().unwrap();
+            let film = dir.path();
+            for c in ["red", "blue"] {
+                make(&ff, &film.join(format!("assets/{c}.mp4")), &["-f", "lavfi", "-i", &format!("color=c={c}:s=64x36:r={r}:d=20"), "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+            }
+            let mut t = Timeline { fps, width: 64, height: 36, ..Timeline::default() };
+            let rate = t.rate();
+            // (colour, at, frames): odd starts, a cut from one clip to the next, and one far in.
+            let spans = [("red", 62, 13), ("blue", 75, 10), ("red", 101, 7), ("blue", 302, 9), ("red", 400, 11)];
+            t.tracks[0].items = spans.iter().enumerate().map(|(k, (c, at, n))| Item::Clip(clip(&format!("c{k}"), &format!("assets/{c}.mp4"), 0.0, rate.seconds(*n), rate.seconds(*at)))).collect();
+            let rel = render::render(&ff, film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
+            let got = frame_colors(&ff, &film.join(rel));
+            assert_eq!(got.len(), 411, "{fps}: every frame of the edit");
+            let want = |n: i64| spans.iter().find(|(_, at, len)| (*at..at + len).contains(&n)).map(|s| s.0).unwrap_or("black");
+            let seen = |c: [u8; 3]| match c {
+                [r, g, b] if r > 150 && g < 80 && b < 80 => "red",
+                [r, g, b] if b > 150 && r < 80 && g < 80 => "blue",
+                [r, g, b] if r < 40 && g < 40 && b < 40 => "black",
+                _ => "other",
+            };
+            let mut wrong = Vec::new();
+            for (_, at, n) in spans {
+                for f in [at - 1, at, at + n - 1, at + n] {
+                    if let Some(c) = got.get(f as usize)
+                        && seen(*c) != want(f)
+                    {
+                        wrong.push(format!("frame {f}: {} {c:?}, expected {}", seen(*c), want(f)));
+                    }
+                }
+            }
+            println!("{fps} fps: {} frames, {} wrong", got.len(), wrong.len());
+            assert!(wrong.is_empty(), "{fps} fps:\n{}", wrong.join("\n"));
+        }
     }
 }
