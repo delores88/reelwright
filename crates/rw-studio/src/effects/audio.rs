@@ -113,7 +113,7 @@ pub fn noise_floor(ffmpeg: &Path, input: &Path, start: f64, seconds: f64) -> Res
     // measured white noise 5 dB too low and left most of it in).
     c.arg("-i").arg(input).args(["-t", &format!("{seconds:.3}"), "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"]);
     let out = c.stdin(Stdio::null()).stderr(Stdio::null()).output().context("ffmpeg could not be started")?;
-    let samples: Vec<f32> = out.stdout.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    let samples: Vec<f32> = out.stdout.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
     Ok(floor_of(&samples, 48_000))
 }
 

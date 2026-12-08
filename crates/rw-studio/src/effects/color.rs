@@ -192,10 +192,10 @@ pub fn filter(c: &Color, lut: Option<&Path>) -> Option<String> {
     }
     f.extend(wheels(c));
     f.extend(curves(&c.curves));
-    if !off(c.shadows) || !off(c.highlights) {
-        if let Some(p) = curve_points(&tone_points(c.shadows, c.highlights)) {
-            f.push(format!("curves=interp=pchip:master='{p}'"));
-        }
+    if (!off(c.shadows) || !off(c.highlights))
+        && let Some(p) = curve_points(&tone_points(c.shadows, c.highlights))
+    {
+        f.push(format!("curves=interp=pchip:master='{p}'"));
     }
     let wb = white_balance(c.temperature, c.tint);
     if wb.iter().any(|g| !off(g - 1.0)) {

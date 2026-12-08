@@ -348,6 +348,25 @@ export interface MediaRef {
   log?: LogProfile | null;
 }
 export type LogProfile = "slog3_cine" | "slog3";
+/** A picture ffmpeg drew, as a data: link (0.8.0 scopes). */
+export interface ScopePicture {
+  png: string;
+  width: number;
+  height: number;
+}
+/** The waveform, vectorscope and histogram of one frame with the Look applied (rw_studio::effects::scopes). */
+export interface Scopes {
+  at: number;
+  waveform: ScopePicture;
+  vectorscope: ScopePicture;
+  histogram: ScopePicture;
+}
+/** The stems a film's edit timeline gives (rw_studio::effects::stems). */
+export interface StemsPlan {
+  stems: { name: string; tracks: string[] }[];
+  seconds: number;
+  sample_rate: number;
+}
 export interface FilmMedia {
   film: MediaRef | null;
   scenes: { id: string; video: MediaRef | null }[];
@@ -799,6 +818,11 @@ export const studio = {
   clipLevels: (path: string, file: string) => call<number[]>("harness_levels", { path, file }),
   finishClip: (path: string, file: string, edits: Record<string, unknown>) => call<string>("harness_finish", { path, file, edits }),
   onFinishProgress: (handler: (pct: number) => void): Promise<UnlistenFn> => listen<{ pct: number }>("film-finish", (m) => handler(m.payload.pct)),
+  // Pro post (0.8.0): scopes for the frame at the playhead, the graphics card, and stems from the edit.
+  clipScopes: (path: string, file: string, at: number, edits: Record<string, unknown>) => call<Scopes>("harness_scopes", { path, file, at, edits }),
+  harnessGpu: (path: string) => call<boolean>("harness_gpu", { path }),
+  stemsPlan: (path: string) => call<StemsPlan | null>("film_stems_plan", { path }),
+  exportStems: (path: string) => call<string[]>("film_stems", { path }),
   // Editable shots (0.5.4): the film's Blender scenes, their objects and keyframes, edits and renders.
   shotsList: (path: string) => call<ShotFile[]>("shots_list", { path }),
   shotInspect: (path: string, shot: string) => call<ShotInfo>("shot_inspect", { path, shot }),

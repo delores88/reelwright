@@ -8,13 +8,15 @@ import { menuAt } from "../shell/overlay";
 import { animAt, anchor, layerPng } from "./layerDraw";
 import { film } from "../state/film";
 import type { LogProfile } from "../engine";
-import { addLayer, anyChange, clearTrim, fin, FORMATS, levelAt, LOGS, lookChanged, lookFilter, previewVolume, removeLayer, resetLook, resetSound, saveVersion, selLayer, setFin, setIn, setOut, soundChanged, trimmed, updateLayer, warmScale, type Format, type UiLayer } from "../state/finish";
+import { addLayer, anyChange, clearTrim, fin, FORMATS, levelAt, LOGS, lookChanged, lookFilter, previewRate, previewVolume, removeLayer, resetLook, resetSound, saveVersion, selLayer, setFin, setIn, setOut, soundChanged, trimmed, updateLayer, warmScale, type Format, type UiLayer } from "../state/finish";
+import { BlurOverlay, GpuOption, GradeSvg, LookTools, SoundTools } from "./ProPost";
 import { sessionClip } from "./player-state";
 import { I } from "../ui/icons";
 
 const mmss = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 
-/** Live preview on the player's video: the look as a filter, the sound settings as its volume. */
+/** Live preview on the player's video: the look as a filter, the sound settings as its volume,
+ *  the Fix group's speed as its rate (on top of the player's own: L twice at 2x is 4x). */
 export function bindPreview(el: HTMLVideoElement) {
   el.addEventListener("loadedmetadata", () => {
     if (el.videoWidth && el.videoHeight) setFin("size", { w: el.videoWidth, h: el.videoHeight });
@@ -24,6 +26,23 @@ export function bindPreview(el: HTMLVideoElement) {
     el.style.filter = on ? lookFilter() : "";
     el.volume = on ? previewVolume() : 1;
   });
+  // The player sets its rate on play; a rate this didn't set is the player's, and the clip's
+  // speed goes on top of it. The sound keeps its pitch, as it does when saved.
+  el.preservesPitch = true;
+  let base = el.playbackRate;
+  let set = el.playbackRate;
+  const apply = () => {
+    const k = sessionClip() ? previewRate() : 1;
+    set = Math.min(16, Math.max(0.0625, base * k));
+    if (Math.abs(el.playbackRate - set) > 1e-6) el.playbackRate = set;
+  };
+  el.addEventListener("ratechange", () => {
+    if (Math.abs(el.playbackRate - set) > 1e-6) {
+      base = el.playbackRate;
+      apply();
+    }
+  });
+  createEffect(apply);
 }
 
 /** The warmth matrix the look's filter points at (red up, blue down). */
@@ -33,6 +52,7 @@ export function WarmFilter() {
       <filter id="rw-warm" color-interpolation-filters="sRGB">
         <feColorMatrix type="matrix" values={`${warmScale().r.toFixed(3)} 0 0 0 0  0 1 0 0 0  0 0 ${warmScale().b.toFixed(3)} 0 0  0 0 0 1 0`} />
       </filter>
+      <GradeSvg />
     </svg>
   );
 }
@@ -76,6 +96,7 @@ export function FinishBar() {
           <For each={FORMATS}>{(f) => <option value={f.id}>{f.label}</option>}</For>
         </select>
       </label>
+      <GpuOption />
       <button type="button" class="pbn fsave" disabled={!anyChange() || fin.busy} onClick={() => void saveVersion()}>
         <I n={fin.busy ? "spin" : "check"} s="s" />
         {fin.busy ? `Saving… ${fin.pct}%` : "Save as a new version"}
@@ -110,6 +131,7 @@ export function SessionLook() {
             Reset look
           </button>
         </div>
+        <LookTools />
         <FinishBar />
       </Show>
     </div>
@@ -169,6 +191,7 @@ export function SessionMixer() {
             Reset sound
           </button>
         </div>
+        <SoundTools />
         <FinishBar />
       </Show>
     </div>
@@ -274,6 +297,8 @@ export function LayerPreview() {
     return logos.get(file) ?? "";
   };
   return (
+    <>
+    <BlurOverlay />
     <Show when={sessionClip() && fin.layers.length}>
       <div class="lyrs" aria-hidden="true">
         <div class="lyrs-box" style={{ "aspect-ratio": `${fin.size.w} / ${fin.size.h}`, "--ar": String(fin.size.w / Math.max(1, fin.size.h)) }}>
@@ -291,6 +316,7 @@ export function LayerPreview() {
         </div>
       </div>
     </Show>
+    </>
   );
 }
 

@@ -1,0 +1,65 @@
+/* Pro post (0.8.0): the Look dock's color tools and Fix group, the Mixer's voice tools and stems,
+   and the blur boxes over the player (studio/ProPost.tsx). */
+
+.pp-groups { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
+.pp-sec { border-top: 1px solid var(--hair); }
+.pp-sec > summary { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 2px; cursor: default; color: var(--text); list-style: none; user-select: none; }
+.pp-sec > summary::-webkit-details-marker { display: none; }
+.pp-sec > summary:hover { color: var(--accent); }
+.pp-tw { color: var(--muted); transition: transform .12s ease; }
+.pp-sec[open] > summary .pp-tw { transform: rotate(90deg); }
+.pp-set { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+.pp-body { display: flex; flex-direction: column; gap: 8px; padding: 2px 0 10px; }
+.pp-note { font-size: 11px; line-height: 1.4; }
+.pp-check { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.pp-check input { accent-color: var(--accent-fill); margin: 0; }
+.pp-check:has(input:disabled) { opacity: .55; }
+.tbn.sm.on { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* Color wheels: drag the dot towards a color; the slider under each is its level. */
+.pp-wheels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.pp-wheel { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.pp-wheel input[type="range"] { width: 100%; accent-color: var(--accent-fill); }
+.pp-pad { position: relative; width: 100%; max-width: 104px; aspect-ratio: 1; border-radius: 50%; touch-action: none; cursor: crosshair;
+  background: radial-gradient(circle, var(--raise) 0 54%, transparent 55%), conic-gradient(from 90deg, #ff4d4d, #ff4dff, #4d4dff, #4dffff, #4dff4d, #ffff4d, #ff4d4d);
+  box-shadow: inset 0 0 0 1px var(--stroke-ctl); }
+/* The hue ring is a quiet guide, not a color in the interface. */
+.pp-pad::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--raise); opacity: .62; -webkit-mask: radial-gradient(circle, transparent 0 54%, #000 55%); mask: radial-gradient(circle, transparent 0 54%, #000 55%); pointer-events: none; }
+.pp-hue { position: absolute; transform: translate(-50%, -50%); font-size: 9px; font-weight: 600; color: var(--text); opacity: .75; pointer-events: none; }
+.pp-cross { position: absolute; inset: 22%; pointer-events: none; background: linear-gradient(var(--hair), var(--hair)) center / 1px 100% no-repeat, linear-gradient(var(--hair), var(--hair)) center / 100% 1px no-repeat; }
+.pp-dot { position: absolute; width: 10px; height: 10px; border-radius: 50%; transform: translate(-50%, -50%); background: var(--text); box-shadow: 0 0 0 2px var(--surf), 0 0 0 3px var(--accent); pointer-events: none; }
+.pp-wl { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.pp-wl b { color: var(--text); font-weight: 400; font-variant-numeric: tabular-nums; }
+
+/* Curves. */
+.pp-curves { display: flex; flex-direction: column; gap: 6px; }
+.pp-tabs { display: flex; align-items: center; gap: 2px; }
+.pp-tab { display: inline-flex; align-items: center; gap: 4px; height: var(--ctl-h-compact); padding: 0 8px; border: 0; border-radius: var(--r-ctl); background: none; color: var(--muted); font: inherit; }
+.pp-tab:hover { background: var(--fill-hover); color: var(--text); }
+.pp-tab.on { background: var(--accent-soft); color: var(--text); }
+.pp-curve { width: 100%; max-width: 280px; align-self: center; aspect-ratio: 1; border-radius: var(--r-card); background: var(--step); box-shadow: inset 0 0 0 1px var(--hair); touch-action: none; cursor: crosshair; overflow: visible; }
+.pp-grid { fill: none; stroke: var(--hair); stroke-width: .5; vector-effect: non-scaling-stroke; }
+.pp-diag { fill: none; stroke: var(--stroke-ctl); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.pp-line { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.pp-pt { fill: var(--surf); stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; cursor: grab; }
+
+.pp-times { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pp-times > span { width: 66px; color: var(--muted); }
+
+/* Scopes. */
+.pp-scopes { display: flex; flex-direction: column; gap: 6px; }
+.pp-scopes figure { margin: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pp-scopes img { display: block; width: 100%; border-radius: var(--r-ctl); background: #000; image-rendering: auto; }
+.pp-scopes figcaption { font-size: 11px; color: var(--muted); }
+.pp-scopes2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: start; }
+.pp-spin { color: var(--muted); }
+
+/* Stems, under the voice tools. */
+.pp-stems { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--hair); }
+
+/* Blur boxes over the player: blurred live while their time is on. */
+.pp-blurs { z-index: 2; }
+.pp-blur { position: absolute; pointer-events: auto; cursor: move; touch-action: none; border-radius: 3px; -webkit-backdrop-filter: blur(var(--bs, 12px)); backdrop-filter: blur(var(--bs, 12px)); }
+.pp-blur.sel { outline: 1px dashed var(--accent); outline-offset: 0; }
+.pp-blur.idle { -webkit-backdrop-filter: none; backdrop-filter: none; outline-color: var(--muted); }
+.pp-h { position: absolute; right: -5px; bottom: -5px; width: 10px; height: 10px; border-radius: 2px; background: var(--surf); box-shadow: 0 0 0 1px var(--accent); cursor: nwse-resize; }

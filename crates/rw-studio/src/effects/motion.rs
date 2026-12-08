@@ -140,13 +140,13 @@ mod tests {
         assert_eq!(stabilize(0.0, None), None);
         assert_eq!(retime(&m, Some(30.0)), None);
         assert_eq!(serde_json::from_str::<Motion>("{}").unwrap(), m);
-        assert_eq!(serde_json::from_str::<Motion>(r#"{"speed":1}"#).unwrap().changed(), false);
+        assert!(!serde_json::from_str::<Motion>(r#"{"speed":1}"#).unwrap().changed());
     }
 
     #[test]
     fn a_blur_box_for_a_while() {
         let b = BlurBox { x: 0.1, y: 0.2, w: 0.3, h: 0.25, start: 3.0, end: 5.5, strength: 1.0 };
-        let f = blur(&[b.clone()], 1.0, "rwb").unwrap();
+        let f = blur(std::slice::from_ref(&b), 1.0, "rwb").unwrap();
         assert_eq!(
             f,
             "split[rwb0a][rwb0b];[rwb0b]crop=w='max(16,iw*0.3)':h='max(16,ih*0.25)':x='iw*0.1':y='ih*0.2',boxblur=lr='max(1,(min(w,h)/2-1)*1)':lp=3:cr='max(1,(min(cw,ch)/2-1)*1)':cp=3[rwb0c];[rwb0a][rwb0c]overlay=x='W*0.1':y='H*0.2':enable='between(t,2,4.5)'"

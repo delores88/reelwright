@@ -32,7 +32,7 @@ fn samples(input: &Path, af: Option<&str>) -> Vec<f32> {
         a.extend(["-af", af]);
     }
     a.extend(["-ac", "1", "-ar", "48000", "-f", "f32le"]);
-    decode(input, &a).chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect()
+    decode(input, &a).as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
 }
 
 fn rms_db(s: &[f32]) -> f64 {
@@ -491,7 +491,7 @@ fn previews_are_made_in_the_background_after_indexing() {
     assert!(crate::playable::warm(ff(), film.path().to_path_buf(), files, |_| {}).is_none());
     worker.join().unwrap();
     println!("background preview made in {:.1}s for {:?}", t.elapsed().as_secs_f64(), ready.lock().unwrap());
-    assert_eq!(*ready.lock().unwrap(), [clip.clone()]);
+    assert_eq!(*ready.lock().unwrap(), std::slice::from_ref(&clip));
     // Playing it now is the copy, at once, made by nobody.
     let t = std::time::Instant::now();
     let shown = crate::playable::for_player(Some(&ff()), film.path(), &clip, |_| panic!("made at first play")).unwrap();
