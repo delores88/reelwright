@@ -1147,30 +1147,35 @@ mod real {
         }
     }
 
-    /// A phone's portrait clip (landscape frames with a 90-degree display rotation) is turned
-    /// upright like any ffmpeg input: pillarboxed in a landscape edit, its left edge black.
+    /// A phone's portrait clip (landscape frames with a display rotation of 90 or 270 degrees) is
+    /// turned upright like any ffmpeg input: pillarboxed in a landscape edit, its left edge black,
+    /// its halves top and bottom, the other way up for the other angle.
     #[test]
     #[ignore]
     fn real_render_turns_a_rotated_phone_clip_upright() {
         let ff = ff();
         let dir = tempfile::tempdir().unwrap();
         let film = dir.path();
-        // Stored 320x180: red left half, blue right half; shown turned a quarter.
+        // Stored 320x180: red left half, blue right half.
         let stored = film.join("work/stored.mp4");
         make(&ff, &stored, &["-f", "lavfi", "-i", "color=c=red:s=160x180:r=30:d=1[l];color=c=blue:s=160x180:r=30:d=1[r];[l][r]hstack", "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
-        let phone = film.join("assets/phone.mp4");
-        make(&ff, &phone, &["-display_rotation:v:0", "90", "-i", &stored.to_string_lossy(), "-c", "copy"]);
-        let mut t = Timeline { fps: 30.0, width: 320, height: 180, ..Timeline::default() };
-        t.tracks[0].items = vec![Item::Clip(clip("p", "assets/phone.mp4", 0.0, 1.0, 0.0))];
-        let rel = render::render(&ff, film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
-        let out = film.join(rel);
-        let (left, top, bottom) = (color(&ff, &out, 10, (0, 60, 30, 60)), color(&ff, &out, 10, (130, 10, 60, 40)), color(&ff, &out, 10, (130, 130, 60, 40)));
-        println!("rotated clip: left edge {left:?}, top {top:?}, bottom {bottom:?}");
-        assert!(left.iter().all(|v| *v < 40), "pillarboxed, so the left edge is black: {left:?}");
-        // Upright, its halves are top and bottom, one blue and one red.
         let blue = |c: [u8; 3]| c[2] > 150 && c[0] < 80;
         let red = |c: [u8; 3]| c[0] > 150 && c[2] < 80;
-        assert!((blue(top) && red(bottom)) || (red(top) && blue(bottom)), "top {top:?}, bottom {bottom:?}");
+        let mut tops = Vec::new();
+        for angle in ["90", "270"] {
+            let phone = film.join(format!("assets/phone{angle}.mp4"));
+            make(&ff, &phone, &["-display_rotation:v:0", angle, "-i", &stored.to_string_lossy(), "-c", "copy"]);
+            let mut t = Timeline { fps: 30.0, width: 320, height: 180, ..Timeline::default() };
+            t.tracks[0].items = vec![Item::Clip(clip("p", &format!("assets/phone{angle}.mp4"), 0.0, 1.0, 0.0))];
+            let rel = render::render(&ff, film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
+            let out = film.join(rel);
+            let (left, top, bottom) = (color(&ff, &out, 10, (0, 60, 30, 60)), color(&ff, &out, 10, (130, 10, 60, 40)), color(&ff, &out, 10, (130, 130, 60, 40)));
+            println!("rotated {angle}: left edge {left:?}, top {top:?}, bottom {bottom:?}");
+            assert!(left.iter().all(|v| *v < 40), "{angle}: pillarboxed, so the left edge is black: {left:?}");
+            assert!((blue(top) && red(bottom)) || (red(top) && blue(bottom)), "{angle}: top {top:?}, bottom {bottom:?}");
+            tops.push(blue(top));
+        }
+        assert_ne!(tops[0], tops[1], "90 and 270 degrees turn opposite ways");
     }
 
     /// Folders with an apostrophe, brackets, a comma and a semicolon in their names: the film's,
