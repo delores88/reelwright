@@ -213,15 +213,30 @@ function zoomBy(k: number, anchorT = ph()) {
 const minPps = () => Math.max(0.5, (viewW() - HEAD - 40) / Math.max(10, totalT() * 2));
 const maxPps = () => fpsOf() * 16;
 let scroller: HTMLDivElement | undefined;
+/** What is drawn follows the tracks area as it is: its scroll position and width. A scroll event is
+    not enough: setting scrollLeft to the value it already has fires none, so tracks made anew (the
+    dock opened again, an edit made) kept the last view's position and drew nothing at the start. */
+function syncView() {
+  if (!scroller) return;
+  setScrollX(scroller.scrollLeft);
+  if (scroller.clientWidth) setViewW(scroller.clientWidth);
+}
 function zoomTo(next: number, anchorT: number, anchorX?: number) {
   const p = Math.max(minPps(), Math.min(maxPps(), next));
   const x = anchorX ?? Math.max(0, Math.min(viewW() - HEAD, anchorT * pps() - scrollX()));
   setPps(p);
-  queueMicrotask(() => scroller && (scroller.scrollLeft = Math.max(0, anchorT * p - x)));
+  queueMicrotask(() => {
+    if (!scroller) return;
+    scroller.scrollLeft = Math.max(0, anchorT * p - x);
+    syncView();
+  });
 }
 export function fit() {
-  setPps(Math.max(0.5, Math.min(maxPps(), (viewW() - HEAD - 24) / Math.max(1, totalT()))));
-  if (scroller) scroller.scrollLeft = 0;
+  batch(() => {
+    if (scroller) scroller.scrollLeft = 0;
+    syncView();
+    setPps(Math.max(0.5, Math.min(maxPps(), (viewW() - HEAD - 24) / Math.max(1, totalT()))));
+  });
 }
 
 function onKey(e: KeyboardEvent) {
@@ -1231,11 +1246,16 @@ function HeadButtons() {
 function Body() {
   let root: HTMLDivElement | undefined;
   let fitted: string | null = null;
+  // New tracks start scrolled to the start, whatever the last ones showed.
+  setScrollX(0);
   onMount(() => {
+    syncView();
     const ro = new ResizeObserver(() => scroller && setViewW(scroller.clientWidth));
     if (scroller) ro.observe(scroller);
     onCleanup(() => ro.disconnect());
   });
+  // A narrower edit or a zoom out can pull the scroll position in without a scroll event: read it back.
+  createEffect(on(contentW, () => syncView(), { defer: true }));
   // A newly loaded edit fits the view once.
   createEffect(
     on(

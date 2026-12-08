@@ -672,6 +672,48 @@ await check("no edit yet: New edit from the film's clips", async () => {
   return `timeline_new(clips) → drawn; ${join(SHOTS, "edit-empty.png")}`;
 });
 
+await check("zoomed in and scrolled, then the dock folded and opened: the edit shows from 0:00 with its clips drawn", async () => {
+  const { page: z, errors: e5 } = await open();
+  await z.waitForSelector('[data-item="clip-1"]');
+  const seen = () =>
+    z.evaluate(() => ({
+      scrollLeft: Math.round(document.querySelector(".edscroll").scrollLeft),
+      ruler: document.querySelector(".edtick.mj b")?.textContent ?? "",
+      drawn: [...document.querySelectorAll("[data-item]")].map((e) => e.dataset.item).sort(),
+    }));
+  const atFit = await seen();
+  // Zoom in and scroll well to the right, the way a person works on a later cut.
+  await focusLanes(z);
+  for (let i = 0; i < 5; i++) await z.keyboard.press("=");
+  const lanes = await box(z, ".edscroll");
+  await z.mouse.move(lanes.x + lanes.width / 2, lanes.y + lanes.height / 2);
+  await z.mouse.wheel(2000, 0);
+  await z.waitForFunction(() => document.querySelector(".edscroll").scrollLeft > 1000, null, { timeout: 5000 });
+  const away = await seen();
+  assert(!away.drawn.includes("clip-1"), `clip-1 is still drawn after scrolling ${away.scrollLeft} px right, so the check below proves nothing`);
+  // Fold the dock (double-click its head) and open it again: the tracks are made anew and fit the edit.
+  await z.locator('[data-dock="edit"] .dh > span').first().dblclick();
+  await z.locator("button.dock.folded", { hasText: "Edit timeline" }).click();
+  await z.waitForSelector(".edscroll");
+  await z.waitForTimeout(250);
+  const back = await seen();
+  await z.screenshot({ path: join(SHOTS, "edit-reopened.png") });
+  const missing = atFit.drawn.filter((id) => !back.drawn.includes(id));
+  assert(back.scrollLeft === 0, `the view opened at ${back.scrollLeft} px, not at the start`);
+  assert(back.ruler === atFit.ruler, `the ruler starts at ${back.ruler || "nothing"}, not ${atFit.ruler}`);
+  assert(missing.length === 0, `the view is at the start, but ${missing.length} of the ${atFit.drawn.length} items shown at fit are not drawn: ${missing.slice(0, 6).join(", ")}${missing.length > 6 ? " …" : ""}`);
+  // Zooming in from there keeps the start in view (the playhead is at 0).
+  await focusLanes(z);
+  for (let i = 0; i < 3; i++) await z.keyboard.press("=");
+  await z.waitForTimeout(150);
+  const zoomed = await seen();
+  assert(zoomed.scrollLeft === 0 && zoomed.ruler === atFit.ruler, `after zooming in at 0:00 the view is at ${zoomed.scrollLeft} px and the ruler starts at ${zoomed.ruler || "nothing"}`);
+  assert(zoomed.drawn.includes("clip-1"), `after zooming in at 0:00, clip-1 is not drawn (${zoomed.drawn.join(", ")})`);
+  await z.close();
+  assert(e5.length === 0, e5.join(" | "));
+  return `scrolled to ${away.scrollLeft} px; reopened at ${back.scrollLeft} px with the ruler from ${back.ruler} and all ${back.drawn.length} items; zoomed in: ${zoomed.drawn.length} items from ${zoomed.ruler}`;
+});
+
 await check("240 shots stay quick: only what is on screen is drawn", async () => {
   const { page: g, errors: e4 } = await open("?edit=big");
   await g.waitForSelector('[data-item="clip-1"]');
