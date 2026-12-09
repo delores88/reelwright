@@ -9,7 +9,7 @@ import { studio, type FilmChat, type LibFilm } from "../engine";
 import { lib, scan } from "../state/library";
 import { film } from "../state/film";
 import { busyIn } from "../state/busy";
-import { lastLeft } from "../state/places";
+import { goProject as openProjectFilm } from "../shell/nav";
 import { aiName, archiveChat, chat, currentChat, loadArchived, newChat, openChat, pickChat, refreshChats } from "../state/chat";
 import { openLibFilm, setConfirm, setPrompt, tell } from "../shell/actions";
 import { menuAt } from "../shell/overlay";
@@ -274,16 +274,12 @@ export default function Navigator() {
   const films = () =>
     (lib.data?.films ?? []).filter((f) => (f.project ?? null) === (shown() ?? null) && !f.archived).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
   /**
-   * Choosing a project goes to it (0.9.0): its film used last this run, else its newest, opens as it
-   * was left. A project with no films yet keeps the film on screen, and the panel says where that is.
+   * Choosing a project goes to it (0.9.0): its film used last, else its newest, opens as it was left.
+   * A project with no films yet keeps the film on screen, and the panel says where that is.
    */
   const goProject = (id: string | null) => {
     pickProject(id);
-    const inIt = (lib.data?.films ?? []).filter((f) => (f.project ?? null) === id && !f.archived);
-    if (!inIt.length || inIt.some((f) => f.path === film.path)) return;
-    const last = lastLeft(inIt.map((f) => f.path));
-    const next = inIt.find((f) => f.path === last) ?? [...inIt].sort((a, b) => (b.edited_ms ?? 0) - (a.edited_ms ?? 0))[0];
-    void openLibFilm(next);
+    openProjectFilm(id);
   };
   const elsewhere = () => {
     if (!film.path || films().some((f) => f.path === film.path)) return null;

@@ -331,19 +331,19 @@ export default function Composer(props: { thread: string; width: number }) {
             </>
           }
         >
-          <button type="button" class="selb" data-owner="composer" title="How the studio acts on a request" onClick={(e) => menuAt(e.currentTarget, isHarness(props.thread) ? bypassMenu : behaviorMenu, { up: true, right: true, width: 300, owner: "composer" })}>
+          <button type="button" class="selb" data-owner="composer" data-picker="behavior" title="How the studio acts on a request" onClick={(e) => menuAt(e.currentTarget, isHarness(props.thread) ? bypassMenu : behaviorMenu, { up: true, right: true, width: 300, owner: "composer" })}>
             <I n="shield" s="s" />
             {isHarness(props.thread) ? (props.width >= 640 ? "Bypass permissions" : "Bypass") : chat.behavior === "ask" ? (props.width >= 640 ? "Ask before big changes" : "Ask first") : "Just do it"}
             <I n="cd" s="xs" />
           </button>
           <Show when={!narrow()}>
-            <button type="button" class="selb" data-owner="composer" title="Effort, as the provider names it" onClick={(e) => menuAt(e.currentTarget, effortMenu, { up: true, right: true, width: 300, owner: "composer" })}>
+            <button type="button" class="selb" data-owner="composer" data-picker="effort" title="Effort, as the provider names it" onClick={(e) => menuAt(e.currentTarget, effortMenu, { up: true, right: true, width: 300, owner: "composer" })}>
               <I n="gauge" s="s" />
               {chat.effort}
               <I n="cd" s="xs" />
             </button>
           </Show>
-          <button type="button" class="selb mdl" data-owner="composer" data-provider={chosenProvider()} title="Which AI runs this conversation" onClick={(e) => menuAt(e.currentTarget, modelMenu, { up: true, right: true, width: 300, owner: "composer", class: "mpop" })}>
+          <button type="button" class="selb mdl" data-owner="composer" data-picker="model" data-provider={chosenProvider()} title="Which AI runs this conversation" onClick={(e) => menuAt(e.currentTarget, modelMenu, { up: true, right: true, width: 300, owner: "composer", class: "mpop" })}>
             <I n="finish" s="s" />
             <b>{modelLabel()}</b>
             <I n="cd" s="xs" />

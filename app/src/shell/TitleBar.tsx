@@ -10,15 +10,15 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { inTauri } from "../engine";
 import { film } from "../state/film";
-import { busyIn } from "../state/busy";
-import { activeFilms, lib, scan, select } from "../state/library";
+import { activeFilms, lib } from "../state/library";
 import { setUi, ui, VIEW_NAMES } from "../state/ui";
 import { I } from "../ui/icons";
 import markLight from "../assets/mark-light-40.png";
 import markDark from "../assets/mark-dark-40.png";
-import { openFromLibrary, windowDo } from "./actions";
+import { windowDo } from "./actions";
 import { COMMANDS, MENUS, menuItems } from "./commands";
-import { closeOverlay, menuAt, overlay, type MenuItem } from "./overlay";
+import { openPalette, openSwitcher } from "./finder";
+import { closeOverlay, menuAt, overlay } from "./overlay";
 import { atEdit, goEdit, goView, VIEWS } from "./nav";
 
 /** The maximize button: where it is goes to the host; whether the window is maximized and the host's hover come back. */
@@ -129,30 +129,6 @@ export default function TitleBar() {
     return { b: film.name, rest: film.cut ? ` · ${film.cut}` : "" };
   };
 
-  const switcher = (el: Element) => {
-    if (!lib.data) void scan();
-    menuAt(
-      el,
-      (): MenuItem[] => [
-        { head: "Recent films" },
-        ...(lib.data?.films ?? []).slice(0, 8).map((f) => ({
-          label: f.name,
-          icon: "studio",
-          // Busy while not on screen: its chat, a job or its edit's render goes on (0.9.0).
-          detail: busyIn(f.path) ?? undefined,
-          checked: f.path === film.path,
-          run: () => {
-            select(f.id, "plain");
-            void openFromLibrary();
-          },
-        })),
-        { sep: true },
-        { label: "Open the Library", icon: "library", accel: "Ctrl+L", run: () => goView("library") },
-      ],
-      { width: 300 },
-    );
-  };
-
   return (
     <header class="mb" data-tauri-drag-region ref={bar}>
       <img class="mark" src={ui.theme === "dark" ? markDark : markLight} alt="" draggable={false} />
@@ -204,9 +180,10 @@ export default function TitleBar() {
         <Show
           when={film.path && !atEdit()}
           fallback={
-            <button type="button" class="wt-film" title="Switch film (Ctrl+L for the Library)" onClick={(e) => switcher(e.currentTarget)}>
+            <button type="button" class="wt-film" data-owner="finder" title={`Switch film or project (${COMMANDS["film.open"].accel})`} aria-haspopup="dialog" onClick={openSwitcher}>
               <b>{title().b}</b>
               {title().rest}
+              <I n="cd" s="xs" />
             </button>
           }
         >
@@ -215,12 +192,18 @@ export default function TitleBar() {
             <I n="cl" s="s" />
             Back to <b>{film.name}</b>
           </button>
+          <button type="button" class="wt-sw" data-owner="finder" title={`Switch film or project (${COMMANDS["film.open"].accel})`} aria-label="Switch film or project" aria-haspopup="dialog" onClick={openSwitcher}>
+            <I n="cd" s="xs" />
+          </button>
         </Show>
         <span data-tauri-drag-region> - Reelwright</span>
       </div>
       <div class="r" data-tauri-drag-region>
-        <button type="button" class="ib" title={`Command palette (${COMMANDS["edit.palette"].accel})`} onClick={() => COMMANDS["edit.palette"].run()}>
-          <I n="search" />
+        {/* Find anything by name: every command, panel, setting and film. */}
+        <button type="button" class="find" data-owner="finder" title={`Find a command, panel, setting or film (${COMMANDS["edit.palette"].accel})`} aria-label="Find" onClick={openPalette}>
+          <I n="search" s="s" />
+          <span>Find</span>
+          <span class="kbd">{COMMANDS["edit.palette"].accel}</span>
         </button>
         <div class="theme" role="radiogroup" aria-label="Theme">
           <button type="button" role="radio" aria-checked={ui.theme === "light"} classList={{ on: ui.theme === "light" }} title="Light (Ctrl+Shift+L)" onClick={() => setUi("theme", "light")}>

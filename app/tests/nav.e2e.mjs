@@ -5,6 +5,10 @@
 // edit's zoom, scroll, playhead and selection, docks, chat scroll), each film keeps its own unsent
 // message, another film's running message, job or render goes on there and marks it busy, the
 // films list keeps its order, choosing a project opens one of its films, and the Look's scopes go.
+// Getting anywhere (0.9.0): the film switcher (the title bar's film name, Ctrl+O) finds every film and
+// project; Ctrl+Tab moves between the films used last; Back (Alt+Left, the mouse's back button)
+// returns where the window was; Ctrl+K finds every command in shell/commands.ts by its name, every
+// panel and the settings, and runs or opens what it finds; Ctrl+/ lists the shortcuts by menu, with search.
 // Screenshots of the title bar's switcher in light and dark are written for a person to look at.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -461,8 +465,15 @@ await check(`another film's running message: no Stop here, its film is marked bu
   const send = await p.locator(".comp .send").getAttribute("aria-label");
   const marks = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll(".nv2-f")].map((r) => [r.querySelector(".nv2-name")?.textContent, r.querySelector(".nv2-run")?.getAttribute("aria-label") ?? null])));
   await p.locator(".wt-film").click();
-  await p.waitForSelector(".pop [role=menuitem]");
-  const switcher = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll(".pop [role=menuitem]")].map((r) => [r.querySelector(".ml-l")?.childNodes[0]?.textContent ?? "", r.querySelector("small")?.textContent ?? null])));
+  // The switcher (0.9.0: the title bar's film name opens it; 931bac9 had a menu of the first 8 films).
+  await p.waitForSelector('.fnd [data-row^="film:"], .pop [role=menuitem]');
+  const switcher = await p.evaluate(() =>
+    Object.fromEntries(
+      document.querySelector(".fnd")
+        ? [...document.querySelectorAll('.fnd [data-row^="film:"]')].map((r) => [r.querySelector(".fnd-n")?.textContent ?? "", r.querySelector("small.busy")?.textContent ?? null])
+        : [...document.querySelectorAll(".pop [role=menuitem]")].map((r) => [r.querySelector(".ml-l")?.childNodes[0]?.textContent ?? "", r.querySelector("small")?.textContent ?? null]),
+    ),
+  );
   await p.screenshot({ path: join(SHOTS, `nav-busy-switcher-${THEME}.png`) });
   await p.keyboard.press("Escape");
   await toFilm(p, "Front Desk Tour");
@@ -588,6 +599,186 @@ await check(`the Look dock's scopes go when another film opens (${THEME})`, asyn
   assert(!left.picture, `the new film's Look dock shows the last film's scope: ${JSON.stringify(left)}`);
   assert(e.length === 0, e.join(" | "));
   return "no scope until the new film has a clip";
+});
+
+/* ------------------------------------------------------------ getting anywhere: switcher, Ctrl+Tab, Back, Ctrl+K (0.9.0) */
+
+/** Every command shell/commands.ts defines, by id. */
+const COMMAND_IDS = (() => {
+  const src = readFileSync(join(here, "..", "src", "shell", "commands.ts"), "utf8");
+  const body = src.slice(src.indexOf("export const COMMANDS"), src.indexOf("export const MENUS"));
+  return [...body.matchAll(/^ {2}"([a-z0-9]+\.[a-z0-9.]+)": \{/gm)].map((m) => m[1]);
+})();
+/** Every panel state/ui.ts names. */
+const DOCK_IDS = (() => {
+  const src = readFileSync(join(here, "..", "src", "state", "ui.ts"), "utf8");
+  const body = src.slice(src.indexOf("export const DOCK_NAMES"), src.indexOf("};", src.indexOf("export const DOCK_NAMES")));
+  return [...body.matchAll(/^ {2}([a-z]+): "/gm)].map((m) => m[1]);
+})();
+const rowsOf = (p) =>
+  p.$$eval(".fnd-r", (rs) => rs.map((r) => ({ key: r.getAttribute("data-row"), cmds: (r.getAttribute("data-cmds") ?? "").split(" ").filter(Boolean), name: r.querySelector(".fnd-n")?.textContent ?? "", sub: r.querySelector("small")?.textContent ?? "", tag: r.querySelector(".fnd-tag")?.textContent ?? "", key2: r.querySelector(".kbd")?.textContent ?? "" })));
+const filmNow = (p) => p.evaluate(() => document.querySelector(".wt-film b")?.textContent ?? null);
+async function finderOpen(p, mode) {
+  await p.waitForSelector(`.fnd[data-finder="${mode}"] input`, { timeout: 3000 });
+}
+
+await check(`Ctrl+K finds every command in commands.ts by its name, every panel, and settings, and runs what it finds (${THEME})`, async () => {
+  assert(COMMAND_IDS.length > 60 && DOCK_IDS.length > 10, `read ${COMMAND_IDS.length} commands, ${DOCK_IDS.length} panels`);
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour", theme: THEME });
+  await p.waitForSelector('[data-item="clip-1"]');
+  await p.keyboard.press("Control+K");
+  await finderOpen(p, "palette");
+  await p.screenshot({ path: join(SHOTS, `nav-palette-${THEME}.png`) });
+  // Each command's own name, as the menus show it, finds it among the first rows.
+  const labels = await p.evaluate(async (ids) => {
+    const { COMMANDS } = await import("/src/shell/commands.ts");
+    return Object.fromEntries(ids.map((id) => [id, COMMANDS[id]?.label ?? null]));
+  }, COMMAND_IDS);
+  const missing = [];
+  for (const id of COMMAND_IDS) {
+    if (id === "edit.palette") continue;
+    await p.fill(".fnd input", labels[id].replace(/(…|\.\.\.)$/, ""));
+    const rows = (await rowsOf(p)).slice(0, 6);
+    if (!rows.some((r) => r.cmds.includes(id))) missing.push(`${id} ("${labels[id]}")`);
+  }
+  const panels = [];
+  for (const d of DOCK_IDS) {
+    await p.fill(".fnd input", "");
+    const all = await rowsOf(p);
+    if (!all.some((r) => r.cmds.includes(`dock.${d}`) && r.tag === "Panel")) panels.push(d);
+  }
+  // Settings, by a word a newcomer would use.
+  const found = {};
+  for (const q of ["warmth", "theme", "which ai", "loudness", "library location"]) {
+    await p.fill(".fnd input", q);
+    found[q] = (await rowsOf(p)).slice(0, 3).map((r) => `${r.name} [${r.tag}] ${r.sub}`);
+  }
+  await p.fill(".fnd input", "expo");
+  await p.screenshot({ path: join(SHOTS, `nav-palette-search-${THEME}.png`) });
+  // Enter runs the first: a panel opens.
+  await p.fill(".fnd input", "audio mixer");
+  await p.keyboard.press("Enter");
+  const mixer = await p.waitForSelector('[data-dock="mixer"]', { timeout: 3000 }).then(() => true, () => false);
+  // A setting in the chat's box opens its picker.
+  await p.keyboard.press("Control+K");
+  await finderOpen(p, "palette");
+  await p.fill(".fnd input", "which ai");
+  await p.keyboard.press("Enter");
+  const models = await p.waitForSelector(".pop.mpop", { timeout: 3000 }).then(() => true, () => false);
+  await c.close();
+  assert(!missing.length, `not found by name: ${missing.join(", ")}`);
+  assert(!panels.length, `panels missing: ${panels.join(", ")}`);
+  assert(/Warmth \[Setting\] Look panel/.test(found.warmth[0] ?? ""), `warmth: ${JSON.stringify(found.warmth)}`);
+  assert(found.theme.some((r) => /light and dark/i.test(r)), `theme: ${JSON.stringify(found.theme)}`);
+  assert(/Which AI answers/.test(found["which ai"][0] ?? ""), `which ai: ${JSON.stringify(found["which ai"])}`);
+  assert(found.loudness.some((r) => /Loudness \[Setting\] Audio mixer/.test(r)), `loudness: ${JSON.stringify(found.loudness)}`);
+  assert(/Library location/.test(found["library location"][0] ?? ""), `library location: ${JSON.stringify(found["library location"])}`);
+  assert(mixer, "Enter on Audio mixer did not open it");
+  assert(models, "Which AI answers in the chat did not open the model picker");
+  assert(e.length === 0, e.join(" | "));
+  return `${COMMAND_IDS.length - 1} commands and ${DOCK_IDS.length} panels found by name; warmth: ${found.warmth[0]}`;
+});
+
+await check(`the film switcher (title bar film name, Ctrl+O from anywhere) finds every film and project and opens it (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour", theme: THEME });
+  await p.waitForSelector('[data-item="clip-1"]');
+  await p.locator(".wt-film").click();
+  await finderOpen(p, "films");
+  const all = await rowsOf(p);
+  const films = await p.evaluate(async () => (await import("/src/state/library.ts")).lib.data?.films.filter((f) => !f.archived).map((f) => f.path) ?? []);
+  const projects = await p.evaluate(async () => (await import("/src/state/library.ts")).lib.data?.projects.filter((x) => !x.archived).map((x) => x.id) ?? []);
+  const noFilm = films.filter((f) => !all.some((r) => r.key === `film:${f}`));
+  const noProject = projects.filter((id) => !all.some((r) => r.key === `project:${id}`));
+  await p.keyboard.type("missing loaf");
+  await p.screenshot({ path: join(SHOTS, `nav-switcher-search-${THEME}.png`) });
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent === "The Missing Loaf", null, { timeout: 5000 });
+  // From another workspace, one click beside "Back to"; a project opens one of its films.
+  await p.keyboard.press("Control+3");
+  await p.locator(".wt-sw").click();
+  await finderOpen(p, "films");
+  await p.keyboard.type("planning");
+  const pilots = (await rowsOf(p))[0];
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent !== "The Missing Loaf", null, { timeout: 5000 });
+  const opened = await filmNow(p);
+  const inPilots = await p.evaluate(async (name) => {
+    const { lib } = await import("/src/state/library.ts");
+    const f = lib.data.films.find((x) => x.name === name);
+    return lib.data.projects.find((x) => x.id === f?.project)?.name ?? null;
+  }, opened);
+  await p.keyboard.press("Control+O");
+  await finderOpen(p, "films");
+  await p.screenshot({ path: join(SHOTS, `nav-switcher-${THEME}.png`) });
+  await c.close();
+  assert(films.length > 5 && !noFilm.length, `films not in the switcher: ${noFilm.join(", ")}`);
+  assert(!noProject.length, `projects not in the switcher: ${noProject.join(", ")}`);
+  assert(pilots?.tag === "Project", `"planning" first row: ${JSON.stringify(pilots)}`);
+  assert(inPilots === pilots.name, `the project ${pilots.name} opened ${opened}, in ${inPilots}`);
+  assert(e.length === 0, e.join(" | "));
+  return `${films.length} films, ${projects.length} projects; the project opened ${opened}`;
+});
+
+await check(`Ctrl+Tab moves between the films used last; Back (Alt+Left, the mouse's back button) returns where the window was (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour", theme: THEME });
+  await p.waitForSelector('[data-item="clip-1"]');
+  await toFilm(p, "Budget Walkthrough");
+  await p.keyboard.down("Control");
+  await p.keyboard.press("Tab");
+  await p.waitForSelector(".fnd-cycle .fnd-r.on", { timeout: 3000 });
+  const marked = await p.$eval(".fnd-cycle .fnd-r.on .fnd-n", (n) => n.textContent);
+  await p.screenshot({ path: join(SHOTS, `nav-cycle-${THEME}.png`) });
+  await p.keyboard.up("Control");
+  await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent === "Front Desk Tour", null, { timeout: 5000 });
+  await p.keyboard.press("Control+Tab");
+  await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent === "Budget Walkthrough", null, { timeout: 5000 });
+  // Back: Machines, then Alt+Left to the film, again to the one before; Alt+Right forward; the mouse's back button.
+  await p.keyboard.press("Control+3");
+  await p.waitForSelector('.vsw button[data-view="machines"][aria-selected="true"]');
+  await p.keyboard.press("Alt+ArrowLeft");
+  await p.waitForSelector('.vsw button[data-view="studio"][aria-selected="true"]', { timeout: 3000 });
+  const back1 = await filmNow(p);
+  await p.keyboard.press("Alt+ArrowLeft");
+  await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent === "Front Desk Tour", null, { timeout: 5000 }).catch(() => {});
+  const back2 = await filmNow(p);
+  await p.keyboard.press("Alt+ArrowRight");
+  await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent === "Budget Walkthrough", null, { timeout: 5000 }).catch(() => {});
+  const fwd = await filmNow(p);
+  await p.evaluate(() => window.dispatchEvent(new MouseEvent("mouseup", { button: 3, bubbles: true })));
+  await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent === "Front Desk Tour", null, { timeout: 5000 }).catch(() => {});
+  const mouse = await filmNow(p);
+  // The switcher offers Back too.
+  await p.keyboard.press("Alt+ArrowRight");
+  await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent === "Budget Walkthrough", null, { timeout: 5000 }).catch(() => {});
+  await p.locator(".wt-film").click();
+  await finderOpen(p, "films");
+  const first = (await rowsOf(p))[0];
+  await c.close();
+  assert(marked === "Front Desk Tour", `Ctrl+Tab marked ${marked}`);
+  assert(back1 === "Budget Walkthrough" && back2 === "Front Desk Tour" && fwd === "Budget Walkthrough", `Alt+Left ${back1}, then ${back2}; Alt+Right ${fwd}`);
+  assert(mouse === "Front Desk Tour", `the mouse's back button: ${mouse}`);
+  assert(first?.key === "go:back" && /Back to Front Desk Tour/.test(first.name), `the switcher's first row: ${JSON.stringify(first)}`);
+  assert(e.length === 0, e.join(" | "));
+  return `Ctrl+Tab ${marked}; Back ${back1} then ${back2}; switcher "${first.name}"`;
+});
+
+await check(`Help > Keyboard shortcuts (Ctrl+/) lists them by menu, with search (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour", theme: THEME });
+  await p.waitForSelector('[data-item="clip-1"]');
+  await p.keyboard.press("Control+/");
+  await finderOpen(p, "keys");
+  const groups = await p.$$eval(".fnd-h", (h) => h.map((x) => x.textContent));
+  await p.screenshot({ path: join(SHOTS, `nav-keys-${THEME}.png`) });
+  await p.keyboard.type("split");
+  const split = (await rowsOf(p))[0];
+  await p.fill(".fnd input", "open a film");
+  const sw = (await rowsOf(p)).map((r) => `${r.name} ${r.key2}`);
+  await c.close();
+  for (const g of ["File", "Edit", "View", "Edit timeline"]) assert(groups.includes(g), `no ${g} group: ${groups.join(", ")}`);
+  assert(new Set(groups).size === groups.length, `a group shows twice: ${groups.join(", ")}`);
+  assert(split?.name === "Split the clip at the playhead" && split.key2 === "S", `split: ${JSON.stringify(split)}`);
+  assert(e.length === 0, e.join(" | "));
+  return `groups ${groups.join(", ")}; ${sw.join("; ")}`;
 });
 
 await check("no page errors", async () => {
