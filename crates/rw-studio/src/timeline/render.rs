@@ -374,17 +374,22 @@ impl Builder<'_> {
     /// dissolves with another (in this window or not).
     fn video_clip(&mut self, c: &Clip, skip: i64, frames: i64, fade_in: Option<i64>, in_run: bool) -> Result<String, StudioError> {
         let mut f = vec![self.picture(c, skip, frames)];
+        // Each edit frame shows the source frame on screen at its time (in + k x speed in source
+        // time), at any speed and from a source at any rate. The source's frames fall between the
+        // edit's (at 2x every other one exactly halfway; a 25 or 60 fps source anywhere), and
+        // `fps` rounding to the nearest took a frame that starts after an edit frame for it: 2x
+        // showed the in point's next frame, and a 60 fps clip at 1x or 2x the next frame on
+        // almost every edit frame. So `fps` rounds up, and each frame's time is a millisecond
+        // earlier first, before the speed change (a container's timestamps are only so exact:
+        // Matroska's are whole milliseconds), so a frame that starts on an edit frame still
+        // counts as on screen there.
         if (c.speed - 1.0).abs() > 1e-6 {
-            // Faster or slower, the source's frames fall between the edit's (at 2x every other
-            // one exactly halfway), `setpts` rounds their times down and a container's
-            // timestamps are only so exact, so `fps`, which rounds to the nearest, took a frame
-            // starting after an edit frame for it: 2x showed the in point's next frame, the in
-            // point's never. A quarter of an edit frame later, each edit frame shows the source
-            // frame on screen at its time (in + k x speed).
-            f.push(format!("setpts=PTS/{}+{}/TB", num(c.speed), num(self.rate.seconds(1) / 4.0)));
+            f.push(format!("setpts=(PTS-0.001/TB)/{}", num(c.speed)));
+        } else {
+            f.push("setpts=PTS-0.001/TB".into());
         }
         // Frames on the edit's grid from the clip's in point; a piece starts on its own frame.
-        f.push(format!("fps={}:start_time={}", self.fps(), self.secs(skip)));
+        f.push(format!("fps={}:start_time={}:round=up", self.fps(), self.secs(skip)));
         f.push(format!("trim=end_frame={frames}"));
         f.push(format!("scale={}:{}:force_original_aspect_ratio=decrease", self.w, self.h));
         f.push("setsar=1".into());

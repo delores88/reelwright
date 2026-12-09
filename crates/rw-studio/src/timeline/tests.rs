@@ -376,7 +376,7 @@ fn render_builds_a_window_graph_and_the_sound_graph() {
     // Its times count from the in point (frames before it are trimmed), put on the edit's grid
     // from 0, the last kept for `fps`, then sized and padded: 4:4:4, as xfade takes it, since it
     // dissolves into B.
-    assert!(f.contains("\n[0:v]trim=start=0:end=5.038367,tpad=stop_mode=clone:stop=1,fps=30000/1001:start_time=0,trim=end_frame=150,scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1,format=yuva444p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black@0[v1]"), "{f}");
+    assert!(f.contains("\n[0:v]trim=start=0:end=5.038367,tpad=stop_mode=clone:stop=1,setpts=PTS-0.001/TB,fps=30000/1001:start_time=0:round=up,trim=end_frame=150,scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1,format=yuva444p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black@0[v1]"), "{f}");
     // B's file starts at 1.4 s; `-ss` counts from there, so it seeks to its in point as is.
     let b = path("assets/B.mov");
     assert_eq!(g.inputs[1], ["-threads", "2", "-ss", "1.001", "-t", "6.038367", "-i", b.as_str()]);
@@ -387,7 +387,7 @@ fn render_builds_a_window_graph_and_the_sound_graph() {
     // C plays at 2x: 90 source frames for 45, its look from Finish's builder.
     let c = path("assets/C.mov");
     assert_eq!(g.inputs[2], ["-threads", "2", "-ss", "0", "-t", "4.036367", "-i", c.as_str()]);
-    assert!(f.contains("\n[2:v]trim=start=0:end=3.036367,tpad=stop_mode=clone:stop=1,setpts=PTS/2+0.008342/TB,fps=30000/1001:start_time=0,trim=end_frame=45,"), "{f}");
+    assert!(f.contains("\n[2:v]trim=start=0:end=3.036367,tpad=stop_mode=clone:stop=1,setpts=(PTS-0.001/TB)/2,fps=30000/1001:start_time=0:round=up,trim=end_frame=45,"), "{f}");
     assert!(f.contains("colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892,format=yuva420p,pad="), "{f}");
     assert!(f.contains("setpts=PTS-STARTPTS+400[") && f.contains(":eof_action=pass:enable='between(t,13.329983,14.831483)'"), "{f}");
     // The title is drawn like Finish's Layers, from text files, sliding in and out.
@@ -499,7 +499,7 @@ fn render_windows_cut_clips_and_titles_on_their_own_frames() {
     // 2.002 s, 90 frames.
     let a = source_path(film, "assets/A.mov").to_string_lossy().into_owned();
     assert_eq!(g.inputs[0], ["-threads", "2", "-ss", "3.504", "-t", "4.536367", "-i", a.as_str()]);
-    assert!(f.contains("\n[0:v]setpts=PTS+1.502/TB,trim=start=0:end=5.038367,tpad=stop_mode=clone:stop=1,fps=30000/1001:start_time=2.002,trim=end_frame=90,"), "{f}");
+    assert!(f.contains("\n[0:v]setpts=PTS+1.502/TB,trim=start=0:end=5.038367,tpad=stop_mode=clone:stop=1,setpts=PTS-0.001/TB,fps=30000/1001:start_time=2.002:round=up,trim=end_frame=90,"), "{f}");
     // B still dissolves in over A's last 15 frames, now 75 frames into the window.
     assert!(f.contains("\n[v1][v2]xfade=transition=fade:duration=0.5005:offset=2.5025[x3]"), "{f}");
     assert!(f.contains("[base][p4]overlay=x=0:y=0:format=yuv420:eof_action=pass:enable='between(t,-0.016683,7.490817)'[c5]"), "{f}");
