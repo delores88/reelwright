@@ -108,7 +108,7 @@
     {
       "name": "Socials and publishing",
       "status": "early-beta",
-      "description": "Includes four bundled guides and setup chats. LinkedIn posts to a member feed with the owner’s local registration. Public YouTube and Instagram installs use guided export. TikTok, Facebook Pages, X and Vimeo are manual."
+      "description": "Includes four bundled guides and setup chats. LinkedIn posts to a member feed with the owner’s local registration. Public YouTube and Instagram installs use guided export. TikTok, Facebook Pages, X and Vimeo are manual. Post text for each platform (new in 0.2) is drafted by your own Claude or Codex session and checked against each platform's length limit; you edit it before anything is posted. Tags and subtitle files are not uploaded with a post: add them on the platform's own page."
     },
     {
       "name": "Recorder",
@@ -129,11 +129,6 @@
       "name": "Music and the mixer",
       "status": "early-beta",
       "description": "Music search covers openly licensed Wikimedia Commons recordings through Openverse. Getting a track from Pixabay runs your own Claude or Codex in a visible browser tab; it has been tested with scripted sessions, not yet with a live download. The mixer now covers narration, music, effects, ambience and recordings."
-    },
-    {
-      "name": "Post text for each platform",
-      "status": "early-beta",
-      "description": "New in 0.2. Drafts come from your own Claude or Codex session and are checked against each platform's length limit; you edit them before anything is posted. Tags and subtitle files are not uploaded with a post: add them on the platform's own page."
     },
     {
       "name": "3D scenes (Blender)",
