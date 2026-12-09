@@ -182,7 +182,7 @@ fn screen_and_camera_start_together_with_the_camera_boxed_over_the_screen() {
     let (t, _, _) = placed(Timeline::default(), 0.0, &[screen], Corner::Br);
     assert_eq!(t.tracks.iter().find(|tr| tr.kind == TrackKind::Audio).unwrap().name, "Screen voice");
     let silent = saved(Source::Screen, "assets/recordings/screen-3.mp4", 5.0, 1920, 1080, "none");
-    let (t, clips, _) = placed(t, 10.0, &[silent.clone()], Corner::Br);
+    let (t, clips, _) = placed(t, 10.0, std::slice::from_ref(&silent), Corner::Br);
     assert_eq!(clips, ["scr2"]);
     // Its silent track (the start's anchor) is no sound either.
     let anchored = Saved { audio: true, ..silent };

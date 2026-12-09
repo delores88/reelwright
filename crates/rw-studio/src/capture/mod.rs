@@ -134,7 +134,7 @@ pub fn take_rate(fps: f64) -> Rate {
         return Rate::of(30.0);
     }
     // Exact usual rates first, then the nearest within half a frame.
-    let near = USUAL.iter().copied().filter(|r| (r - fps).abs() < 0.01).next().or_else(|| USUAL[..5].iter().copied().find(|r| (r - fps).abs() <= 0.5));
+    let near = USUAL.iter().copied().find(|r| (r - fps).abs() < 0.01).or_else(|| USUAL[..5].iter().copied().find(|r| (r - fps).abs() <= 0.5));
     Rate::of(near.unwrap_or(30.0))
 }
 
