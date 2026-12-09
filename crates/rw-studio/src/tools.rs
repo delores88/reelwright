@@ -543,6 +543,18 @@ pub fn report_with_active(places: &Places) -> (Vec<Found>, Option<ActiveSet>) {
     (out, set)
 }
 
+/// FFmpeg isn't here when the edit's render or an artifact's preview needs it (none found, or
+/// only copies older than 9.0). The edit's note shows the title and the detail: "FFmpeg isn't
+/// set up yet. Reelwright needs FFmpeg 9.0 or later. Tools > Get the film engine installs it."
+pub fn ffmpeg_not_set_up() -> StudioError {
+    StudioError::new(
+        "engine",
+        "FFmpeg isn't set up yet",
+        "Reelwright needs FFmpeg 9.0 or later. Tools > Get the film engine installs it.",
+        "Open Tools > Get the film engine and press Download.",
+    )
+}
+
 /// Find one part by its key (`"ffmpeg"`, `"voice"`, ...).
 pub fn find(places: &Places, key: &str) -> Result<PathBuf, StudioError> {
     let json = engine_json(places);
