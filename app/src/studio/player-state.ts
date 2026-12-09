@@ -75,10 +75,21 @@ function pickSource(t: number) {
   if (next?.url !== cur?.url || next?.offset !== cur?.offset) setSource(next);
 }
 
+/** The player's <video>, while the stage shows one (the live scopes read its frames). */
+export const playerVideo = () => video;
+
 /** The <video> element mounts and unmounts with the stage. */
 export function attachVideo(el: HTMLVideoElement | null) {
   video = el;
   if (el) {
+    // It asks for its media with CORS, so the live scopes may read its frames (rwmedia names the
+    // app's own page). Media that won't be read so would leave the player black: it is asked for
+    // again without, once, and the scopes wait for the player to stop.
+    el.addEventListener("error", () => {
+      if (el.getAttribute("crossorigin") === null) return;
+      el.removeAttribute("crossorigin");
+      el.load();
+    });
     el.addEventListener("loadedmetadata", () => {
       const s = source();
       // A session video sets the film's length, so the time strip and the transport work on it.

@@ -447,7 +447,8 @@ export interface HarnessArtifact {
 }
 
 export function mediaUrl(m: MediaRef): string {
-  if (!inTauri()) return m.path.startsWith("/") ? m.path : `/@fs/${m.path.replace(/\\/g, "/")}?v=${m.modified_ms}`;
+  // Browser preview: ?mediaorigin= serves its clip from another origin, as rwmedia is to the app's page.
+  if (!inTauri()) return m.path.startsWith("/") ? `${new URLSearchParams(location.search).get("mediaorigin") ?? ""}${m.path}` : `/@fs/${m.path.replace(/\\/g, "/")}?v=${m.modified_ms}`;
   return `${convertFileSrc(m.path, "rwmedia")}?v=${m.modified_ms}`;
 }
 

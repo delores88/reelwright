@@ -683,6 +683,10 @@ fn media_response(app: &tauri::AppHandle, request: &tauri::http::Request<Vec<u8>
                 .header("Accept-Ranges", "bytes")
                 .header("Content-Length", a.length.to_string())
                 .header("Cache-Control", "no-cache");
+            // The app's own page may read the frames and the sound (the live scopes): named back.
+            if let Some(o) = rw_studio::media::allow_origin(request.headers().get("origin").and_then(|v| v.to_str().ok())) {
+                r = r.header("Access-Control-Allow-Origin", o).header("Vary", "Origin");
+            }
             if let Some((s, e)) = a.span {
                 r = r.header("Content-Range", format!("bytes {s}-{e}/{}", a.total));
             } else if a.status == 416 {

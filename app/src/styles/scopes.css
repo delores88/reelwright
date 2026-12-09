@@ -26,10 +26,10 @@
 :root:not(.dark) .sc-plot { box-shadow: inset 0 0 0 1px rgba(15, 27, 67, .28); }
 /* During playback the scopes keep the last frame read: dimmed, so it doesn't pass for the frame on show. */
 .sc-panes.playing .sc-plot { opacity: .55; }
-.sc-plot img { position: absolute; display: block; mix-blend-mode: screen; image-rendering: auto; user-select: none; pointer-events: none; z-index: 1; }
+.sc-plot img, .sc-plot canvas { position: absolute; display: block; mix-blend-mode: screen; image-rendering: auto; user-select: none; pointer-events: none; z-index: 1; }
 /* The vectorscope's square cuts the zoomed picture off; it blends as a whole, as the other traces do. */
 .sc-vsq { position: absolute; overflow: hidden; z-index: 1; mix-blend-mode: screen; }
-.sc-vsq img { mix-blend-mode: normal; }
+.sc-vsq img, .sc-vsq canvas { mix-blend-mode: normal; }
 .sc-grat { position: absolute; inset: 0; z-index: 0; overflow: visible; }
 .sc-gl { stroke: var(--sc-line); stroke-width: 1; fill: none; shape-rendering: crispEdges; }
 .sc-gl.mid { stroke: var(--sc-mid); }

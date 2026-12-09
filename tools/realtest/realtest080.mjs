@@ -810,6 +810,9 @@ await step("drag the Highlights color wheel towards blue and save: the saved fil
 await step("the Scopes dock shows the waveform, vectorscope, RGB parade and histogram side by side, each read at the size its pane shows it, and the histogram drawn from the frame's levels", async () => {
   await dock("Look", `${LOOK} [data-pro-look]`);
   await dock("Scopes", `${SCOPES} [data-pane]`);
+  // ffmpeg's exact read is checked here: it shows once the player stops (while it plays the scopes are live, 0.9.0).
+  const pause = page.locator('button.playb[aria-label="Pause"]');
+  if (await pause.count()) await pause.first().click();
   const d = page.locator(SCOPES);
   // The user's choices are theirs: put them back afterwards.
   const was = { count: await d.locator('[role="radio"][aria-checked="true"]').getAttribute("data-count"), kinds: await d.locator("[data-pane] select").evaluateAll((s) => s.map((x) => x.value)) };

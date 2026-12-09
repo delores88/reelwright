@@ -308,7 +308,7 @@ createRoot(() => {
         // A LUT the film's chat made, for the Look dock's LUT picker.
         if (film.path) setMade(film.path, [{ path: "assets/teal-and-orange.cube", title: "teal-and-orange.cube", kind: "file", bytes: 1_062_000, modified_ms: Date.now(), pinned: false, final_artifact: false, changed: false, order: null }]);
         void import("../studio/player-state").then((m) => {
-          m.setSessionClip({ film: film.path ?? "", path: "out/reelwright-launch-16x9.mp4", title: "reelwright-launch-16x9.mp4", url: "/preview-clip.mp4" });
+          m.setSessionClip({ film: film.path ?? "", path: "out/reelwright-launch-16x9.mp4", title: "reelwright-launch-16x9.mp4", url: mediaUrl({ path: "/preview-clip.mp4", bytes: 0, modified_ms: 1 }) });
           m.refreshSource();
         });
       });
