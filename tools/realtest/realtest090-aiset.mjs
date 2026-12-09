@@ -11,9 +11,9 @@
 //   $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9333"
 //   Start-Process "$env:LOCALAPPDATA\Reelwright\reelwright.exe"
 // then, from the repository:
-//   node tools/realtest/realtest090.mjs <screenshots folder> --ffmpeg <ffmpeg.exe>
+//   node tools/realtest/realtest090-aiset.mjs <screenshots folder> --ffmpeg <ffmpeg.exe>
 //
-// The steps: make a test clip with ffmpeg; New film > Just make the folder ("realtest-090-<time>");
+// The steps: make a test clip with ffmpeg; New film > Just make the folder ("realtest-090-aiset-<time>");
 // turn "AI sets each clip" off in the Edit dock (film.json keeps it off as the user's), so the
 // run's own writes stand in for the chat and nothing goes to the film's real chat; drop the clip on
 // the Assets dock and play it from the Scenes dock: Finish has no settings file for it yet, and its
@@ -31,7 +31,7 @@
 //     stays.
 // Not here: film.json's own values (Size, Captions, the switch) after a chat's turn, since the app
 // looks at film.json again when a turn ends and this run starts none (app/tests/aiset.e2e.mjs checks
-// that in the preview). A screenshot of every step goes to the folder, with realtest090.json. The
+// that in the preview). A screenshot of every step goes to the folder, with realtest090-aiset.json. The
 // film stays in the Library to look at; delete it there afterwards.
 //
 // Options (each also as an environment variable):
@@ -61,7 +61,7 @@ import { skips } from "./steps.mjs";
 /* ------------------------------------------------------------ arguments */
 
 function usage(problem) {
-  console.error(`realtest090: ${problem}\nUsage: node tools/realtest/realtest090.mjs <screenshots folder> [--ffmpeg <path>] [--cdp <url>] [--preview <url> [--size <WxH>] [--theme <dark|light>]] [--skip <step>]...`);
+  console.error(`realtest090-aiset: ${problem}\nUsage: node tools/realtest/realtest090-aiset.mjs <screenshots folder> [--ffmpeg <path>] [--cdp <url>] [--preview <url> [--size <WxH>] [--theme <dark|light>]] [--skip <step>]...`);
   process.exit(2);
 }
 const flags = { skip: [] };
@@ -94,7 +94,7 @@ const pw = process.env.RW_PLAYWRIGHT ? createRequire(path.join(process.env.RW_PL
 /* ------------------------------------------------------------ steps */
 
 const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
-const FILM = `realtest-090-${stamp}`;
+const FILM = `realtest-090-aiset-${stamp}`;
 const CLIP = { name: "rt090-look.mp4", type: "video/mp4" };
 /** The chat's values, far from what the user sets by hand (Exposure's slider at a fifth: about -0.6 EV). */
 const CHAT = { first: { exposure: 0.3, contrast: 0.2 }, next: { exposure: 0.6, contrast: 0.4 }, short: { exposure: 0.9, warmth: 0.25 }, again: 0.1 };
@@ -107,7 +107,7 @@ let filmPath = null;
 
 function summary(outcome) {
   const doc = { outcome, mode: REAL ? `installed app over ${CDP}` : `preview at ${PREVIEW}`, film: FILM, filmPath, clip: clipRel, steps: results, pageErrors };
-  fs.writeFileSync(path.join(SHOTS, "realtest090.json"), JSON.stringify(doc, null, 2));
+  fs.writeFileSync(path.join(SHOTS, "realtest090-aiset.json"), JSON.stringify(doc, null, 2));
 }
 async function finish(code) {
   // A browser launched for --preview is closed; the installed app is only disconnected from.
@@ -315,7 +315,7 @@ const keptLine = () => page.evaluate((s) => [...document.querySelectorAll(`${s} 
 
 /* ------------------------------------------------------------ the run */
 
-console.log(`realtest090: ${REAL ? `the installed app at ${CDP}` : `the preview at ${PREVIEW} (dry run)`}; screenshots in ${SHOTS}`);
+console.log(`realtest090-aiset: ${REAL ? `the installed app at ${CDP}` : `the preview at ${PREVIEW} (dry run)`}; screenshots in ${SHOTS}`);
 
 await step("connect to the app", async () => {
   if (REAL) {
@@ -533,5 +533,5 @@ await step('"Let the AI set this" on Exposure\'s pin: off the list, its value ke
 });
 
 summary(pageErrors.length ? "passed, with page errors" : "passed");
-console.log(`\nrealtest090: ${results.filter((r) => r.result === "pass").length} passed, ${results.filter((r) => r.result === "controls only").length} controls only, ${results.filter((r) => r.result === "skipped").length} skipped${pageErrors.length ? `; page errors: ${pageErrors.join(" | ")}` : ""}`);
+console.log(`\nrealtest090-aiset: ${results.filter((r) => r.result === "pass").length} passed, ${results.filter((r) => r.result === "controls only").length} controls only, ${results.filter((r) => r.result === "skipped").length} skipped${pageErrors.length ? `; page errors: ${pageErrors.join(" | ")}` : ""}`);
 await finish(0);

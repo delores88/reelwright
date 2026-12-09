@@ -1,4 +1,4 @@
-// Tries realtest090's checks (checks090.mjs) on Finish files and film.json files written the right
+// Tries realtest090-aiset's checks (checks090.mjs) on Finish files and film.json files written the right
 // way and the wrong way, so a pass on the installed app means something.
 //   node --test tools/realtest/checks090.test.mjs
 import test from "node:test";

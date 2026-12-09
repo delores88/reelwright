@@ -1,4 +1,4 @@
-// The checks realtest090.mjs runs on a clip's Finish file (edit/finish/<clip>.json, docs/SETTINGS.md,
+// The checks realtest090-aiset.mjs runs on a clip's Finish file (edit/finish/<clip>.json, docs/SETTINGS.md,
 // "Finish only") and on film.json, as the installed app leaves them. Kept apart so checks090.test.mjs
 // can try each one on files written the right way and the wrong way, so a pass on the app means
 // something. Every check takes the parsed file.
