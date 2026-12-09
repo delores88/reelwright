@@ -83,6 +83,10 @@ pub struct Need {
     pub found_at: Option<String>,
     /// Which rule found it ("component store", "developer build", ...).
     pub found_by: Option<&'static str>,
+    /// FFmpeg found in the install folder, beside the app or on the PATH: its version ("9.0.2").
+    pub found_version: Option<String>,
+    /// FFmpeg only: a copy on this computer passed over for being older than 9.0 ("FFmpeg 7.1 on PATH").
+    pub too_old: Option<String>,
 }
 
 /// Which catalog this copy reads and how it trusts it.
@@ -399,6 +403,7 @@ fn cached(places: &Places, id: &str, version: &str, bytes: u64) -> u64 {
 /// The status from what was found (`report`), the store's active set and the catalog's listing.
 fn status_with(places: &Places, report: &[tools::Found], active: Option<&tools::ActiveSet>, agent_mcp: bool, listing: Option<&Value>, files: &BTreeMap<String, Vec<FileFact>>, catalog: Catalog) -> Status {
     let found = |key: &str| report.iter().find(|f| f.key == key && f.path.is_some());
+    let too_old = |key: &str| report.iter().find(|f| f.key == key).and_then(|f| f.too_old.clone());
     let fact = |role: &str| FIRST_LAUNCH.iter().find(|f| f.role == role);
     // A part the component store serves at another version than the one offered is an
     // earlier generation's: it is not what the catalog offers, so it still has to come.
@@ -436,6 +441,8 @@ fn status_with(places: &Places, report: &[tools::Found], active: Option<&tools::
                     present: at.is_some() && installed_version.is_none(),
                     found_at: at.and_then(|p| p.path.clone()),
                     found_by: at.and_then(|p| p.from),
+                    found_version: at.and_then(|p| p.version.clone()),
+                    too_old: too_old(&role),
                     installed_version,
                     role,
                     id,
@@ -463,6 +470,8 @@ fn status_with(places: &Places, report: &[tools::Found], active: Option<&tools::
                     present: at.is_some(),
                     found_at: at.and_then(|p| p.path.clone()),
                     found_by: at.and_then(|p| p.from),
+                    found_version: at.and_then(|p| p.version.clone()),
+                    too_old: too_old(f.role),
                     installed_version: None,
                 });
             }
@@ -718,7 +727,7 @@ mod tests {
     }
 
     fn found(key: &'static str, from: &'static str) -> tools::Found {
-        tools::Found { key, what: key, path: Some(format!("C:\\fixture\\{key}")), from: Some(from) }
+        tools::Found { key, what: key, path: Some(format!("C:\\fixture\\{key}")), from: Some(from), version: None, too_old: None }
     }
     fn vendor_listing() -> Value {
         let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vendor-list.json")).unwrap();
@@ -789,7 +798,7 @@ mod tests {
         assert!(status_with(&places, &report, None, true, Some(&listing), &BTreeMap::new(), Catalog::default()).ready);
         let s = status_with(&places, &report, None, false, Some(&listing), &BTreeMap::new(), Catalog::default());
         assert!(!s.ready && s.reinstall == ["the sessions' engine tool (rw-agent-mcp.exe)"], "{:?}", s.reinstall);
-        report[6] = tools::Found { key: "motion", what: "the motion renderer (rw-motion.exe)", path: None, from: None };
+        report[6] = tools::Found { key: "motion", what: "the motion renderer (rw-motion.exe)", path: None, from: None, version: None, too_old: None };
         let s = status_with(&places, &report, None, true, Some(&listing), &BTreeMap::new(), Catalog::default());
         assert!(!s.ready && s.reinstall == ["the motion renderer (rw-motion.exe)"], "{:?}", s.reinstall);
         assert!(s.needs.iter().all(|n| n.present), "every download is here; only a reinstall is missing");
