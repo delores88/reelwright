@@ -78,7 +78,6 @@ pub fn decode_frame(bytes: &[u8]) -> Option<(u32, u32)> {
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
     decoder.decode_headers().ok()?;
     let (width, height) = decoder.dimensions()?;
-    let (width, height) = (width as usize, height as usize);
     let pixels = decoder.decode().ok()?;
     (width > 0 && height > 0 && pixels.len() >= width * height).then_some((width as u32, height as u32))
 }
