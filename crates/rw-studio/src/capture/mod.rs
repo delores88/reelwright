@@ -415,8 +415,12 @@ impl Takes {
     pub fn end(&self, id: &str) -> Result<Saved> {
         let take = self.takes.lock().unwrap_or_else(|p| p.into_inner()).remove(id).ok_or_else(|| failed("That take has ended", "No take with that name is recording now."))?;
         let mut t = take.lock().unwrap_or_else(|p| p.into_inner());
-        // Closed now: Windows keeps a file that is still open (and its folder) after it is removed.
-        if let Some(mut part) = t.part.take() {
+        // Held open until Stop is done with the take (shared, so ffmpeg still reads it): while it
+        // is, the take is never offered as cut off, here or in another copy of the app (in_use).
+        // Closed before its files are removed: Windows keeps a file that is still open (and its
+        // folder) after it is removed.
+        let mut held = t.part.take();
+        if let Some(part) = held.as_mut() {
             part.flush().map_err(io("Saving the take"))?;
             let _ = part.sync_all();
         }
@@ -424,6 +428,7 @@ impl Takes {
             if let Some(live) = t.live.take() {
                 live.stop();
             }
+            drop(held);
             clear(&t.film, &t.id);
             return Err(failed("Nothing was recorded", "The recorder sent no picture before Stop."));
         }
@@ -443,6 +448,7 @@ impl Takes {
             }
         }
         let saved = keep(&t.film, &t.ffmpeg, &t.begin, t.rate, t.size, &t.made, remade)?;
+        drop(held);
         clear(&t.film, &t.id);
         Ok(saved)
     }
