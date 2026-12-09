@@ -528,6 +528,26 @@ mod by_hand_cases {
         assert_eq!(item(&now, 1)["effects"]["audio"]["cleanup"], json!(1), "put back into the newer write");
     }
 
+    /// Review (te-byhand-fixes): the user's speed and the `out` it trimmed are one change (both
+    /// listed). The chat sets 1x with its end at 3 s and moves c2 up to 3 s. Both can't come back
+    /// (4 s at 0.5x would overlap c2); the clip must not end up half the user's and half the chat's
+    /// (1x to 2 s, a second's gap before c2 that neither made).
+    #[test]
+    fn te_review_a_speed_and_its_trimmed_out_are_not_split() {
+        let mut b = base();
+        b["tracks"][0]["items"][0]["effects"]["set_by_hand"] = json!(["item.out", "item.speed"]);
+        let f = Film::new(&b);
+        f.chat_edits(None, |v| {
+            v["tracks"][0]["items"][0]["speed"] = json!(1.0);
+            v["tracks"][0]["items"][0]["out"] = json!(3.0);
+            v["tracks"][0]["items"][1]["at"] = json!(3.0);
+        });
+        let o = outside_change(f.dir()).expect("seen");
+        let now = f.disk();
+        let c1 = (item(&now, 0)["speed"].as_f64(), item(&now, 0)["out"].as_f64());
+        assert!(c1 == (Some(1.0), Some(3.0)) || c1 == (Some(0.5), Some(2.0)), "c1 is {c1:?}, neither the chat's nor the user's: {:?}", o.by_hand);
+    }
+
     /// Control: the user's speed and the `out` it trimmed are listed together (the inspector lists
     /// both); the chat sets 1x and raises `out` to keep the length. Both come back together.
     #[test]
