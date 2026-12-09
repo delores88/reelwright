@@ -1064,6 +1064,139 @@ fn blur_frame_times_are_the_times_the_filter_sees() {
     println!("{}", said.join("\n"));
 }
 
+/// Finish's In is where the playhead stopped, mostly inside a frame. A save starts on the frame
+/// on screen at In, and each later frame shows the frame on screen at that frame's start plus
+/// its time x speed: from 25 and 60 fps MP4 and Matroska, and from 30 fps footage with every
+/// 7th frame dropped, stored out of order (B-frames) and starting 1.5 s in (an edit list); In
+/// at 12 places 7.31 ms apart from a frame's start; at 0.5x, 0.5x smooth, 1x and 2x. Each frame
+/// is allowed the frame on screen a millisecond either side, and slower or faster, up to a
+/// quarter of an output frame later (the speed change's own rounding, as on the timeline).
+/// Smooth slow motion's in-between frames mix two, so only those on a source frame's start are
+/// read. The save has no empty edit before its first frame.
+#[test]
+#[ignore]
+fn finish_saves_start_on_the_frame_on_screen_at_in() {
+    let mut wrong = Vec::new();
+    let (mut saves, mut checked, mut off_raw) = (0, 0, 0);
+    for name in ["s25.mp4", "s25.mkv", "s60.mp4", "s60.mkv", "phone-b.mp4"] {
+        let made = numbered(if name.starts_with("s60") { "60" } else { "25" }, 4);
+        let (film, clip) = match name {
+            "phone-b.mp4" => phone_footage(name, true),
+            _ if name.ends_with(".mp4") => film_with(name, &["-f", "lavfi", "-i", &made, "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]),
+            _ => film_with(name, &["-f", "lavfi", "-i", &made, "-c:v", "ffv1"]),
+        };
+        // When each source frame starts, from the file's start as Finish's In counts, and the
+        // number it shows.
+        let src = frame_times(&clip);
+        let ids: Vec<i64> = if name == "phone-b.mp4" { (0..180).filter(|n| n % 7 != 3).collect() } else { (0..src.len() as i64).collect() };
+        assert_eq!(ids.len(), src.len(), "{name}");
+        let on = |t: f64| src.iter().rposition(|s| *s <= t).unwrap_or(0);
+        let shown = |lo: f64, hi: f64| -> Vec<i64> { (on(lo - 0.001)..=on(hi + 0.001)).map(|j| ids[j]).collect() };
+        let in0 = if name == "phone-b.mp4" { 43.0 / 30.0 } else { 1.2 };
+        assert!(src.iter().any(|s| (s - in0).abs() < 1e-4), "{name}: no frame starts at {in0}");
+        for (speed, smooth) in [(0.5, false), (0.5, true), (1.0, false), (2.0, false)] {
+            for k in 0..12 {
+                let at = in0 + k as f64 * 0.00731;
+                let edits = Edits { start: Some(at), end: Some(at + 0.8), motion: Motion { speed, smooth, ..Default::default() }, ..Default::default() };
+                let out = save(film.path(), &clip, &edits);
+                let (got, times) = (numbered_frames(&out), frame_times(&out));
+                // Where the file says it starts: after an empty edit, a player that keeps it shows
+                // nothing first, then every frame late.
+                let said = String::from_utf8_lossy(&Command::new(ff()).arg("-hide_banner").arg("-i").arg(&out).stdin(Stdio::null()).output().unwrap().stderr).into_owned();
+                let lead: f64 = said.split("start: ").nth(1).and_then(|r| r.split(',').next()?.trim().parse().ok()).unwrap_or(f64::NAN);
+                std::fs::remove_file(&out).unwrap();
+                saves += 1;
+                let what = format!("{name} {speed}x{} In {at:.5}", if smooth { " smooth" } else { "" });
+                assert!(got.len() == times.len() && got.len() >= 8, "{what}: {} frames, {} times", got.len(), times.len());
+                let line: String = got.iter().map(|(id, _)| format!("{id} ")).collect();
+                println!("{what} (on screen at In: {}): {line}", ids[on(at)]);
+                if !(lead.abs() < 0.001) {
+                    wrong.push(format!("{what}: the save starts {lead:.4} s in (an empty edit before its first frame)"));
+                }
+                if !shown(at, at).contains(&got[0].0) {
+                    wrong.push(format!("{what}: starts on source frame {}, not {} (on screen at In)", got[0].0, ids[on(at)]));
+                }
+                // From the start of the frame on screen at In (half a millisecond after it counts).
+                let from = src[on(at + 0.0005)];
+                let step = (times[times.len() - 1] - times[0]) / (times.len() - 1) as f64;
+                let late = if (speed - 1.0).abs() < 1e-9 || smooth { 0.0 } else { 0.25 * step * speed };
+                for (i, ((id, _), t)) in got.iter().zip(&times).enumerate().skip(1) {
+                    let lo = from + (t - times[0]) * speed;
+                    if smooth && (src[on(lo + 0.001)] - lo).abs() > 0.001 {
+                        continue;
+                    }
+                    checked += 1;
+                    if !shown(lo, lo + late).contains(id) {
+                        wrong.push(format!("{what}: frame {i} shows source frame {id}, not {:?} (on screen at {lo:.4} s)", shown(lo, lo + late)));
+                    }
+                    // Against the playhead's own In, for the record (not checked): slower or
+                    // faster than 1x, the frames' rhythm starts at the frame's start instead.
+                    let raw = at + (t - times[0]) * speed;
+                    if !shown(raw, raw + late).contains(id) {
+                        off_raw += 1;
+                    }
+                }
+            }
+        }
+        drop(film);
+    }
+    println!("{saves} saves, {checked} later frames checked, {} wrong; {off_raw} frames differ from the playhead's own In + time x speed", wrong.len());
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// A stabilized save from an In inside a frame starts on that frame, and its stabilize
+/// measurement reads the same frames as the save, so each frame gets its own move. The
+/// footage: the shaky camera on a still scene of `shaky_source` (which vid.stab follows), 30
+/// fps, with each frame's number in its colour (the same all over, so moving and zooming it
+/// can't change it). Saved 2 s at 1x from three places in frame 30 (on its start, 14.6 ms and
+/// 29.2 ms in), stabilized and not: both show frame 30 first, then 31, 32, ...; and the
+/// stabilized save moves less than half as much from frame to frame. A move measured on one
+/// frame and put on the next leaves it shakier than not stabilizing at all.
+#[test]
+#[ignore]
+fn a_stabilized_save_from_inside_a_frame_starts_on_it() {
+    let made = "testsrc2=s=640x360:r=30,trim=end_frame=1,loop=loop=119:size=1,setpts=N/30/TB,format=yuv444p,\
+        geq=lum='lum(X,Y)':cb='40+mod(N,16)*11':cr='40+floor(N/16)*11',\
+        crop=w=560:h=300:x='40+22*sin(n*2.1)+9*sin(n*5.3)':y='30+16*sin(n*1.7)+6*sin(n*4.1)'";
+    let (film, clip) = film_with("shaky-n.mkv", &["-f", "lavfi", "-i", made, "-c:v", "ffv1"]);
+    let (w, h) = (280usize, 150usize);
+    // Each frame's number, from its colour, every frame as stored.
+    let numbers = |file: &Path| -> Vec<i64> {
+        decode(file, &["-vf", &format!("scale={w}:{h}"), "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "yuv444p"])
+            .chunks_exact(w * h * 3)
+            .map(|f| {
+                let mean = |p: &[u8]| (40..110).flat_map(|r| (60..220).map(move |c| p[r * w + c] as f64)).sum::<f64>() / (70.0 * 160.0);
+                ((mean(&f[w * h..2 * w * h]) - 40.0) / 11.0).round() as i64 + 16 * ((mean(&f[2 * w * h..]) - 40.0) / 11.0).round() as i64
+            })
+            .collect()
+    };
+    let own = numbers(&clip);
+    assert!(own.len() == 120 && own.iter().enumerate().all(|(n, id)| *id == n as i64), "the footage's own numbers: {own:?}");
+    let mut wrong = Vec::new();
+    for off in [0.0, 0.0146, 0.0292] {
+        // Frame 30 is on screen from 1.0 s to 1.0333 s.
+        let at = 1.0 + off;
+        let saved = |stabilize: f64| save(film.path(), &clip, &Edits { start: Some(at), end: Some(at + 2.0), motion: Motion { stabilize, ..Default::default() }, ..Default::default() });
+        let (plain, steady) = (saved(0.0), saved(1.0));
+        for (what, file) in [("unstabilized", &plain), ("stabilized", &steady)] {
+            let ids = numbers(file);
+            println!("In {at:.4}, {what}: frames {ids:?}");
+            if ids.len() < 58 {
+                wrong.push(format!("In {at:.4}, {what}: {} frames saved", ids.len()));
+            }
+            for (k, id) in ids.iter().enumerate().filter(|(k, id)| **id != 30 + *k as i64) {
+                wrong.push(format!("In {at:.4}, {what}: frame {k} shows source frame {id}, not {}", 30 + k));
+            }
+        }
+        let (shaky, still) = (motion(&grey_frames(&plain, w, h), w, h), motion(&grey_frames(&steady, w, h), w, h));
+        println!("In {at:.4}: frame-to-frame motion {shaky:.2} -> {still:.2} stabilized ({:.0}% less)", 100.0 * (1.0 - still / shaky));
+        if still >= shaky * 0.5 {
+            wrong.push(format!("In {at:.4}: stabilizing left {still:.2} of {shaky:.2} frame-to-frame motion"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
 #[test]
 #[ignore]
 fn the_graphics_card_encodes_when_it_can() {
