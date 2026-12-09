@@ -235,7 +235,7 @@ pub(crate) fn checked_regular(
 /// Both names must lie in the film itself: `assets`, `.reelwright` and `.reelwright/originals`
 /// are checked to be real folders, not junctions or other reparse points that could lead either
 /// name outside the film (to a file the film only links to). They stay open, without delete
-/// sharing, while the other name is looked at, so none can be swapped for a junction meanwhile.
+/// sharing, while both names are looked at again, so none can be swapped for a junction meanwhile.
 fn kept_original(info: &BY_HANDLE_FILE_INFORMATION, path: &Path) -> bool {
     let named = |p: &Path, n: &str| p.file_name().is_some_and(|f| f.eq_ignore_ascii_case(n));
     let (Some(name), Some(dir)) = (path.file_name(), path.parent()) else {
@@ -267,11 +267,19 @@ fn kept_original(info: &BY_HANDLE_FILE_INFORMATION, path: &Path) -> bool {
     } else {
         assets.join(name)
     };
+    // `path` was opened before its folders were checked: with them held, both names must lead
+    // to this very file now, so a junction swapped out in between can't pass a file from outside.
+    same_file(path, info) && same_file(&twin, info)
+}
+
+/// Whether `path` names the file `info` describes (same volume and file index), opened without
+/// following a reparse point at the name itself.
+fn same_file(path: &Path, info: &BY_HANDLE_FILE_INFORMATION) -> bool {
     let Ok(other) = OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(&twin)
+        .open(path)
     else {
         return false;
     };
