@@ -269,7 +269,7 @@ await step("an edit with a 20 s title, written as the chat writes it; the playhe
     fs.mkdirSync(path.join(filmPath, "edit"), { recursive: true });
     fs.writeFileSync(path.join(filmPath, "edit", "timeline.json"), JSON.stringify(tl, null, 2));
   }
-  await dock("Edit", ".edtl, .edempty");
+  await dock("Edit timeline", ".edtl, .edempty");
   await page.waitForSelector(".edruler", { timeout: 20000 });
   // Seconds to pixels from an item whose place the edit gives: its box's left is its start, its width its length.
   const first = await edit();
@@ -290,7 +290,15 @@ await step("an edit with a 20 s title, written as the chat writes it; the playhe
 
 await step("Tools > Record the camera or screen: the camera's live preview shows", async () => {
   if (flags.camera !== "real") {
-    const listed = await page.evaluate(async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput").map((d) => d.label));
+    // Device names show only once the page has had a camera (the app's page gets it without a prompt).
+    const listed = await page.evaluate(async () => {
+      try {
+        (await navigator.mediaDevices.getUserMedia({ video: true })).getTracks().forEach((t) => t.stop());
+      } catch {
+        // no camera, or Windows keeps it: the synthetic one stands in
+      }
+      return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput").map((d) => d.label);
+    });
     camera = flags.camera ?? (listed.some((l) => /fake/i.test(l)) ? "fake" : "synthetic");
     if (camera === "synthetic") await page.evaluate(SYNTHETIC);
   } else camera = "real";
