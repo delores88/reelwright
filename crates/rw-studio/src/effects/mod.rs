@@ -42,6 +42,10 @@ pub struct Ready {
     pub nvenc: bool,
     /// The sound's noise floor in dBFS, measured for noise reduction.
     pub noise_floor: Option<f64>,
+    /// Where the user put In, when that was inside the source's first frame: the save moved In
+    /// back to the frame's start, 0, so it trims nothing, and a save with nothing else changed
+    /// says In is already on the first frame.
+    pub in_on_first_frame: Option<f64>,
 }
 
 /// A number for a filter option: up to 4 decimals, no trailing zeros, no "-0".

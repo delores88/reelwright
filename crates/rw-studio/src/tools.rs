@@ -446,10 +446,10 @@ fn pick(part: &Part, places: &Places, json: &BTreeMap<String, String>, active: &
     if let Some(v) = json.get(part.key) {
         candidates.push((PathBuf::from(v), "engine.json"));
     }
-    if let Registry::Active(files, _) = active {
-        if let Some(path) = files.get(part.key) {
-            candidates.push((path.clone(), "component store"));
-        }
+    if let Registry::Active(files, _) = active
+        && let Some(path) = files.get(part.key)
+    {
+        candidates.push((path.clone(), "component store"));
     }
     if part.key == "anchor" {
         let directories = places
