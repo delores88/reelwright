@@ -242,8 +242,7 @@ impl Library {
         if id_at(&r.original).as_deref() == Some(id) {
             // A crash before the film left, or after it came back.
             let _film = hold(&r.original, id)?;
-            win::reinherit_tree(&r.original)
-                .context("the film is back, but its permissions could not be restored")?;
+            self.settle(id, &r.original)?;
             if let Ok(stage) = win::stage_control(&r.stage)
                 && win::id_for_handle(&stage)? == r.stage_id
             {
@@ -307,9 +306,26 @@ impl Library {
         let _film = hold(&r.original, id)?;
         // Never remove a staging folder recursively; anything else in it stays.
         let _ = win::remove_empty_stage(&stage);
-        win::reinherit_tree(&r.original)
-            .context("the film is back, but its permissions could not be restored")?;
+        self.settle(id, &r.original)?;
         Ok(Outcome::Back)
+    }
+
+    /// Give a film back under its own name the Library's permissions again, which is what makes
+    /// a film 0.8.2 locked readable. A film that already opens but whose permissions the user may
+    /// not change (another account or an elevated tool made it) is back as it is, as in 0.8.2:
+    /// keeping its record would block deleting it again and hide an added folder.
+    fn settle(&self, id: &str, original: &Path) -> Result<()> {
+        match win::reinherit_tree(original) {
+            Ok(_) => Ok(()),
+            Err(e) if fs::read_dir(original).is_ok() => {
+                self.note(
+                    id,
+                    &e.context("the film is back; its permissions are left as they are"),
+                );
+                Ok(())
+            }
+            Err(e) => Err(e.context("the film is back, but its permissions could not be restored")),
+        }
     }
 
     /// The film isn't back: it is in the Recycle Bin, or elsewhere. Confirms a Bin move a crash
