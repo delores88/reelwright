@@ -118,8 +118,16 @@ pub struct Settings {
     pub layers: Vec<Layer>,
     pub format: Format,
     /// The paths the user set by hand, sorted (`audio.cleanup`, `start`, `item.muted` for Mute).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// Anything but a list here (null, a string) reads as no list: the keeper puts it back (K7).
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "list_or_none")]
     pub set_by_hand: Vec<String>,
+}
+
+fn list_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<String>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Array(l) => l.into_iter().filter_map(|p| p.as_str().map(str::to_owned)).collect(),
+        _ => Vec::new(),
+    })
 }
 
 impl Default for Settings {
@@ -206,6 +214,9 @@ pub struct State {
 struct Seen {
     stamp: Option<(u64, SystemTime)>,
     bytes: Option<Vec<u8>>,
+    /// The user's values couldn't be put back because another program held the file open: they
+    /// stay the base, and the next look (or change) tries again, though the file hasn't changed.
+    again: bool,
 }
 static SEEN: LazyLock<Mutex<HashMap<PathBuf, Seen>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -281,16 +292,20 @@ fn write_over(file: &Path, bytes: &[u8], was: Option<&[u8]>) -> std::result::Res
     let mut tmp = replace::temp_in(dir).map_err(|e| Some(StudioError::io("Saving the clip's settings", &e)))?;
     std::io::Write::write_all(&mut tmp, bytes).map_err(|e| Some(StudioError::io("Saving the clip's settings", &e)))?;
     tmp.as_file().sync_all().map_err(|e| Some(StudioError::io("Saving the clip's settings", &e)))?;
-    // The chat may have written since it was read: look again just before replacing.
-    if read(file).ok().flatten().as_deref() != was {
-        return Err(None);
+    #[cfg(test)]
+    if let Some(meanwhile) = tests::WHILE_WRITING.lock().unwrap().remove(file) {
+        meanwhile();
     }
-    replace::persist(tmp, file).map_err(|e| Some(replace::error("Saving the clip's settings", &shown(file), &e)))?;
-    Ok(())
+    // The chat may have written since it was read, or writes while a held file is tried again:
+    // it's looked at before every try, and a newer write is never replaced.
+    replace::persist(tmp, file, || read(file).ok().flatten().as_deref() == was).map_err(|e| match e {
+        replace::Fail::Changed => None,
+        replace::Fail::Io(e) => Some(replace::error("Saving the clip's settings", &shown(file), &e)),
+    })
 }
 
 fn remember(seen: &mut HashMap<PathBuf, Seen>, file: &Path, bytes: Option<Vec<u8>>) {
-    seen.insert(file.to_path_buf(), Seen { stamp: stamp(file), bytes });
+    seen.insert(file.to_path_buf(), Seen { stamp: stamp(file), bytes, again: false });
 }
 
 /// What is on disk now, after keeping the user's hand-set values against a write from outside (the
@@ -340,9 +355,19 @@ fn absorb(seen: &mut HashMap<PathBuf, Seen>, file: &Path) -> Result<(Option<Vec<
             // Written again meanwhile: look at the newer write, from what was known before both.
             Err(None) => continue,
             Err(Some(e)) => {
+                let held = e.kind == "held";
                 let mut not = kept;
+                let why = if held { "another program has it open. Reelwright puts them back once it's let go".to_owned() } else { e.detail };
                 for k in std::mem::take(&mut not.kept) {
-                    not.not_kept.push(byhand::NotKept { item: k.item, field: k.field, value: k.value, why: format!("Reelwright couldn't write the clip's settings: {}", e.detail) });
+                    not.not_kept.push(byhand::NotKept { item: k.item, field: k.field, value: k.value, why: format!("Reelwright couldn't write the clip's settings: {why}") });
+                }
+                if held {
+                    // The user's values stay the base, and the next look puts them back. Said the
+                    // first time only.
+                    let k = seen.get_mut(file).expect("known");
+                    k.stamp = stamp(file);
+                    let first = !std::mem::replace(&mut k.again, true);
+                    return Ok((now, if first { not } else { ByHand::default() }, first));
                 }
                 remember(seen, file, now.clone());
                 return Ok((now, not, true));
@@ -381,7 +406,7 @@ pub fn load(film: &Path, clip: &str) -> Result<State> {
 pub fn outside_change(film: &Path, clip: &str) -> Option<State> {
     let file = path_of(film, clip).ok()?;
     let mut seen = seen_lock();
-    if seen.get(&file).is_some_and(|k| k.stamp == stamp(&file)) {
+    if seen.get(&file).is_some_and(|k| k.stamp == stamp(&file) && !k.again) {
         return None;
     }
     let (now, by_hand, fresh) = absorb(&mut seen, &file).ok()?;
@@ -410,9 +435,9 @@ fn put(v: &mut Value, path: &str, value: Value) -> Result<()> {
 /// Change a clip's settings: `changes` by dotted path over the file as it is now (so a chat write
 /// that landed meanwhile stays, kept against the user's values first), with `add` put on the list of
 /// paths set by hand and `drop` taken off it. Writes the file whole; returns what it now holds.
-/// The file's own JSON has a `set_by_hand` key (an empty list included).
+/// The file's own JSON has a `set_by_hand` list (an empty one included; anything else is no list, K7).
 fn lists_hand(bytes: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)).is_ok_and(|v| v.get(BY_HAND).is_some())
+    serde_json::from_slice::<Value>(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)).is_ok_and(|v| v.get(BY_HAND).is_some_and(Value::is_array))
 }
 
 /// Write the user's changes (`changes` by dotted path, and paths `add`ed to the list of values set
@@ -426,6 +451,11 @@ pub fn set(film: &Path, clip: &str, changes: &Map<String, Value>, add: &[String]
     let mut said = ByHand::default();
     for _ in 0..3 {
         let (now, by_hand, _) = absorb(&mut seen, &file)?;
+        // The user's values are still owed to the chat's write (another program holds the file
+        // past the retry): a change on that write would make it the base and lose them.
+        if seen.get(&file).is_some_and(|k| k.again) {
+            return Err(replace::error("Saving the clip's settings", &shown(&file), &std::io::Error::from_raw_os_error(32)));
+        }
         said.kept.extend(by_hand.kept);
         said.not_kept.extend(by_hand.not_kept);
         said.released.extend(by_hand.released);
@@ -486,6 +516,11 @@ pub fn set(film: &Path, clip: &str, changes: &Map<String, Value>, add: &[String]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// For a test: something that happens as the app writes a clip's file, after its temporary
+    /// file is written and before it replaces the file (the chat taking hold of it, say).
+    pub(super) static WHILE_WRITING: LazyLock<Mutex<HashMap<PathBuf, Meanwhile>>> = LazyLock::new(Default::default);
+    pub(super) type Meanwhile = Box<dyn FnOnce() + Send>;
 
     fn film() -> tempfile::TempDir {
         tempfile::tempdir().unwrap()
@@ -663,6 +698,80 @@ mod tests {
         let e = set(f, clip, &map(json!({ "contrast": 0.1 })), &[], &[], false).unwrap_err();
         assert_eq!(e.kind, "held", "{e:?}");
         assert!(!e.title.contains("folder") && e.detail.contains("edit/finish/out/intro.mp4.json"), "{e:?}");
+    }
+
+    /// 0.9.0 review M1 (H2): the user's change is tried again while the chat holds the file, and
+    /// the chat writes it 300 ms in (as Python's open "r+" or a .NET writer does), then lets go. Its
+    /// write stays, and the user's change goes on it.
+    #[cfg(windows)]
+    #[test]
+    fn a_chat_write_during_a_held_change_is_never_replaced() {
+        let d = film();
+        let (f, clip) = (d.path(), "out/intro.mp4");
+        set(f, clip, &map(json!({ "exposure": 0.4 })), &["exposure".into()], &[], false).unwrap();
+        let mut chat = on_disk(f, clip);
+        chat["contrast"] = json!(0.77);
+        let (file, bytes) = (path_of(f, clip).unwrap(), serde_json::to_vec_pretty(&chat).unwrap());
+        let writer = std::sync::Arc::new(Mutex::new(None));
+        let w = writer.clone();
+        // It takes hold of the file as the app's copy is written, and writes 300 ms into the retries.
+        let hold_at = file.clone();
+        WHILE_WRITING.lock().unwrap().insert(file, Box::new(move || *w.lock().unwrap() = Some(crate::replace::tests::write_while_holding(&hold_at, bytes, std::time::Duration::from_millis(300)))));
+        let r = set(f, clip, &map(json!({ "warmth": 0.2 })), &["warmth".into()], &[], false);
+        writer.lock().unwrap().take().expect("the app wrote its copy").join().unwrap();
+        r.expect("saved on the chat's write");
+        let v = on_disk(f, clip);
+        assert_eq!((v["contrast"].clone(), v["warmth"].clone(), v["exposure"].clone()), (json!(0.77), json!(0.2), json!(0.4)), "the chat's write was replaced");
+    }
+
+    /// S1: a put-back the chat's open file blocks is said once and tried again: by the next look
+    /// once it's let go, or by the user's next change before that. A change while it's still held
+    /// is refused, not made on the chat's write.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_put_back_is_tried_again_once_let_go() {
+        let d = film();
+        let (f, clip) = (d.path(), "out/intro.mp4");
+        let file = path_of(f, clip).unwrap();
+        for next_is_a_change in [false, true] {
+            set(f, clip, &map(json!({ "exposure": 0.4 })), &["exposure".into()], &[], false).unwrap();
+            chat_writes(f, clip, json!({ "exposure": 0.9, "set_by_hand": ["exposure"] }));
+            let held = crate::replace::tests::hold(&file);
+            let s = outside_change(f, clip).expect("said");
+            let [nk] = s.by_hand.not_kept.as_slice() else { panic!("{:?}", s.by_hand) };
+            assert!(nk.why.contains("puts them back once it's let go"), "{}", nk.why);
+            assert!(outside_change(f, clip).is_none(), "said again while still held");
+            let e = set(f, clip, &map(json!({ "warmth": 0.1 })), &[], &[], false).unwrap_err();
+            assert_eq!(e.kind, "held");
+            assert_eq!(on_disk(f, clip)["exposure"], json!(0.9));
+            drop(held);
+            if next_is_a_change {
+                set(f, clip, &map(json!({ "contrast": 0.2 })), &[], &[], false).unwrap();
+                assert_eq!(on_disk(f, clip)["contrast"], json!(0.2));
+            } else {
+                let s = outside_change(f, clip).expect("tried again");
+                assert_eq!(s.by_hand.kept.iter().map(|k| k.field.as_str()).collect::<Vec<_>>(), ["exposure"]);
+            }
+            assert_eq!(on_disk(f, clip)["exposure"], json!(0.4), "next is a change: {next_is_a_change}");
+            assert!(outside_change(f, clip).is_none());
+        }
+    }
+
+    /// K7: a `set_by_hand` that isn't a list (null, a string) is no list: the file reads, nothing
+    /// is released, and the user's values and list go back.
+    #[test]
+    fn a_list_that_isnt_a_list_releases_nothing() {
+        let d = film();
+        let (f, clip) = (d.path(), "out/intro.mp4");
+        set(f, clip, &map(json!({ "exposure": 0.4 })), &["exposure".into()], &[], false).unwrap();
+        for odd in [Value::Null, json!("exposure")] {
+            chat_writes(f, clip, json!({ "exposure": 0.9, "contrast": 0.2, "set_by_hand": odd }));
+            let r = outside_change(f, clip).expect("seen");
+            assert_eq!(r.unreadable, None, "{odd}");
+            assert!(r.by_hand.released.is_empty(), "{odd}: {:?}", r.by_hand.released);
+            let v = on_disk(f, clip);
+            assert_eq!((v["exposure"].clone(), v["contrast"].clone(), v[BY_HAND].clone()), (json!(0.4), json!(0.2), json!(["exposure"])), "{odd}");
+        }
     }
 
     /// The review's case: the user set exposure 0.4 and warmth 0.2; the chat writes only

@@ -614,6 +614,9 @@ struct Seen {
     /// The user's values couldn't be put back because another program held the edit open: the
     /// next look tries again, though the file hasn't changed since.
     again: bool,
+    /// `bytes` is only the keeper's base for the next look (the user's, with a dock save's own
+    /// changes taken in: `save`), not an edit that was on disk, so it is never an Undo step.
+    base_only: bool,
 }
 static SEEN: LazyLock<Mutex<HashMap<PathBuf, Seen>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -628,7 +631,7 @@ fn stamp(film: &Path) -> Option<(u64, SystemTime)> {
 
 fn remember(seen: &mut HashMap<PathBuf, Seen>, film: &Path, bytes: Option<Vec<u8>>) {
     let revision = bytes.as_deref().map(revision_of).unwrap_or_default();
-    seen.insert(film.to_path_buf(), Seen { stamp: stamp(film), revision, bytes, again: false });
+    seen.insert(film.to_path_buf(), Seen { stamp: stamp(film), revision, bytes, again: false, base_only: false });
 }
 
 /// When the edit is no longer what this process last read or wrote (someone else, the chat,
@@ -643,6 +646,7 @@ fn keep_before_outside_change(seen: &HashMap<PathBuf, Seen>, film: &Path, now: O
     // Only an edit that can be opened again is worth an Undo step (not a half-written file the
     // watcher happened to see).
     if let Some(prev) = &known.bytes
+        && !known.base_only
         && now.is_some()
         && parse(prev).is_ok()
     {
@@ -659,8 +663,12 @@ pub fn load(film: &Path) -> Result<Opened> {
         None => (None, String::new()),
         Some(b) => (Some(parse(b)?), revision_of(b)),
     };
-    keep_before_outside_change(&seen, film, bytes.as_deref());
-    remember(&mut seen, film, bytes);
+    // The user's values still owed to a chat write (another program held the edit when it was
+    // looked at) stay owed: the docks reload what's there, and the next look puts them back.
+    if !seen.get(film).is_some_and(|k| k.again) {
+        keep_before_outside_change(&seen, film, bytes.as_deref());
+        remember(&mut seen, film, bytes);
+    }
     Ok(Opened { timeline, revision, can_undo: can_undo(film) })
 }
 
@@ -760,10 +768,19 @@ fn edit_file(film: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     Ok(tmp)
 }
 
-/// Write the edit file whole or not at all.
-fn write_atomic(film: &Path, bytes: &[u8]) -> Result<()> {
-    crate::replace::persist(edit_file(film, bytes)?, &file(film)).map_err(|e| crate::replace::error("Saving the edit", FILE, &e))?;
-    Ok(())
+/// Write the edit file whole or not at all, while it is still `was` (stale when the chat wrote it
+/// meanwhile, the second a held file is tried again included).
+fn write_atomic(film: &Path, bytes: &[u8], was: Option<&[u8]>) -> Result<()> {
+    persist(edit_file(film, bytes)?, film, || read(film).ok().flatten().as_deref() == was)
+}
+
+/// `replace::persist` for the edit: a write from the chat that lands before the replace (or while a
+/// held file is tried again) is never replaced; that's `stale`.
+fn persist(tmp: tempfile::NamedTempFile, film: &Path, still: impl Fn() -> bool) -> Result<()> {
+    crate::replace::persist(tmp, &file(film), still).map_err(|e| match e {
+        crate::replace::Fail::Changed => stale(),
+        crate::replace::Fail::Io(e) => crate::replace::error("Saving the edit", FILE, &e),
+    })
 }
 
 /// Save the edit over the revision `base` it was opened at ("" for a film with none yet).
@@ -785,13 +802,33 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
     // has replaced it, so a save that fails leaves no Undo step that changes nothing.
     let earlier = current.as_deref().map(|prev| version_file(film, prev)).transpose()?;
     let next = edit_file(film, &bytes)?;
-    // The chat may have written since the check above: look again just before replacing.
-    if read(film)?.as_deref().map(revision_of).unwrap_or_default() != current_rev {
-        return Err(stale());
-    }
-    crate::replace::persist(next, &file(film)).map_err(|e| crate::replace::error("Saving the edit", FILE, &e))?;
+    // The user's values are still owed to the chat's write this save is made from (another program
+    // held the edit when it was looked at): the save doesn't settle that. The next look puts back
+    // what the chat changed, from the user's base with this save's own changes taken in.
+    let owed = seen
+        .get(film)
+        .filter(|k| k.again)
+        .and_then(|k| k.bytes.as_deref())
+        .and_then(as_json)
+        .zip(current.as_deref().and_then(as_json))
+        .and_then(|(before, chat)| serde_json::to_value(t).ok().map(|saved| byhand::owed_base(&before, &chat, &saved)))
+        .and_then(|base| serde_json::from_value::<Timeline>(base).ok())
+        .and_then(|base| to_bytes(&base).ok());
+    // The edit from before that chat write: an Undo step, older than the one this save keeps (the
+    // next look would have kept it; with the save's base, it keeps none).
+    let before_chat = seen.get(film).filter(|k| owed.is_some() && !k.base_only).and_then(|k| k.bytes.clone());
+    // The chat may have written since the check above: it's looked at again before every try.
+    persist(next, film, || read(film).ok().flatten().as_deref().map(revision_of).unwrap_or_default() == current_rev)?;
     let revision = revision_of(&bytes);
-    remember(&mut seen, film, Some(bytes));
+    match owed {
+        Some(base) => {
+            seen.insert(film.to_path_buf(), Seen { stamp: stamp(film), revision: current_rev, bytes: Some(base), again: true, base_only: true });
+        }
+        None => remember(&mut seen, film, Some(bytes)),
+    }
+    if let Some(before_chat) = before_chat {
+        keep_version(film, &before_chat)?;
+    }
     if let Some(earlier) = earlier {
         add_version(film, earlier)?;
     }
@@ -802,7 +839,8 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
 pub fn undo(film: &Path) -> Result<Opened> {
     let mut seen = seen_lock();
     // A change made outside since (and not yet seen) is what this Undo takes back.
-    keep_before_outside_change(&seen, film, read(film)?.as_deref());
+    let on_disk = read(film)?;
+    keep_before_outside_change(&seen, film, on_disk.as_deref());
     // The newest version this Reelwright can read; any it can't (torn, hand-edited, or from a
     // newer Reelwright) is set aside as `unreadable-timeline-<n>.json`, out of Undo's way. One
     // listing, newest first, each version looked at once: Undo always comes to an end (0.8.1; it
@@ -827,7 +865,7 @@ pub fn undo(film: &Path) -> Result<Opened> {
     let Some((newest, bytes, timeline)) = found else {
         return Err(StudioError::new("timeline", "Nothing to undo", "The edit has no earlier version.", "Make a change first."));
     };
-    write_atomic(film, &bytes)?;
+    write_atomic(film, &bytes, on_disk.as_deref())?;
     let revision = revision_of(&bytes);
     remember(&mut seen, film, Some(bytes));
     std::fs::remove_file(&newest).map_err(io("Tidying the earlier edit"))?;
@@ -964,15 +1002,14 @@ fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Optio
     });
     match written {
         Ok((fixed, tmp)) => {
-            // The chat may have written again while the copy was being written (as in save()):
-            // look again just before replacing, so the app's copy never replaces a newer write.
-            if !still_theirs() {
-                return None;
-            }
-            match crate::replace::persist(tmp, &file(film)) {
+            // The chat may have written again while the copy was being written (as in save()), or
+            // while a held file is tried again: it's looked at before every try, so the app's copy
+            // never replaces a newer write.
+            match crate::replace::persist(tmp, &file(film), still_theirs) {
                 Ok(()) => Some((Some(fixed), kept, false)),
-                Err(e) if crate::replace::held(&e) => Some((as_written, not_written(kept, "another program has it open. Reelwright puts them back once it's let go"), true)),
-                Err(e) => Some((as_written, not_written(kept, &e.to_string()), false)),
+                Err(crate::replace::Fail::Changed) => None,
+                Err(crate::replace::Fail::Io(e)) if crate::replace::held(&e) => Some((as_written, not_written(kept, "another program has it open. Reelwright puts them back once it's let go"), true)),
+                Err(crate::replace::Fail::Io(e)) => Some((as_written, not_written(kept, &e.to_string()), false)),
             }
         }
         Err(why) => Some((as_written, not_written(kept, &why), false)),
