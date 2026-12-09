@@ -209,6 +209,14 @@ fn layer_graph(e: &Edits, start: f64, seconds: f64) -> String {
     g
 }
 
+/// Where ffmpeg starts reading for an In point: cut down to the millisecond, never rounded up, as
+/// the scopes do. ffmpeg starts at the first frame at or after it, so a frame's own time
+/// (1.33467 s) rounded up (1.335) skipped that frame on a file with exact timestamps (MP4), and
+/// the save began on the next one. The save and its stabilize measurement both read from here.
+fn seek_to(start: f64) -> String {
+    format!("{:.3}", (start * 1000.0 + 1e-6).floor() / 1000.0)
+}
+
 pub(crate) fn command(ffmpeg: &Path) -> Command {
     let mut c = Command::new(ffmpeg);
     #[cfg(windows)]
@@ -395,7 +403,7 @@ pub fn arguments(input: &Path, output: &Path, e: &Edits, p: &Probe, layers: &[Pa
     ensure!(layers.len() == e.layers.len(), "A layer's picture is missing.");
     let mut a: Vec<String> = vec!["-hide_banner".into(), "-y".into(), "-nostats".into(), "-progress".into(), "pipe:1".into()];
     if start > 0.0 {
-        a.extend(["-ss".into(), format!("{start:.3}")]);
+        a.extend(["-ss".into(), seek_to(start)]);
     }
     a.extend(["-i".into(), input.to_string_lossy().into_owned()]);
     for l in layers {
@@ -602,7 +610,7 @@ pub fn prepare_frames(ffmpeg: &Path, film: &Path, input: &Path, p: &Probe, e: &m
     // clip's input and chain (its seek point and lengths to the microsecond; not where the
     // film's folder is, which the file's own name above stands for).
     let cut = match &frames {
-        Frames::Seek => format!("{start:.3}|{end:.3}"),
+        Frames::Seek => format!("{}|{end:.3}", seek_to(start)),
         Frames::Input { args, filter, .. } => {
             let opts: Vec<&str> = args.iter().map(String::as_str).filter(|a| Path::new(a) != input).collect();
             format!("input|{}|{filter}", opts.join(" "))
@@ -623,7 +631,7 @@ pub fn prepare_frames(ffmpeg: &Path, film: &Path, input: &Path, p: &Probe, e: &m
         let seconds = match &frames {
             Frames::Seek => {
                 if start > 0.0 {
-                    a.extend(["-ss".into(), format!("{start:.3}")]);
+                    a.extend(["-ss".into(), seek_to(start)]);
                 }
                 a.extend(["-i".into(), input.to_string_lossy().into_owned(), "-t".into(), format!("{:.3}", end - start)]);
                 a.extend(["-map".into(), "0:v:0".into(), "-vf".into(), motion::detect(s, &part)]);
@@ -742,6 +750,8 @@ At least one output file must be specified
         let e = Edits { start: Some(2.0), end: Some(30.0), exposure: 0.5, warmth: 1.0, gain_db: -3.0, fade_out: 1.0, loudness: Some(-14.0), ..Default::default() };
         let a = arguments(Path::new("in.mp4"), Path::new("out.mp4"), &e, &p, &[]).unwrap().join(" ");
         assert!(a.contains("-ss 2.000 -i in.mp4 -t 28.000"), "{a}");
+        // An In on a frame's own time is cut down to the millisecond, never rounded up past that frame.
+        assert_eq!((seek_to(40.0 * 1001.0 / 30000.0), seek_to(5.005), seek_to(2.0)), ("1.334".into(), "5.005".into(), "2.000".into()));
         assert!(a.contains("colorchannelmixer=rr=1.4142:gg=1.4142:bb=1.4142,colorchannelmixer=rr=1.1200:bb=0.8800"), "{a}");
         assert!(a.contains("-pix_fmt yuv422p10le"), "{a}");
         assert!(a.contains("volume=-3.00dB,afade=t=out:st=27.000:d=1.000,loudnorm=I=-14.0"), "{a}");
@@ -827,7 +837,7 @@ At least one output file must be specified
         let mut f = Edits { start: Some(2.0), end: Some(30.0), motion: Motion { speed: 2.0, ..Default::default() }, ..Default::default() };
         f.ready.fps = Some(30.0);
         let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &f, &p, &[]).unwrap().join(" ");
-        assert!(a.contains("-t 14.000") && a.contains("-vf setpts=PTS/2,fps=30") && a.contains("-af atempo=2 -c:a aac"), "{a}");
+        assert!(a.contains("-t 14.000") && a.contains("-vf setpts=PTS/2+0.0083/TB,fps=30") && a.contains("-af atempo=2 -c:a aac"), "{a}");
         // A speed change alone is a change; at 1x nothing is.
         assert!(arguments(Path::new("in.mp4"), Path::new("o.mp4"), &Edits { motion: Motion { speed: 0.5, ..Default::default() }, ..Default::default() }, &p, &[]).is_ok());
         assert!(arguments(Path::new("in.mp4"), Path::new("o.mp4"), &Edits { motion: Motion { speed: 1.0, ..Default::default() }, ..Default::default() }, &p, &[]).is_err());

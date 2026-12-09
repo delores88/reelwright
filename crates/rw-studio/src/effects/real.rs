@@ -354,6 +354,42 @@ fn twice_the_speed_is_half_as_long_with_the_pitch_kept() {
     assert!((hz - 440.0).abs() < 440.0 * 0.03);
 }
 
+/// A save at another speed shows, on each frame, the source frame on screen at its time
+/// (in + k x speed), as a timeline clip at that speed and the live preview do: 3x, 2x, 1.5x and
+/// 0.5x, from a source with exact timestamps (MP4) and one with millisecond ones (Matroska).
+/// Each source frame's brightness is 8 x its number, and each save reads 30 source frames, so
+/// its brightness names each one.
+#[test]
+#[ignore]
+fn sped_saves_show_the_frame_on_screen() {
+    let numbered = "color=c=black:s=64x36:r=30000/1001:d=20,format=gray,geq=lum='mod(N*8,256)'";
+    let s = |f: i64| f as f64 * 1001.0 / 30000.0;
+    let mut wrong = Vec::new();
+    for (name, codec) in [("n.mkv", &["-c:v", "ffv1"][..]), ("n.mp4", &["-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"])] {
+        let mut make = vec!["-f", "lavfi", "-i", numbered];
+        make.extend(codec);
+        let (film, clip) = film_with(name, &make);
+        for (speed, from) in [(3.0, 150), (2.0, 40), (1.5, 101), (0.5, 211)] {
+            let e = Edits { start: Some(s(from)), end: Some(s(from + 30)), motion: Motion { speed, ..Default::default() }, ..Default::default() };
+            let out = save(film.path(), &clip, &e);
+            let ids: Vec<i64> = grey_frames(&out, 64, 36).iter().map(|f| ((f.iter().map(|v| *v as f64).sum::<f64>() / f.len() as f64 / 8.0).round() as i64) % 32).collect();
+            let mut off = Vec::new();
+            for (k, id) in ids.iter().enumerate() {
+                let want = (from + (k as f64 * speed + 1e-9).floor() as i64) % 32;
+                if *id != want {
+                    off.push(format!("frame {k}: {id} for {want}"));
+                }
+            }
+            println!("{name} {speed}x from {from}: {} frames, {} off the frame on screen {:?}", ids.len(), off.len(), off.iter().take(6).collect::<Vec<_>>());
+            if (ids.len() as f64 - 30.0 / speed).abs() > 1.0 {
+                off.push(format!("{} frames for {}", ids.len(), 30.0 / speed));
+            }
+            wrong.extend(off.into_iter().map(|o| format!("{name} {speed}x {o}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:?}", wrong.len());
+}
+
 #[test]
 #[ignore]
 fn scopes_are_pictures_of_the_graded_frame() {
