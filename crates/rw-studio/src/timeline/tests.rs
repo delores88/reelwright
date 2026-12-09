@@ -603,13 +603,25 @@ fn the_watcher_keeps_hand_set_values_the_chat_changed_unasked() {
     assert!(undo(film).is_err(), "one Undo step for the chat's write and the app's putting back");
     assert_eq!(outside_change(film), None);
 
-    // 2. The user asked the chat for less cleanup: it changed the value and took the path off the
-    // list, so the write stays as it is. The release is said, quietly: the app can't tell it from a
-    // chat that rewrote the edit without the list.
+    // 2. The chat rewrites the sound's effects without the list (0.9.0): leaving the list out
+    // releases nothing, so the user's cleanup comes back and the list is written back.
     chat_writes(&|v| {
         let fx = &mut v["tracks"][2]["items"][0]["effects"];
         fx["audio"]["cleanup"] = json!(0.5);
         fx.as_object_mut().unwrap().remove("set_by_hand");
+    });
+    let o = outside_change(film).expect("seen");
+    assert!(o.by_hand.released.is_empty(), "released by leaving the list out: {:?}", o.by_hand.released);
+    assert_eq!(o.by_hand.kept.iter().map(|k| (k.item.as_str(), k.field.as_str())).collect::<Vec<_>>(), vec![("c1a", "audio.cleanup")]);
+    assert_eq!(on_disk()["tracks"][2]["items"][0]["effects"], json!({ "audio": { "cleanup": 1 }, "set_by_hand": ["audio.cleanup"] }));
+    assert_eq!(outside_change(film), None);
+
+    // 2b. The user asked the chat for less cleanup: it changed the value and wrote the list without
+    // the path, so the write stays as it is, and the release is said, quietly.
+    chat_writes(&|v| {
+        let fx = &mut v["tracks"][2]["items"][0]["effects"];
+        fx["audio"]["cleanup"] = json!(0.5);
+        fx["set_by_hand"] = json!([]);
     });
     let written = std::fs::read(&path).unwrap();
     let o = outside_change(film).expect("seen");
@@ -632,6 +644,67 @@ fn the_watcher_keeps_hand_set_values_the_chat_changed_unasked() {
     assert_eq!(std::fs::read(&path).unwrap(), written);
     undo(film).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), before, "Undo brings the items back");
+}
+
+/// 0.8.3: the chat's short write of a clip's effects (only what it set, no `set_by_hand`) keeps the
+/// user's values and the list; a write that keeps the list but leaves a listed value out has it put
+/// back. Before, leaving the list out released every pin and the user's values were lost.
+#[test]
+fn a_short_chat_write_keeps_the_users_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let path = film.join(FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        r#"{ "version": 1, "fps": 30, "tracks": [
+  { "id": "V1", "kind": "video", "items": [
+    { "id": "c1", "kind": "clip", "source": "assets/A.mov", "in": 0, "out": 4, "at": 0,
+      "effects": { "exposure": 0.4, "warmth": 0.2, "set_by_hand": ["exposure", "warmth"] } } ] } ] }"#,
+    )
+    .unwrap();
+    load(film).unwrap();
+    let on_disk = || -> Value { serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap() };
+    let chat_writes = |fx: Value| {
+        let mut v = on_disk();
+        v["tracks"][0]["items"][0]["effects"] = fx;
+        std::fs::write(&path, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+    };
+    // Only the value it set, no list.
+    chat_writes(json!({ "contrast": 0.2 }));
+    let o = outside_change(film).expect("seen");
+    assert_eq!(on_disk()["tracks"][0]["items"][0]["effects"], json!({ "contrast": 0.2, "exposure": 0.4, "warmth": 0.2, "set_by_hand": ["exposure", "warmth"] }), "the user's values were lost");
+    assert!(o.by_hand.released.is_empty(), "released by leaving the list out: {:?}", o.by_hand.released);
+    assert_eq!(o.by_hand.kept.len(), 2);
+    // An empty list it writes takes them all off: the chat's from then.
+    chat_writes(json!({ "contrast": 0.3, "set_by_hand": [] }));
+    let o = outside_change(film).expect("seen");
+    assert_eq!((o.by_hand.released.len(), on_disk()["tracks"][0]["items"][0]["effects"].get("exposure").cloned()), (2, None));
+}
+
+/// 0.8.3: a chat write that keeps the list as it read it but leaves a listed value out has it put back.
+#[test]
+fn a_write_that_keeps_the_list_but_leaves_a_value_out_has_it_put_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let path = film.join(FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        r#"{ "version": 1, "fps": 30, "tracks": [
+  { "id": "V1", "kind": "video", "items": [
+    { "id": "c1", "kind": "clip", "source": "assets/A.mov", "in": 0, "out": 4, "at": 0,
+      "effects": { "exposure": 0.4, "warmth": 0.2, "set_by_hand": ["exposure", "warmth"] } } ] } ] }"#,
+    )
+    .unwrap();
+    load(film).unwrap();
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["tracks"][0]["items"][0]["effects"] = json!({ "contrast": 0.3, "warmth": 0.2, "set_by_hand": ["exposure", "warmth"] });
+    std::fs::write(&path, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+    let o = outside_change(film).expect("seen");
+    let now: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(now["tracks"][0]["items"][0]["effects"], json!({ "contrast": 0.3, "exposure": 0.4, "warmth": 0.2, "set_by_hand": ["exposure", "warmth"] }));
+    assert_eq!(o.by_hand.kept.iter().map(|k| k.field.as_str()).collect::<Vec<_>>(), vec!["exposure"]);
 }
 
 /// For a test: something that happens while the app is writing a film's edit, after its
@@ -724,24 +797,26 @@ mod by_hand_cases {
         assert!(o.by_hand.kept.iter().any(|k| k.item == "c2" && k.field == "audio.cleanup"));
     }
 
-    /// Finding 3. The chat rebuilds the edit with the same ids and leaves the list out. That reads
-    /// as the user releasing both values, which the app can't tell from a real release, so it says
-    /// so instead of staying silent.
+    /// Finding 3. The chat rebuilds the edit with the same ids and leaves the list out. Leaving the
+    /// list out releases nothing (0.8.3): both values set by hand go back, with the list, and are said.
     #[test]
-    fn a_same_id_rewrite_without_the_list_is_said() {
+    fn a_same_id_rewrite_without_the_list_keeps_the_users_values() {
         let f = Film::new(&base());
         f.chat_edits(None, |v| v["tracks"][0]["items"][1]["effects"] = json!({ "exposure": 0.0, "audio": { "cleanup": 0.35 } }));
         let o = outside_change(f.dir()).expect("seen");
-        assert!(!o.by_hand.is_empty(), "two values set by hand went, unsaid");
-        let released: Vec<(&str, &str, &Value, bool)> = o.by_hand.released.iter().map(|r| (r.item.as_str(), r.field.as_str(), &r.value, r.changed)).collect();
-        assert_eq!(released, vec![("c2", "audio.cleanup", &json!(1), true), ("c2", "exposure", &json!(0.2), true)]);
-        assert_eq!(item(&f.disk(), 1)["effects"]["audio"]["cleanup"], json!(0.35), "a release isn't put back");
+        assert!(o.by_hand.released.is_empty(), "released by leaving the list out: {:?}", o.by_hand.released);
+        let kept: Vec<(&str, &str, &Value)> = o.by_hand.kept.iter().map(|k| (k.item.as_str(), k.field.as_str(), &k.value)).collect();
+        assert_eq!(kept, vec![("c2", "audio.cleanup", &json!(1)), ("c2", "exposure", &json!(0.2))]);
+        let disk = f.disk();
+        let fx = &item(&disk, 1)["effects"];
+        assert_eq!((fx["audio"]["cleanup"].clone(), fx["exposure"].clone(), fx["set_by_hand"].clone()), (json!(1), json!(0.2), json!(["audio.cleanup", "exposure"])));
     }
 
     /// Finding 4. The user sets c2's Clean up in the Mixer while the chat works from the edit it
-    /// read before; its write leaves out the path the app just listed.
+    /// read before; its write leaves out the list the app just wrote. That releases nothing (0.8.3):
+    /// the user's Clean up goes back, and is said.
     #[test]
-    fn a_write_from_an_older_read_is_said() {
+    fn a_write_from_an_older_read_keeps_the_users_value() {
         let mut b = base();
         b["tracks"][0]["items"][1]["effects"] = json!({ "audio": { "cleanup": 0.5 } });
         let f = Film::new(&b);
@@ -752,9 +827,10 @@ mod by_hand_cases {
         save(f.dir(), &parse(&serde_json::to_vec(&user).unwrap()).unwrap(), &opened.revision).unwrap();
         f.chat_edits(Some(&chat_read), |v| v["tracks"][0]["items"][1]["effects"]["audio"]["cleanup"] = json!(0.35));
         let o = outside_change(f.dir()).expect("seen");
-        assert!(!o.by_hand.is_empty(), "the Clean up the user set a moment ago went, unsaid");
-        let released: Vec<(&str, &str, &Value)> = o.by_hand.released.iter().map(|r| (r.item.as_str(), r.field.as_str(), &r.value)).collect();
-        assert_eq!(released, vec![("c2", "audio.cleanup", &json!(1))]);
+        assert!(o.by_hand.released.is_empty(), "released by leaving the list out: {:?}", o.by_hand.released);
+        let kept: Vec<(&str, &str, &Value)> = o.by_hand.kept.iter().map(|k| (k.item.as_str(), k.field.as_str(), &k.value)).collect();
+        assert_eq!(kept, vec![("c2", "audio.cleanup", &json!(1))]);
+        assert_eq!(item(&f.disk(), 1)["effects"], json!({ "audio": { "cleanup": 1 }, "set_by_hand": ["audio.cleanup"] }));
     }
 
     /// Finding 5. The chat writes again while the app is writing its put-back: the app's copy

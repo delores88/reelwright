@@ -937,7 +937,7 @@ fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Optio
         Err(e) => Err(e.to_string()),
     };
     let kept = byhand::keep(&old, &mut new, fits);
-    if kept.kept.is_empty() {
+    if kept.kept.is_empty() && kept.relisted.is_empty() {
         return Some((as_written, kept));
     }
     // Only over the very write that was read: a newer one is looked at next time.
