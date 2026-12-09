@@ -110,6 +110,38 @@ Finish's Look, Fix and Mixer are the tables above, with these too, all in the cl
 | `height` | Picture height | pixels, 16..8192 | 1080 |
 | `sample_rate` | Sound sample rate | Hz, 8000..192000 | 48000 |
 
+## The film (`film.json`, in the film folder)
+
+| Key | What it does | Values | Default | Control |
+|---|---|---|---|---|
+| `aspect_ratio` | The film's shape | `"16:9"`, `"9:16"`, `"1:1"` or `"4:5"`. Change it with `rw film format <film> --aspect-ratio 9:16`, which sizes the film to it; don't write it by hand | `"16:9"` | Export: Size |
+| `captions` | Captions the next make adds | `"off"`, `"export"` (SRT and VTT files), `"burn-in"` or `"both"` | `"off"` | Look: Captions |
+| `ai_sets_new_clips` | Reelwright asks the film's chat to set the look and sound of each clip the user adds (to the edit, or played in Finish with nothing set) | `true` / `false` | `true` | Edit and Finish: AI sets the look and sound of new clips |
+| `set_by_hand` | The keys above that the user set by hand | a sorted list of them | `[]` | the pin on each control |
+
+`film.json`'s `set_by_hand` works as an item's does: keep it, and the values it lists, when you write `film.json`; leaving it out (or writing something that isn't a list) changes nothing in it. After your turn Reelwright reads `film.json` again and puts back a listed value you changed, and tells the user. Keep the rest of `film.json` as you read it. A film from before 0.9.0 has no list: there a shape or captions other than the default is the user's.
+
+## Not set by the chat
+
+These are the app's or the computer's, not the film's, or they're the user's own choices about the chat itself. The chat can't read or set them, and shouldn't ask to. `CONTROLS.md` lists every control the chat does set.
+
+| Setting | Where | Why it isn't the chat's |
+|---|---|---|
+| Light or dark theme | The title bar | The app's look on this computer |
+| Auto or Manual | The player | How the app shows its docks |
+| Review stops and second opinion | The Make dialog, the composer | When the user checks the chat's own work |
+| The chat's model, effort, behaviour and time to write | The composer | The user's choice of who the chat is |
+| Standing preferences ("Always...") | The tray | The user's own words to every chat; the chat reads them with each message |
+| Use the graphics card | Finish, Edit's export | This computer's, not the film's (a film moves between computers) |
+| Updates and the Library's place | Settings | The app's |
+| Helpers and their machines | Helpers | The app's |
+| Social accounts and their sign-ins | Socials | The user's accounts and secrets |
+| Publishing and the post's text | Publish | The user sends what's posted; the chat drafts the text with `rw film post-text` |
+| Chat names and the archive | The Navigator | The user's own list |
+| Workspaces, docks, sizes and the Library's view | The window | The window's layout on this computer |
+| A new film's name, project and brief | New film | Made before the film's chat exists; the chat then reads the brief |
+| Look, Cuts and Type; Frames, Format, Color, Loudness and Also | The Look and Export docks | Not saved anywhere yet in 0.9.0: they show Auto's choice |
+
 ## Never baked into a file
 
 When a value above does what's asked, set it. Don't process footage with ffmpeg into a new file for a grade, noise reduction, loudness, a speed change or stabilizing: the user can't see or undo that in the docks. Never overwrite, replace or delete an original in `assets/`. The originals there are read-only on purpose: don't clear that or force past it. When there's no setting for what's asked, write the result as a new file next to the original and record what was done in `<new file>.made.json`:

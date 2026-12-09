@@ -1272,7 +1272,8 @@ fn a_chat_that_keeps_its_own_copy_of_the_edit_leaves_one_undo_step() {
 /// docs/SETTINGS.md, the film chat's reference for every setting: each control the docks pin
 /// (app/src/state/byhand.ts: SPOTS and the Edit inspector's fields) has an entry; each entry is a
 /// field the files really have (Finish's `Edits` for effects paths, a clip, title or picture for
-/// `item.` paths, the edit for its top); and every setting Finish's `Edits` has is in it.
+/// `item.` paths, the edit for its top, film.json's keys for the film); and every setting Finish's
+/// `Edits` has is in it.
 #[test]
 fn the_settings_reference_covers_every_control_and_names_real_fields() {
     const DOC: &str = include_str!("../../../../docs/SETTINGS.md");
@@ -1321,6 +1322,9 @@ fn the_settings_reference_covers_every_control_and_names_real_fields() {
             items.iter().any(|i| has(i, own))
         } else if section.starts_with("The edit as a whole") {
             has(&edit, path)
+        } else if section.starts_with("The film") {
+            // film.json's own keys (0.9.0): those the app keeps as set by hand, and their list.
+            crate::film02::FILM_KEYS.contains(path) || *path == "set_by_hand"
         } else {
             has(&edits, path)
         };
