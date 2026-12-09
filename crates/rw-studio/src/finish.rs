@@ -822,7 +822,7 @@ At least one output file must be specified
         let mut f = Edits { start: Some(2.0), end: Some(30.0), motion: Motion { speed: 2.0, ..Default::default() }, ..Default::default() };
         f.ready.fps = Some(30.0);
         let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &f, &p, &[]).unwrap().join(" ");
-        assert!(a.contains("-t 14.000") && a.contains("-vf setpts=PTS/2,fps=30") && a.contains("-af atempo=2 -c:a aac"), "{a}");
+        assert!(a.contains("-t 14.000") && a.contains("-vf setpts=PTS/2+0.0083/TB,fps=30") && a.contains("-af atempo=2 -c:a aac"), "{a}");
         // A speed change alone is a change; at 1x nothing is.
         assert!(arguments(Path::new("in.mp4"), Path::new("o.mp4"), &Edits { motion: Motion { speed: 0.5, ..Default::default() }, ..Default::default() }, &p, &[]).is_ok());
         assert!(arguments(Path::new("in.mp4"), Path::new("o.mp4"), &Edits { motion: Motion { speed: 1.0, ..Default::default() }, ..Default::default() }, &p, &[]).is_err());

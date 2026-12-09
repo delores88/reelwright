@@ -120,10 +120,19 @@ pub fn retime(m: &Motion, fps: Option<f64>) -> Option<String> {
     }
     let fps = fps.filter(|f| f.is_finite() && *f > 0.0 && *f <= 240.0);
     let mut f = Vec::new();
-    if let (true, true, Some(rate)) = (m.smooth, s < 1.0, fps) {
-        f.push(format!("minterpolate=fps={}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1", num(rate / s)));
+    match fps {
+        Some(rate) if m.smooth && s < 1.0 => {
+            f.push(format!("minterpolate=fps={}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1", num(rate / s)));
+            f.push(format!("setpts=PTS/{}", num(s)));
+        }
+        // Faster or slower, the source's frames fall between the output's (at 2x every other
+        // one exactly halfway), and `fps`, which rounds to the nearest, took a frame that starts
+        // after an output frame for it: 2x showed the in point's next frame, never the in
+        // point's. A quarter of a frame later, as on the timeline, each output frame shows the
+        // source frame on screen at its time (in + k x speed), as the live preview plays it.
+        Some(rate) => f.push(format!("setpts=PTS/{}+{}/TB", num(s), num(0.25 / rate))),
+        None => f.push(format!("setpts=PTS/{}", num(s))),
     }
-    f.push(format!("setpts=PTS/{}", num(s)));
     if let Some(rate) = fps {
         f.push(format!("fps={}", num(rate)));
     }
@@ -174,12 +183,14 @@ mod tests {
     #[test]
     fn speed_changes_and_smooth_slow_motion() {
         let fast = Motion { speed: 2.0, ..Default::default() };
-        assert_eq!(retime(&fast, Some(30.0)).unwrap(), "setpts=PTS/2,fps=30");
+        // A quarter of a frame later, each output frame shows the source frame on screen at its time.
+        assert_eq!(retime(&fast, Some(30.0)).unwrap(), "setpts=PTS/2+0.0083/TB,fps=30");
+        assert_eq!(retime(&Motion { speed: 0.5, ..Default::default() }, Some(29.97)).unwrap(), "setpts=PTS/0.5+0.0083/TB,fps=29.97");
         assert_eq!(retime(&fast, None).unwrap(), "setpts=PTS/2");
         let slow = Motion { speed: 0.5, smooth: true, ..Default::default() };
         assert_eq!(retime(&slow, Some(29.97)).unwrap(), "minterpolate=fps=59.94:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,setpts=PTS/0.5,fps=29.97");
         // Smooth only slows down, and needs the frame rate.
-        assert_eq!(retime(&Motion { smooth: true, ..fast.clone() }, Some(30.0)).unwrap(), "setpts=PTS/2,fps=30");
+        assert_eq!(retime(&Motion { smooth: true, ..fast.clone() }, Some(30.0)).unwrap(), "setpts=PTS/2+0.0083/TB,fps=30");
         assert_eq!(retime(&slow, None).unwrap(), "setpts=PTS/0.5");
         assert_eq!(Motion { speed: 9.0, ..Default::default() }.factor(), 4.0);
         assert!(fast.changed());
