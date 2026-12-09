@@ -10,7 +10,7 @@ import type { ChatPart, FilmDetails, JobView, LibFilm, LibProject, Library, Note
  * and answers in the Director. The default sample (the approved mockups' moments) is unchanged for the checks.
  */
 export const LISTING = new URLSearchParams(location.search).has("listing");
-export const ROOT = LISTING ? "C:\\Users\\you\\Videos\\Reelwright" : "C:\\Users\\Ben\\Videos\\Reelwright";
+export const ROOT = "C:\\Users\\you\\Videos\\Reelwright";
 const PROJECT_NAME: Record<string, string> = { Retail: "Store training" };
 const FILM_NAME: Record<string, string> = {};
 const P = (name: string) => (LISTING ? PROJECT_NAME[name] ?? name : name);
@@ -98,11 +98,11 @@ const filmRow = (name: string, project: string, seconds: number, review: string,
   poster,
 });
 export const FILMS: LibFilm[] = [
-  film("Shelf Reset Basics", "Retail", 612, "Review cut v3", today(14, 9), "AntonPC", 3),
+  film("Shelf Reset Basics", "Retail", 612, "Review cut v3", today(14, 9), "RenderPC", 3),
   film("Budget Walkthrough", "Retail", 760, "Script review", today(11, 30), "Not yet", 13, true),
   film("Front Desk Tour", "Retail", 185, "Final", day(11, 22), "This laptop", 2),
-  film("Week in Review", "Planning", 800, "Published", day(11, 20), "AntonPC", 9),
-  film("Week in Review, short cut", "Planning", 725, "Review cut v2", day(11, 19), "AntonPC", 10, true),
+  film("Week in Review", "Planning", 800, "Published", day(11, 20), "RenderPC", 9),
+  film("Week in Review, short cut", "Planning", 725, "Review cut v2", day(11, 19), "RenderPC", 10, true),
   film("One Order, Every Loaf", "Marketing Shorts", 45, "Final", day(11, 18), "This laptop", 5),
   film("The Missing Loaf", "Marketing Shorts", 38, "Draft", day(11, 17), "This laptop", 14),
   film("Four Stops", "Marketing Shorts", 52, "Writing", day(11, 16), "Not yet", 11),
@@ -222,7 +222,7 @@ const DEFAULT_MAIN: ChatPart[] = [
   { kind: "user", text: "calm it" },
   {
     kind: "acts",
-    acts: [{ text: "**Changed scene 04** · motion blur on, stripe contrast down" }, { text: "**Rendering scene 04** on AntonPC · frame 6 of 48", run: true, open: true }],
+    acts: [{ text: "**Changed scene 04** · motion blur on, stripe contrast down" }, { text: "**Rendering scene 04** on RenderPC · frame 6 of 48", run: true, open: true }],
     progress: { pct: 13, text: "done 2:14 PM" },
   },
   { kind: "reply", text: "Narration timing is unchanged. Only scene 04 is being redone.", actions: [{ label: "Undo", icon: "undo" }, { label: "Play 1:46 to 1:52, before", icon: "play" }] },
@@ -290,8 +290,8 @@ export const START_CHAT: ChatPart[] = [
     actions: [{ label: "Preview · 0:58", icon: "clip" }],
   },
   { kind: "user", text: "make it 4K 60" },
-  { kind: "reply", text: "Output is now **4K 60**. Same film, same timing. Sent to AntonPC because it is faster for this." },
-  { kind: "acts", acts: [{ text: "**Final render, 4K 60** on AntonPC · scene 2 of 6", run: true, open: true }], progress: { pct: 28, text: "done 3:12 PM" } },
+  { kind: "reply", text: "Output is now **4K 60**. Same film, same timing. Sent to RenderPC because it is faster for this." },
+  { kind: "acts", acts: [{ text: "**Final render, 4K 60** on RenderPC · scene 2 of 6", run: true, open: true }], progress: { pct: 28, text: "done 3:12 PM" } },
   { kind: "user", text: "publish it to LinkedIn when it finishes" },
   { kind: "question", who: "Reelwright asks", text: '**Post "Parts counter intro" publicly on LinkedIn at about 3:12 PM?**', meta: "Nothing is posted until you answer. Type yes to confirm, or no." },
   { kind: "user", text: "yes" },
@@ -307,7 +307,7 @@ export function answer(text: string): ChatPart[] {
   return [{ kind: "acts", acts: [{ text: "**Preview** · in the app, the Director session answers here (rw-agents)" }] }];
 }
 
-// The providers as providers_list reads them on Ben's laptop (Codex's list from
+// The providers as providers_list reads them on a developer's laptop (Codex's list from
 // its models_cache.json on 2026-11-24, hidden models left out).
 const CODEX_ULTRA = ["low", "medium", "high", "xhigh", "max", "ultra"];
 const CODEX_MAX = ["low", "medium", "high", "xhigh", "max"];

@@ -357,7 +357,7 @@ mod tests {
             "AppData/Local/Reelwright/worker//x",
             "AppData/Local/Reelwright/worker/.ssh/x",
             "AppData/Local/Other/x",
-            "C:/Users/benny/v4render/x",
+            "C:/Users/alex/render-kit/x",
             ".ssh/authorized_keys",
             "/etc/passwd",
         ] {

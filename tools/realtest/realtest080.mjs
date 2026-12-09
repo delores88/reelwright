@@ -1,0 +1,1286 @@
+// Real-app check for Reelwright 0.8.0's Look, Fix and Mixer tools. It drives the INSTALLED app
+// through WebView2's DevTools port with Playwright, clicking, dragging, choosing and pressing keys
+// the way a person does, and checks the files the app saves with ffmpeg (checks080.mjs, tried on
+// good and bad files by checks080.test.mjs). It stops at the first failure and prints that step.
+//
+// Start the app with its DevTools port open (PowerShell):
+//   $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9333"
+//   Start-Process "$env:LOCALAPPDATA\Reelwright\reelwright.exe"
+// then, from the repository:
+//   node tools/realtest/realtest080.mjs <screenshots folder> --ffmpeg <ffmpeg.exe>
+//
+// The steps: make the test media with ffmpeg (a moving test picture with a 440 Hz tone, a shaky
+// clip of a still scene, a quiet speech-like clip, a 523 Hz music WAV and a .cube LUT that swaps red
+// and blue); New film > Just make the folder ("realtest-080-<time>"); drop them all on the Assets
+// dock; then, each on the clip it needs, picked in the Scenes dock and saved with "Save as a new
+// version":
+//   - drag the Highlights color wheel towards blue: the saved file's pixels change, bluer;
+//   - the Scopes group shows three pictures (waveform, vectorscope, histogram);
+//   - pick the dropped LUT: the saved file is the original with red and blue swapped;
+//   - Stabilize 100% on the shaky clip: the saved file moves less from frame to frame;
+//   - Speed 2x: the saved file is half as long and its tone is still 440 Hz;
+//   - Voice in the Audio mixer sets its values; saved, the sound is at -16 LUFS;
+// then import an edit whose tracks are named Dialogue and Music (an OTIO file the script writes in
+// the film's folder, picked from the Edit dock's Import menu), and export its stems from the Audio
+// mixer: out/stems/dialogue.wav carries the talk clip's 300 Hz, music.wav the 523 Hz, each the
+// edit's length. Then three steps on the Edit timeline:
+//   - a clip on the edit, picked there, gets the dropped LUT in Look, Stabilize 100% in Look's Fix
+//     group and Clean up 100% in the Audio mixer's Voice group; Render > H.264 (MP4) makes a file
+//     with all three (the colors swapped, less motion, the noise floor further under the sound).
+//     The clip (rt080-fx.mp4: a still picture seen by a jumping camera, blue turned down, a tone
+//     over steady noise) is put on the edit the way the film's chat writes edit/timeline.json; the
+//     tools are used with real clicks and keys while the player shows the edit's preview, and the
+//     player's stage keeps at least 160 px of picture at the window's size;
+// then the rule that the AI sets every setting and what is set by hand stays the user's (D17), on
+// that clip and its sound:
+//   - Exposure moved by hand in Look and Clean up in the Audio mixer: the saved edit/timeline.json
+//     lists both paths in effects.set_by_hand, and both show a pin;
+//   - edit/timeline.json written from outside as the chat writes it, Exposure (pinned) and Contrast
+//     (not) changed: Contrast shows at once; Exposure is put back in the file and the Look dock says
+//     "Kept your ... Exposure". The keeper is te-ai-settings' file watcher: on a build without it the
+//     chat's Exposure stays, and the step says WAIT (waiting on te-ai-settings), not PASS;
+//   - "Let the AI set this" on Exposure's pin: off the list, value kept; the chat's next Exposure
+//     stays (WAIT too while the keeper is missing, since then nothing is proved);
+//   - back in Auto, "Let Auto choose": no paths left anywhere, every value as it was;
+// and last:
+//   - a portrait phone clip (stored landscape, display rotation 90) previews upright: pillarboxed,
+//     red above blue (as realtest070 checks 0.7.0);
+//   - a 120-clip edit written by the chat renders at 1080p with every ffmpeg the app runs under
+//     3 GB (peak working set) and with every frame there (as realtest070).
+// A screenshot of every step goes to the folder, with realtest080.json. The film stays in the
+// Library to look at; delete it there afterwards.
+//
+// Options (each also as an environment variable):
+//   --ffmpeg <path>   RW_FFMPEG     ffmpeg for the media and the checks (default: ffmpeg on PATH)
+//   --cdp <url>       RW_CDP        the app's DevTools address (default http://127.0.0.1:9333)
+//   --app-pid <id>                  the app's process, whose ffmpeg the 120-clip step watches
+//                                   (default: the one reelwright process running)
+//   --preview <url>                 dry run against the browser preview (the vite dev server, with
+//                                   ?clip=1&chats=1) in headless Edge. The preview has no engine:
+//                                   it plays its own clip on its sample film and saves nothing, so
+//                                   the steps check the controls and what Save sends the engine,
+//                                   and a step whose name promises a check on a saved file says
+//                                   CTRL (controls only) instead of PASS; the by-hand steps write
+//                                   the preview's mock edit, not a file
+//   --size <WxH>                    the window for --preview (default 1600x1000); the installed
+//                                   app opens at 1200x660, its least size is 960x600
+//   --with-ai-settings              the build has te-ai-settings' keeper: a value set by hand that the
+//                                   chat wrote over and the app did not put back fails, instead of
+//                                   the step saying WAIT (waiting on te-ai-settings). A WAIT is never
+//                                   a pass: the run's summary counts it apart
+//   --skip <step>                   skip a step by its number or a word of its name; repeatable
+//   RW_PLAYWRIGHT                   a node_modules folder that holds playwright
+//   RW_BROWSER                      the browser channel for --preview (default msedge)
+// Exit code: 0 every step passed (or checked the controls only, or was skipped); 1 a step failed;
+// 2 a wrong argument; 3 nothing failed but a step is WAITING on work not in this build.
+import { createRequire } from "node:module";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import * as chk from "./checks080.mjs";
+import { checkFrameCount, checkPeakMemory, checkUprightPortrait, gb, makePhoneClip, videoFps, watchMemory } from "./checks.mjs";
+
+/* ------------------------------------------------------------ arguments */
+
+function usage(problem) {
+  console.error(`realtest080: ${problem}\nUsage: node tools/realtest/realtest080.mjs <screenshots folder> [--ffmpeg <path>] [--cdp <url>] [--app-pid <id>] [--preview <url> [--size <WxH>]] [--with-ai-settings] [--skip <step>]...`);
+  process.exit(2);
+}
+const flags = { skip: [] };
+const rest = [];
+for (let i = 2; i < process.argv.length; i++) {
+  const a = process.argv[i];
+  if (["--ffmpeg", "--cdp", "--app-pid", "--preview", "--skip", "--size"].includes(a)) {
+    const v = process.argv[++i];
+    if (v === undefined) usage(`${a} needs a value`);
+    if (a === "--skip") flags.skip.push(v.toLowerCase());
+    else flags[a.slice(2)] = v;
+  } else if (a === "--with-ai-settings") flags["with-ai-settings"] = true;
+  else if (a.startsWith("--")) usage(`unknown option ${a}`);
+  else rest.push(a);
+}
+if (rest.length !== 1) usage("give one folder for the screenshots");
+const SHOTS = path.resolve(rest[0]);
+const FFMPEG = flags.ffmpeg ?? process.env.RW_FFMPEG ?? "ffmpeg";
+const CDP = flags.cdp ?? process.env.RW_CDP ?? "http://127.0.0.1:9333";
+const PREVIEW = flags.preview ?? null;
+const REAL = !PREVIEW;
+if (REAL && flags.size) usage("--size is for --preview; the installed app keeps its own window");
+const SIZE = /^(\d+)x(\d+)$/.exec(flags.size ?? "1600x1000");
+if (!SIZE) usage(`--size wants WxH, such as 1200x660, not ${flags.size}`);
+fs.mkdirSync(SHOTS, { recursive: true });
+
+const pw = process.env.RW_PLAYWRIGHT ? createRequire(path.join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
+
+/* ------------------------------------------------------------ steps */
+
+const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+const FILM = `realtest-080-${stamp}`;
+const LOOK_HZ = 440;
+const TALK_HZ = 300;
+const MUSIC_HZ = 523;
+const EDIT_SECONDS = 6;
+const FX_SECONDS = 4;
+const MEDIA = {
+  look: { name: "rt080-look.mp4", type: "video/mp4", make: (f) => chk.makeLookClip(FFMPEG, f, 4, LOOK_HZ) },
+  shaky: { name: "rt080-shaky.mp4", type: "video/mp4", make: (f) => chk.makeShakyClip(FFMPEG, f, 4) },
+  talk: { name: "rt080-talk.mp4", type: "video/mp4", make: (f) => chk.makeTalkClip(FFMPEG, f, EDIT_SECONDS) },
+  music: { name: "rt080-music.wav", type: "audio/wav", make: (f) => chk.makeMusicWav(FFMPEG, f, EDIT_SECONDS, MUSIC_HZ) },
+  fx: { name: "rt080-fx.mp4", type: "video/mp4", make: (f) => chk.makeFxClip(FFMPEG, f, FX_SECONDS) },
+  lut: { name: "rt080-swap-rb.cube", type: "application/octet-stream", make: (f) => chk.writeSwapCube(f) },
+};
+const results = [];
+const pageErrors = [];
+const notes = [];
+let browser = null;
+let page = null;
+let n = 0;
+
+function summary(outcome) {
+  const doc = { outcome, mode: REAL ? `installed app over ${CDP}` : `preview at ${PREVIEW}`, film: FILM, filmPath, steps: results, notes, pageErrors };
+  fs.writeFileSync(path.join(SHOTS, "realtest080.json"), JSON.stringify(doc, null, 2));
+}
+async function finish(code) {
+  // A browser launched for --preview is closed; the installed app is only disconnected from.
+  if (PREVIEW && browser) await browser.close().catch(() => {});
+  process.exit(code);
+}
+/** A step's answer when it can't run here: the preview has no engine, or this build lacks the feature. */
+class Skipped {
+  constructor(why) {
+    this.why = why;
+  }
+}
+/**
+ * A dry run's pass on the controls alone: the step drove them and checked what they show and what
+ * Save sent, but the preview saves no file, so the check its name promises did not run.
+ */
+class ControlsOnly {
+  constructor(note) {
+    this.note = note;
+  }
+}
+const controlsOnly = (note) => new ControlsOnly(note);
+/**
+ * A step that drove and checked all it could, but whose promise rests on work this build doesn't have
+ * yet: not a pass. It says what it waits on (on a build that has it, --with-ai-settings makes it fail).
+ */
+class Waiting {
+  constructor(on, note) {
+    this.on = on;
+    this.note = note;
+  }
+}
+const waitingOn = (on, note) => new Waiting(on, note);
+/** Something the app did that a person would notice, though the step still passed. */
+function notice(text) {
+  notes.push({ step: n, text });
+  console.log(`NOTE ${String(n).padStart(2, "0")} ${text}`);
+}
+async function step(name, fn) {
+  n++;
+  const id = String(n).padStart(2, "0");
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50);
+  if (flags.skip.some((s) => s === String(n) || name.toLowerCase().includes(s))) {
+    results.push({ step: n, name, result: "skipped" });
+    console.log(`SKIP ${id} ${name}`);
+    return;
+  }
+  const t0 = Date.now();
+  try {
+    const note = (await fn()) ?? "";
+    if (note instanceof Skipped) {
+      results.push({ step: n, name, result: "skipped", note: note.why });
+      console.log(`SKIP ${id} ${name}: ${note.why}`);
+      return;
+    }
+    const shot = path.join(SHOTS, `${id}-${slug}.png`);
+    if (page) await page.screenshot({ path: shot }).catch(() => {});
+    if (note instanceof Waiting) {
+      results.push({ step: n, name, result: "waiting", on: note.on, ms: Date.now() - t0, note: note.note });
+      console.log(`WAIT ${id} ${name}: waiting on ${note.on}: ${note.note}`);
+      return;
+    }
+    if (note instanceof ControlsOnly) {
+      results.push({ step: n, name, result: "controls only", ms: Date.now() - t0, note: note.note });
+      console.log(`CTRL ${id} ${name}: ${note.note} [controls only: the preview saves no file, so this step's file check did not run]`);
+      return;
+    }
+    results.push({ step: n, name, result: "pass", ms: Date.now() - t0, note });
+    console.log(`PASS ${id} ${name}${note ? `: ${note}` : ""}`);
+  } catch (e) {
+    let shot = path.join(SHOTS, `${id}-${slug}-FAILED.png`);
+    if (!page || !(await page.screenshot({ path: shot }).then(() => true, () => false))) shot = "none (no app window)";
+    const message = String(e?.message ?? e).split("\n")[0];
+    results.push({ step: n, name, result: "FAILED", ms: Date.now() - t0, note: message });
+    summary("failed");
+    console.error(`\n######## FAILED at step ${id}: "${name}"\n######## ${message}\n######## screenshot: ${shot}`);
+    if (e?.stack) console.error(e.stack.split("\n").slice(1, 5).join("\n"));
+    await finish(1);
+  }
+}
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+/* ------------------------------------------------------------ helpers over the app */
+
+let filmPath = null;
+/** The engine's own commands (the preview's mock answers the same ones). Used to read, never to act. */
+const invoke = (cmd, args = {}) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+/**
+ * Keeps a copy of what the app sends the engine to save a version or the stems, so a step can say
+ * what Save asked for. It only listens: every call goes on to the engine unchanged.
+ */
+const listen = () =>
+  page.evaluate(() => {
+    const t = window.__TAURI_INTERNALS__;
+    if (!t) return false;
+    if (window.__rwSent) return true;
+    window.__rwSent = [];
+    const inner = t.invoke;
+    const heard = function (cmd, args, opts) {
+      if (cmd === "harness_finish" || cmd === "film_stems") window.__rwSent.push({ cmd, args: JSON.parse(JSON.stringify(args ?? null)) });
+      return inner.call(this, cmd, args, opts);
+    };
+    try {
+      t.invoke = heard;
+    } catch {
+      // read-only here: steps go without it
+    }
+    return t.invoke === heard;
+  });
+let listening = false;
+const lastSent = (cmd) => page.evaluate((c) => (window.__rwSent ?? []).filter((s) => s.cmd === c).pop() ?? null, cmd);
+
+/** The in-app menu bar: a menu, then its item. */
+async function menu(name, item) {
+  await page.locator(`button[data-menu="${name}"]`).click();
+  const entry = page.locator(".pop.menu-dd button, .pop.menu-dd [role=menuitem]", { hasText: item }).first();
+  if (!(await entry.count())) {
+    await page.keyboard.press("Escape");
+    throw new Error(`the ${name} menu has no "${item}"`);
+  }
+  await entry.click();
+}
+async function menuHas(name, item) {
+  await page.locator(`button[data-menu="${name}"]`).click();
+  const has = (await page.locator(".pop.menu-dd button, .pop.menu-dd [role=menuitem]", { hasText: item }).count()) > 0;
+  await page.keyboard.press("Escape");
+  return has;
+}
+/** Opens a dock from the Docks menu unless it is already showing (the menu item toggles it). */
+async function dock(label, shown) {
+  if (await page.locator(shown).count()) return;
+  await menu("Docks", label);
+  await page.waitForSelector(shown, { timeout: 10000 });
+}
+/** The studio view: 0.7.0's switcher if this build has it, else Ctrl+1. */
+async function toStudio() {
+  const sw = page.locator('.vsw button[data-view="studio"]');
+  if (await sw.count()) {
+    if ((await sw.getAttribute("aria-selected")) !== "true") await sw.click();
+  } else await page.keyboard.press("Control+1");
+}
+const LOOK = '[data-dock="look"]';
+const MIXER = '[data-dock="mixer"]';
+/** A Look or Fix group, opened (clicking an open group's title would close it). */
+async function group(id) {
+  const d = page.locator(`[data-group="${id}"]`).first();
+  await d.waitFor({ timeout: 10000 });
+  if (!(await d.evaluate((el) => el.open))) await d.locator("> summary").click();
+  return d;
+}
+/** The file a dropped medium became in the film (its asset index entry). */
+const inFilm = (key) => path.join(filmPath, MEDIA[key].asset.file);
+/** The player's video, ready to show. */
+const playerReady = () =>
+  page.waitForFunction(() => {
+    const v = document.querySelector(".stage video, video");
+    return !!v && v.readyState >= 2 && v.videoWidth > 0;
+  }, null, { timeout: 30000 });
+/** Presses the Assets dock's refresh ("Look at the assets folder again"). */
+async function refreshAssets() {
+  await dock("Assets", "[data-asset-bin]");
+  await page.locator(tipped("button", "=", "Look at the assets folder again")).first().click();
+}
+/**
+ * A selector on an element's tooltip text. The app moves every `title` into `data-tip` as it reaches
+ * the page (shell/native.ts draws its own tooltips, in the preview too), so `[title=...]` finds
+ * nothing; `title` is matched as well for the moment before the move.
+ */
+const tipped = (sel, op, text) => `${sel}:is([data-tip${op}${JSON.stringify(text)}], [title${op}${JSON.stringify(text)}])`;
+
+/**
+ * Puts one of the dropped clips in the player from the Scenes dock (its work files), as a person
+ * does. The preview has no engine to play the film's files: there its own clip stays in the player.
+ */
+async function play(key) {
+  if (!REAL) {
+    await playerReady();
+    return;
+  }
+  const rel = MEDIA[key].asset.file;
+  await dock("Scenes", '[data-dock="scenes"]');
+  const row = () => page.locator(`[data-dock="scenes"] ${tipped(".sclip", "^=", `${rel} `)}`).first();
+  let refreshed = false;
+  for (let deadline = Date.now() + 8000; !(await row().count()); ) {
+    const work = page.locator('[data-dock="scenes"] .sclip.work');
+    if ((await work.count()) && /Work files/.test((await work.textContent()) ?? "")) {
+      await work.click();
+      continue;
+    }
+    if (Date.now() > deadline) {
+      assert(!refreshed, `${rel} is not in the Scenes dock, even after the Assets dock's refresh`);
+      refreshed = true;
+      notice(`${rel} showed in the Scenes dock only after the Assets dock's refresh button`);
+      await refreshAssets();
+      await dock("Scenes", '[data-dock="scenes"]');
+      deadline = Date.now() + 8000;
+    }
+    await page.waitForTimeout(300);
+  }
+  await row().click();
+  await page.waitForFunction((s) => !!document.querySelector(s), `[data-dock="scenes"] ${tipped(".sclip.on", "^=", `${rel} `)}`, { timeout: 10000 });
+  await playerReady();
+}
+
+/**
+ * "Save as a new version" in a dock; waits for the note under it. On the installed app, returns
+ * the saved file; in the preview, what Save sent the engine and what the dock said.
+ */
+async function save(dockSel, what) {
+  const btn = page.locator(`${dockSel} .fsave`);
+  await btn.waitFor({ timeout: 10000 });
+  assert(await btn.isEnabled(), `${what}: "Save as a new version" is greyed out, so the app sees no change`);
+  await btn.click();
+  await page.waitForFunction(
+    (sel) => {
+      const b = document.querySelector(`${sel} .fsave`);
+      return !!b && !/Saving/.test(b.textContent ?? "") && !!document.querySelector(`${sel} .fbar .fnote2`);
+    },
+    dockSel,
+    { timeout: REAL ? 600000 : 20000 },
+  );
+  const said = ((await page.locator(`${dockSel} .fbar .fnote2`).first().textContent()) ?? "").trim();
+  const sent = listening ? await lastSent("harness_finish") : null;
+  if (!REAL) return { said, edits: sent?.args?.edits ?? null };
+  const rel = said.match(/^Saved as (.+?)(?:, an? [^.]+)?\. The original is untouched/)?.[1];
+  assert(rel, `${what}: the dock says "${said}"`);
+  const file = path.join(filmPath, rel);
+  assert(fs.existsSync(file), `${what}: ${file} is not on disk`);
+  return { said, rel, file, edits: sent?.args?.edits ?? null };
+}
+/** What Save sent, checked when the step could hear it. */
+function sentHas(saved, what, ok) {
+  if (!saved.edits) return listening ? `${what}: Save sent the engine nothing it could hear` : "";
+  assert(ok(saved.edits), `${what}: Save sent ${JSON.stringify(saved.edits).slice(0, 300)}`);
+  return "";
+}
+const previewSave = (saved) => `the preview has no engine to save with (its dock says "${saved.said}")`;
+
+/** Drops files ({ name, type, file }) on the Assets dock's bin as a drag from Explorer does, then waits until the bin lists them all. */
+async function dropOnBin(list) {
+  await dock("Assets", "[data-asset-bin]");
+  const files = list.map((m) => ({ name: m.name, type: m.type, b64: fs.readFileSync(m.file).toString("base64") }));
+  // A real HTML drop event on the bin, carrying the files' bytes.
+  const dt = await page.evaluateHandle((list) => {
+    const t = new DataTransfer();
+    for (const f of list) {
+      const bin = atob(f.b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      t.items.add(new File([bytes], f.name, { type: f.type }));
+    }
+    return t;
+  }, files);
+  const bin = page.locator("[data-asset-bin]");
+  await bin.dispatchEvent("dragover", { dataTransfer: dt });
+  await bin.dispatchEvent("drop", { dataTransfer: dt });
+  const names = list.map((m) => m.name);
+  // The real app probes each file, makes its poster and listens for speech: allow a while.
+  await page
+    .waitForFunction((list) => list.every((nm) => [...document.querySelectorAll("[data-asset-bin] [data-asset]")].some((r) => r.getAttribute("data-asset").endsWith(nm))), names, { timeout: REAL ? 240000 : 10000 })
+    .catch(async () => {
+      const listed = await page.locator("[data-asset-bin] [data-asset]").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-asset")));
+      const err = await page.locator("[data-asset-error]").first().textContent().catch(() => null);
+      throw new Error(`the bin lists ${listed.join(", ") || "nothing"}, not all of ${names.join(", ")}${err ? `: ${err.trim()}` : ""}`);
+    });
+}
+
+/** The film's dropped LUT in the Look dock's list (or, in the preview, its own .cube), after the Assets dock's refresh if it takes that. */
+async function lutToPick() {
+  await group("lut");
+  const select = page.locator(`${LOOK} select[aria-label="LUT"]`);
+  const options = () => select.locator("option").evaluateAll((os) => os.map((o) => o.value).filter(Boolean));
+  if (!REAL) {
+    const want = (await options()).find((v) => /\.cube$/i.test(v));
+    assert(want, "the preview's LUT list has no .cube");
+    return { select, want };
+  }
+  const rel = MEDIA.lut.asset.file;
+  for (let tries = 0, deadline = Date.now() + 8000; !(await options()).includes(rel); await page.waitForTimeout(300)) {
+    if (Date.now() < deadline) continue;
+    assert(tries++ === 0, `the LUT list has ${(await options()).join(", ") || "nothing"}, not ${rel}, even after the Assets dock's refresh`);
+    notice(`${rel} showed in the Look dock's LUT list only after the Assets dock's refresh button`);
+    await refreshAssets();
+    await dock("Look", `${LOOK} [data-pro-look]`);
+    await group("lut");
+    deadline = Date.now() + 8000;
+  }
+  return { select, want: rel };
+}
+
+/* ------------------------------------------------------------ helpers over the edit */
+
+/** The film's edit as the engine holds it ({ timeline, revision }); in the preview, its mock's. */
+const readEdit = () =>
+  REAL ? invoke("timeline_get", { path: filmPath }) : page.evaluate(() => ({ timeline: window.__rwPreview.timeline(), revision: window.__rwPreview.timelineRevision() }));
+const dur = (it) => (it.kind === "clip" ? (it.out - it.in) / (it.speed || 1) : it.duration);
+const endOf = (it) => it.at + dur(it);
+const itemById = (tl, id) => tl?.tracks.flatMap((t) => t.items).find((i) => i.id === id) ?? null;
+const edNote = () => page.evaluate(() => document.querySelector(".ednote")?.textContent?.trim() ?? "");
+/** Reads the edit twice a second until `ok(timeline, revision)`; returns the timeline. */
+async function editWhere(ok, what, ms = 15000) {
+  let doc = null;
+  for (const t0 = Date.now(); Date.now() - t0 < ms; await page.waitForTimeout(500)) {
+    doc = await readEdit();
+    if (doc?.timeline && ok(doc.timeline, doc.revision)) return doc.timeline;
+  }
+  throw new Error(`${what}: not in the edit after ${ms / 1000} s`);
+}
+/** Writes edit/timeline.json from outside, as the film's chat writes it (a whole new file put in place). */
+function writeEdit(tl) {
+  const file = path.join(filmPath, "edit", "timeline.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.realtest`, JSON.stringify(tl, null, 2));
+  fs.renameSync(`${file}.realtest`, file);
+}
+/**
+ * One of the Edit dock's header actions, by its own button or, in a narrow dock (the app's first window,
+ * 1200x660, beside the Director), by its row in More: below 568 px of dock Render, Export, Import and New
+ * fold into More, below 360 px Preview too. As in realtest070.
+ */
+async function editAction(name, row) {
+  const own = page.locator(".edhb button", { hasText: new RegExp(`^\\s*${name}`) }).first();
+  if (await own.isVisible()) return own.click();
+  const more = page.locator(".edhb button", { hasText: /^\s*More/ }).first();
+  assert(await more.isVisible(), `the Edit dock shows neither ${name} nor More`);
+  await more.click();
+  await page.locator(".pop .pr", { hasText: row }).first().click();
+}
+/**
+ * The stage's least height (app/src/styles/shell.css .col > .stage): with the Assets and Edit docks open
+ * at the app's first window (1200x660), the 0.7.0 trial gave the stage 0 px, so a render played with no
+ * picture on screen while every check of the video itself passed. As realtest070's Preview step.
+ */
+const STAGE_MIN = 160;
+/** What the last preview render looked like on screen (stageShows). */
+let lastStage = null;
+/** The player shows the edit's preview on screen: its video in the stage, the stage at least STAGE_MIN tall, the picture not under a dock. */
+async function stageShows() {
+  let s = null;
+  for (let i = 0; i < 40; i++) {
+    s = await page.evaluate(() => {
+      const st = document.querySelector(".stage");
+      const v = st?.querySelector("video");
+      if (!st || !v || v.readyState < 2) return null;
+      const r = v.getBoundingClientRect();
+      const hit = r.height ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null;
+      const what = hit ? `${hit.tagName.toLowerCase()}${typeof hit.className === "string" && hit.className.trim() ? "." + hit.className.trim().split(/\s+/).join(".") : ""}` : "nothing";
+      return { stage: Math.round(st.getBoundingClientRect().height), box: [Math.round(r.width), Math.round(r.height)], seen: !!hit?.closest(".stage .frame"), what, win: `${innerWidth}x${innerHeight}` };
+    });
+    if (s) break;
+    await page.waitForTimeout(250);
+  }
+  assert(s, "10 s after the preview render the player's stage has no video ready");
+  assert(s.stage >= STAGE_MIN - 0.5, `the player's stage is ${s.stage} px tall in a ${s.win} window (under its ${STAGE_MIN} px): the preview plays with ${s.stage ? "a strip of" : "no"} picture on screen`);
+  assert(s.seen, `the preview's picture (${s.box.join("x")} on screen) is under ${s.what} at its centre`);
+  return s;
+}
+/** Presses Preview in the Edit dock and waits for the render, which the player shows on screen; on the app, returns the newest preview file. */
+async function previewRender() {
+  await editAction("Preview", "Preview");
+  await page.waitForFunction(() => [...document.querySelectorAll(".edhb button")].some((b) => /Rendering/.test(b.textContent ?? "")), null, { timeout: 10000 }).catch(() => {});
+  await page.waitForFunction(() => ![...document.querySelectorAll(".edhb button")].some((b) => /Rendering/.test(b.textContent ?? "")), null, { timeout: REAL ? 600000 : 15000 });
+  const said = await edNote();
+  assert(!/could not/i.test(said), `Preview: the dock says ${said}`);
+  lastStage = await stageShows();
+  if (!REAL) return null;
+  const dir = path.join(filmPath, "edit", "previews");
+  const made = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^preview-.*\.mp4$/.test(f)) : [];
+  assert(made.length, `no preview render in ${dir}`);
+  return made.map((f) => path.join(dir, f)).sort((x, y) => fs.statSync(y).mtimeMs - fs.statSync(x).mtimeMs)[0];
+}
+/** Render > H.264 (MP4) in the Edit dock; waits for the note and returns the file, film-relative, and the time it took. */
+async function renderH264(timeout = 1800000) {
+  const t0 = Date.now();
+  await editAction("Render", "Render…");
+  await page.locator(".pop >> text=H.264 (MP4)").first().click();
+  await page.waitForFunction(() => /Rendered to .+\.|could not/i.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: REAL ? timeout : 20000, polling: 500 });
+  const said = await edNote();
+  const rel = said.match(/Rendered to (.+?\.mp4)\./)?.[1];
+  assert(rel, `Render > H.264: the dock says ${said}`);
+  return { rel, seconds: (Date.now() - t0) / 1000, said };
+}
+/** The installed app's process (its ffmpeg runs under it): --app-pid, else the one reelwright process. */
+function appPid() {
+  if (flags["app-pid"]) return Number(flags["app-pid"]);
+  const said = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "(Get-Process -Name reelwright -ErrorAction SilentlyContinue).Id -join ' '"], { encoding: "utf8" }).stdout ?? "";
+  const ids = said.trim().split(/\s+/).filter(Boolean).map(Number);
+  assert(ids.length === 1, ids.length ? `${ids.length} reelwright processes (${ids.join(", ")}); pass --app-pid` : "no reelwright process is running");
+  return ids[0];
+}
+/** Frame `k` of a video saved as a PNG next to the screenshots, for a person to look at. */
+function saveFrame(file, k, png) {
+  try {
+    execFileSync(FFMPEG, ["-y", "-v", "error", "-i", chk.plain(file), "-vf", `select=eq(n\\,${k})`, "-frames:v", "1", png]);
+    return png;
+  } catch {
+    return null;
+  }
+}
+/** A slider in a dock's group pushed to its end with the keyboard; returns what it shows. */
+async function sliderToEnd(sel) {
+  const slider = page.locator(sel).first();
+  await slider.scrollIntoViewIfNeeded();
+  await slider.focus();
+  await page.keyboard.press("End");
+  return (await slider.locator("xpath=following-sibling::span[1]").textContent())?.trim();
+}
+
+/* ------------------------------------------------------------ helpers for values set by hand */
+/** The clip (and its sound) the Edit step put on the edit and the next steps set values on. */
+let onEditClip = null;
+/** edit/timeline.json as it is on disk (the installed app); in the preview, its mock's edit. */
+const editFile = async () => (REAL ? JSON.parse(fs.readFileSync(path.join(filmPath, "edit", "timeline.json"), "utf8")) : page.evaluate(() => window.__rwPreview.timeline()));
+/** Reads the edit file twice a second until `ok(timeline)`; returns it. A file caught mid-write is read again. */
+async function fileWhere(ok, what, ms = 15000) {
+  let last = null;
+  for (const t0 = Date.now(); Date.now() - t0 < ms; await page.waitForTimeout(500)) {
+    const tl = await editFile().catch(() => null);
+    if (tl) last = tl;
+    if (tl && ok(tl)) return tl;
+  }
+  throw new Error(`${what}: not in ${REAL ? "edit/timeline.json" : "the edit"} after ${ms / 1000} s${last ? "" : " (the file could not be read)"}`);
+}
+/** Sets a dotted path on an item: "item.speed" is its own field, "audio.cleanup" is in its effects. */
+function setAt(it, p, v) {
+  if (p.startsWith("item.")) return void (it[p.slice(5)] = v);
+  const keys = p.split(".");
+  let o = (it.effects ??= {});
+  for (const k of keys.slice(0, -1)) o = o[k] ??= {};
+  o[keys[keys.length - 1]] = v;
+}
+/**
+ * The film's chat writes values on an item as it writes edit/timeline.json: the file as it is, those
+ * values changed, put in place whole (its set_by_hand lists untouched). In the preview, its mock's write.
+ */
+async function chatWrites(id, values) {
+  if (!REAL) {
+    for (const [p, v] of Object.entries(values)) await page.evaluate(([i, f, x]) => window.__rwPreview.chatWrites(i, f, x), [id, p, v]);
+    return;
+  }
+  const tl = await editFile();
+  const it = itemById(tl, id);
+  assert(it, `the edit file has no ${id} to write on`);
+  for (const [p, v] of Object.entries(values)) setAt(it, p, v);
+  writeEdit(tl);
+}
+/** Picks an item on the edit with a real click, brought into view first. */
+async function pickOnEdit(id) {
+  await dock("Edit timeline", ".edtl, .edempty");
+  const clip = page.locator(`[data-item="${id}"]`).first();
+  await clip.scrollIntoViewIfNeeded();
+  await clip.click();
+}
+/** The Look dock (part "pic") or the Audio mixer ("snd") works on the edit's clip `id`, not on a clip of its own. */
+const editTakes = (sel, part, id) =>
+  page
+    .waitForFunction(([s, p]) => {
+      const h = document.querySelector(`${s} [data-edit-target="${p}"]`);
+      return !!h && !h.querySelector(".pp-why") && !!h.querySelector("b");
+    }, [sel, part], { timeout: 10000 })
+    .catch(async () => {
+      const said = await page.locator(`${sel} [data-edit-target="${part}"]`).first().textContent().catch(() => null);
+      throw new Error(`with ${id} picked on the edit, the ${part === "pic" ? "Look dock" : "Audio mixer"} says "${said?.trim() ?? "nothing about the edit"}"`);
+    });
+/** A dock's slider by its label. */
+const sliderIn = (sel, label) => page.locator(`${sel} label.fsl`).filter({ has: page.locator(".fsl-l", { hasText: new RegExp(`^${label}$`) }) }).first();
+/** What a dock's slider shows beside it ("+0.40 EV", "50%"). */
+const shownValue = async (sel, label) => ((await sliderIn(sel, label).locator(".fsl-v").textContent().catch(() => null)) ?? "nothing").trim();
+/** A real click on a slider's track at a fraction of its width, as a person sets it by hand. */
+async function slideTo(label, frac) {
+  const input = label.locator('input[type="range"]');
+  await input.scrollIntoViewIfNeeded();
+  const b = await input.boundingBox();
+  assert(b, "the slider is not on screen");
+  await page.mouse.click(b.x + 8 + (b.width - 16) * frac, b.y + b.height / 2);
+}
+/** A pin on a path in a dock: there, and what a click at its centre reaches. */
+async function pinShows(sel, p) {
+  const pin = page.locator(`${sel} [data-byhand="${p}"]`).first();
+  if (!(await pin.count())) return false;
+  await pin.scrollIntoViewIfNeeded();
+  return pin.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return r.width > 0 && !!hit && (hit === el || el.contains(hit));
+  });
+}
+/** The dock's quiet line about values the app kept ("Kept your Exposure at +0.40 EV"), or "". */
+const keptLine = (sel) => page.evaluate((s) => [...document.querySelectorAll(`${s} .kept`)].map((k) => k.textContent.trim()).join(" | "), sel);
+
+/* ------------------------------------------------------------ the run */
+
+console.log(`realtest080: ${REAL ? `the installed app at ${CDP}` : `the preview at ${PREVIEW} (dry run)`}; screenshots in ${SHOTS}`);
+
+await step("connect to the app", async () => {
+  if (REAL) {
+    try {
+      browser = await pw.chromium.connectOverCDP(CDP, { timeout: 15000 });
+    } catch (e) {
+      throw new Error(`nothing answers at ${CDP}. Start Reelwright with the DevTools port open (see the top of this file). ${String(e?.message ?? e).split("\n")[0]}`);
+    }
+    const pages = browser.contexts().flatMap((c) => c.pages());
+    page = pages.find((p) => /tauri\.localhost/.test(p.url())) ?? pages[0] ?? null;
+    assert(page, "connected, but the app has no window");
+  } else {
+    browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
+    const ctx = await browser.newContext({ viewport: { width: Number(SIZE[1]), height: Number(SIZE[2]) } });
+    // No saved view: the preview opens its sample film, which ?clip=1 gives a clip and a LUT. No
+    // saved theme either, as on a first run: the app opens dark.
+    await ctx.addInitScript(() => localStorage.setItem("reelwright.window.v1", JSON.stringify({ onboarded: true })));
+    // The preview's mock shows every shot as /preview-clip.mp4, which app/public doesn't carry (it
+    // is git-ignored): serve the copy committed for app/tests, as edit.e2e does, so any checkout runs.
+    const clip = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "app", "tests", "fixtures", "preview-clip.mp4");
+    if (fs.existsSync(clip)) await ctx.route("**/preview-clip.mp4", (route) => route.fulfill({ path: clip, contentType: "video/mp4" }));
+    page = await ctx.newPage();
+    await page.goto(PREVIEW);
+  }
+  page.on("pageerror", (e) => pageErrors.push(String(e?.message ?? e)));
+  await page.waitForSelector("[data-menu], [data-screen=setup]", { timeout: 30000 });
+  assert(!(await page.locator("[data-screen=setup]").count()), "the app is showing its setup screen; finish setup in the app first");
+  // A dialog left open (What's new, a question) would take the clicks.
+  for (let i = 0; i < 3 && (await page.locator(".dlg").count()); i++) await page.keyboard.press("Escape");
+  listening = await listen();
+  const theme = (await page.evaluate(() => document.documentElement.classList.contains("dark"))) ? "dark" : "light";
+  // The window's size decides which dock buttons show, which fold into More, and how far the docks under the player scroll.
+  const win = await page.evaluate(() => `${window.innerWidth}x${window.innerHeight}`);
+  return `${page.url()}, window ${win}; the ${theme} theme; ${listening ? "hearing what Save sends the engine" : "can't hear what Save sends (the steps check the files only)"}`;
+});
+
+await step("make the test media with ffmpeg", async () => {
+  const dir = path.join(SHOTS, "media");
+  fs.mkdirSync(dir, { recursive: true });
+  for (const m of Object.values(MEDIA)) {
+    m.file = path.join(dir, m.name);
+    try {
+      m.make(m.file);
+    } catch (e) {
+      throw new Error(`ffmpeg (${FFMPEG}) could not make ${m.name}: ${String(e?.stderr ?? e?.message ?? e).trim().split("\n")[0]}. Pass --ffmpeg or set RW_FFMPEG.`);
+    }
+    m.bytes = fs.statSync(m.file).size;
+  }
+  const motion = chk.motion(chk.greyFrames(FFMPEG, MEDIA.shaky.file));
+  assert(motion >= 4, `the shaky clip hardly moves (${motion.toFixed(2)})`);
+  return Object.values(MEDIA).map((m) => `${m.name} ${(m.bytes / 1024).toFixed(0)} KB`).join("; ") + `; the shaky clip's frame-to-frame motion is ${motion.toFixed(2)}`;
+});
+
+await step("New film > Just make the folder", async () => {
+  if (!REAL) {
+    return new Skipped("the preview's clip and LUT come with the sample film it opens, so the dry run stays on that film");
+  }
+  await menu("File", "New film");
+  const dlg = page.locator('.dlg[aria-label="New film"]');
+  await dlg.waitFor({ timeout: 10000 });
+  await dlg.locator('input[aria-label="Film name"]').fill(FILM);
+  await dlg.locator("button", { hasText: "Just make the folder" }).click();
+  await page.waitForFunction(() => !document.querySelector('.dlg[aria-label="New film"]'), null, { timeout: 15000 });
+  const lib = await invoke("library_scan");
+  const f = lib.films.find((x) => x.name === FILM);
+  assert(f, `the Library has no film named ${FILM}`);
+  filmPath = f.path;
+  assert(fs.existsSync(filmPath), `the film's folder is not on disk: ${filmPath}`);
+  await page.waitForFunction((name) => document.querySelector(".mb")?.textContent?.includes(name), FILM, { timeout: 10000 }).catch(() => {
+    throw new Error("the title bar does not show the new film");
+  });
+  return filmPath;
+});
+
+await step("drop the clips, the music and the .cube LUT on the Assets dock", async () => {
+  await toStudio();
+  await dropOnBin(Object.values(MEDIA));
+  if (!REAL) return controlsOnly(`the bin lists all ${Object.keys(MEDIA).length} (the preview's mock engine; no asset index or files to check)`);
+  const index = await invoke("assets_index", { path: filmPath });
+  for (const m of Object.values(MEDIA)) {
+    m.asset = index.assets.find((a) => a.file.endsWith(m.name));
+    assert(m.asset, `the film's asset index has no ${m.name}`);
+    assert(fs.existsSync(path.join(filmPath, m.asset.file)), `${m.asset.file} is not in the film's folder`);
+  }
+  return Object.values(MEDIA).map((m) => `${m.asset.file} (${m.asset.kind})`).join(", ");
+});
+
+await step("drag the Highlights color wheel towards blue and save: the saved file's pixels change", async () => {
+  await play("look");
+  await dock("Look", `${LOOK} [data-pro-look]`);
+  await group("wheels");
+  const pad = page.locator(`${LOOK} [aria-label="Highlights color"]`);
+  await pad.scrollIntoViewIfNeeded();
+  const b = await pad.boundingBox();
+  assert(b, "the Highlights wheel is not on screen");
+  // From the middle out to the wheel's edge at 240 degrees, where its B is.
+  const [cx, cy, r] = [b.x + b.width / 2, b.y + b.height / 2, b.width / 2];
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) await page.mouse.move(cx + ((-0.5 * r * 0.95) * i) / 12, cy + ((0.866 * r * 0.95) * i) / 12);
+  await page.mouse.up();
+  const amount = await pad.getAttribute("aria-valuetext");
+  assert(amount && parseInt(amount, 10) >= 50, `after the drag the wheel says ${amount}, not pushed`);
+  const filter = await page.evaluate(() => document.querySelector(".stage video, video")?.style.filter ?? "");
+  assert(/rw-grade/.test(filter), `the player does not preview the grade (its filter is "${filter}")`);
+  const saved = await save(LOOK, "the graded clip");
+  sentHas(saved, "the Highlights wheel", (e) => e.color?.gain?.b > e.color?.gain?.r);
+  const sent = saved.edits ? `; Save sent gain ${JSON.stringify(saved.edits.color.gain)}` : "";
+  if (!REAL) return controlsOnly(`the wheel says ${amount}, the player previews it${sent}; ${previewSave(saved)}`);
+  const g = chk.checkGraded(FFMPEG, inFilm("look"), saved.file);
+  return `the wheel says ${amount}${sent}; ${saved.rel}: frame 60 is ${g.diff.toFixed(1)} of 255 from the original on average, blue minus red up ${g.blue.toFixed(1)}`;
+});
+
+await step("the Scopes group shows three pictures", async () => {
+  await dock("Look", `${LOOK} [data-pro-look]`);
+  const d = page.locator(`${LOOK} [data-group="scopes"]`);
+  if (!(await d.evaluate((el) => el.open))) await d.locator("> summary").click();
+  // The scopes are read once the playhead has stayed put for a moment.
+  await page
+    .waitForFunction((sel) => {
+      const imgs = [...document.querySelectorAll(`${sel} [data-group="scopes"] .pp-scopes img`)];
+      return imgs.length === 3 && imgs.every((i) => i.complete && i.naturalWidth > 0);
+    }, LOOK, { timeout: 60000 })
+    .catch(async () => {
+      const said = await d.locator(".fnote2, .pp-note").allTextContents();
+      throw new Error(`no three scope pictures within 60 s; the group says: ${said.join(" ").trim() || "nothing"}`);
+    });
+  const pics = await d.locator(".pp-scopes figure").evaluateAll((figs) =>
+    figs.map((f) => {
+      const img = f.querySelector("img");
+      const c = document.createElement("canvas");
+      [c.width, c.height] = [img.naturalWidth, img.naturalHeight];
+      let lit = null;
+      try {
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        const px = ctx.getImageData(0, 0, c.width, c.height).data;
+        lit = 0;
+        for (let i = 0; i < px.length; i += 4) if (px[i] + px[i + 1] + px[i + 2] > 60) lit++;
+        lit /= px.length / 4;
+      } catch {
+        // a picture the page may not read back: its size is still checked
+      }
+      return { name: f.querySelector("figcaption")?.textContent?.trim(), w: img.naturalWidth, h: img.naturalHeight, src: [...img.src].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7), lit };
+    }),
+  );
+  assert(pics.map((p) => p.name).join(",") === "Waveform,Vectorscope,Histogram", `the scopes are ${pics.map((p) => p.name).join(", ")}`);
+  assert(new Set(pics.map((p) => p.src)).size === 3, "two of the three scopes are the same picture");
+  for (const p of pics) assert(p.lit === null || (p.lit > 0.002 && p.lit < 0.98), `the ${p.name} is ${p.lit < 0.5 ? "blank" : "all lit"} (${(p.lit * 100).toFixed(1)}% of it lit)`);
+  const said = pics.map((p) => `${p.name} ${p.w}x${p.h}${p.lit === null ? "" : `, ${(p.lit * 100).toFixed(1)}% lit`}`).join("; ");
+  return REAL ? said : controlsOnly(`${said} (the preview draws stand-in scopes in the browser; the app's come from ffmpeg)`);
+});
+
+await step("pick the dropped .cube LUT and save: red and blue are swapped in the saved file", async () => {
+  await play("look");
+  await dock("Look", `${LOOK} [data-pro-look]`);
+  const { select, want } = await lutToPick();
+  await select.selectOption(want);
+  const saved = await save(LOOK, "the clip with the LUT");
+  sentHas(saved, "the LUT", (e) => e.color?.lut === want);
+  if (!REAL) return controlsOnly(`picked ${want}${want.endsWith(MEDIA.lut.name) ? " (the dropped one: the preview lists what was dropped)" : " (the preview's own LUT)"}${saved.edits ? `; Save sent color.lut "${saved.edits.color.lut}"` : ""}; ${previewSave(saved)}`);
+  const s = chk.checkSwapped(FFMPEG, inFilm("look"), saved.file);
+  return `${want}; ${saved.rel}: frame 60 is ${s.swapped.toFixed(1)} from the original with red and blue swapped, ${s.same.toFixed(1)} from the original`;
+});
+
+await step("Stabilize the shaky clip at 100% and save: the saved file moves less from frame to frame", async () => {
+  await play("shaky");
+  await dock("Look", `${LOOK} [data-pro-look]`);
+  await group("fix");
+  const slider = page.locator(`${LOOK} [data-group="fix"] input[aria-label="Stabilize"]`);
+  await slider.scrollIntoViewIfNeeded();
+  await slider.focus();
+  await page.keyboard.press("End");
+  const shown = (await slider.locator("xpath=following-sibling::span[1]").textContent())?.trim();
+  assert(shown === "100%", `Stabilize shows ${shown} after End`);
+  const saved = await save(LOOK, "the stabilized clip");
+  sentHas(saved, "Stabilize", (e) => e.motion?.stabilize === 1);
+  if (!REAL) return controlsOnly(`Stabilize ${shown}${saved.edits ? `; Save sent motion.stabilize ${saved.edits.motion.stabilize}` : ""}; ${previewSave(saved)}`);
+  const m = chk.checkSteadier(FFMPEG, inFilm("shaky"), saved.file);
+  const measured = fs.existsSync(path.join(filmPath, "work", ".stabilize")) && fs.readdirSync(path.join(filmPath, "work", ".stabilize")).some((f) => f.endsWith(".trf"));
+  return `${saved.rel}: frame-to-frame motion ${m.shaky.toFixed(2)} -> ${m.steady.toFixed(2)} (${Math.round((100 * m.steady) / m.shaky)}%), ${measured ? "measured by vid.stab (work/.stabilize has its .trf)" : "with no vid.stab measurement in work/.stabilize (the one-pass fallback)"}`;
+});
+
+await step("Speed 2x and save: half the duration, the pitch kept", async () => {
+  await play("look");
+  await dock("Look", `${LOOK} [data-pro-look]`);
+  await group("fix");
+  const select = page.locator(`${LOOK} [data-group="fix"] select[aria-label="Speed"]`);
+  await select.selectOption("2");
+  const player = await page.evaluate(() => {
+    const v = document.querySelector(".stage video, video");
+    return v ? { rate: v.playbackRate, pitch: v.preservesPitch } : null;
+  });
+  assert(player && player.rate >= 1.99 && player.pitch, `the player's rate is ${player?.rate} with pitch kept ${player?.pitch}, not 2x with the pitch kept`);
+  const saved = await save(LOOK, "the 2x clip");
+  sentHas(saved, "Speed", (e) => e.motion?.speed === 2);
+  if (!REAL) return controlsOnly(`the player plays at ${player.rate}x, pitch kept${saved.edits ? `; Save sent motion.speed ${saved.edits.motion.speed}` : ""}; ${previewSave(saved)}`);
+  const s = chk.checkSpeed(FFMPEG, inFilm("look"), saved.file, 2, LOOK_HZ);
+  return `${saved.rel}: ${s.d0.toFixed(2)} s -> ${s.d1.toFixed(2)} s, its tone at ${s.hz} Hz (the original's is ${LOOK_HZ} Hz)`;
+});
+
+const VOICE = { "Clean up": "35%", Low: "-2.0 dB", Mid: "+2.0 dB", High: "+3.0 dB", Compress: "50%", "De-ess": "30%" };
+await step("Voice in the Audio mixer sets its values", async () => {
+  await play("talk");
+  await dock("Audio mixer", `${MIXER} [data-pro-sound]`);
+  const voice = await group("voice");
+  const button = voice.locator("button[aria-pressed]", { hasText: "Voice" });
+  await button.click();
+  assert((await button.getAttribute("aria-pressed")) === "true", "the Voice button is not pressed after a click");
+  const rows = Object.fromEntries(await voice.locator(".fsl").evaluateAll((ls) => ls.map((l) => [l.querySelector(".fsl-l")?.textContent?.trim(), l.querySelector(".fsl-v")?.textContent?.trim()])));
+  const off = Object.entries(VOICE).filter(([k, v]) => rows[k] !== v);
+  assert(!off.length, `after Voice: ${off.map(([k, v]) => `${k} shows ${rows[k]}, not ${v}`).join("; ")}`);
+  const lowCut = await voice.locator('select[aria-label="Low cut"]').inputValue();
+  assert(lowCut === "80", `Low cut is ${lowCut}, not Below 80 Hz`);
+  const level = await page.locator(`${MIXER} .fgrid select`).first().inputValue();
+  assert(level === "-16", `Loudness is "${level}", not -16 LUFS`);
+  return `${Object.entries(rows).map(([k, v]) => `${k} ${v}`).join(", ")}, Low cut below ${lowCut} Hz, Loudness ${level} LUFS`;
+});
+
+await step("Voice, saved: the sound is levelled to -16 LUFS", async () => {
+  const saved = await save(MIXER, "the clip with Voice");
+  sentHas(saved, "Voice", (e) => e.loudness === -16 && e.audio?.cleanup === 0.35 && e.audio?.highpass === 80 && e.audio?.compress === 0.5);
+  if (!REAL) return controlsOnly(`${saved.edits ? `Save sent audio ${JSON.stringify(saved.edits.audio)} and loudness ${saved.edits.loudness}; ` : ""}${previewSave(saved)}`);
+  const l = chk.checkLevelled(FFMPEG, inFilm("talk"), saved.file, -16);
+  return `${saved.rel}: ${l.before.toFixed(1)} LUFS -> ${l.after.toFixed(1)} LUFS`;
+});
+
+const OTIO = "rt080-stems.otio";
+await step("import an edit with Dialogue and Music tracks from the Edit dock", async () => {
+  if (!(await menuHas("Docks", "Edit timeline"))) return new Skipped("this build has no Edit dock (0.7.0's timeline), so it can't make an edit for the stems");
+  if (!REAL) return new Skipped("the preview's engine can't import a file from the film's folder");
+  // An OTIO timeline naming its tracks the way an editor does: Dialogue and Music, from the film's media.
+  const url = (key) => pathToFileURL(chk.plain(inFilm(key))).href;
+  const t = (v) => ({ OTIO_SCHEMA: "RationalTime.1", rate: 30, value: v });
+  const clip = (key) => ({
+    OTIO_SCHEMA: "Clip.1",
+    name: MEDIA[key].name,
+    source_range: { OTIO_SCHEMA: "TimeRange.1", start_time: t(0), duration: t(EDIT_SECONDS * 30) },
+    media_reference: { OTIO_SCHEMA: "ExternalReference.1", target_url: url(key), available_range: null, metadata: {} },
+    effects: [],
+    markers: [],
+    metadata: {},
+  });
+  const track = (name, kind, key) => ({ OTIO_SCHEMA: "Track.1", name, kind, children: [clip(key)], effects: [], markers: [], metadata: {} });
+  const doc = {
+    OTIO_SCHEMA: "Timeline.1",
+    name: "stems check",
+    global_start_time: null,
+    metadata: {},
+    tracks: { OTIO_SCHEMA: "Stack.1", name: "tracks", children: [track("V1", "Video", "talk"), track("Dialogue", "Audio", "talk"), track("Music", "Audio", "music")], effects: [], markers: [], metadata: {} },
+  };
+  fs.writeFileSync(path.join(filmPath, OTIO), JSON.stringify(doc, null, 2));
+  await dock("Edit timeline", ".edtl, .edempty");
+  // The Import menu lists the film's timeline files; it reads the folder as it opens.
+  let item = null;
+  for (let tries = 0; tries < 4 && !item; tries++) {
+    const open = page.locator(".edempty button", { hasText: "Import a timeline" });
+    if (await open.count()) await open.first().click();
+    else await editAction("Import", "Import a timeline…");
+    const entry = page.locator(".pop button, .pop [role=menuitem]", { hasText: OTIO }).first();
+    if (await entry.count()) item = entry;
+    else {
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(1000);
+    }
+  }
+  assert(item, `the Edit dock's Import menu does not list ${OTIO}, which is in the film's folder`);
+  await item.click();
+  await page.waitForFunction((f) => (document.querySelector(".ednote")?.textContent ?? "").includes(`Imported ${f}`), OTIO, { timeout: 30000 }).catch(async () => {
+    throw new Error(`no "Imported ${OTIO}" note; the dock says: ${(await page.locator(".ednote").first().textContent().catch(() => "")) ?? ""}`);
+  });
+  const tl = (await invoke("timeline_get", { path: filmPath }))?.timeline;
+  const names = (tl?.tracks ?? []).filter((x) => x.kind === "audio").map((x) => x.name);
+  assert(names.includes("Dialogue") && names.includes("Music"), `the imported edit's sound tracks are ${names.join(", ")}`);
+  return `the edit's sound tracks: ${names.join(", ")}`;
+});
+
+await step("export stems from the Audio mixer: dialogue.wav and music.wav", async () => {
+  if (REAL && !results.some((r) => r.name.startsWith("import an edit") && r.result === "pass")) return new Skipped("no edit was imported, so the film has no stems to export");
+  await dock("Audio mixer", `${MIXER} [data-pro-sound]`);
+  const row = page.locator(`${MIXER} [data-stems]`);
+  if (!(await row.waitFor({ timeout: 5000 }).then(() => true, () => false))) {
+    // The dock reads the edit's stems when it opens: close it and open it again.
+    await menu("Docks", "Audio mixer");
+    await page.waitForSelector(MIXER, { state: "detached", timeout: 5000 }).catch(() => {});
+    await dock("Audio mixer", `${MIXER} [data-pro-sound]`);
+    assert(await row.waitFor({ timeout: 10000 }).then(() => true, () => false), "the Audio mixer shows no Stems row for an edit with Dialogue and Music tracks, even after it was opened again");
+    notice("the Audio mixer showed the Stems row only after it was closed and opened again (it reads the edit's tracks when it opens, not when an edit is imported)");
+  }
+  const lists = ((await row.locator(".ell").first().textContent()) ?? "").trim();
+  if (REAL) assert(/Dialogue/.test(lists) && /Music/.test(lists), `the Stems row says "${lists}"`);
+  else {
+    // No import in the dry run: the preview plans stems from its own sample edit, as the engine
+    // plans them from edit/timeline.json, so the row must name that plan's stems.
+    const want = await page.evaluate(async () => {
+      const p = await window.__TAURI_INTERNALS__.invoke("film_stems_plan", { path: window.__rwPreview.timelinePath() });
+      return p?.stems.map((s) => s.name.charAt(0).toUpperCase() + s.name.slice(1)).join(", ") ?? null;
+    });
+    assert(want, "the preview's sample edit plans no stems, so the dry run has nothing to export");
+    assert(lists === `${want} from the edit`, `the Stems row says "${lists}", but the preview's edit plans ${want}`);
+  }
+  await row.locator("button", { hasText: "Export" }).click();
+  await page.waitForFunction(() => /^Saved \d+ stems? in /.test(document.querySelector("[data-stems] .fnote2")?.textContent?.trim() ?? "") || /could not|isn't|no sound/i.test(document.querySelector("[data-stems] .fnote2")?.textContent ?? ""), null, { timeout: REAL ? 300000 : 20000 });
+  const said = ((await row.locator(".fnote2").textContent()) ?? "").trim();
+  const m = said.match(/^Saved \d+ stems? in (.+?): (.+)\.$/);
+  assert(m, `the Stems row says "${said}"`);
+  const [folder, names] = [m[1], m[2].split(", ")];
+  if (!REAL) return controlsOnly(`"${lists}" (the preview's sample edit, as the engine plans it); the dock says "${said}" (the preview's fixed mock answer: no files)`);
+  assert(names.includes("dialogue.wav") && names.includes("music.wav"), `the stems are ${names.join(", ")}, not dialogue.wav and music.wav`);
+  const length = EDIT_SECONDS;
+  const d = chk.checkStem(FFMPEG, path.join(filmPath, folder, "dialogue.wav"), { hz: TALK_HZ, other: MUSIC_HZ, length });
+  const mu = chk.checkStem(FFMPEG, path.join(filmPath, folder, "music.wav"), { hz: MUSIC_HZ, other: TALK_HZ, length });
+  return `${folder}: dialogue.wav ${d.codec} ${d.rate} Hz ${d.layout} ${d.seconds.toFixed(2)} s (${TALK_HZ} Hz ${d.mine.toFixed(3)}, ${MUSIC_HZ} Hz ${d.theirs.toFixed(4)}); music.wav ${mu.seconds.toFixed(2)} s (${MUSIC_HZ} Hz ${mu.mine.toFixed(3)}, ${TALK_HZ} Hz ${mu.theirs.toFixed(4)})`;
+});
+
+/* ------------------------------------------------------------ on the Edit timeline */
+
+await step("on the edit: a clip with the dropped LUT, Stabilize 100% and Clean up 100%, rendered as H.264, has all three", async () => {
+  if (!(await menuHas("Docks", "Edit timeline"))) return new Skipped("this build has no Edit dock");
+  await toStudio();
+  await dock("Edit timeline", ".edtl, .edempty");
+  let vid;
+  let snd;
+  if (REAL) {
+    // The fx clip and its sound alone on the edit, put there the way the film's chat writes the edit.
+    if (!(await readEdit())?.timeline) {
+      await page.locator(".edempty button", { hasText: "Empty edit" }).first().click();
+      await editWhere(() => true, "an empty edit");
+    }
+    const doc = await readEdit();
+    const v = doc.timeline.tracks.find((t) => t.kind === "video");
+    const a = doc.timeline.tracks.find((t) => t.kind === "audio");
+    assert(v && a, `the edit has no ${v ? "audio" : "video"} track to put the clip on`);
+    const cut = { kind: "clip", source: MEDIA.fx.asset.file, in: 0, out: FX_SECONDS, at: 0, speed: 1 };
+    [vid, snd] = ["fx-v", "fx-a"];
+    writeEdit({
+      ...doc.timeline,
+      fps: 30,
+      width: 1280,
+      height: 720,
+      markers: [],
+      tracks: [{ ...v, muted: false, locked: false, items: [{ id: vid, ...cut, link: snd }] }, { ...a, muted: false, locked: false, items: [{ id: snd, ...cut, link: vid }] }],
+    });
+    await editWhere((tl, rev) => rev !== doc.revision && !!itemById(tl, vid), "the edit the chat wrote");
+  } else {
+    // The preview's sample edit: its first shot with its sound.
+    const c = (await readEdit()).timeline.tracks.find((t) => t.kind === "video").items.find((i) => i.kind === "clip" && i.link);
+    assert(c, "the preview's edit has no clip with its sound");
+    [vid, snd] = [c.id, c.link];
+  }
+  await page.waitForSelector(`[data-item="${vid}"]`, { timeout: 15000 }).catch(() => {
+    throw new Error(`the Edit dock does not show ${vid}`);
+  });
+  // The Look and Mixer tools work on the edit's clips while the player shows the edit's preview.
+  await previewRender();
+  await pickOnEdit(vid);
+  onEditClip = { vid, snd };
+  const takes = (sel, part) => editTakes(sel, part, part === "pic" ? vid : snd);
+  // Look: the dropped LUT, then Stabilize at 100% in its Fix group.
+  await dock("Look", `${LOOK} [data-pro-look]`);
+  await takes(LOOK, "pic");
+  const { select, want } = await lutToPick();
+  await select.selectOption(want);
+  await group("fix");
+  const stab = await sliderToEnd(`${LOOK} [data-group="fix"] input[aria-label="Stabilize"]`);
+  assert(stab === "100%", `Stabilize shows ${stab} after End`);
+  // The Audio mixer: Clean up at 100% in its Voice group, on the clip's sound.
+  await dock("Audio mixer", `${MIXER} [data-pro-sound]`);
+  await takes(MIXER, "snd");
+  await group("voice");
+  const cleanup = await sliderToEnd(`${MIXER} [data-group="voice"] input[aria-label="Clean up"]`);
+  assert(cleanup === "100%", `Clean up shows ${cleanup} after End`);
+  // Each change goes into the edit (timeline_save), the picture's on the clip, the sound's on its sound.
+  const has = (tl) => itemById(tl, vid)?.effects?.color?.lut === want && itemById(tl, vid)?.effects?.motion?.stabilize === 1 && itemById(tl, snd)?.effects?.audio?.cleanup === 1;
+  await editWhere(has, "the LUT, Stabilize and Clean up").catch(async (e) => {
+    const tl = (await readEdit())?.timeline;
+    throw new Error(`${e.message}; ${vid}'s effects are ${JSON.stringify(itemById(tl, vid)?.effects ?? null).slice(0, 200)}, ${snd}'s ${JSON.stringify(itemById(tl, snd)?.effects?.audio ?? null)}`);
+  });
+  const done = await renderH264();
+  const set = `${vid}: LUT ${want}, Stabilize ${stab}; ${snd}: Clean up ${cleanup}; all three in the edit; the preview on screen ${lastStage.box.join("x")} in a ${lastStage.stage} px stage (${lastStage.win} window)`;
+  if (!REAL) return controlsOnly(`${set}; Render > H.264 answered "${done.said}" (the preview's mock renders no file)`);
+  const out = path.join(filmPath, done.rel);
+  let r;
+  try {
+    r = chk.checkTimelineFx(FFMPEG, inFilm("fx"), out);
+  } catch (e) {
+    throw new Error(`${e.message}. ${set}; rendered to ${done.rel} in ${done.seconds.toFixed(1)} s`);
+  }
+  const m = (c) => `red ${c.r.toFixed(0)} blue ${c.b.toFixed(0)}`;
+  return `${set}; ${done.rel} in ${done.seconds.toFixed(1)} s: colors ${m(r.lut.before)} -> ${m(r.lut.after)}; motion ${r.steady.shaky.toFixed(2)} -> ${r.steady.steady.toFixed(2)} (${Math.round((100 * r.steady.steady) / r.steady.shaky)}%); noise floor ${r.clean.before.floor.toFixed(1)} -> ${r.clean.after.floor.toFixed(1)} dBFS, ${r.clean.gain.toFixed(1)} dB further under the sound`;
+});
+
+/* ------------------------------------------------------------ what you set by hand stays yours */
+// Ben's rule (ARCHITECTURE D17): the AI sets every setting; a value the user sets by hand stays theirs
+// until they let the AI set it again. On the clip the last step put on the edit: Exposure in Look and
+// Clean up in the Audio mixer set by hand; the film's chat then writes edit/timeline.json over
+// Exposure and over Contrast, which nobody set by hand; "Let the AI set this"; "Let Auto choose".
+
+const CHAT = { exposure: -0.5, contrast: 0.3, again: 0.25 };
+let byHand = null;
+
+await step("by hand on a timeline clip: Exposure in Look and Clean up in the Audio mixer are listed as set by hand in edit/timeline.json, and their pins show", async () => {
+  if (!onEditClip) return new Skipped("no clip on the edit (the step before did not run)");
+  const { vid, snd } = onEditClip;
+  await pickOnEdit(vid);
+  await dock("Look", `${LOOK} [data-pro-look]`);
+  await editTakes(LOOK, "pic", vid);
+  const exposure = sliderIn(LOOK, "Exposure");
+  assert(!(await page.locator(`${LOOK} [data-byhand="exposure"]`).count()), "Exposure shows a pin before it was set by hand");
+  await slideTo(exposure, 0.75);
+  await dock("Audio mixer", `${MIXER} [data-pro-sound]`);
+  await editTakes(MIXER, "snd", snd);
+  await group("voice");
+  await slideTo(sliderIn(MIXER, "Clean up"), 0.5);
+  // The app saves each change into the edit; the file lists both paths on the clips they changed.
+  const tl = await fileWhere((t) => chk.handOf(itemById(t, vid)).includes("exposure") && chk.handOf(itemById(t, snd)).includes("audio.cleanup"), "Exposure and Clean up listed as set by hand");
+  const lv = chk.checkSetByHand(tl, vid, ["exposure"]);
+  const la = chk.checkSetByHand(tl, snd, ["audio.cleanup"]);
+  byHand = { exposure: chk.valueAt(itemById(tl, vid), "exposure"), cleanup: chk.valueAt(itemById(tl, snd), "audio.cleanup") };
+  assert(Math.abs(byHand.exposure - CHAT.exposure) > 0.2 && Math.abs(byHand.exposure - CHAT.again) > 0.1, `Exposure set by hand is ${byHand.exposure}, too near the chat's values to tell apart`);
+  for (const [sel, p] of [[LOOK, "exposure"], [MIXER, "audio.cleanup"]]) assert(await pinShows(sel, p), `no pin on ${p} in the ${sel === LOOK ? "Look dock" : "Audio mixer"}`);
+  const said = `Exposure ${await shownValue(LOOK, "Exposure")} (${byHand.exposure}) and Clean up ${await shownValue(MIXER, "Clean up")} (${byHand.cleanup}); ${vid} lists ${JSON.stringify(lv)}, ${snd} ${JSON.stringify(la)}; both pins show`;
+  return REAL ? `${said}, in ${path.join("edit", "timeline.json")}` : controlsOnly(`${said} (the preview's mock edit: no file)`);
+});
+
+let kept = null;
+await step("the chat writes edit/timeline.json: Contrast (not set by hand) shows at once; Exposure (set by hand) is put back and the Look dock says it kept it", async () => {
+  if (!byHand) return new Skipped("nothing was set by hand (the step before did not run)");
+  const { vid } = onEditClip;
+  await dock("Look", `${LOOK} [data-pro-look]`);
+  const t0 = Date.now();
+  await chatWrites(vid, { exposure: CHAT.exposure, contrast: CHAT.contrast });
+  await page
+    .waitForFunction(([sel, want]) => [...document.querySelectorAll(`${sel} label.fsl`)].some((l) => l.querySelector(".fsl-l")?.textContent.trim() === "Contrast" && l.querySelector(".fsl-v")?.textContent.trim() === want), [LOOK, "+30"], { timeout: 5000 })
+    .catch(async () => {
+      throw new Error(`5 s after the chat wrote Contrast 0.3 the Look dock shows Contrast ${await shownValue(LOOK, "Contrast")}`);
+    });
+  const showMs = Date.now() - t0;
+  const contrast = `Contrast ${await shownValue(LOOK, "Contrast")} ${showMs} ms after the write`;
+  kept = { waiting: false };
+  if (!REAL) return controlsOnly(`${contrast}; the preview's engine has no keeper to put the chat's Exposure back (te-ai-settings is in the engine), so the dock shows the chat's ${await shownValue(LOOK, "Exposure")}`);
+  // The pinned value: te-ai-settings' watcher puts it back in the file and the dock says so. Give it 10 s.
+  const ask = { hand: byHand.exposure, chat: CHAT.exposure, label: "Exposure" };
+  let s = null;
+  for (const t1 = Date.now(); Date.now() - t1 < 10000; await page.waitForTimeout(250)) {
+    const tl = await editFile().catch(() => null);
+    if (!tl) continue;
+    s = { tl, line: await keptLine(LOOK) };
+    try {
+      if (chk.keeperOutcome(tl, vid, "exposure", ask, s.line) === "kept") break;
+    } catch {} // between states while the keeper works: look again
+  }
+  assert(s, `the app's ${path.join("edit", "timeline.json")} could not be read for 10 s after the chat's write`);
+  // "none" is a build with no keeper; anything between "kept" and "none" throws here with what it saw.
+  if (chk.keeperOutcome(s.tl, vid, "exposure", ask, s.line) === "none") {
+    const note = `${contrast}; the chat's Exposure ${CHAT.exposure} stayed in the file and the dock shows ${await shownValue(LOOK, "Exposure")}, with no "Kept your" line`;
+    if (flags["with-ai-settings"]) throw new Error(`${note}: --with-ai-settings says this build has te-ai-settings, but nothing kept the Exposure set by hand`);
+    kept = { waiting: true };
+    return waitingOn("te-ai-settings", `${note}: this build has no keeper yet`);
+  }
+  chk.checkKept(s.tl, vid, { kept: { exposure: byHand.exposure }, taken: { contrast: CHAT.contrast } });
+  assert(await pinShows(LOOK, "exposure"), "Exposure lost its pin when the app kept it");
+  return `${contrast}; Exposure back to ${byHand.exposure} in the file, the dock shows ${await shownValue(LOOK, "Exposure")} and says "${s.line}"`;
+});
+
+await step('"Let the AI set this" on Exposure: the file drops it from the list and keeps its value; the chat\'s next Exposure stays', async () => {
+  if (!kept) return new Skipped("the chat's write did not run (the step before did not run)");
+  const { vid } = onEditClip;
+  await dock("Look", `${LOOK} [data-pro-look]`);
+  const before = chk.valueAt(itemById(await editFile(), vid), "exposure");
+  const pin = page.locator(`${LOOK} [data-byhand="exposure"]`).first();
+  await pin.scrollIntoViewIfNeeded();
+  await pin.click();
+  const item = page.locator('[role="menuitem"]', { hasText: "Let the AI set this" });
+  await item.waitFor({ timeout: 3000 });
+  await item.click();
+  const tl = await fileWhere((t) => !chk.handOf(itemById(t, vid)).includes("exposure"), "Exposure off the list");
+  chk.checkReleased(tl, vid, "exposure", before);
+  await page.locator(`${LOOK} [data-byhand="exposure"]`).waitFor({ state: "detached", timeout: 3000 }).catch(() => {
+    throw new Error("Exposure's pin still shows after Let the AI set this");
+  });
+  const released = `Exposure off ${vid}'s list at ${before}, its pin gone`;
+  // The chat writes Exposure again: now it is the AI's to set, so its value stays.
+  await chatWrites(vid, { exposure: CHAT.again });
+  await page
+    .waitForFunction(([sel, want]) => [...document.querySelectorAll(`${sel} label.fsl`)].some((l) => l.querySelector(".fsl-l")?.textContent.trim() === "Exposure" && l.querySelector(".fsl-v")?.textContent.trim() === want), [LOOK, "+0.25 EV"], { timeout: 5000 })
+    .catch(async () => {
+      throw new Error(`5 s after the chat wrote Exposure ${CHAT.again} the Look dock shows ${await shownValue(LOOK, "Exposure")}`);
+    });
+  // Given the time the keeper had in the step before, it leaves this one alone.
+  await page.waitForTimeout(REAL ? 3000 : 300);
+  const after = await editFile();
+  assert(Math.abs(chk.valueAt(itemById(after, vid), "exposure") - CHAT.again) < 1e-9, `the chat's Exposure ${CHAT.again} did not stay: the file has ${chk.valueAt(itemById(after, vid), "exposure")}`);
+  assert(!chk.handOf(itemById(after, vid)).includes("exposure"), "Exposure is listed as set by hand again after the chat's write");
+  const line = await keptLine(LOOK);
+  assert(!/Exposure/.test(line), `the Look dock says "${line}" about the chat's own Exposure`);
+  const stayed = `the chat's Exposure ${CHAT.again} stayed (the dock shows ${await shownValue(LOOK, "Exposure")}, no "Kept your" line)`;
+  if (!REAL) return controlsOnly(`${released}; ${stayed} (the preview's mock edit: no file)`);
+  if (kept.waiting) return waitingOn("te-ai-settings", `${released}; ${stayed}, but with no keeper in this build it would have stayed anyway`);
+  return `${released}; ${stayed}`;
+});
+
+await step('back in Auto, "Let Auto choose": no paths left in edit/timeline.json, every value as it was', async () => {
+  if (!onEditClip) return new Skipped("no clip on the edit (an earlier step did not run)");
+  const before = await editFile();
+  const listed = before.tracks.flatMap((t) => t.items).reduce((k, it) => k + chk.handOf(it).length, 0);
+  assert(listed > 0, "nothing is listed as set by hand before Let Auto choose (the earlier steps set Clean up, the LUT and Stabilize)");
+  const auto = page.locator('[role="radio"]', { hasText: "AUTO" }).first();
+  if ((await auto.getAttribute("aria-checked")) === "true") await page.locator('[role="radio"]', { hasText: "MANUAL" }).first().click();
+  await auto.click();
+  const q = page.locator(".relq");
+  await q.waitFor({ timeout: 5000 }).catch(() => {
+    throw new Error(`back in Auto with ${listed} value(s) set by hand, the studio asks nothing`);
+  });
+  const asked = ((await q.locator("span").first().textContent()) ?? "").replace(/\s+/g, " ").trim();
+  await q.locator("button", { hasText: "Let Auto choose" }).click();
+  const tl = await fileWhere((t) => t.tracks.flatMap((tr) => tr.items).every((it) => it.effects?.set_by_hand === undefined), "no path left");
+  const went = chk.checkAllReleased(before, tl);
+  await q.waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
+  const pins = await page.locator("[data-byhand]").count();
+  assert(!pins, `${pins} pin(s) still show after Let Auto choose`);
+  const said = `"${asked.slice(0, 90)}"; Let Auto choose took all ${went} path(s) off, every value as it was, no pin left`;
+  return REAL ? said : controlsOnly(`${said} (the preview's mock edit: no file)`);
+});
+
+/* ------------------------------------------------------------ 0.7.0's render regressions, on 0.8.0 */
+
+const PHONE = { name: "rt080-phone.mp4", type: "video/mp4", seconds: 3 };
+await step("a portrait phone clip (stored landscape, display rotation 90) previews upright", async () => {
+  if (!(await menuHas("Docks", "Edit timeline"))) return new Skipped("this build has no Edit dock");
+  PHONE.file = path.join(SHOTS, "media", PHONE.name);
+  fs.mkdirSync(path.dirname(PHONE.file), { recursive: true });
+  const made = makePhoneClip(FFMPEG, PHONE.file, { seconds: PHONE.seconds });
+  await toStudio();
+  await dropOnBin([PHONE]);
+  // A new edit from the film's assets, the phone clip among them, in a landscape edit.
+  await dock("Edit timeline", ".edtl, .edempty");
+  const before = (await readEdit())?.revision ?? null;
+  if (await page.locator(".edempty").count()) await page.locator(".edempty button", { hasText: "From its assets" }).first().click();
+  else {
+    await editAction("New", "New edit…");
+    await page.locator(".pop >> text=From the film's assets").first().click();
+  }
+  const tl = await editWhere((_, rev) => rev !== before, "a new edit from the film's assets");
+  if (!REAL) {
+    await previewRender();
+    return controlsOnly(`made ${PHONE.name} (stored ${made.stored}, display rotation ${made.rotation}), dropped it, New > From the film's assets, Preview; the preview's mock makes its edit from its own shots and renders no file, so no frame of the phone clip was checked`);
+  }
+  const clip = tl.tracks.filter((t) => t.kind === "video").flatMap((t) => t.items).find((i) => i.kind === "clip" && (i.source ?? "").endsWith(PHONE.name));
+  assert(clip, `the new edit has no clip of ${PHONE.name}`);
+  assert(tl.width > tl.height, `the edit is ${tl.width}x${tl.height}; an upright portrait clip is only pillarboxed in a landscape edit`);
+  const file = await previewRender();
+  // The preview's frame in the middle of the phone clip, counted at the render's own rate.
+  const k = Math.round((clip.at + dur(clip) / 2) * (videoFps(FFMPEG, chk.plain(file)) ?? tl.fps));
+  const png = saveFrame(file, k, path.join(SHOTS, `${String(n).padStart(2, "0")}-phone-preview-frame-${k}.png`));
+  const where = `${PHONE.name} (stored ${made.stored}, display rotation ${made.rotation}) at ${clip.at.toFixed(2)}-${endOf(clip).toFixed(2)} s of a ${tl.width}x${tl.height} edit; ${path.basename(file)} frame ${k}${png ? ` (saved as ${path.basename(png)})` : ""}`;
+  let r;
+  try {
+    r = checkUprightPortrait(FFMPEG, chk.plain(file), k);
+  } catch (e) {
+    throw new Error(`${e.message}. ${where}`);
+  }
+  return `${where}: black bars [${r.left}] and [${r.right}], red [${r.top}] above blue [${r.bottom}]`;
+});
+
+const LONG = { clips: 120, frames: 6, fps: 30, width: 1920, height: 1080, ceiling: 3 * 2 ** 30 };
+/** The edit the chat would write: LONG.clips clips of LONG.frames frames, each with its linked sound, cut in turn from the look and talk clips. */
+function longEdit(base) {
+  const sources = [
+    { file: MEDIA.look.asset.file, seconds: 4 },
+    { file: MEDIA.talk.asset.file, seconds: EDIT_SECONDS },
+  ];
+  const { fps, frames: f } = LONG;
+  const vs = [];
+  const as = [];
+  for (let k = 0; k < LONG.clips; k++) {
+    const s = sources[k % sources.length];
+    const room = s.seconds * fps - f - 2; // the frames a cut can start on
+    const first = (k * 7 * f) % room;
+    const cut = { kind: "clip", source: s.file, in: first / fps, out: (first + f) / fps, at: (k * f) / fps, speed: 1 };
+    vs.push({ id: `long-v${k}`, ...cut, link: `long-a${k}` });
+    as.push({ id: `long-a${k}`, ...cut, link: `long-v${k}` });
+  }
+  const v = base.tracks.find((t) => t.kind === "video");
+  const a = base.tracks.find((t) => t.kind === "audio");
+  return { ...base, fps, width: LONG.width, height: LONG.height, markers: [], tracks: [{ ...v, muted: false, locked: false, items: vs }, { ...a, muted: false, locked: false, items: as }] };
+}
+await step(`a ${LONG.clips}-clip edit written by the chat renders at 1080p with ffmpeg under ${gb(LONG.ceiling)}, every frame there`, async () => {
+  if (!REAL) return new Skipped("writes the film's edit file and watches the app's ffmpeg, so it runs only on the installed app");
+  const root = appPid();
+  const doc = await readEdit();
+  assert(doc?.timeline, "the film has no edit to start from");
+  const tl = longEdit(doc.timeline);
+  const frames = Math.round(Math.max(...tl.tracks.flatMap((t) => t.items.map(endOf))) * LONG.fps);
+  writeEdit(tl);
+  // The app's watcher looks twice a second; the dock reloads with the new edit.
+  await editWhere((t, rev) => rev !== doc.revision && !!itemById(t, `long-v${LONG.clips - 1}`), "the edit the chat wrote");
+  await page.waitForSelector('[data-item^="long-"]', { timeout: 15000 }).catch(() => {
+    throw new Error("the Edit dock did not reload the edit the chat wrote");
+  });
+  // Render > H.264 at the edit's 1920x1080, with every ffmpeg under the app watched.
+  const watch = watchMemory({ root, name: "ffmpeg", everyMs: 250 });
+  let mem = null;
+  let done = null;
+  try {
+    await watch.ready;
+    done = await renderH264();
+  } finally {
+    mem = await watch.stop();
+  }
+  const out = path.join(filmPath, done.rel);
+  const top = Object.entries(mem.by).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([pid, b]) => `${pid} ${gb(b)}`).join(", ");
+  const problems = [];
+  let memNote = "";
+  try {
+    memNote = checkPeakMemory(mem, LONG.ceiling);
+  } catch (e) {
+    problems.push(e.message);
+  }
+  let got = null;
+  try {
+    got = checkFrameCount(FFMPEG, chk.plain(out), frames);
+  } catch (e) {
+    problems.push(e.message);
+  }
+  const report = `${LONG.clips} clips of ${LONG.frames} frames with their sound, ${LONG.width}x${LONG.height} at ${LONG.fps} fps (${frames} frames): rendered to ${done.rel} in ${done.seconds.toFixed(1)} s; ffmpeg peak ${gb(mem.peak)} (by process: ${top || "none"}); ${got ?? "see above"} frames`;
+  assert(!problems.length, `${problems.join("; ")}. ${report}`);
+  return `${memNote}; ${report}`;
+});
+
+await step("no script errors in the app during the run", async () => {
+  assert(!pageErrors.length, `${pageErrors.length} error(s): ${pageErrors.slice(0, 3).join(" | ")}`);
+  return "";
+});
+
+summary(results.some((r) => r.result === "waiting") ? "passed, with steps waiting" : "passed");
+const ran = results.filter((r) => r.result === "pass").length;
+const ctrl = results.filter((r) => r.result === "controls only");
+const skipped = results.filter((r) => r.result === "skipped");
+const waiting = results.filter((r) => r.result === "waiting");
+const parts = [
+  waiting.length && `${waiting.length} WAITING on ${[...new Set(waiting.map((r) => r.on))].join(", ")} (steps ${waiting.map((r) => r.step).join(", ")}): not passes`,
+  ctrl.length && `${ctrl.length} on the controls only (steps ${ctrl.map((r) => r.step).join(", ")})`,
+  skipped.length && `${skipped.length} skipped (steps ${skipped.map((r) => r.step).join(", ")})`,
+  notes.length && `${notes.length} note(s) above`,
+].filter(Boolean);
+const head = ctrl.length || skipped.length || waiting.length ? `${ran} STEPS PASSED IN FULL` : `ALL ${ran} STEPS PASSED`;
+console.log(`\n${head}${parts.length ? `; ${parts.join("; ")}` : ""}. ${REAL ? `The film ${FILM} is in the Library (${filmPath}); ` : ""}screenshots and realtest080.json in ${SHOTS}`);
+await finish(waiting.length ? 3 : 0); // 3: nothing failed, but a step waits on work not in this build

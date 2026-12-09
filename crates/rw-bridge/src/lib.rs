@@ -1921,7 +1921,7 @@ mod tests {
     #[test]
     fn only_private_network_addresses_are_dialed_unless_the_owner_allows_a_public_one() {
         let (_state, bridge) = bridge();
-        for private in ["192.168.1.56", "10.0.0.7", "172.20.1.1", "100.101.102.103"] {
+        for private in ["192.168.0.56", "10.0.0.7", "172.20.1.1", "100.101.102.103"] {
             assert!(bridge.resolve_draft(&draft("Box", private, Some("ada"))).is_ok(), "{private}");
         }
         for public in ["8.8.8.8", "203.0.113.20", "192.0.2.50"] {
@@ -2118,17 +2118,17 @@ mod tests {
             env: Default::default(),
             timeout_s: None,
         };
-        let anton = profile::fixture("antonpc", "192.168.9.60");
+        let render_pc = profile::fixture("renderpc", "192.168.9.60");
         let den = profile::fixture("den-pc", "192.168.9.61");
         let manifest = Bridge::manifest(&input).unwrap();
         assert_eq!(manifest.len(), 1);
         assert_eq!((manifest[0].name.as_str(), manifest[0].size), ("scene.py", 20));
         let digest = request_digest(&spec, &manifest);
-        let (first, existed) = bridge.reserve("render-1", &anton, &digest, &manifest).unwrap();
+        let (first, existed) = bridge.reserve("render-1", &render_pc, &digest, &manifest).unwrap();
         assert!(!existed);
         assert_eq!(first.state, "submitted");
         // The same request again is the same reservation.
-        let (again, existed) = bridge.reserve("render-1", &anton, &digest, &manifest).unwrap();
+        let (again, existed) = bridge.reserve("render-1", &render_pc, &digest, &manifest).unwrap();
         assert!(existed);
         assert_eq!(again, first);
         // The scene file changes; the arguments do not. Same id: refused.
@@ -2136,12 +2136,12 @@ mod tests {
         let edited = Bridge::manifest(&input).unwrap();
         let edited_digest = request_digest(&spec, &edited);
         assert_ne!(edited_digest, digest, "the digest covers the file's contents");
-        assert_eq!(bridge.reserve("render-1", &anton, &edited_digest, &edited).unwrap_err().kind, ErrorKind::JobFailed);
+        assert_eq!(bridge.reserve("render-1", &render_pc, &edited_digest, &edited).unwrap_err().kind, ErrorKind::JobFailed);
         // Another helper under the same id: refused.
         assert_eq!(bridge.reserve("render-1", &den, &digest, &manifest).unwrap_err().kind, ErrorKind::JobFailed);
         // A different computer enrolled later under the same name and id is
         // another enrollment: it does not inherit the earlier helper's job.
-        let mut replacement = anton.clone();
+        let mut replacement = render_pc.clone();
         replacement.enrollment = "a-later-enrollment".into();
         assert_eq!(bridge.reserve("render-1", &replacement, &digest, &manifest).unwrap_err().kind, ErrorKind::JobFailed);
         assert_eq!(bridge.entry_for(&replacement, "render-1").unwrap_err().title, "This computer has no record of that job");
@@ -2171,9 +2171,9 @@ mod tests {
     #[test]
     fn a_result_is_accepted_only_for_the_request_helper_and_payload_it_was_sent_as() {
         let (_state, bridge) = bridge();
-        let anton = bridge.profiles.add(profile::fixture("antonpc", "192.168.9.40")).unwrap();
+        let render_pc = bridge.profiles.add(profile::fixture("renderpc", "192.168.9.40")).unwrap();
         bridge.profiles.add(profile::fixture("den-pc", "192.168.9.41")).unwrap();
-        let (mut entry, _) = bridge.reserve("render-1", &anton, "digest-1", &[]).unwrap();
+        let (mut entry, _) = bridge.reserve("render-1", &render_pc, "digest-1", &[]).unwrap();
         let receipt = |request_id: &str, digest: &str, state| Receipt {
             request_id: request_id.into(),
             digest: digest.into(),
@@ -2188,40 +2188,40 @@ mod tests {
             gpu_process_seen: None,
             inventory: protocol::Inventory::Complete,
             outputs_skipped: 0,
-            owner: anton.enrollment_id(),
+            owner: render_pc.enrollment_id(),
         };
         // A well-formed receipt for another request, or for another payload
         // under this id, is not this job's result.
-        assert!(bridge.bind("AntonPC", &entry, receipt("render-1", "digest-1", ReceiptState::Finished)).is_ok());
+        assert!(bridge.bind("RenderPC", &entry, receipt("render-1", "digest-1", ReceiptState::Finished)).is_ok());
         // Nor is one another computer's request left under this id.
         let mut theirs = receipt("render-1", "digest-1", ReceiptState::Finished);
         theirs.owner = "another-computers-enrollment".into();
-        assert_eq!(bridge.bind("AntonPC", &entry, theirs).unwrap_err().kind, ErrorKind::JobFailed);
+        assert_eq!(bridge.bind("RenderPC", &entry, theirs).unwrap_err().kind, ErrorKind::JobFailed);
         for (id, digest) in [("render-2", "digest-1"), ("render-1", "digest-2")] {
             assert_eq!(
-                bridge.bind("AntonPC", &entry, receipt(id, digest, ReceiptState::Finished)).unwrap_err().kind,
+                bridge.bind("RenderPC", &entry, receipt(id, digest, ReceiptState::Finished)).unwrap_err().kind,
                 ErrorKind::JobFailed,
                 "{id} {digest}"
             );
         }
         // Nothing is fetched until this computer holds a finished, bound
         // receipt for that helper.
-        assert!(bridge.finished_receipt("antonpc", "render-1").is_err(), "only submitted so far");
+        assert!(bridge.finished_receipt("renderpc", "render-1").is_err(), "only submitted so far");
         entry.state = "finished".into();
         entry.receipt = Some(receipt("render-2", "digest-1", ReceiptState::Finished));
         bridge.write_ledger(&entry).unwrap();
-        assert!(bridge.finished_receipt("antonpc", "render-1").is_err(), "a receipt for another request");
+        assert!(bridge.finished_receipt("renderpc", "render-1").is_err(), "a receipt for another request");
         entry.receipt = Some(receipt("render-1", "digest-1", ReceiptState::Interrupted));
         bridge.write_ledger(&entry).unwrap();
-        assert!(bridge.finished_receipt("antonpc", "render-1").is_err(), "not finished");
+        assert!(bridge.finished_receipt("renderpc", "render-1").is_err(), "not finished");
         entry.receipt = Some(receipt("render-1", "digest-1", ReceiptState::Finished));
         bridge.write_ledger(&entry).unwrap();
-        assert!(bridge.finished_receipt("antonpc", "render-1").is_ok());
+        assert!(bridge.finished_receipt("renderpc", "render-1").is_ok());
         // The same job asked of another helper, or a job never sent: refused
         // before any dial (these helpers have no pin, so a dial would say so).
         assert_eq!(bridge.finished_receipt("den-pc", "render-1").unwrap_err().kind, ErrorKind::JobFailed);
         assert_eq!(bridge.reconcile("den-pc", "render-1").unwrap_err().title, "This computer has no record of that job");
-        assert_eq!(bridge.reconcile("antonpc", "never-sent").unwrap_err().title, "This computer has no record of that job");
+        assert_eq!(bridge.reconcile("renderpc", "never-sent").unwrap_err().title, "This computer has no record of that job");
         assert!(bridge.fetch_outputs("den-pc", "render-1", &["pulled"]).is_err());
     }
 
@@ -2295,7 +2295,7 @@ mod tests {
     #[test]
     fn a_repeat_of_a_finished_request_never_prepares_uploads_or_runs() {
         let (state, bridge) = bridge();
-        let mut helper = profile::fixture("antonpc", "192.168.9.70");
+        let mut helper = profile::fixture("renderpc", "192.168.9.70");
         helper.worker = Some(profile::WorkerState {
             version: protocol::WORKER_VERSION.into(),
             sha256: "ab".repeat(32),
@@ -2335,7 +2335,7 @@ mod tests {
         assert_eq!(fake.counts(), (0, 1, 1, 1), "zero prepare, upload and run calls; the helper is not even asked");
 
         // Dispatched, and then nobody saw it finish: unknown.
-        *fake.run_fails.lock().unwrap() = Some(crate::explain::result_unknown("AntonPC"));
+        *fake.run_fails.lock().unwrap() = Some(crate::explain::result_unknown("RenderPC"));
         assert_eq!(go("render-2").unwrap_err().kind, ErrorKind::ResultUnknown);
         assert_eq!(fake.counts(), (0, 2, 2, 2));
         assert_eq!(bridge.ledger("render-2").unwrap().unwrap().state, "unknown");
@@ -2368,7 +2368,7 @@ mod tests {
         assert!(!go("render-3").unwrap().replayed);
         assert_eq!(fake.counts(), (4, 4, 4, 3));
         // A run the worker itself refused is a proven "did not run" too.
-        *fake.run_fails.lock().unwrap() = Some(job::refusal("AntonPC", protocol::codes::PROGRAM_MISSING, false));
+        *fake.run_fails.lock().unwrap() = Some(job::refusal("RenderPC", protocol::codes::PROGRAM_MISSING, false));
         assert_eq!(go("render-4").unwrap_err().kind, ErrorKind::JobFailed);
         assert_eq!(bridge.ledger("render-4").unwrap().unwrap().state, "submitted");
 
@@ -2427,7 +2427,7 @@ mod tests {
         }
         fn run(&self, request_id: &str, digest: &str, spec: &JobSpec, inputs: &[InputFile], gpu_index: u32, cancel: &AtomicBool, on_event: &mut dyn FnMut(&JobEvent)) -> Result<job::JobOutcome> {
             self.ran.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            job::run(&self.tools, &self.route, "AntonPC", request_id, digest, "", spec, inputs, Some(gpu_index), cancel, on_event)
+            job::run(&self.tools, &self.route, "RenderPC", request_id, digest, "", spec, inputs, Some(gpu_index), cancel, on_event)
         }
     }
 
@@ -2449,7 +2449,7 @@ mod tests {
             route: Route {
                 profile: state.path().join("ssh.conf"),
                 known_hosts: state.path().join("known_hosts"),
-                alias: "reelwright-antonpc".into(),
+                alias: "reelwright-renderpc".into(),
             },
             asked: Default::default(),
             ran: Default::default(),
@@ -2477,7 +2477,7 @@ mod tests {
         let go = |id: &str| bridge.submit(&helper, &fake, id, &spec, &inputs, 256, &cancel, &mut |_| {});
         for (n, (code, after_start)) in [("no_such_word", true), (protocol::codes::PROGRAM_MISSING, true), ("no_such_word", false)].into_iter().enumerate() {
             let id = format!("render-{n}");
-            *fake.run_fails.lock().unwrap() = Some(job::refusal("AntonPC", code, after_start));
+            *fake.run_fails.lock().unwrap() = Some(job::refusal("RenderPC", code, after_start));
             assert_eq!(go(&id).unwrap_err().kind, ErrorKind::ResultUnknown, "{code} {after_start}");
             assert_eq!(bridge.ledger(&id).unwrap().unwrap().state, "unknown", "{code} {after_start}");
             let (_, prepared, uploaded, ran) = fake.counts();
@@ -2486,7 +2486,7 @@ mod tests {
             assert_eq!((prepared_now, uploaded_now, ran_now), (prepared, uploaded, ran), "{code} {after_start}: no second dispatch");
         }
         // A proven pre-start refusal frees the id, and the retry goes ahead.
-        *fake.run_fails.lock().unwrap() = Some(job::refusal("AntonPC", protocol::codes::INPUT_MISMATCH, false));
+        *fake.run_fails.lock().unwrap() = Some(job::refusal("RenderPC", protocol::codes::INPUT_MISMATCH, false));
         assert_eq!(go("render-9").unwrap_err().kind, ErrorKind::JobFailed);
         assert_eq!(bridge.ledger("render-9").unwrap().unwrap().state, "submitted");
         assert!(!go("render-9").unwrap().replayed);
@@ -2499,7 +2499,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let fake = Counting::default();
         // The worker says "interrupted" without a receipt.
-        *fake.run_fails.lock().unwrap() = Some(job::refusal("AntonPC", protocol::codes::INTERRUPTED, false));
+        *fake.run_fails.lock().unwrap() = Some(job::refusal("RenderPC", protocol::codes::INTERRUPTED, false));
         assert_eq!(bridge.submit(&helper, &fake, "render-1", &spec, &inputs, 256, &cancel, &mut |_| {}).unwrap_err().kind, ErrorKind::ResultUnknown);
         let entry = bridge.ledger("render-1").unwrap().unwrap();
         assert_eq!((entry.state.as_str(), entry.receipt.is_none()), ("interrupted", true));
@@ -2527,11 +2527,11 @@ mod tests {
         let (state, bridge) = bridge();
         // Saved with no pin: any request that got as far as dialing would be
         // refused as not trusted, so each refusal below came before a dial.
-        let helper = bridge.profiles.add(profile::fixture("antonpc", "192.168.9.72")).unwrap();
+        let helper = bridge.profiles.add(profile::fixture("renderpc", "192.168.9.72")).unwrap();
         let (inputs, spec) = a_job(&state);
         let manifest = Bridge::manifest(&inputs).unwrap();
         let digest = request_digest(&spec, &manifest);
-        let mut other = profile::fixture("antonpc", "192.168.9.72");
+        let mut other = profile::fixture("renderpc", "192.168.9.72");
         other.enrollment = "an-earlier-enrollment".into();
         bridge.reserve("theirs", &other, &digest, &manifest).unwrap();
         let (mut retired, _) = bridge.reserve("retired", &helper, &digest, &manifest).unwrap();
@@ -2592,7 +2592,7 @@ mod tests {
 
     /// A helper with a worker, saved, and a job with one input file.
     fn sendable(state: &tempfile::TempDir, bridge: &Bridge) -> (HelperProfile, [JobInput; 1], JobSpec) {
-        let mut helper = profile::fixture("antonpc", "192.168.9.71");
+        let mut helper = profile::fixture("renderpc", "192.168.9.71");
         helper.worker = Some(profile::WorkerState {
             version: protocol::WORKER_VERSION.into(),
             sha256: "ab".repeat(32),
@@ -2644,7 +2644,7 @@ mod tests {
         let go = |id: &str| bridge.submit(&helper, &fake, id, &spec, &inputs, 256, &cancel, &mut |_| {});
         // The run is refused with "already running": something under this id
         // holds the job's lock on the helper. That is not "did not run".
-        *fake.run_fails.lock().unwrap() = Some(worker::coded("AntonPC", protocol::codes::ALREADY_RUNNING));
+        *fake.run_fails.lock().unwrap() = Some(worker::coded("RenderPC", protocol::codes::ALREADY_RUNNING));
         assert_eq!(go("render-1").unwrap_err().kind, ErrorKind::GpuBusy);
         assert_eq!(bridge.ledger("render-1").unwrap().unwrap().state, "running", "not reset to submitted");
         // The helper then loses its record. The retry is not run: the result
@@ -2655,13 +2655,13 @@ mod tests {
         assert_eq!(fake.counts(), (1, 1, 1, 1), "asked once; no second prepare, upload or run");
         assert_eq!(bridge.ledger("render-1").unwrap().unwrap().state, "running", "the stronger evidence is kept");
         // "Interrupted" is evidence too, and terminal.
-        *fake.run_fails.lock().unwrap() = Some(worker::coded("AntonPC", protocol::codes::INTERRUPTED));
+        *fake.run_fails.lock().unwrap() = Some(worker::coded("RenderPC", protocol::codes::INTERRUPTED));
         assert_eq!(go("render-2").unwrap_err().kind, ErrorKind::ResultUnknown);
         assert_eq!(bridge.ledger("render-2").unwrap().unwrap().state, "interrupted");
         assert_eq!(go("render-2").unwrap_err().kind, ErrorKind::ResultUnknown);
         assert_eq!(fake.counts(), (2, 2, 2, 2), "never run again");
         // A refusal that proves nothing ran still frees the id, as before.
-        *fake.run_fails.lock().unwrap() = Some(job::refusal("AntonPC", protocol::codes::CLOSED, false));
+        *fake.run_fails.lock().unwrap() = Some(job::refusal("RenderPC", protocol::codes::CLOSED, false));
         assert_eq!(go("render-3").unwrap_err().kind, ErrorKind::WorkerFailed);
         assert_eq!(bridge.ledger("render-3").unwrap().unwrap().state, "submitted");
     }
@@ -2673,7 +2673,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let fake = Counting::default();
         // A job dispatched and then lost: unknown.
-        *fake.run_fails.lock().unwrap() = Some(crate::explain::result_unknown("AntonPC"));
+        *fake.run_fails.lock().unwrap() = Some(crate::explain::result_unknown("RenderPC"));
         assert!(bridge.submit(&helper, &fake, "render-1", &spec, &inputs, 256, &cancel, &mut |_| {}).is_err());
         // "Check result" with no record on the helper: unknown, not "failed,
         // start it again", exactly as a resubmission says.
@@ -2698,14 +2698,14 @@ mod tests {
             let mut record = bridge.ledger("render-1").unwrap().unwrap();
             assert_eq!((record.state.as_str(), record.receipt.clone()), ("finished", Some(finished.clone())));
             // Even applied directly, an older observation never replaces it.
-            assert_eq!(bridge.observe("AntonPC", &mut record, receipt_for(&entry, stale)).unwrap(), finished);
+            assert_eq!(bridge.observe("RenderPC", &mut record, receipt_for(&entry, stale)).unwrap(), finished);
             assert_eq!(bridge.ledger("render-1").unwrap().unwrap().state, "finished");
         }
         // A job reserved but never sent: Check result says so plainly.
         let manifest = Bridge::manifest(&inputs).unwrap();
         bridge.reserve("render-2", &helper, &request_digest(&spec, &manifest), &manifest).unwrap();
         *fake.holds.lock().unwrap() = None;
-        assert_eq!(bridge.reconcile_with(&helper, &fake, "render-2").unwrap_err().title, "That job never reached antonpc");
+        assert_eq!(bridge.reconcile_with(&helper, &fake, "render-2").unwrap_err().title, "That job never reached renderpc");
     }
 
     /// A helper whose receipt lookup waits until it is told to answer.
@@ -2740,7 +2740,7 @@ mod tests {
         let (helper, inputs, spec) = sendable(&state, &bridge);
         let cancel = AtomicBool::new(false);
         let fake = Counting::default();
-        *fake.run_fails.lock().unwrap() = Some(crate::explain::result_unknown("AntonPC"));
+        *fake.run_fails.lock().unwrap() = Some(crate::explain::result_unknown("RenderPC"));
         assert!(bridge.submit(&helper, &fake, "render-1", &spec, &inputs, 256, &cancel, &mut |_| {}).is_err());
         let entry = bridge.ledger("render-1").unwrap().unwrap();
         let slow = Slow {
@@ -2811,8 +2811,8 @@ mod tests {
     #[test]
     fn removing_a_helper_waits_for_this_computers_jobs_and_retires_them() {
         let (state, bridge) = bridge();
-        let blob = STANDARD.encode(b"anton's host key");
-        let helper = bridge.trust_observed(&resolved("AntonPC", "192.168.9.80"), &blob, &trust::fingerprint(&blob).unwrap()).unwrap();
+        let blob = STANDARD.encode(b"render-pc's host key");
+        let helper = bridge.trust_observed(&resolved("RenderPC", "192.168.9.80"), &blob, &trust::fingerprint(&blob).unwrap()).unwrap();
         let folder = bridge.root().join("helpers").join(&helper.id);
         assert!(folder.join("known_hosts").is_file());
         // A job this computer sent it, still unknown.
@@ -2859,7 +2859,7 @@ mod tests {
         // The same computer, or a replacement, added again under the same
         // name gets the same id but a new enrollment: the retired job is not
         // its job, and cannot be resent or checked through it.
-        let again = bridge.trust_observed(&resolved("AntonPC", "192.168.9.80"), &blob, &trust::fingerprint(&blob).unwrap()).unwrap();
+        let again = bridge.trust_observed(&resolved("RenderPC", "192.168.9.80"), &blob, &trust::fingerprint(&blob).unwrap()).unwrap();
         assert_eq!(again.id, helper.id);
         assert_ne!(again.enrollment, helper.enrollment);
         assert_eq!(bridge.finished_receipt(&again.id, "render-1").unwrap_err().title, "This computer has no record of that job");
@@ -2924,7 +2924,7 @@ mod tests {
         let manifest = Bridge::manifest(&inputs).unwrap();
         let digest = request_digest(&spec, &manifest);
         let first_key = STANDARD.encode(b"the first PC's host key");
-        let mut current = bridge.trust_observed(&resolved("AntonPC", "192.168.9.80"), &first_key, &trust::fingerprint(&first_key).unwrap()).unwrap();
+        let mut current = bridge.trust_observed(&resolved("RenderPC", "192.168.9.80"), &first_key, &trust::fingerprint(&first_key).unwrap()).unwrap();
         for (round, which) in ["remove_helper", "forget", "remove_worker"].into_iter().enumerate() {
             // The step reads the helper, then waits for its lock. Meanwhile the
             // helper is removed and a replacement PC is added under the same
@@ -2936,7 +2936,7 @@ mod tests {
             while_waiting_for_the_lock(move || {
                 other.forget(&old.id).unwrap();
                 let key = STANDARD.encode(format!("replacement {round}'s host key"));
-                let new = other.trust_observed(&resolved("AntonPC", "192.168.9.80"), &key, &trust::fingerprint(&key).unwrap()).unwrap();
+                let new = other.trust_observed(&resolved("RenderPC", "192.168.9.80"), &key, &trust::fingerprint(&key).unwrap()).unwrap();
                 assert_eq!(new.id, old.id, "the same id is given again");
                 let new = other.profiles.update(&new.id, |h| h.worker = Some(a_worker("cd"))).unwrap();
                 fs::create_dir_all(other.root().join("slots").join(&new.id).join("gpu-0")).unwrap();
@@ -2976,10 +2976,10 @@ mod tests {
         // and nothing is dialed or changed (the replacement can be dialed:
         // a removal that went ahead would have reached it).
         let key = STANDARD.encode(b"the helper on the card");
-        let shown_on_card = bridge.trust_observed(&resolved("AntonPC", "192.168.9.80"), &key, &trust::fingerprint(&key).unwrap()).unwrap();
+        let shown_on_card = bridge.trust_observed(&resolved("RenderPC", "192.168.9.80"), &key, &trust::fingerprint(&key).unwrap()).unwrap();
         bridge.forget(&shown_on_card.id).unwrap();
         let key = STANDARD.encode(b"a replacement added after the card was shown");
-        let replacement = bridge.trust_observed(&resolved("AntonPC", "192.168.9.80"), &key, &trust::fingerprint(&key).unwrap()).unwrap();
+        let replacement = bridge.trust_observed(&resolved("RenderPC", "192.168.9.80"), &key, &trust::fingerprint(&key).unwrap()).unwrap();
         let replacement = bridge.profiles.update(&replacement.id, |h| h.worker = Some(a_worker("ef"))).unwrap();
         assert_eq!(replacement.id, shown_on_card.id);
         assert!(bridge.route(&replacement).is_ok());
@@ -2999,8 +2999,8 @@ mod tests {
     fn a_removal_that_stops_part_way_stays_listed_and_finishes_when_asked_again() {
         use std::os::windows::fs::OpenOptionsExt;
         let (state, bridge) = bridge();
-        let blob = STANDARD.encode(b"anton's host key");
-        let helper = bridge.trust_observed(&resolved("AntonPC", "192.168.9.80"), &blob, &trust::fingerprint(&blob).unwrap()).unwrap();
+        let blob = STANDARD.encode(b"render-pc's host key");
+        let helper = bridge.trust_observed(&resolved("RenderPC", "192.168.9.80"), &blob, &trust::fingerprint(&blob).unwrap()).unwrap();
         let (inputs, spec) = a_job(&state);
         let manifest = Bridge::manifest(&inputs).unwrap();
         bridge.reserve("render-1", &helper, &request_digest(&spec, &manifest), &manifest).unwrap();
@@ -3013,8 +3013,8 @@ mod tests {
         // nothing dials it meanwhile.
         let marked = bridge.helper(&helper.id).unwrap();
         assert!(marked.removing_since.is_some() && marked.enrollment == helper.enrollment);
-        assert_eq!(bridge.test(&helper.id).unwrap_err().title, "AntonPC is being removed");
-        assert_eq!(bridge.live(&helper.id).error.unwrap().title, "AntonPC is being removed");
+        assert_eq!(bridge.test(&helper.id).unwrap_err().title, "RenderPC is being removed");
+        assert_eq!(bridge.live(&helper.id).error.unwrap().title, "RenderPC is being removed");
         assert!(bridge.ledger("render-1").unwrap().unwrap().retired_at.is_some(), "its job is already closed");
         drop(open_elsewhere);
         // Asked again, it finishes: nothing is left.
@@ -3026,11 +3026,11 @@ mod tests {
     #[test]
     fn a_late_live_check_never_undoes_a_repair_or_reaches_another_enrollment() {
         let (_state, bridge) = bridge();
-        let mut helper = profile::fixture("antonpc", "192.168.9.71");
+        let mut helper = profile::fixture("renderpc", "192.168.9.71");
         helper.worker = Some(a_worker("ab"));
         let helper = bridge.profiles.add(helper).unwrap();
         let status = || LiveStatus {
-            helper_id: "antonpc".into(),
+            helper_id: "renderpc".into(),
             reachable: false,
             gpus: Vec::new(),
             worker: None,
@@ -3040,30 +3040,30 @@ mod tests {
         // A check starts from the worker record it read, then waits on the
         // helper. A repair finishes meanwhile and records the new worker.
         let seen = helper.clone();
-        bridge.profiles.update_enrolled("antonpc", &helper.enrollment, |h| h.worker = Some(a_worker("cd"))).unwrap();
+        bridge.profiles.update_enrolled("renderpc", &helper.enrollment, |h| h.worker = Some(a_worker("cd"))).unwrap();
         // The check's delayed "no worker" answer does not clear the repair.
         let mut late = status();
-        bridge.record_live(&seen, Err(worker::missing("antonpc")), &mut late);
+        bridge.record_live(&seen, Err(worker::missing("renderpc")), &mut late);
         assert_eq!(late.error.unwrap().kind, ErrorKind::WorkerMissing, "still reported as seen");
-        assert_eq!(bridge.helper("antonpc").unwrap().worker, Some(a_worker("cd")), "the repair is kept");
+        assert_eq!(bridge.helper("renderpc").unwrap().worker, Some(a_worker("cd")), "the repair is kept");
         // Without a repair in between, the same answer clears the record.
-        let seen = bridge.helper("antonpc").unwrap();
-        bridge.record_live(&seen, Err(worker::missing("antonpc")), &mut status());
-        assert_eq!(bridge.helper("antonpc").unwrap().worker, None);
+        let seen = bridge.helper("renderpc").unwrap();
+        bridge.record_live(&seen, Err(worker::missing("renderpc")), &mut status());
+        assert_eq!(bridge.helper("renderpc").unwrap().worker, None);
         // A check of an enrollment that was replaced under the same id
         // writes nothing to the replacement.
-        let old = bridge.helper("antonpc").unwrap();
+        let old = bridge.helper("renderpc").unwrap();
         let replacement = bridge
             .profiles
-            .update("antonpc", |h| {
+            .update("renderpc", |h| {
                 h.enrollment = "the-replacement".into();
                 h.worker = Some(a_worker("ef"));
             })
             .unwrap();
         let gpus = protocol::parse_nvidia_smi("0, NVIDIA GeForce RTX 4090, 24564, 3739, 610.88, 2, 41\n");
         bridge.record_live(&old, Ok((gpus, None)), &mut status());
-        bridge.record_live(&old, Err(worker::missing("antonpc")), &mut status());
-        assert_eq!(bridge.helper("antonpc").unwrap(), replacement);
+        bridge.record_live(&old, Err(worker::missing("renderpc")), &mut status());
+        assert_eq!(bridge.helper("renderpc").unwrap(), replacement);
     }
 
     #[test]
@@ -3178,7 +3178,7 @@ mod tests {
     fn status_reply(capabilities: &[&str]) -> String {
         serde_json::to_string(&Reply::Status(WorkerStatus {
             worker: protocol::WORKER_VERSION.into(),
-            hostname: "ANTONPC".into(),
+            hostname: "RENDERPC".into(),
             disk_free_bytes: 0,
             disk_total_bytes: 0,
             gpus: protocol::parse_nvidia_smi("0, NVIDIA GeForce RTX 4090, 24564, 3739, 610.88, 2, 41\n"),
@@ -3362,7 +3362,7 @@ mod tests {
     }
     fn trusted(bridge: &Bridge, round: &str) -> HelperProfile {
         let key = STANDARD.encode(format!("{round}'s host key"));
-        bridge.trust_observed(&resolved("AntonPC", "192.168.9.80"), &key, &trust::fingerprint(&key).unwrap()).unwrap()
+        bridge.trust_observed(&resolved("RenderPC", "192.168.9.80"), &key, &trust::fingerprint(&key).unwrap()).unwrap()
     }
     /// A full Remove must go to the helper for its worker: with the pin taken
     /// away it can't, so the helper stays saved exactly as it was (before the
@@ -3583,7 +3583,7 @@ mod tests {
         let route = Route {
             profile: state.path().join("ssh.conf"),
             known_hosts: state.path().join("known_hosts"),
-            alias: "reelwright-antonpc".into(),
+            alias: "reelwright-renderpc".into(),
         };
         let asked = || fs::read_to_string(side.join("asked.log")).unwrap_or_default();
         // The eighth pass's worker: gate, protocol 3, no capabilities.

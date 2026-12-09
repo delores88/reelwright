@@ -1,7 +1,7 @@
 // The window's own state: theme, workspace, Auto or Manual, which docks are
 // open, collapsed or where, and panel sizes. Remembered between runs in the
 // webview's local storage; every read and write is guarded, and the defaults
-// are the simple layout Ben approved (light, Auto, player + Director only).
+// are the simple layout: dark (charcoal), Auto, player + Director only. A theme picked before stays.
 import { createEffect, createRoot } from "solid-js";
 import { createStore, produce } from "solid-js/store";
 import type { ReviewPolicies } from "../engine";
@@ -94,7 +94,7 @@ interface UiState {
 
 const WINDOW_STORAGE_NAME = "reelwright.window.v1";
 const DEFAULTS: UiState = {
-  theme: "light",
+  theme: "dark",
   view: "studio",
   mode: "auto",
   open: { auto: ["director", "projects", "details"], manual: ["director", "projects", "details", ...MANUAL_DOCKS] },

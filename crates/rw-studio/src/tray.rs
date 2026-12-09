@@ -94,13 +94,13 @@ mod tests {
     fn preferences_are_kept_per_library_and_checked() {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("tray.json");
-        let a = Path::new(r"C:\Users\Ben\Videos\Reelwright");
+        let a = Path::new(r"C:\Users\you\Videos\Reelwright");
         let b = Path::new(r"D:\Films");
         assert_eq!(load(&file, a), Preferences::default());
         let p = Preferences { shape: Some("vertical".into()), captions: Some("burned".into()), brand: Some(true), music: Some("  calm piano ".into()), pace: Some("brisk".into()) };
         let saved = save(&file, a, &p).unwrap();
         assert_eq!(saved.music.as_deref(), Some("calm piano"));
-        assert_eq!(load(&file, Path::new(r"c:\users\ben\videos\reelwright")), saved);
+        assert_eq!(load(&file, Path::new(r"c:\users\you\videos\reelwright")), saved);
         assert_eq!(load(&file, b), Preferences::default());
         save(&file, b, &Preferences { pace: Some("relaxed".into()), ..Default::default() }).unwrap();
         assert_eq!(load(&file, a), saved);

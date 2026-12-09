@@ -1022,8 +1022,8 @@ mod tests {
     #[test]
     fn open_uploads_are_listed_from_the_records_after_a_restart_and_can_be_settled() {
         let rows = vec![
-            json!({"id":"intent-open","status":"resumable","approved_at":"2026-11-25T03:00:00Z","receipt":null,"platform":"youtube","title":"Shelf Reset Basics","film":"C:\\Users\\Ben\\Videos\\Reelwright\\Retail\\Shelf Reset Basics"}),
-            json!({"id":"intent-lost","status":"unknown","approved_at":"2026-11-24T03:00:00Z","receipt":null,"platform":"youtube","title":"Front Desk Tour","film":"C:\\Users\\Ben\\Videos\\Reelwright\\Retail\\Front Desk Tour"}),
+            json!({"id":"intent-open","status":"resumable","approved_at":"2026-11-25T03:00:00Z","receipt":null,"platform":"youtube","title":"Shelf Reset Basics","film":"C:\\Users\\you\\Videos\\Reelwright\\Retail\\Shelf Reset Basics"}),
+            json!({"id":"intent-lost","status":"unknown","approved_at":"2026-11-24T03:00:00Z","receipt":null,"platform":"youtube","title":"Front Desk Tour","film":"C:\\Users\\you\\Videos\\Reelwright\\Retail\\Front Desk Tour"}),
             json!({"id":"intent-done","status":"published","approved_at":"2026-11-23T03:00:00Z","receipt":{"url":"https://youtu.be/x"},"platform":"youtube","title":"Old","film":"C:\\Old"}),
             json!({"id":"intent-closed","status":"closed_absent","approved_at":"2026-11-22T03:00:00Z","receipt":null,"platform":"youtube","title":"Older","film":"C:\\Older"}),
         ];

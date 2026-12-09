@@ -5,7 +5,7 @@
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/nav.e2e.mjs
-// Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER as in tests/edit.e2e.mjs.
+// Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER, RW_THEME as in tests/edit.e2e.mjs.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -41,7 +41,7 @@ const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "m
  * A window as a returning user left it. The saved state is written once per context, so a reload is
  * a restart that reads what the app itself remembered.
  */
-async function open({ theme = "light", view = "studio", lastFilm = null, width = 1600 } = {}) {
+async function open({ theme = process.env.RW_THEME || "light", view = "studio", lastFilm = null, width = 1600 } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 1000 } });
   await ctx.addInitScript(
     ([key, state]) => {
@@ -300,6 +300,30 @@ await check("a narrow window keeps the switcher as icons, nothing overlaps", asy
   await p3.screenshot({ path: f, clip: { x: 0, y: 0, width: 1180, height: 40 } });
   await c3.close();
   return f;
+});
+
+await check("a first run opens in dark; a theme picked before stays", async () => {
+  const fresh = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+  const p1 = await fresh.newPage();
+  await p1.goto(URL0);
+  await p1.waitForSelector(".vsw");
+  const first = await p1.evaluate(() => ({
+    dark: document.documentElement.classList.contains("dark"),
+    scheme: document.documentElement.style.colorScheme,
+    win: getComputedStyle(document.documentElement).getPropertyValue("--win").trim(),
+    // The title bar's theme pair, sun then moon (their tooltips move out of the title attribute).
+    picked: ["Light", "Dark"][[...document.querySelectorAll(".theme button")].findIndex((b) => b.getAttribute("aria-checked") === "true")] ?? null,
+  }));
+  assert(first.dark && first.scheme === "dark" && first.win === "#16171a", `a first run is not dark: ${JSON.stringify(first)}`);
+  assert(first.picked === "Dark", `the title bar marks ${first.picked}, not Dark`);
+  const f = join(SHOTS, "nav-first-run.png");
+  await p1.screenshot({ path: f });
+  await fresh.close();
+  const { page: p2, ctx: c2 } = await open({ theme: "light" });
+  const kept = await p2.evaluate(() => document.documentElement.classList.contains("dark"));
+  await c2.close();
+  assert(!kept, "a saved light theme turned dark");
+  return `first run dark (--win ${first.win}, title bar marks '${first.picked}'); saved light stays light; ${f}`;
 });
 
 await check("no page errors", async () => {

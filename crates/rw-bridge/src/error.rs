@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn outside_text_loses_control_characters_and_is_capped() {
-        assert_eq!(display_text("Anton\u{1b}[31mPC\r\n\0", 64), "Anton[31mPC");
+        assert_eq!(display_text("Render\u{1b}[31mPC\r\n\0", 64), "Render[31mPC");
         assert_eq!(display_text("  spaced  ", 64), "spaced");
         assert_eq!(display_text(&"x".repeat(100), 8), "xxxxxxxx");
     }

@@ -154,7 +154,7 @@ if (process.env.RW_RELEASE_LOCAL_ONLY !== "1") {
     if (Number.isInteger(id) && id > 0) repoId = id;
   } catch {}
 }
-// AntonPC has no GitHub sign-in. The id is public and fixed (measured 2026-11-25, and pinned as REPOSITORY in
+// The build PC has no GitHub sign-in. The id is public and fixed (measured 2026-11-25, and pinned as REPOSITORY in
 // app/src-tauri/src/update_verify.rs), so RW_GITHUB_REPOSITORY_ID may supply it; it must match the pinned value.
 if (typeof repoId !== "number" && process.env.RW_GITHUB_REPOSITORY_ID) {
   const id = Number(process.env.RW_GITHUB_REPOSITORY_ID);
@@ -400,7 +400,7 @@ const bom = {
 // ---- reconcile the notices with what Syft finds in the real installed payload ----------------------
 // The Marketplace inventories the expanded installer with Syft, and every package it reports needs one notice row
 // with the same identity. Run the same Syft (and config) over the installer's own files and cover whatever it reports.
-// Reelwright's own code is licensed under the PolyForm Shield License 1.0.0 (Ben, for 0.1.1): the root LICENSE file,
+// Reelwright's own code is licensed under the PolyForm Shield License 1.0.0 (the owner, for 0.1.1): the root LICENSE file,
 // Required Notice line first, is the notice for the app and every first-party program and crate.
 const FIRST_PARTY_TEXT = readFirstPartyLicense();
 const marketDir = process.env.RW_MARKETPLACE_DIR ?? "C:/Users/Benny/.codex/worktrees/publisher-release-retry/DeloresAI";
@@ -785,6 +785,7 @@ const NEWS = {
     "Fixed: saving a sound-only change to a ProRes clip failed.",
   ],
   "0.7.0": [
+    "Reelwright now opens in the dark (charcoal) theme. Light is one click away in the title bar, or Ctrl+Shift+L, and a theme you picked before stays as it was.",
     "Edit by hand on a real timeline: Docks > Edit timeline (Ctrl+Alt+V) opens it under the player, with the film's clips, sounds, titles and pictures on video and audio tracks. Move, trim, split and delete clips, ripple, roll and slip, add dissolves and markers, and lock or mute a track. New starts an edit from the film's clips or assets.",
     "Preview renders a quick copy of the edit and plays it in the player; Render saves the finished edit to the film's out folder. Every change keeps the edit before it, so Undo goes back one step at a time, including a change the chat made.",
     "Edit by the words: the Transcript dock shows what was said in a clip. Select words and press Delete to cut them from the edit, find a word or phrase with Ctrl+F, or use Remove filler words and Remove pauses longer than to list cuts you tick before anything changes.",

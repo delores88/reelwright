@@ -4,7 +4,7 @@
 //! `%LOCALAPPDATA%\Reelwright\worker`, which it removes again at the end).
 //!
 //! ```text
-//! set RW_LIVE_TARGET=antonpc                (an entry in your SSH config)
+//! set RW_LIVE_TARGET=renderpc                (an entry in your SSH config)
 //! set RW_LIVE_FINGERPRINT=SHA256:...        (read on the helper itself)
 //! set RW_LIVE_WORKER=C:\...\release\rw-worker.exe
 //! set RW_LIVE_BLENDER=C:\...\python.exe     (optional: also run the test render)

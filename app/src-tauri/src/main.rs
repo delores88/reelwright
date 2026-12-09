@@ -995,11 +995,11 @@ mod tests {
         let (a, b) = (new_render_id().unwrap(), new_render_id().unwrap());
         assert_ne!(a, b);
         assert!(rw_bridge::protocol::valid_job_id(&a) && a.starts_with("test-render-"));
-        first.board.get_mut().unwrap().start("antonpc", &a, acceptance::FRAMES, at);
-        second.board.get_mut().unwrap().start("antonpc", &b, acceptance::FRAMES, at);
+        first.board.get_mut().unwrap().start("renderpc", &a, acceptance::FRAMES, at);
+        second.board.get_mut().unwrap().start("renderpc", &b, acceptance::FRAMES, at);
         // The same helper, the same second: each board knows only its own job.
-        assert!(first.board.get_mut().unwrap().is_active("antonpc", &a) && !first.board.get_mut().unwrap().is_active("antonpc", &b));
-        assert!(second.board.get_mut().unwrap().is_active("antonpc", &b) && !second.board.get_mut().unwrap().is_active("antonpc", &a));
+        assert!(first.board.get_mut().unwrap().is_active("renderpc", &a) && !first.board.get_mut().unwrap().is_active("renderpc", &b));
+        assert!(second.board.get_mut().unwrap().is_active("renderpc", &b) && !second.board.get_mut().unwrap().is_active("renderpc", &a));
         // The cancel handle is found by that same id, and by no other.
         let handle = Arc::new(AtomicBool::new(false));
         first.cancels.get_mut().unwrap().insert(a.clone(), handle);
@@ -1023,17 +1023,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         update_testkit::set_root(Some(dir.path().to_path_buf()));
         let hold = ADMISSION.close(Vec::new).unwrap();
-        let draft: HelperDraft = serde_json::from_value(serde_json::json!({ "name": "AntonPC", "target": "antonpc" })).unwrap();
+        let draft: HelperDraft = serde_json::from_value(serde_json::json!({ "name": "RenderPC", "target": "renderpc" })).unwrap();
         let checks = [
             ("Keep earlier results", refused_for_the_update(block_on(results_keep_earlier(r"C:\Data\renders\job-1".into(), None)))),
             ("Check again", refused_for_the_update(block_on(results_recover()))),
-            ("Check result", refused_for_the_update(block_on(reconcile_into(&Jobs::default(), "antonpc".into(), "test-render-1".into())))),
-            ("Blender's path", refused_for_the_update(block_on(helper_set_blender("antonpc".into(), "enrollment-1".into(), None)))),
-            ("Test", refused_for_the_update(block_on(helper_test("antonpc".into())))),
-            ("Detect GPU", refused_for_the_update(block_on(helper_detect_gpu("antonpc".into())))),
+            ("Check result", refused_for_the_update(block_on(reconcile_into(&Jobs::default(), "renderpc".into(), "test-render-1".into())))),
+            ("Blender's path", refused_for_the_update(block_on(helper_set_blender("renderpc".into(), "enrollment-1".into(), None)))),
+            ("Test", refused_for_the_update(block_on(helper_test("renderpc".into())))),
+            ("Detect GPU", refused_for_the_update(block_on(helper_detect_gpu("renderpc".into())))),
             ("Trust a new helper", refused_for_the_update(block_on(helper_trust(draft, "SHA256:x".into())))),
-            ("Remove worker", refused_for_the_update(block_on(helper_remove_worker("antonpc".into(), "enrollment-1".into())))),
-            ("Remove helper", refused_for_the_update(block_on(helper_forget("antonpc".into(), "enrollment-1".into(), true)))),
+            ("Remove worker", refused_for_the_update(block_on(helper_remove_worker("renderpc".into(), "enrollment-1".into())))),
+            ("Remove helper", refused_for_the_update(block_on(helper_forget("renderpc".into(), "enrollment-1".into(), true)))),
         ];
         // Nothing in this process has opened the bridge: its first open (which settles results folders) waits too.
         let first_open = !BRIDGE_OPENED.load(Ordering::Acquire) && refused_for_the_update(block_on(list_helpers()));

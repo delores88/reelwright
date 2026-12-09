@@ -10,7 +10,7 @@
 # components/vendor.windows-x64.json, the catalog staged beside it; package.ps1 then proves the staged pair
 # with check_catalog_pin.py. Setting the variable makes a signature-checking build instead (docs/RELEASE-KEYS.md).
 #
-# Code signing is opt-in (0.1.1 ships unsigned, Ben 2026-11-25): set RW_SIGN_WINDOWS=1, with Azure Trusted Signing
+# Code signing is opt-in (0.1.1 ships unsigned, the owner's call, 2026-11-25): set RW_SIGN_WINDOWS=1, with Azure Trusted Signing
 # configured (tools/release/azure-signing.json, an Azure CLI login, RW_SIGNING_PROFILE_EKU; sign-windows.ps1 checks
 # them first), to sign the installer and all nine programs. Without it the build is unsigned, the installer is
 # checked to be unsigned, and the manifest and release notes say so.

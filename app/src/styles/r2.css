@@ -8,9 +8,9 @@
 :root{
   --win:#e7eaf0; --surf:#f4f5f8; --raise:#fdfdfe; --step:#e9ecf2; --step2:#d9deea;
   --hair:rgba(15,27,67,.10);
-  --text:#101c44; --muted:#56638b; --faint:#8d97b3;
-  --accent:#1667dc; --accent-fill:var(--rw-accent); --accent-soft:#dbe8fe; --on-accent:var(--rw-on-accent);
-  --hl:var(--rw-highlight-strong); --hl-soft:#dbe8fe; --hl-text:#0b3d91; --hl-line:#8fb7f5; /* cards that need you are blue, never yellow (Ben) */
+  --text:#101c44; --muted:#56638b; --faint:#61677b; /* faint is still text: 4.5:1 or more on every surface down to --win */
+  --accent:#1563d3; /* accent text (plain buttons, links) at 4.5:1 or more on --win */ --accent-fill:var(--rw-accent); --accent-soft:#dbe8fe; --on-accent:var(--rw-on-accent);
+  --hl:var(--rw-highlight-strong); --hl-soft:#dbe8fe; --hl-text:#0b3d91; --hl-line:#8fb7f5; /* cards that need you are blue, never yellow (the owner) */
   --ok:#12925a; --warn:#a87400;
   --stage:#0a0a0c; --stage2:#151619;   /* the stage is neutral near-black in both modes */
   --shadow:var(--elev-flyout);
@@ -27,7 +27,7 @@
   --step2:#33363c;    /* tracks, meters, grips */
   --hair:#33363c;     /* hairlines */
   --text:#e9e9e6;     /* soft off-white */
-  --muted:#a8aab0; --faint:#74777e;
+  --muted:#a8aab0; --faint:#92959b; /* faint is still text: 4.5:1 or more on every surface up to --raise */
   --accent:#6bb8ff; --accent-soft:rgba(43,139,255,.22);
   --hl-soft:rgba(43,139,255,.14); --hl-text:#bfdcff; --hl-line:#2f5f9e;
   --ok:var(--rw-success); --warn:var(--rw-warning);
@@ -121,7 +121,7 @@ b{font-weight:var(--fw-strong)}
 
 /* docks */
 .dh{height:var(--dock-head);flex:none;display:flex;align-items:center;gap:2px;padding:0 var(--sp-2) 0 var(--sp-3);font-weight:var(--fw-strong);white-space:nowrap}
-.dh .sub{font-weight:400;color:var(--faint);margin-left:var(--sp-2)}
+.dh .sub{font-weight:400;color:var(--faint);margin-left:var(--sp-2);min-width:0;overflow:hidden;text-overflow:ellipsis} /* gives way first, so the dock's buttons stay on it */
 .dh .t{font-weight:400;color:var(--muted);margin-right:var(--sp-4);height:100%;display:flex;align-items:center;gap:var(--sp-1);position:relative}
 .dh .t.on{color:var(--text);font-weight:var(--fw-strong)}
 .dh .t.on::after{content:"";position:absolute;left:0;right:0;bottom:var(--sp-2);height:2px;border-radius:1px;background:var(--accent-fill)}

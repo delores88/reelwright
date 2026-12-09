@@ -133,8 +133,8 @@ const picks: Record<string, number> = {};
 /** The suggestion in flight (?suggest=slow) and the dictionary each film was given. */
 let suggesting: { word: string; started: boolean; finish: (v: unknown) => void } | null = null;
 const dictChoice: Record<string, string | null> = {};
-const BRAND = "C:\\Users\\Ben\\Reelwright\\Retail\\.brand-kit\\pronunciation.json";
-const SHARED = "C:\\Users\\Ben\\Reelwright\\.brand-kit\\pronunciation.json";
+const BRAND = "C:\\Users\\you\\Reelwright\\Retail\\.brand-kit\\pronunciation.json";
+const SHARED = "C:\\Users\\you\\Reelwright\\.brand-kit\\pronunciation.json";
 function dictOptions(path: string) {
   const using = dictChoice[path] ?? null;
   return [
@@ -161,7 +161,7 @@ export function audio(path: string, a: AudioReview | null): AudioReview | null {
 
 /* ------------------------------------------------------------ Machines: results folders recovery could not settle */
 
-const DATA = "C:\\Users\\Ben\\AppData\\Local\\Reelwright\\bridge\\data\\renders";
+const DATA = "C:\\Users\\you\\AppData\\Local\\Reelwright\\bridge\\data\\renders";
 const kept = new Set<string>();
 let unsavedOnce = false;
 /** ?keep=hidden: the set Keep couldn't move yet, which the next Check again moves into view (under a suffixed name). */

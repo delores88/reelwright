@@ -829,8 +829,8 @@ mod tests {
         // no -T, which would switch off scp's file-name checks.
         assert!(args.iter().any(|a| a == "-s") && !args.iter().any(|a| a == "-T"));
         assert_eq!(
-            arguments(&alias_lookup_command(&tools(), "antonpc")),
-            ["-G", "antonpc"]
+            arguments(&alias_lookup_command(&tools(), "renderpc")),
+            ["-G", "renderpc"]
         );
     }
 
@@ -851,12 +851,12 @@ mod tests {
     #[test]
     fn ssh_g_parser_reads_hostname_and_detects_proxied_or_bound_routes() {
         let plain =
-            "user owner\nhostname 192.168.1.186\nport 22\nproxycommand none\nhostkeyalias pin\n";
+            "user owner\nhostname 192.0.2.186\nport 22\nproxycommand none\nhostkeyalias pin\n";
         let alias = "my-spark";
-        assert_eq!(routing(plain, alias), route(Some("192.168.1.186"), true));
+        assert_eq!(routing(plain, alias), route(Some("192.0.2.186"), true));
         assert_eq!(
             routing(&plain.replace('\n', "\r\n"), alias),
-            route(Some("192.168.1.186"), true)
+            route(Some("192.0.2.186"), true)
         );
         assert_eq!(
             routing(
@@ -903,13 +903,13 @@ mod tests {
 
     #[test]
     fn ssh_g_parser_reads_user_port_and_key_references() {
-        let output = "user benny\nhostname 192.168.1.56\nport 2022\nidentitiesonly yes\nidentityfile C:/Users/Benny/.ssh/helper_ed25519\nidentityfile ~/.ssh/id_rsa\n";
-        let parsed = parse_ssh_g(output, "antonpc");
-        assert_eq!(parsed.user.as_deref(), Some("benny"));
+        let output = "user alex\nhostname 192.0.2.56\nport 2022\nidentitiesonly yes\nidentityfile C:/Users/alex/.ssh/helper_ed25519\nidentityfile ~/.ssh/id_rsa\n";
+        let parsed = parse_ssh_g(output, "renderpc");
+        assert_eq!(parsed.user.as_deref(), Some("alex"));
         assert_eq!(parsed.port, Some(2022));
         assert_eq!(
             parsed.identity_files,
-            ["C:/Users/Benny/.ssh/helper_ed25519", "~/.ssh/id_rsa"]
+            ["C:/Users/alex/.ssh/helper_ed25519", "~/.ssh/id_rsa"]
         );
         // A user that is not a plain identifier is not offered.
         assert_eq!(parse_ssh_g("hostname h\nuser a;b\n", "x").user, None);

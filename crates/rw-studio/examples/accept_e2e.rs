@@ -1,5 +1,5 @@
 //! Native acceptance of the newest app host commands, headless, against real
-//! engine programs and Ben's signed-in Codex. Every call is the rw-studio
+//! engine programs and the developer's signed-in Codex. Every call is the rw-studio
 //! function the Tauri command wraps (app/src-tauri/src/jobs.rs, studio.rs,
 //! director.rs). No window, no audio, no microphone, no upload.
 //!
