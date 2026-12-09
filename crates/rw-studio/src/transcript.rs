@@ -600,7 +600,7 @@ pub fn cut_timeline(tl: &mut Value, item: &str, remove: &[[f64; 2]], source_fps:
 /// film's timeline and save it with `timeline::save`, so a cut shares the
 /// Edit dock's lock, stale check and kept versions (and the watcher does not
 /// take it for the chat's change). With `base`, refused when the file is no
-/// longer that revision. Returns `{ timeline, revision, removed, pieces }`.
+/// longer that revision. Returns `{ timeline, revision, can_undo, removed, pieces }`.
 pub fn cut(film: &Path, item: &str, remove: &[[f64; 2]], base: Option<&str>) -> Result<Value> {
     let opened = timeline::load(film)?;
     let Some(before) = opened.timeline else {
@@ -621,7 +621,7 @@ pub fn cut(film: &Path, item: &str, remove: &[[f64; 2]], base: Option<&str>) -> 
     let done = cut_timeline(&mut edit, item, remove, fps)?;
     let after: timeline::Timeline = serde_json::from_value(edit).map_err(unreadable)?;
     let saved = timeline::save(film, &after, base.unwrap_or(&opened.revision))?;
-    Ok(json!({ "timeline": after, "revision": saved.revision, "removed": done.removed, "pieces": done.pieces }))
+    Ok(json!({ "timeline": after, "revision": saved.revision, "can_undo": saved.can_undo, "removed": done.removed, "pieces": done.pieces }))
 }
 
 #[cfg(test)]

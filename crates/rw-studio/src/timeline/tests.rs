@@ -119,7 +119,7 @@ fn refuses_overlaps_outside_a_transition_and_bad_values() {
 fn saves_with_revisions_versions_and_undo() {
     let dir = tempfile::tempdir().unwrap();
     let film = dir.path();
-    assert_eq!(load(film).unwrap(), Opened { timeline: None, revision: String::new() });
+    assert_eq!(load(film).unwrap(), Opened { timeline: None, revision: String::new(), can_undo: false });
     let mut t = parse(SAMPLE.as_bytes()).unwrap();
     // A film with no edit saves over "".
     let r1 = save(film, &t, "").unwrap().revision;
@@ -172,6 +172,73 @@ fn saves_with_revisions_versions_and_undo() {
     // A broken file is reported, not overwritten.
     std::fs::write(film.join(FILE), b"{ not json").unwrap();
     assert_eq!(load(film).unwrap_err().kind, "timeline");
+}
+
+/// Every answer says whether Undo can go back, so the Edit dock's Undo is offered exactly when
+/// Ctrl+Z would put an earlier edit back: after a change, after the chat's change, on opening a film
+/// that kept versions from before; not for a film's first edit (the Studio's or the chat's), not
+/// once Undo has gone all the way back, and not when the only kept version can't be read.
+#[test]
+fn every_answer_says_whether_undo_can_go_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    assert!(!load(film).unwrap().can_undo, "a film with no edit");
+    let mut t = parse(SAMPLE.as_bytes()).unwrap();
+    let first = save(film, &t, "").unwrap();
+    assert!(!first.can_undo, "a film's first edit has nothing before it");
+    t.markers[0].name = "Bridge".into();
+    let second = save(film, &t, &first.revision).unwrap();
+    assert!(second.can_undo, "a change keeps the edit before it");
+    assert!(save(film, &t, &second.revision).unwrap().can_undo, "the same edit saved again");
+    // Opened again (as in a new session): the versions on disk are Undo's steps.
+    assert!(load(film).unwrap().can_undo);
+    // Undo all the way back says so with its answer, and Undo again is refused.
+    let back = undo(film).unwrap();
+    assert_eq!(back.revision, first.revision);
+    assert!(!back.can_undo, "Undo back to the first edit has nothing further back");
+    assert_eq!(undo(film).unwrap_err().title, "Nothing to undo");
+    assert!(!load(film).unwrap().can_undo);
+    // Redo (the Studio saves the undone edit again) gives the same revision, and a step back.
+    let again = save(film, &t, &first.revision).unwrap();
+    assert_eq!(again.revision, second.revision, "the same edit has the same revision");
+    assert!(again.can_undo);
+    // The chat's change keeps the edit before it.
+    assert_eq!(changed_outside(film), None);
+    // (A name of another length: the watcher notices a write by its size and time.)
+    let mut chat = t.clone();
+    chat.markers[0].name = "The chat's own name".into();
+    std::fs::write(film.join(FILE), to_bytes(&chat).unwrap()).unwrap();
+    assert!(changed_outside(film).is_some());
+    assert!(load(film).unwrap().can_undo);
+    assert_eq!(undo(film).unwrap().revision, second.revision);
+
+    // The chat writes a film's first edit: no earlier edit is kept, so there is nothing to undo.
+    let first_by_chat = tempfile::tempdir().unwrap();
+    let other = first_by_chat.path();
+    assert!(!load(other).unwrap().can_undo);
+    std::fs::create_dir_all(other.join("edit")).unwrap();
+    std::fs::write(other.join(FILE), to_bytes(&t).unwrap()).unwrap();
+    assert!(changed_outside(other).is_some());
+    let opened = load(other).unwrap();
+    assert!(opened.timeline.is_some() && !opened.can_undo, "the chat's first edit has nothing before it");
+    assert_eq!(undo(other).unwrap_err().title, "Nothing to undo");
+
+    // A kept version this Reelwright can't read is no step back: Undo would set it aside and find
+    // nothing. Under a readable one, the readable one counts.
+    let torn = tempfile::tempdir().unwrap();
+    let broken = torn.path();
+    let r = save(broken, &t, "").unwrap();
+    std::fs::create_dir_all(broken.join(VERSIONS)).unwrap();
+    std::fs::write(broken.join(VERSIONS).join("timeline-1.json"), b"{ not json").unwrap();
+    assert!(!load(broken).unwrap().can_undo, "only an unreadable version");
+    assert_eq!(undo(broken).unwrap_err().title, "Nothing to undo");
+    assert!(broken.join(VERSIONS).join("unreadable-timeline-1.json").exists());
+    std::fs::write(broken.join(VERSIONS).join("timeline-2.json"), to_bytes(&chat).unwrap()).unwrap();
+    std::fs::write(broken.join(VERSIONS).join("timeline-3.json"), b"{ torn").unwrap();
+    assert!(load(broken).unwrap().can_undo, "a readable version under an unreadable newer one");
+    let u = undo(broken).unwrap();
+    assert_ne!(u.revision, r.revision);
+    assert!(!u.can_undo);
 }
 
 /// Undo never gets stuck on a version it can't read, the chat's broken writes are never kept as

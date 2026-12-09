@@ -3,11 +3,18 @@
 // is development-only). A film's edit is kept here with its revision and versions: a save with a
 // stale base is refused like the engine refuses it, Undo restores the newest version, and the
 // headless checks can make "the chat" change the file (timeline-changed) behind the dock's back.
-// Revisions model the engine's (a hash of the file): new content gets one no edit had before, and
-// Undo puts back the revision the restored edit had, so the dock sees it is that edit again.
+// Revisions model the engine's (the SHA-256 of the file the app writes): the same edit always has the
+// same revision, whoever writes it and however it comes back (Undo, Redo), and other content one no edit
+// had. A write of the edit as it already is changes nothing: no new revision, no Undo step, and no
+// timeline-changed (the engine's watcher compares revisions). Every answer carries can_undo, as the
+// engine's: a kept earlier edit to put back. One difference: the engine hashes bytes, so a chat that
+// writes the same edit laid out its own way gets a new revision there; here content is what counts,
+// which is what every write the app makes (always laid out the engine's way) gets there too.
 //
 // URL switches: ?edit=none (the film has no edit yet), ?edit=big (240 shots, for speed checks),
-// ?edit=talk (the Transcript panel's sample: a talking-head take with its words, preview/transcript.ts).
+// ?edit=talk (the Transcript panel's sample: a talking-head take with its words, preview/transcript.ts),
+// ?edit=kept (the sample edit with one earlier edit kept from before, as a film saved in an earlier
+// session: its title-1 reads "Shelf Reset, first cut").
 import { emit } from "@tauri-apps/api/event";
 import type { Interchange, NewFrom, Timeline, TlClip, TlItem, TlTrack } from "../engine/timeline";
 // A circular import (transcript.ts cuts through editStore below); neither module uses the other while loading.
@@ -15,20 +22,39 @@ import { talkTimeline } from "./transcript";
 
 interface FilmEdit {
   tl: Timeline | null;
+  /** The edit's revision (`revisionOf`); 0 while the film has no edit (the engine's is ""). */
   rev: number;
-  /** The highest revision this film's edit has had: the next new content gets the one after. */
-  top: number;
-  /** Earlier edits, newest last, each with the revision it had (the engine's version file hashes to it). */
-  versions: { tl: Timeline; rev: number }[];
+  /** Earlier edits, newest last (the engine's edit/.versions). */
+  versions: Timeline[];
 }
-/** Keeps the edit as it is now for Undo, with its revision. */
-function keep(f: FilmEdit) {
-  if (f.tl) f.versions.push({ tl: clone(f.tl), rev: f.rev });
+/** The revision each edit content has had, keyed on the content with object keys in one order. */
+const revisions = new Map<string, number>();
+const canon = (x: unknown) =>
+  JSON.stringify(x, (_k, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, (v as Record<string, unknown>)[k]])) : v,
+  );
+/** An edit's revision: the one this content has had before, else one no content had. */
+function revisionOf(tl: Timeline): number {
+  const key = canon(tl);
+  let r = revisions.get(key);
+  if (r === undefined) revisions.set(key, (r = revisions.size + 1));
+  return r;
 }
-/** New content: a revision no earlier edit of this film had. */
-function bump(f: FilmEdit) {
-  f.rev = ++f.top;
+/**
+ * Write `tl` as the film's edit, as the engine's save does: the edit as it already is changes nothing;
+ * other content keeps the edit before it for Undo (when the film had one) and takes its own revision.
+ * True when the edit changed.
+ */
+function write(f: FilmEdit, tl: Timeline): boolean {
+  const rev = revisionOf(tl);
+  if (f.tl && rev === f.rev) return false;
+  if (f.tl) f.versions.push(clone(f.tl));
+  f.tl = clone(tl);
+  f.rev = rev;
+  return true;
 }
+/** As the engine's can_undo: a kept earlier edit for Undo to put back. */
+const canUndo = (f: FilmEdit) => f.versions.length > 0;
 const films: Record<string, FilmEdit> = {};
 const calls: { cmd: string; args: Record<string, unknown> }[] = [];
 const saves: { base: unknown; revision: number; timeline: Timeline }[] = [];
@@ -133,28 +159,36 @@ function filmOf(path: string): FilmEdit {
   lastPath = path;
   if (!films[path]) {
     const q = new URLSearchParams(location.search).get("edit");
-    films[path] = { tl: q === "none" ? null : fresh(q === "big" ? "big" : q === "talk" ? "talk" : "clips"), rev: 1, top: 1, versions: [] };
+    const tl = q === "none" ? null : fresh(q === "big" ? "big" : q === "talk" ? "talk" : "clips");
+    const versions: Timeline[] = [];
+    if (q === "kept" && tl) {
+      const earlier = clone(tl);
+      const t1 = earlier.tracks.flatMap((t) => t.items).find((i) => i.id === "title-1");
+      if (t1?.kind === "title") t1.text = "Shelf Reset, first cut";
+      versions.push(earlier);
+    }
+    films[path] = { tl, rev: tl ? revisionOf(tl) : 0, versions };
   }
   return films[path];
 }
 /**
  * This mock's store, for the other preview mocks that change the edit (the Transcript panel's
- * transcript_cut): read a film's edit, and replace it the way a save does (the old one kept for
- * Undo, a new revision). `put` returns the new revision, or null when the film has no edit.
+ * transcript_cut): read a film's edit, and write it the way a save does (`write`: the old one kept
+ * for Undo and a new revision, or nothing when it is the same edit). `put` returns the revision
+ * after the write; a film with no edit gets this one as its first (no Undo step).
  */
 export const editStore = {
   get: (path: string): { timeline: Timeline; revision: number } | null => {
     const f = filmOf(path);
     return f.tl ? { timeline: clone(f.tl), revision: f.rev } : null;
   },
-  put: (path: string, timeline: Timeline): number | null => {
+  put: (path: string, timeline: Timeline): number => {
     const f = filmOf(path);
-    if (!f.tl) return null;
-    keep(f);
-    f.tl = clone(timeline);
-    bump(f);
+    write(f, timeline);
     return f.rev;
   },
+  /** The engine's can_undo for the film now. */
+  canUndo: (path: string): boolean => canUndo(filmOf(path)),
 };
 const refuse = (title: string, detail: string, fix: string, kind = "refused") => {
   throw { kind, title, detail, fix };
@@ -184,34 +218,30 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
     case "timeline_get": {
       calls.push({ cmd, args: clone(args) });
       const f = filmOf(path);
-      return { timeline: clone(f.tl), revision: f.rev };
+      return { timeline: clone(f.tl), revision: f.rev, can_undo: canUndo(f) };
     }
     case "timeline_save": {
       calls.push({ cmd, args: clone(args) });
       const f = filmOf(path);
       if (args.base !== f.rev) refuse("The edit changed since you opened it", "Someone else (the film's chat) saved the edit after you opened it.", "It reloads with the newest version.", "stale");
-      keep(f);
-      f.tl = clone(args.timeline as Timeline);
-      bump(f);
-      saves.push({ base: args.base, revision: f.rev, timeline: clone(f.tl) });
-      return { revision: f.rev };
+      write(f, args.timeline as Timeline);
+      saves.push({ base: args.base, revision: f.rev, timeline: clone(f.tl!) });
+      return { revision: f.rev, can_undo: canUndo(f) };
     }
     case "timeline_new": {
       calls.push({ cmd, args: clone(args) });
       const f = filmOf(path);
-      keep(f);
-      f.tl = fresh(args.from as NewFrom);
-      bump(f);
-      return { timeline: clone(f.tl), revision: f.rev };
+      write(f, fresh(args.from as NewFrom));
+      return { timeline: clone(f.tl), revision: f.rev, can_undo: canUndo(f) };
     }
     case "timeline_undo": {
       calls.push({ cmd, args: clone(args) });
       const f = filmOf(path);
       const prev = f.versions.pop();
-      if (!prev) refuse("Nothing to undo", "The edit has no earlier version.", "");
-      f.tl = prev!.tl;
-      f.rev = prev!.rev;
-      return { timeline: clone(f.tl), revision: f.rev };
+      if (!prev) refuse("Nothing to undo", "The edit has no earlier version.", "Make a change first.");
+      f.tl = prev!;
+      f.rev = revisionOf(prev!);
+      return { timeline: clone(f.tl), revision: f.rev, can_undo: canUndo(f) };
     }
     case "timeline_render": {
       calls.push({ cmd, args: clone(args) });
@@ -237,13 +267,12 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
       const f = filmOf(path);
       const file = String(args.file);
       if (!/\.(otio|fcpxml|xml|edl)$/i.test(file)) refuse("That is not a timeline file", `${file} is not .otio, .fcpxml, .xml or .edl.`, "Pick one of those.");
-      keep(f);
       // A file exported here comes back as it was written (an EDL keeps one video track only).
       const back = exported.get(file);
-      f.tl = back ? clone(back) : sampleEdit();
-      if (/\.edl$/i.test(file)) f.tl.tracks = f.tl.tracks.filter((t) => t.id === "V1").map((t) => ({ ...t, items: t.items.map((i) => (i.kind === "clip" ? { ...i, link: null } : i)) }));
-      bump(f);
-      return { timeline: clone(f.tl), revision: f.rev };
+      const next = back ? clone(back) : sampleEdit();
+      if (/\.edl$/i.test(file)) next.tracks = next.tracks.filter((t) => t.id === "V1").map((t) => ({ ...t, items: t.items.map((i) => (i.kind === "clip" ? { ...i, link: null } : i)) }));
+      write(f, next);
+      return { timeline: clone(f.tl), revision: f.rev, can_undo: canUndo(f) };
     }
     case "timeline_made":
       return madeFiles.get(String(args.source ?? "")) ?? null;
@@ -306,9 +335,18 @@ export const hooks = {
   /** The film's edit as the pretend disk holds it now. */
   timeline: (path = lastPath) => clone(films[path]?.tl ?? null),
   timelineRevision: (path = lastPath) => films[path]?.rev ?? null,
+  /** The engine's can_undo for the film now (what its next answer will say). */
+  timelineCanUndo: (path = lastPath) => !!films[path] && canUndo(films[path]),
+  /**
+   * The film's kept earlier edits are gone behind the dock's back (deleted from edit/.versions, or no
+   * longer readable): the engine's next Undo finds nothing.
+   */
+  versionsLost: (path = lastPath) => {
+    if (films[path]) films[path].versions = [];
+  },
   /** The film path the dock last asked about (what rw-timeline-saved events carry). */
   timelinePath: () => lastPath,
-  /** Another writer (a transcript cut) replaces the edit, as editStore.put. */
+  /** Another writer (a transcript cut) writes the edit, as editStore.put; the revision after it. */
   putTimeline: (timeline: Timeline, path = lastPath) => editStore.put(path, timeline),
   /** Every timeline command with its arguments, oldest first. */
   timelineCalls: () => clone(calls),
@@ -321,11 +359,11 @@ export const hooks = {
   chatEditsTimeline: (path = lastPath, text = "Added by the chat", silent = false) => {
     const f = films[path];
     if (!f?.tl) return null;
-    keep(f);
-    const v2 = f.tl.tracks.find((t) => t.id === "V2") ?? f.tl.tracks.find((t) => t.kind === "video")!;
+    const next = clone(f.tl);
+    const v2 = next.tracks.find((t) => t.id === "V2") ?? next.tracks.find((t) => t.kind === "video")!;
     const end = v2.items.reduce((m, i) => Math.max(m, i.at + (i.kind === "clip" ? (i.out - i.in) / i.speed : i.duration)), 0);
     v2.items.push({ id: "title-chat", kind: "title", text, sub: "", style: "text", pos: "tc", at: end + 1, duration: 3, anim: "fade" });
-    bump(f);
+    write(f, next);
     // `silent`: the watcher has not noticed yet, so the dock's next save carries a stale base.
     if (!silent) void emit("timeline-changed", { path, revision: f.rev });
     return f.rev;
@@ -340,11 +378,15 @@ export const hooks = {
     void emit("timeline-changed", { path, revision: f.rev });
     return f.rev;
   },
-  /** The film's chat writes a whole new edit to the file: a new revision, and the watcher's event. */
+  /**
+   * The film's chat writes a whole edit to the file (a film's first edit too): a new revision and the
+   * watcher's event, or neither when it is the edit as it already is.
+   */
   chatWritesTimeline: (timeline: Timeline, path = lastPath) => {
-    const r = editStore.put(path, timeline);
-    if (r !== null) void emit("timeline-changed", { path, revision: r });
-    return r;
+    const f = filmOf(path);
+    if (!write(f, timeline)) return f.rev;
+    void emit("timeline-changed", { path, revision: f.rev });
+    return f.rev;
   },
   /**
    * The film's chat writes one value on an item: a dotted path in its effects (`audio.cleanup`), or
@@ -352,9 +394,9 @@ export const hooks = {
    */
   chatWrites: (id: string, field: string, value: unknown, path = lastPath) => {
     const f = films[path];
-    const it = f?.tl?.tracks.flatMap((t) => t.items).find((i) => i.id === id) as unknown as Record<string, unknown> | undefined;
-    if (!f?.tl || !it) return null;
-    keep(f);
+    const next = f?.tl ? clone(f.tl) : null;
+    const it = next?.tracks.flatMap((t) => t.items).find((i) => i.id === id) as unknown as Record<string, unknown> | undefined;
+    if (!f || !next || !it) return null;
     if (field.startsWith("item.")) it[field.slice(5)] = value;
     else {
       const keys = field.split(".");
@@ -362,8 +404,7 @@ export const hooks = {
       for (const k of keys.slice(0, -1)) o = (o[k] ??= {}) as Record<string, unknown>;
       o[keys[keys.length - 1]] = value;
     }
-    bump(f);
-    void emit("timeline-changed", { path, revision: f.rev });
+    if (write(f, next)) void emit("timeline-changed", { path, revision: f.rev });
     return f.rev;
   },
   /**
@@ -372,15 +413,14 @@ export const hooks = {
    */
   chatMakes: (id: string, file: string, from: string, what: string, path = lastPath) => {
     const f = films[path];
-    const items = f?.tl?.tracks.flatMap((t) => t.items) ?? [];
+    const next = f?.tl ? clone(f.tl) : null;
+    const items = next?.tracks.flatMap((t) => t.items) ?? [];
     const it = items.find((i) => i.id === id);
-    if (!f?.tl || !it || it.kind !== "clip") return null;
-    keep(f);
+    if (!f || !next || !it || it.kind !== "clip") return null;
     const was = it.source;
     for (const c of items) if (c.kind === "clip" && (c.id === id || c.id === it.link) && c.source === was) c.source = file;
     madeFiles.set(file, { from, what });
-    bump(f);
-    void emit("timeline-changed", { path, revision: f.rev });
+    if (write(f, next)) void emit("timeline-changed", { path, revision: f.rev });
     return f.rev;
   },
   /** The app kept values set by hand that the chat changed unasked (te-ai-settings' rw-kept-by-hand). */
