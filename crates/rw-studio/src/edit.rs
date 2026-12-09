@@ -180,16 +180,13 @@ pub fn approve_reviewed(
     reviewed_script_sha256: &str,
 ) -> Result<Approved> {
     let g = script::gate(film);
-    match g.state {
-        "none" => {
-            return Err(StudioError::new(
-                "script",
-                "There is no script yet",
-                "The writer has not finished a script for this film.",
-                "Make the film; it stops here when the script is ready.",
-            ));
-        }
-        _ => {}
+    if g.state == "none" {
+        return Err(StudioError::new(
+            "script",
+            "There is no script yet",
+            "The writer has not finished a script for this film.",
+            "Make the film; it stops here when the script is ready.",
+        ));
     }
     if g.brief_changed {
         return Err(StudioError::new(
