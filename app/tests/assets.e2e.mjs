@@ -379,8 +379,9 @@ await check("Remove behind a long read says Removing… until it's done, and Kee
     await row.locator(`button:is([data-tip="Remove from the film's assets"], [title="Remove from the film's assets"])`).click();
     const keep = page.getByRole("button", { name: "Keep it", exact: true });
     await keep.waitFor({ timeout: 3000 });
-    const close = page.locator('[role="dialog"] .dt button[aria-label="Close (Esc)"]');
+    const close = page.locator('[role="dialog"] .dt button.ib');
     assert(!(await close.isDisabled()), "the dialog's × can't be pressed before Remove is");
+    assert((await close.getAttribute("aria-label")) === "Close (Esc)", `before Remove the × is called ${JSON.stringify(await close.getAttribute("aria-label"))}`);
     await page.getByRole("button", { name: "Remove", exact: true }).click();
     const removing = page.getByRole("button", { name: "Removing…", exact: true });
     await removing.waitFor({ timeout: 1000 });
@@ -388,6 +389,12 @@ await check("Remove behind a long read says Removing… until it's done, and Kee
     assert(await close.isDisabled(), "the dialog's × still looks like it can be pressed while the remove waits its turn");
     const dim = Number(await close.evaluate((el) => getComputedStyle(el).opacity));
     assert(dim < 0.6, `the dialog's × is drawn at opacity ${dim} while it can't be pressed`);
+    // Its tip no longer offers Close (Esc): pointed at, it says the dialog closes by itself.
+    await close.hover({ force: true });
+    const tip = page.locator(".tip:not([hidden])");
+    await tip.waitFor({ timeout: 2000 });
+    const said = (await tip.textContent()).trim();
+    assert(said === "Closes by itself when this is done", `pointed at while it can't be pressed, the × says ${JSON.stringify(said)}`);
     await page.screenshot({ path: join(SHOTS, `assets-removing-${THEME}.png`) });
     // Neither Keep it nor Esc closes the dialog while the remove is going ahead.
     await keep.click({ force: true, timeout: 1000 }).catch(() => {});
@@ -401,7 +408,7 @@ await check("Remove behind a long read says Removing… until it's done, and Kee
     const order = after.calls.slice(before.calls.length).filter((c) => c.cmd.startsWith("assets_")).map((c) => c.cmd);
     assert(order.join(" > ") === "assets_index > assets_remove", `the calls: ${order.join(" > ")}`);
     assert(after.refusedBusy === before.refusedBusy, `${after.refusedBusy - before.refusedBusy} call(s) found the film held`);
-    return `"Removing…" with Keep it and the × off (× at opacity ${dim}) while the read held the film; then the dialog closed and held.png left the bin; calls ${order.join(" > ")}`;
+    return `"Removing…" with Keep it and the × off (× at opacity ${dim}, its tip "${said}") while the read held the film; then the dialog closed and held.png left the bin; calls ${order.join(" > ")}`;
   } finally {
     await page.evaluate(() => window.__rwPreview.assetLock({ holdReadMs: 0 }));
   }

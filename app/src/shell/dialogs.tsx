@@ -54,7 +54,7 @@ export function Modal(props: { title: string; sub?: string; width: number; onClo
             <span>· {props.sub}</span>
           </Show>
           <span class="grow" />
-          <IB n="x" title="Close (Esc)" disabled={props.closeDisabled} onClick={props.onClose} />
+          <IB n="x" title={props.closeDisabled ? "Closes by itself when this is done" : "Close (Esc)"} disabled={props.closeDisabled} onClick={props.onClose} />
         </div>
         <div class="dbd">{props.children}</div>
         <div class="dft">{props.foot}</div>

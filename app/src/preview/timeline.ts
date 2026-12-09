@@ -317,6 +317,16 @@ export const hooks = {
     if (!silent) void emit("timeline-changed", { path, revision: f.rev });
     return f.rev;
   },
+  /**
+   * The film's chat saves the edit with the same bytes: the engine's revision is a hash of the file, so the
+   * watcher's timeline-changed event carries the revision the dock already has.
+   */
+  chatRewritesSame: (path = lastPath) => {
+    const f = films[path];
+    if (!f?.tl) return null;
+    void emit("timeline-changed", { path, revision: f.rev });
+    return f.rev;
+  },
   /** The film's chat writes a whole new edit to the file: a new revision, and the watcher's event. */
   chatWritesTimeline: (timeline: Timeline, path = lastPath) => {
     const r = editStore.put(path, timeline);
