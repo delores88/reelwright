@@ -285,8 +285,9 @@ fn from_edit(edit: &Value) -> Value {
     fx
 }
 
-/// Write the file whole or not at all, unless it changed from `was` meanwhile (Err(false) then).
-fn write_over(file: &Path, bytes: &[u8], was: Option<&[u8]>) -> std::result::Result<(), Option<StudioError>> {
+/// Write the file whole or not at all, unless it changed from `was` meanwhile (Err(None) then).
+/// A held file is tried again for `held_for`.
+fn write_over(file: &Path, bytes: &[u8], was: Option<&[u8]>, held_for: std::time::Duration) -> std::result::Result<(), Option<StudioError>> {
     let dir = file.parent().expect("a settings file has a folder");
     std::fs::create_dir_all(replace::long(dir)).map_err(|e| Some(StudioError::io("Making the clip's settings folder", &e)))?;
     let mut tmp = replace::temp_in(dir).map_err(|e| Some(StudioError::io("Saving the clip's settings", &e)))?;
@@ -298,7 +299,7 @@ fn write_over(file: &Path, bytes: &[u8], was: Option<&[u8]>) -> std::result::Res
     }
     // The chat may have written since it was read, or writes while a held file is tried again:
     // it's looked at before every try, and a newer write is never replaced.
-    replace::persist(tmp, file, || read(file).ok().flatten().as_deref() == was).map_err(|e| match e {
+    replace::persist_within(tmp, file, held_for, || read(file).ok().flatten().as_deref() == was).map_err(|e| match e {
         replace::Fail::Changed => None,
         replace::Fail::Io(e) => Some(replace::error("Saving the clip's settings", &shown(file), &e)),
     })
@@ -347,7 +348,10 @@ fn absorb(seen: &mut HashMap<PathBuf, Seen>, file: &Path) -> Result<(Option<Vec<
         }
         let fixed: Settings = serde_json::from_value(from_edit(&new_e)).map_err(|e| StudioError::new("finish", "The clip's settings could not be kept", e.to_string(), "Try again."))?;
         let bytes = to_bytes(&fixed.normal());
-        match write_over(file, &bytes, now.as_deref()) {
+        // A put-back already tried for a second (the file held) is tried once a look from then on:
+        // the watcher looks twice a second, under the lock every clip's settings share.
+        let held_for = if seen.get(file).is_some_and(|k| k.again) { std::time::Duration::ZERO } else { replace::HELD_FOR };
+        match write_over(file, &bytes, now.as_deref(), held_for) {
             Ok(()) => {
                 remember(seen, file, Some(bytes.clone()));
                 return Ok((Some(bytes), kept, true));
@@ -501,7 +505,7 @@ pub fn set(film: &Path, clip: &str, changes: &Map<String, Value>, add: &[String]
         if now.as_deref() == Some(bytes.as_slice()) {
             return Ok(state(Some(&bytes), said));
         }
-        match write_over(&file, &bytes, now.as_deref()) {
+        match write_over(&file, &bytes, now.as_deref(), replace::HELD_FOR) {
             Ok(()) => {
                 remember(&mut seen, &file, Some(bytes.clone()));
                 return Ok(State { mended, ..state(Some(&bytes), said) });
@@ -755,6 +759,42 @@ mod tests {
             assert_eq!(on_disk(f, clip)["exposure"], json!(0.4), "next is a change: {next_is_a_change}");
             assert!(outside_change(f, clip).is_none());
         }
+    }
+
+    /// 0.9.0 review W1: a put-back already tried for a second while the chat holds the file is
+    /// tried once by each later look (the watcher's, twice a second), and the user's change while
+    /// it's still held is refused at once, not after a second with the lock every clip's settings
+    /// share held. The quickest of five is measured, so a busy test run can't decide it alone.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_put_back_is_tried_once_by_each_later_look() {
+        use std::time::{Duration, Instant};
+        let d = film();
+        let (f, clip) = (d.path(), "out/intro.mp4");
+        let file = path_of(f, clip).unwrap();
+        set(f, clip, &map(json!({ "exposure": 0.4 })), &["exposure".into()], &[], false).unwrap();
+        chat_writes(f, clip, json!({ "exposure": 0.9, "set_by_hand": ["exposure"] }));
+        let held = crate::replace::tests::hold(&file);
+        let t0 = Instant::now();
+        outside_change(f, clip).expect("said");
+        assert!(t0.elapsed() >= Duration::from_millis(900), "the first look tried for {:?}, not a second", t0.elapsed());
+        let quickest = |what: &str, look: &dyn Fn()| {
+            let q = (0..5)
+                .map(|_| {
+                    let t = Instant::now();
+                    look();
+                    t.elapsed()
+                })
+                .min()
+                .unwrap();
+            assert!(q < Duration::from_millis(300), "{what} while it's still held took {q:?}");
+        };
+        quickest("a look", &|| assert!(outside_change(f, clip).is_none(), "said again while still held"));
+        quickest("the user's change", &|| assert_eq!(set(f, clip, &map(json!({ "warmth": 0.1 })), &[], &[], false).unwrap_err().kind, "held"));
+        drop(held);
+        let s = outside_change(f, clip).expect("tried again once let go");
+        assert_eq!(s.by_hand.kept.iter().map(|k| k.field.as_str()).collect::<Vec<_>>(), ["exposure"]);
+        assert_eq!(on_disk(f, clip)["exposure"], json!(0.4));
     }
 
     /// K7: a `set_by_hand` that isn't a list (null, a string) is no list: the file reads, nothing

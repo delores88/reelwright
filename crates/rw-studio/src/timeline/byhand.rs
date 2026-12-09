@@ -313,6 +313,44 @@ pub fn owed_base(base: &Value, chat: &Value, saved: &Value) -> Value {
     out
 }
 
+/// The paths still owed to the user that a dock save made from `chat` (the edit on disk, whose
+/// put-back is owed: another program held the file) can't carry, put on `saved`'s lists. A path
+/// the user set by hand in `base` (the keeper's base) is one when the save's item doesn't list it
+/// and the docks couldn't show it: the chat's write left the item's list out (so the docks show
+/// no pin to release it with), or an earlier save put it there for them (`hidden`; the app keeps
+/// its own copy of what it saved). Without it the next look would read the save's list as a
+/// release. A path the docks did show (the chat listed it) and the save left off is the user's
+/// release, and stays off. Returns the paths put on, as (item, path).
+pub fn owed_lists(base: &Value, chat: &Value, saved: &mut Value, hidden: &[(String, String)]) -> Vec<(String, String)> {
+    let mut added = Vec::new();
+    for was in items(base) {
+        let hand = hand_of(was);
+        let id = was.get("id").and_then(Value::as_str).unwrap_or_default();
+        let Some(c) = items(chat).find(|i| i.get("id").and_then(Value::as_str) == Some(id)) else { continue };
+        let chat_listed = c.get("effects").and_then(|e| e.get(BY_HAND)).is_some_and(Value::is_array);
+        let chat_hand = hand_of(c);
+        let Some(s) = find_mut(saved, id) else { continue };
+        let mut list = hand_of(s);
+        let mut more = false;
+        for path in hand {
+            let unseen = !chat_listed || (chat_hand.contains(&path) && hidden.iter().any(|(i, p)| i == id && *p == path));
+            if unseen && !list.contains(&path) {
+                list.push(path.clone());
+                added.push((id.to_owned(), path));
+                more = true;
+            }
+        }
+        if more {
+            list.sort();
+            if !s.get("effects").is_some_and(Value::is_object) {
+                s["effects"] = json!({});
+            }
+            s["effects"][BY_HAND] = json!(list);
+        }
+    }
+    added
+}
+
 /// The paths a dock sets as one change: Edit's Speed sets a clip's speed and, when the clip would
 /// run into the next one, trims its end; on the clip and on its linked half. They go back together.
 pub const TIMING: [&str; 2] = ["item.speed", "item.out"];

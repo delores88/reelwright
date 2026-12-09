@@ -13,7 +13,8 @@
 //!
 //! The callers keep their SEEN lock through the retries, so a dock save or a look can't land
 //! between a check and the replace it guards; another timeline or Finish call waits at most
-//! `HELD_FOR` (about a second) for a file that stays held.
+//! `HELD_FOR` (about a second) for a file that stays held. A look that tries a held put-back again
+//! (the watcher's, twice a second) tries once, so it never keeps the lock that long.
 use crate::StudioError;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
