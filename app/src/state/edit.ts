@@ -145,11 +145,14 @@ export async function load(path: string | null, keepNote = false) {
   try {
     const doc = await api.get(path);
     if (g !== gen || ed.path !== path) return;
+    // The playhead the film was left at, read before setCurrent: that runs the Edit dock's fit-once
+    // effect, which takes the kept place (and its playhead) out of editPlace.waiting.
+    const backPh = fresh ? editPlace.waiting.get(path)?.ph : undefined;
     setEd({ revision: doc.revision, loaded: true, canUndo: doc.can_undo });
     setCurrent(doc.timeline);
     // A preview that finished while the film was not on screen plays now, as it would have then,
-    // when the edit is still the one it shows.
-    if (fresh && unseen.delete(path) && ed.preview && ed.previewRev === doc.revision) void playIn(path, ed.preview, editPlace.waiting.get(path)?.ph ?? 0);
+    // from where the film was left, when the edit is still the one it shows.
+    if (fresh && unseen.delete(path) && ed.preview && ed.previewRev === doc.revision) void playIn(path, ed.preview, backPh ?? 0);
   } catch (e) {
     if (g !== gen) return;
     setEd({ loaded: true });

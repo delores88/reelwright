@@ -11,7 +11,7 @@
 // then:                                node tests/nav.e2e.mjs
 // Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER, RW_THEME as in tests/edit.e2e.mjs.
 import { createRequire } from "node:module";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -45,6 +45,22 @@ const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "m
  * A window as a returning user left it. The saved state is written once per context, so a reload is
  * a restart that reads what the app itself remembered.
  */
+/**
+ * The test clip by byte range, as the app's rwmedia protocol answers (src-tauri main.rs): the player can
+ * seek in it before it has all of it. A whole-file answer can't be seeked into until it is all read, which
+ * is not how the app behaves.
+ */
+let clipBytes = null;
+function serveClip(route) {
+  clipBytes ??= readFileSync(join(here, "fixtures", "preview-clip.mp4"));
+  const size = clipBytes.length;
+  const r = /bytes=(\d+)-(\d*)/.exec(route.request().headers()["range"] ?? "");
+  if (!r) return route.fulfill({ status: 200, body: clipBytes, contentType: "video/mp4", headers: { "Accept-Ranges": "bytes" } });
+  const start = Number(r[1]);
+  const end = r[2] ? Math.min(Number(r[2]), size - 1) : size - 1;
+  return route.fulfill({ status: 206, body: clipBytes.subarray(start, end + 1), contentType: "video/mp4", headers: { "Accept-Ranges": "bytes", "Content-Range": `bytes ${start}-${end}/${size}` } });
+}
+
 async function open({ theme = process.env.RW_THEME || "light", view = "studio", lastFilm = null, width = 1600, query = "", docks = ["director", "edit"], clip = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 1000 } });
   await ctx.addInitScript(
@@ -57,11 +73,19 @@ async function open({ theme = process.env.RW_THEME || "light", view = "studio", 
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   // The preview plays every clip as /preview-clip.mp4, which app/public doesn't carry: the test clip.
-  if (clip) await page.route("**/preview-clip.mp4", (route) => route.fulfill({ path: join(here, "fixtures", "preview-clip.mp4"), contentType: "video/mp4" }));
+  if (clip) await page.route("**/preview-clip.mp4", serveClip);
   await page.goto(URL0 + query);
   await page.waitForSelector(".vsw");
+  // The first page after a source change can be reloaded by vite once its dependencies are read
+  // again; let that happen before a check clicks anything.
+  if (!warmed) {
+    warmed = true;
+    await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
+    await page.waitForSelector(".vsw");
+  }
   return { page, ctx, errors };
 }
+let warmed = false;
 
 /** What is showing, read from the page itself. */
 const where = (page) =>
@@ -459,6 +483,11 @@ await check(`another film's running message: no Stop here, its film is marked bu
 await check(`an edit render goes on when its film is left: not shown in the other film's Edit dock, its preview plays on return (${THEME})`, async () => {
   const { page: p, ctx: c, errors: e } = await open({ clip: true, query: "?film=Front%20Desk%20Tour" });
   await p.waitForSelector('[data-item="clip-1"]');
+  // The Edit dock's playhead off 0 (the ruler, about 5 s in, inside the mock's 12 s preview): the preview finished away plays from there.
+  const ruler = await p.locator(".edruler").boundingBox();
+  await p.mouse.click(ruler.x + 70, ruler.y + ruler.height / 2);
+  await p.waitForTimeout(200);
+  const leftAt = await p.evaluate(() => document.querySelector(".edcorner .num")?.textContent ?? null);
   // Hold the render until the test lets it finish.
   await p.evaluate(() => {
     const t = window.__TAURI_INTERNALS__;
@@ -476,16 +505,40 @@ await check(`an edit render goes on when its film is left: not shown in the othe
   await p.screenshot({ path: join(SHOTS, `nav-render-other-${THEME}.png`) });
   await p.evaluate(() => window.__finishRender());
   await p.waitForTimeout(800);
+  // A preview file slower to open than playIn's 350 ms wait before play (a big file, a busy disk):
+  // its first answer comes after 900 ms.
+  let slow = true;
+  await p.route("**/preview-clip.mp4", async (route) => {
+    if (slow) {
+      slow = false;
+      await new Promise((go) => setTimeout(go, 900));
+    }
+    return serveClip(route);
+  });
   await toFilm(p, "Front Desk Tour");
   await p.waitForFunction(() => /Edit preview/.test(document.querySelector(".srcov")?.textContent ?? ""), null, { timeout: 4000 }).catch(() => {});
+  // Once the preview really plays, where it plays from.
+  await p.waitForFunction(() => {
+    const v = document.querySelector(".stage video");
+    return !!v && v.readyState >= 2 && !v.paused;
+  }, null, { timeout: 8000 }).catch(() => {});
+  await p.waitForTimeout(500);
   const shown = await p.evaluate(() => document.querySelector(".srcov")?.textContent ?? null);
+  const backAt = await p.evaluate(() => ({ edit: document.querySelector(".edcorner .num")?.textContent ?? null, clock: document.querySelector(".pbar .tc")?.textContent?.trim() ?? null }));
   await p.screenshot({ path: join(SHOTS, `nav-render-back-${THEME}.png`) });
   await c.close();
+  // hh:mm:ss:ff, as frames at 30 a second is enough to order two of them.
+  const tcAt = (tc) => {
+    const m = /(\d+):(\d+):(\d+):(\d+)/.exec(tc ?? "");
+    return m ? ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * 100 + +m[4] : -1;
+  };
+  assert(tcAt(leftAt) >= 300, `the Edit dock's playhead was not moved off the start first: ${leftAt}`);
+  assert(tcAt(backAt.edit) >= tcAt(leftAt) && tcAt(backAt.clock) >= tcAt(leftAt), `left at ${leftAt}, the preview played from the start on return: the Edit dock shows ${backAt.edit}, the clock ${backAt.clock}`);
   assert(!/Rendering/.test(other.head) && !other.note, `Shelf Reset Basics' Edit dock shows Front Desk Tour's render: ${JSON.stringify(other)}`);
   assert(mark && /Rendering a preview/.test(mark), `the films list marks Front Desk Tour: ${mark}`);
   assert(shown && /Edit preview/.test(shown), `back in Front Desk Tour the player shows "${shown}", not the preview`);
   assert(e.length === 0, e.join(" | "));
-  return `marked "${mark}"; on return the player shows "${shown}"`;
+  return `marked "${mark}"; left at ${leftAt}, on return the player shows "${shown}" at ${backAt.clock}, the Edit dock at ${backAt.edit}`;
 });
 
 await check(`the films list keeps its order when a film is clicked (${THEME})`, async () => {

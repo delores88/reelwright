@@ -116,7 +116,9 @@ function tick() {
     setFilm("playhead", t);
     if (v && s) v.currentTime = Math.max(0, t - s.offset);
     if (t <= 0) return stop();
-  } else if (v && s && !v.paused) {
+  } else if (v && s && !v.paused && v.readyState >= HTMLMediaElement.HAVE_METADATA) {
+    // Not before the video has its metadata: until then its time is 0, not where it will start
+    // (loadedmetadata seeks it to the playhead), and reading it would send the playhead back to 0.
     setFilm("playhead", clamp(s.offset + v.currentTime));
   }
   raf = requestAnimationFrame(tick);
