@@ -337,13 +337,13 @@ await check("reads asked for while a drop is being added wait for it: one read, 
   }
 });
 
-await check("a drop something else on the film keeps out is named in the bin until an add works", async () => {
+await check("a drop something else on the film keeps out is named in the bin until that file is added", async () => {
   await page.evaluate(() => window.__rwPreview.assetLock({ refuseAdds: 5 }));
   await drop([{ name: "kept.png", type: "image/png", bytes: 310 }]);
   const note = page.locator("[data-asset-not-added]");
   await note.waitFor({ timeout: 10000 });
   const text = (await note.innerText()).trim();
-  assert(/^Not added yet: kept.png. Something else is working on this film right now/.test(text), `the bin says: ${text}`);
+  assert(/^Not added yet: kept\.png\. /.test(text), `the bin says: ${text}`);
   assert(!(await binNames()).includes("kept.png"), "kept.png is listed though every add was refused");
   // The status bar's notice goes after 6 s; the bin keeps saying so.
   await page.waitForFunction(() => !/Not added yet/.test(document.querySelector("footer.sb .notice")?.textContent ?? ""), null, { timeout: 9000 });
@@ -353,11 +353,71 @@ await check("a drop something else on the film keeps out is named in the bin unt
     const c = getComputedStyle(el);
     return { bg: c.backgroundColor, fg: c.color };
   });
-  // A drop that lands takes the note away.
+  // Another file landing doesn't take the note away: kept.png still isn't in.
+  await drop([{ name: "other.png", type: "image/png", bytes: 330 }]);
+  await listed("other.png", 8000);
+  await page.waitForTimeout(300);
+  const still = (await note.innerText({ timeout: 1000 }).catch(() => "")).trim();
+  assert(/^Not added yet: kept\.png\./.test(still) && !/other\.png/.test(still), `after other.png landed, the bin says: ${JSON.stringify(still)}`);
+  // kept.png landing takes it away.
   await drop([{ name: "kept.png", type: "image/png", bytes: 310 }]);
   await listed("kept.png", 8000);
   await note.waitFor({ state: "detached", timeout: 3000 });
-  return `"${text.slice(0, 48)}…" stayed after the notice went (${look.fg} on ${look.bg}); the next drop landed and took it away`;
+  // Its words hold for as long as the bin keeps it: the film was busy when the file was dropped, not necessarily now.
+  assert(/Something else was working on this film when you dropped it/.test(text), `the bin's note says the film is busy now: ${text}`);
+  return `"${text.slice(0, 48)}…" stayed after the notice went (${look.fg} on ${look.bg}) and after other.png landed; kept.png landing took it away`;
+});
+
+await check("Remove behind a long read says Removing… until it's done, and Keep it can't close the dialog then", async () => {
+  const before = await lockOf();
+  const reads0 = before.calls.filter((c) => c.cmd === "assets_index").length;
+  await page.evaluate(() => window.__rwPreview.assetLock({ holdReadMs: 4000 }));
+  try {
+    await page.locator('button:is([data-tip="Look at the assets folder again"], [title="Look at the assets folder again"])').first().click();
+    await page.waitForFunction((n) => window.__rwPreview.tray().calls.filter((c) => c.cmd === "assets_index").length > n, reads0, { timeout: 3000 });
+    const row = page.locator('[data-asset-bin] .arow[data-asset$="/held.png"]');
+    await row.locator(`button:is([data-tip="Remove from the film's assets"], [title="Remove from the film's assets"])`).click();
+    const keep = page.getByRole("button", { name: "Keep it", exact: true });
+    await keep.waitFor({ timeout: 3000 });
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    const removing = page.getByRole("button", { name: "Removing…", exact: true });
+    await removing.waitFor({ timeout: 1000 });
+    assert(await keep.isDisabled(), "Keep it can still be pressed while the remove waits its turn");
+    await page.screenshot({ path: join(SHOTS, `assets-removing-${THEME}.png`) });
+    // Neither Keep it nor Esc closes the dialog while the remove is going ahead.
+    await keep.click({ force: true, timeout: 1000 }).catch(() => {});
+    await page.keyboard.press("Escape");
+    assert(await removing.count(), "the dialog closed while the remove still waited its turn");
+    assert((await binNames()).includes("held.png"), "held.png left the bin before its remove ran");
+    await removing.waitFor({ state: "detached", timeout: 8000 });
+    await page.waitForFunction(() => ![...document.querySelectorAll("[data-asset-bin] .arow[data-asset] b")].some((b) => b.textContent === "held.png"), null, { timeout: 3000 });
+    const after = await lockOf();
+    const order = after.calls.slice(before.calls.length).filter((c) => c.cmd.startsWith("assets_")).map((c) => c.cmd);
+    assert(order.join(" > ") === "assets_index > assets_remove", `the calls: ${order.join(" > ")}`);
+    assert(after.refusedBusy === before.refusedBusy, `${after.refusedBusy - before.refusedBusy} call(s) found the film held`);
+    return `"Removing…" with Keep it off while the read held the film; then the dialog closed and held.png left the bin; calls ${order.join(" > ")}`;
+  } finally {
+    await page.evaluate(() => window.__rwPreview.assetLock({ holdReadMs: 0 }));
+  }
+});
+
+await check("Add says Working… in the dock's foot while the picked files are copied in", async () => {
+  const foot = () => page.evaluate(() => document.querySelector(".dock:has([data-asset-bin]) .tb2 .inf")?.textContent ?? null);
+  await page
+    .waitForFunction(() => document.querySelector(".dock:has([data-asset-bin]) .tb2 .inf")?.textContent === "Drop files here", null, { timeout: 10000 })
+    .catch(async () => {
+      throw new Error(`before Add, the foot still says ${await foot()}`);
+    });
+  await page.evaluate(() => window.__rwPreview.assetLock({ holdAddMs: 2500 }));
+  try {
+    await page.locator(`button:is([data-tip="Add files to the film's assets"], [title="Add files to the film's assets"])`).first().click();
+    await page.waitForFunction(() => document.querySelector(".dock:has([data-asset-bin]) .tb2 .inf")?.textContent === "Working…", null, { timeout: 1500 });
+    await listed("picked-photo.jpg", 6000);
+    await page.waitForFunction(() => document.querySelector(".dock:has([data-asset-bin]) .tb2 .inf")?.textContent === "Drop files here", null, { timeout: 3000 });
+    return `"Working…" while the pick was copied in, then "Drop files here" with picked-photo.jpg listed`;
+  } finally {
+    await page.evaluate(() => window.__rwPreview.assetLock({ holdAddMs: 0 }));
+  }
 });
 
 await check("screenshot", async () => {

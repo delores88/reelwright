@@ -229,7 +229,11 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
       }
       return index(path);
     case "assets_add_pick":
-      // The Windows picker is the app's; the preview picks this file.
+      // The Windows picker is the app's; the preview picks this file (held like an add: the copy and the rescan).
+      if (lock.holdAddMs > 0) {
+        lock.held.add(path);
+        return new Promise((done) => setTimeout(() => (lock.held.delete(path), done(add(path, "picked-photo.jpg", 254000))), lock.holdAddMs));
+      }
       return add(path, "picked-photo.jpg", 254000);
     case "assets_add_staged": {
       const staged = String(args.staged ?? "");

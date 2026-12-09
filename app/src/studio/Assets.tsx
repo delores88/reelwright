@@ -106,6 +106,7 @@ export function AssetsDock(props: { width: number }) {
                               title: `Let "${name}" go?`,
                               text: `Reelwright stops keeping this original, which frees its ${sizeText(k.size)} unless the Recycle Bin still holds it. It can't be put back after this.`,
                               ok: "Let it go",
+                              working: "Letting it go…",
                               run: () => letGo(film.path!, k.file),
                             })
                           }
@@ -148,6 +149,7 @@ export function AssetsDock(props: { width: number }) {
                           text: `It comes out of this film's assets folder (${a.file}), with the copy Reelwright keeps to put it back. Your original file, wherever you added it from, is not touched.`,
                           detail: "A file a scene still uses is kept; the Director can take it out of the film first.",
                           ok: "Remove",
+                          working: "Removing…",
                           run: () => removeAsset(film.path!, a),
                         })
                       }

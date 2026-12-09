@@ -28,6 +28,11 @@ const why = (e: unknown, fallback: string) => {
 const EMPTY: Bin = { index: null, busy: false, error: null, adding: [], notAdded: [] };
 const set = (path: string, b: Partial<Bin>) => setBins(path, (old) => ({ ...EMPTY, ...old, ...b }));
 
+/** The bin's calls on a film asked for and not yet done: while there are any, the dock's foot says "Working…". */
+const working: Record<string, number> = {};
+const begin = (path: string) => set(path, { busy: (working[path] = (working[path] ?? 0) + 1) > 0 });
+const end = (path: string) => set(path, { busy: (working[path] = Math.max(0, (working[path] ?? 1) - 1)) > 0 });
+
 /**
  * The bin's calls on a film run one at a time, in the order they were asked for (0.8.0). Each `rw assets` call holds
  * the film's lock while it runs, and a call that finds the lock held is refused at once, so the bin's own read of the
@@ -56,7 +61,9 @@ function show(path: string, n: number, index: AssetIndex | null | undefined): bo
   if (n < (shownAt[path] ?? 0)) return true;
   if (!Array.isArray(index?.assets)) return false;
   shownAt[path] = n;
-  set(path, { index, error: null });
+  // A file the film's assets now list is no longer "not added yet", however it got there.
+  const listed = new Set(index!.assets.map(nameOf));
+  set(path, { index, error: null, notAdded: (bins[path]?.notAdded ?? []).filter((nm) => !listed.has(nm)) });
   return true;
 }
 
@@ -88,7 +95,7 @@ export function loadAssets(path: string | null): Promise<void> {
   if (!path) return Promise.resolve();
   const waiting = reading[path];
   if (waiting) return waiting;
-  set(path, { busy: true });
+  begin(path);
   const read = inTurn(path, async () => {
     reading[path] = undefined;
     const n = nextNumber(path);
@@ -97,7 +104,7 @@ export function loadAssets(path: string | null): Promise<void> {
     } catch (e) {
       if (n >= (shownAt[path] ?? 0)) set(path, { error: why(e, "The film's assets could not be read.") });
     }
-    set(path, { busy: !!reading[path] });
+    end(path);
   });
   reading[path] = read;
   return read;
@@ -107,6 +114,7 @@ export function loadAssets(path: string | null): Promise<void> {
 export async function addPicked(path: string | null) {
   if (!path) return hooks.tell("Open a film to add files to its assets.");
   // In the film's turn: the picker opens once the bin's earlier calls on the film are done.
+  begin(path);
   await inTurn(path, async () => {
     const before = new Set((bins[path]?.index?.assets ?? []).map((a) => a.file));
     const n = nextNumber(path);
@@ -116,7 +124,6 @@ export async function addPicked(path: string | null) {
       // The same note a drop leaves in the conversation (0.3.2): the picked files the index gained.
       const added = (index?.assets ?? []).filter((a) => !before.has(a.file)).map(nameOf);
       if (added.length) {
-        set(path, { notAdded: [] });
         addedNote(path, added);
         assetsChanged(path);
       }
@@ -124,7 +131,7 @@ export async function addPicked(path: string | null) {
       hooks.tell(why(e, "Those files could not be added."));
       void loadAssets(path);
     }
-  });
+  }).finally(() => end(path));
 }
 
 /** Files dropped on the tray, the chat or the bin: each is staged in the app's inbox, then copied into the film. */
@@ -133,6 +140,7 @@ export async function addDropped(path: string | null, list: FileList | File[]) {
   if (!files.length) return;
   if (!path) return hooks.tell("Open a film to add files to its assets.");
   const names = files.map((f) => f.name);
+  begin(path);
   set(path, { adding: [...(bins[path]?.adding ?? []), ...names] });
   const added: string[] = [];
   const waiting: string[] = [];
@@ -162,9 +170,10 @@ export async function addDropped(path: string | null, list: FileList | File[]) {
   } finally {
     const adding = [...(bins[path]?.adding ?? [])];
     for (const nm of names) if (adding.includes(nm)) adding.splice(adding.indexOf(nm), 1);
-    // The note of files kept out stays in the bin until an add works; then the film is free again.
-    const kept = added.length ? waiting : [...new Set([...(bins[path]?.notAdded ?? []), ...waiting])];
+    // The note names every file kept out until that file is added: another file landing doesn't take it away.
+    const kept = [...new Set([...(bins[path]?.notAdded ?? []).filter((nm) => !added.includes(nm)), ...waiting])];
     set(path, { adding, notAdded: kept });
+    end(path);
   }
   if (added.length) {
     addedNote(path, added);
@@ -174,9 +183,9 @@ export async function addDropped(path: string | null, list: FileList | File[]) {
   if (waiting.length) hooks.tell(notAddedText(waiting));
 }
 
-/** The files something else on the film kept out, and what to do. */
+/** The files something else on the film kept out, and what to do: true when it's said and for as long as the bin keeps it. */
 export const notAddedText = (files: string[]) =>
-  `Not added yet: ${files.join(", ")}. Something else is working on this film right now, such as a make or the writer. When it finishes or you stop it in the Jobs dock, drop ${files.length === 1 ? "it" : "them"} again.`;
+  `Not added yet: ${files.join(", ")}. Something else was working on this film when you dropped ${files.length === 1 ? "it" : "them"}, such as a make or the writer. Drop ${files.length === 1 ? "it" : "them"} again; if the film is still busy, wait for that to finish or stop it in the Jobs dock.`;
 
 const isBusy = (e: unknown) => (e as { kind?: string } | null)?.kind === "busy";
 /** A film's lock is often held only for a moment (another add, a quick read): try the add again a few times before saying so. */
@@ -197,6 +206,7 @@ function addedNote(path: string, added: string[]) {
 }
 
 export async function removeAsset(path: string, a: Asset) {
+  begin(path);
   await inTurn(path, async () => {
     const n = nextNumber(path);
     try {
@@ -207,12 +217,13 @@ export async function removeAsset(path: string, a: Asset) {
       hooks.tell(why(e, "It could not be removed."));
       void loadAssets(path);
     }
-  });
+  }).finally(() => end(path));
 }
 
 /** Put back an original that was deleted or replaced outside the app (the replacement stays, renamed). */
 export async function putBack(path: string, file: string) {
   const name = file.split("/").pop() ?? file;
+  begin(path);
   await inTurn(path, async () => {
     const n = nextNumber(path);
     try {
@@ -223,11 +234,12 @@ export async function putBack(path: string, file: string) {
       hooks.tell(why(e, "It could not be put back."));
       void loadAssets(path);
     }
-  });
+  }).finally(() => end(path));
 }
 
 /** Let a deleted or replaced original go: Reelwright stops keeping it, and its space is freed. */
 export async function letGo(path: string, file: string) {
+  begin(path);
   await inTurn(path, async () => {
     const n = nextNumber(path);
     try {
@@ -236,7 +248,7 @@ export async function letGo(path: string, file: string) {
       hooks.tell(why(e, "It could not be let go."));
       void loadAssets(path);
     }
-  });
+  }).finally(() => end(path));
 }
 
 export const nameOf = (a: Asset) => a.file.split("/").pop() ?? a.file;

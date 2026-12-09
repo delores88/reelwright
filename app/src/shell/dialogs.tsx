@@ -348,13 +348,20 @@ function NameDialog() {
 function ConfirmDialog() {
   const c = confirm()!;
   const [busy, setBusy] = createSignal(false);
+  // Once the affirmative button is pressed the action goes ahead (it may wait for the film's other work first,
+  // as a Remove behind a long read of the assets does): Keep it can't close the dialog then, or it would say
+  // "kept" over something that still happens.
   const go = async () => {
     setBusy(true);
-    await c.run();
-    setBusy(false);
-    setConfirm(null);
+    try {
+      await c.run();
+    } finally {
+      setBusy(false);
+      setConfirm(null);
+    }
   };
   const keep = () => {
+    if (busy()) return;
     c.cancel?.();
     setConfirm(null);
   };
@@ -366,12 +373,12 @@ function ConfirmDialog() {
       foot={
         <>
           <span class="grow" />
-          <button type="button" class="tbn big pl" onClick={keep}>
+          <button type="button" class="tbn big pl" disabled={busy()} onClick={keep}>
             Keep it
           </button>
           <button type="button" class="pbn big" disabled={busy()} onClick={() => void go()}>
             <I n="trash" s="s" />
-            {c.ok}
+            {busy() ? (c.working ?? "Working…") : c.ok}
           </button>
         </>
       }
