@@ -15,7 +15,7 @@ import { busyIn } from "../state/busy";
 import { film } from "../state/film";
 import { lib, scan } from "../state/library";
 import { setDock, type DockId } from "../state/ui";
-import { I } from "../ui/icons";
+import { I, IB } from "../ui/icons";
 import { openLibFilm, tell } from "./actions";
 import { COMMANDS, MENUS, type Command } from "./commands";
 import { back, ctrlHeld, goBack, goProject, placeName, recentFilms } from "./nav";
@@ -359,7 +359,7 @@ function Finder(props: { mode: FinderMode }) {
             setAt(rows().findIndex((r) => !r.disabled) || 0);
           }}
         />
-        <span class="kbd">Esc</span>
+        <IB n="x" title="Close (Esc)" onClick={closeOverlay} />
       </div>
       <div class="fnd-list" ref={list} role="listbox" aria-label={TITLES[props.mode].place}>
         <For each={rows()} fallback={<div class="fnd-none">{TITLES[props.mode].empty}</div>}>

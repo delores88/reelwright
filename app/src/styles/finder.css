@@ -35,3 +35,4 @@
 .mb .wt-film > .i { margin-left: 4px; vertical-align: -1px; color: var(--faint); }
 .mb .wt-sw { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: var(--ctl-h-compact); border-radius: var(--r-ctl); color: var(--faint); }
 .mb .wt-sw:hover { color: var(--text); background: var(--fill-hover); }
+.fnd-q .ib { flex: none; }

@@ -239,11 +239,13 @@ await check("a review area (Script review): Escape and the title bar's Back both
 });
 
 await check("the keyboard shortcuts panel: a visible close, Escape closes it", async () => {
+  // 0.9.0: the shortcuts are in the finder (by menu, with search); 0.7.0's list was .keys.
+  const panel = '.pop .keys, .pop .fnd[data-finder="keys"]';
   await page.keyboard.press("Control+/");
-  await page.waitForSelector(".pop .keys");
-  assert(await page.locator('.pop .keys .ph button[aria-label^="Close"]').count(), "no close button");
+  await page.waitForSelector(panel);
+  assert(await page.locator('.pop .keys .ph button[aria-label^="Close"], .pop .fnd[data-finder="keys"] button[aria-label^="Close"]').count(), "no close button");
   await page.keyboard.press("Escape");
-  await page.waitForFunction(() => !document.querySelector(".pop .keys"));
+  await page.waitForFunction((s) => !document.querySelector(s), panel);
   await onEdit(page);
   return "closed";
 });
