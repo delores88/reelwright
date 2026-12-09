@@ -57,6 +57,8 @@
 .pp-blur { position: absolute; pointer-events: auto; cursor: move; touch-action: none; border-radius: 3px; -webkit-backdrop-filter: blur(var(--bs, 12px)); backdrop-filter: blur(var(--bs, 12px)); }
 .pp-blur.sel { outline: 1px dashed var(--accent); outline-offset: 0; }
 .pp-blur.idle { -webkit-backdrop-filter: none; backdrop-filter: none; outline-color: var(--muted); }
+/* On a locked track (or with no clip chosen) the boxes show but stay where they are. */
+.pp-blur.fixed { cursor: default; }
 .pp-h { position: absolute; right: -5px; bottom: -5px; width: 10px; height: 10px; border-radius: 2px; background: var(--surf); box-shadow: 0 0 0 1px var(--accent); cursor: nwse-resize; }
 
 /* A timeline clip's tools (0.8.0): the clip they change, and the tools off until one is selected. */

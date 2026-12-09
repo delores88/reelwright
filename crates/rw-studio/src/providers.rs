@@ -114,6 +114,9 @@ fn query(exe: Option<&Path>, home: &Path, id: &'static str, name: &'static str) 
         .and_then(|o| serde_json::from_slice(&o.stdout).ok());
     row(id, name, result)
 }
+/// Sign in to Claude Code or Codex from the app: the provider's own sign-in
+/// program, its page and its status (Settings > Claude Code, the composer).
+pub use rw_agents::login;
 /// The provider's own program on this computer, found the way the script
 /// stage finds it (rw_agents::film::provider_executable: RW_CLAUDE_EXE or
 /// RW_CODEX_EXE, then PATH, then Claude's side-by-side installations), or

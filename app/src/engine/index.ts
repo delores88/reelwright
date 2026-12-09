@@ -492,6 +492,23 @@ export interface AiProgram {
   install_page: string;
 }
 
+/**
+ * A sign-in the app runs with the provider's own program (onboarding.rs ai_login_*, rw_agents::login, 0.8.3):
+ * the program opens the browser; `url` is the page it printed; Claude Code also takes a code pasted from the page.
+ */
+export interface LoginView {
+  provider: "claude" | "codex";
+  phase: "starting" | "waiting" | "checking" | "signed_in" | "stopped" | "timed_out" | "cancelled";
+  why: "no_page" | "code_refused" | "ended" | null;
+  /** The program showed its sign-in page, so "Open the page again" works (the address stays with the program). */
+  page: boolean;
+  can_paste: boolean;
+  /** Pasted codes the program turned down while it went on waiting, and its own words about the last. */
+  refused: number;
+  said: string | null;
+  limit_seconds: number;
+}
+
 /** Help > Send a report (report.rs): the prepared report, exactly as it would be saved. */
 export interface PreparedReport {
   token: string;
@@ -785,6 +802,13 @@ export const studio = {
   aiPrograms: () => call<AiProgram[]>("ai_programs"),
   /** Anthropic's Claude Code install page, or OpenAI's Codex page, in the browser. */
   openInstallPage: (id: "claude" | "codex") => call<void>("open_install_page", { id }),
+  /** Sign in with the provider's own program, which opens the browser; one sign-in at a time. */
+  loginStart: (id: "claude" | "codex") => call<LoginView>("ai_login_start", { id }),
+  loginState: () => call<LoginView | null>("ai_login_state"),
+  /** The code the user pasted from the sign-in page, to the program. */
+  loginCode: (code: string) => call<LoginView>("ai_login_code", { code }),
+  loginCancel: () => call<LoginView | null>("ai_login_cancel"),
+  loginOpenPage: () => call<void>("ai_login_open_page"),
   /** Help > Send a report: gather and redact the report and show it; nothing is written or sent. */
   reportPrepare: (client: ReportClient) => call<PreparedReport>("report_prepare", { client }),
   /** Save the report that was shown (by its token) where the person chooses, then open the Marketplace report page. Null when cancelled. */

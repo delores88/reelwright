@@ -10,7 +10,8 @@
 //   node tools/realtest/realtest070.mjs <screenshots folder> --ffmpeg <ffmpeg.exe>
 //
 // The steps: make two synthetic clips with ffmpeg (testsrc2 pictures, sine tones); New film >
-// Just make the folder ("realtest-070-<time>"); drop the clips on the Assets dock; a new edit from
+// Just make the folder ("realtest-070-<time>"), with "AI sets each clip" off so nothing goes to
+// the film's real chat; drop the clips on the Assets dock; a new edit from
 // the film's assets; move a clip, trim a clip, close the gap and add a dissolve at the cut; trim the
 // first clip's head to frame 62 (an odd frame); Preview, check the player plays the render on screen
 // (with the Assets and Edit docks open the stage keeps its 160 px of picture, not under a dock), and that
@@ -56,7 +57,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkClipStartsAt, checkExportLinks, checkFrameCount, checkPeakMemory, checkUprightPortrait, gb, makePhoneClip, videoFps, watchMemory } from "./checks.mjs";
-import { skips } from "./steps.mjs";
+import { aiSetsEachClipOff, skips } from "./steps.mjs";
 
 /* ------------------------------------------------------------ arguments */
 
@@ -381,7 +382,16 @@ await step("New film > Just make the folder", async () => {
   await page.waitForFunction((name) => document.querySelector(".mb")?.textContent?.includes(name), FILM, { timeout: 10000 }).catch(() => {
     throw new Error("the title bar does not show the new film");
   });
-  return filmPath;
+  // Before anything goes on the film: nothing this run does may go to the film's real chat.
+  const off = await aiSetsEachClipOff(
+    page,
+    async () => {
+      if ((await view()) !== "studio") await page.locator('.vsw button[data-view="studio"]').click();
+      await dock("Edit timeline", ".edtl, .edempty");
+    },
+    () => (REAL ? Promise.resolve(JSON.parse(fs.readFileSync(path.join(filmPath, "film.json"), "utf8"))) : page.evaluate((p) => window.__rwPreview.filmJson(p), filmPath)),
+  );
+  return `${filmPath}; ${off}`;
 });
 
 await step("drop the two clips on the Assets dock", async () => {

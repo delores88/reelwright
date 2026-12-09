@@ -10,7 +10,7 @@ import { createStore } from "solid-js/store";
 import { pending } from "../engine";
 import { FORMATS } from "../engine/film02";
 import { film } from "./film";
-import { chooseLook, formatByName } from "./film02";
+import { chooseLook, formatByName, releaseLook } from "./film02";
 import type { DockId } from "./ui";
 
 export interface Setting {
@@ -57,7 +57,9 @@ export function setByHand(id: string, value: string) {
 /** Release a pin: Auto chooses this value again. */
 export function release(id: string) {
   setSettings(id, "pinned", false);
-  if (film.path && id !== "size" && id !== "captions") void pending.setSetting(film.path, id, settings[id].value, false);
+  // The film's shape and captions: off film.json's list of values set by hand, kept as they are (0.9.0).
+  if (id === "size" || id === "captions") return void releaseLook(id);
+  if (film.path) void pending.setSetting(film.path, id, settings[id].value, false);
 }
 export const pinnedIds = () => Object.values(settings).filter((s) => s.pinned).map((s) => s.id);
 

@@ -112,9 +112,12 @@ const live = (b: BlurBox) => {
 /** Blur boxes over the player, blurred live while their time is on; the selected one drags and sizes. */
 export function BlurOverlay() {
   let box!: HTMLDivElement;
+  /** Why the boxes can't be changed now (a clip in the edit on a locked track, or none chosen): they don't move. */
+  const fixed = () => (onEdit() ? target().picWhy : null);
   const drag = (i: number, mode: "move" | "size") => (e: PointerEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (fixed()) return;
     setFin("blurSel", i);
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
@@ -143,13 +146,14 @@ export function BlurOverlay() {
               <Show when={live(b) || fin.blurSel === i()}>
                 <div
                   class="pp-blur"
-                  classList={{ sel: fin.blurSel === i(), idle: !live(b) }}
+                  classList={{ sel: fin.blurSel === i(), idle: !live(b), fixed: !!fixed() }}
                   style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%`, "--bs": `${(4 + 14 * b.strength).toFixed(1)}px` }}
-                  title="Blur box: drag to move it, drag its corner to size it"
+                  title={fixed() ? `Blur box. ${fixed()}` : "Blur box: drag to move it, drag its corner to size it"}
+                  aria-label={fixed() ? `Blur box. ${fixed()}` : "Blur box: drag to move it, drag its corner to size it"}
                   onPointerDown={drag(i(), "move")}
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <Show when={fin.blurSel === i()}>
+                  <Show when={fin.blurSel === i() && !fixed()}>
                     <span class="pp-h" onPointerDown={drag(i(), "size")} />
                   </Show>
                 </div>

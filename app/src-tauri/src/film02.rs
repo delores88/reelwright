@@ -40,6 +40,14 @@ pub async fn film_captions_set(app: tauri::AppHandle, path: String, captions: St
     admitted(work::EDIT, move || film02::set_captions(&intake::film_dir(&root, &path)?, &captions)).await
 }
 
+/// Change the film's own values in film.json (0.9.0): `captions` and `ai_sets_new_clips` by their
+/// names there, and the list of the values the user set by hand (`add`, `drop`).
+#[tauri::command]
+pub async fn film_settings_set(app: tauri::AppHandle, path: String, changes: serde_json::Map<String, serde_json::Value>, add: Vec<String>, drop: Vec<String>) -> StudioResult<FilmLook> {
+    let root = library_root(&app)?;
+    admitted(work::EDIT, move || film02::set_film(&intake::film_dir(&root, &path)?, &changes, &add, &drop)).await
+}
+
 /// Draft the chosen parts of a post for each chosen destination (`rw film post-text`).
 /// Nothing is posted: the drafts fill the Publish dock's boxes for the user to edit and review.
 #[tauri::command]

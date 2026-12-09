@@ -8,7 +8,7 @@
 //! `film.json`, written under the film's lock like the engine's own writes.
 use crate::{Result, StudioError, library, make, tools::Tools};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
     fs,
@@ -59,6 +59,16 @@ pub struct FilmLook {
     pub captions: String,
     /// The subtitle files the last captioned make wrote (out\captions.srt, out\captions.vtt).
     pub subtitles: Vec<Subtitle>,
+    /// The film's values the user set by hand, by their names in film.json (`set_by_hand`, 0.9.0):
+    /// the film's chat leaves them as they are. A film from before 0.9.0 has no list; there a
+    /// shape or captions other than the default reads as set by hand.
+    pub set_by_hand: Vec<String>,
+    /// film.json has its own `set_by_hand` list. A chat write without one (or with something that
+    /// isn't a list) changes nothing in it: the app puts the user's list and values back.
+    pub hand_listed: bool,
+    /// The film's chat sets the look and sound of each clip the user adds (`ai_sets_new_clips`; on
+    /// unless it is `false`).
+    pub ai_sets_new_clips: bool,
 }
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Subtitle {
@@ -100,6 +110,30 @@ pub fn stored_captions(dir: &Path) -> Captions {
     metadata(dir).get("captions").and_then(Value::as_str).and_then(Captions::parse).unwrap_or_default()
 }
 
+/// The film.json values the app shows and keeps for the user, by their names there (docs/SETTINGS.md, "The film").
+pub const FILM_KEYS: [&str; 3] = ["aspect_ratio", "ai_sets_new_clips", "captions"];
+
+/// The values set by hand: film.json's `set_by_hand`, or (a film from before 0.9.0) the choices
+/// that aren't the default.
+fn hand_of(meta: &Value) -> Vec<String> {
+    let mut list: Vec<String> = match meta.get("set_by_hand").and_then(Value::as_array) {
+        Some(l) => l.iter().filter_map(Value::as_str).filter(|k| FILM_KEYS.contains(k)).map(str::to_owned).collect(),
+        None => {
+            let mut v = vec![];
+            if format_of(meta).aspect_ratio != FORMATS[0].aspect_ratio {
+                v.push("aspect_ratio".to_owned());
+            }
+            if meta.get("captions").and_then(Value::as_str).and_then(Captions::parse).unwrap_or_default() != Captions::Off {
+                v.push("captions".to_owned());
+            }
+            v
+        }
+    };
+    list.sort();
+    list.dedup();
+    list
+}
+
 pub fn look(dir: &Path) -> FilmLook {
     let meta = metadata(dir);
     let format = format_of(&meta);
@@ -117,6 +151,9 @@ pub fn look(dir: &Path) -> FilmLook {
         height: format.height,
         captions: meta.get("captions").and_then(Value::as_str).and_then(Captions::parse).unwrap_or_default().id().to_owned(),
         subtitles,
+        set_by_hand: hand_of(&meta),
+        hand_listed: meta.get("set_by_hand").is_some_and(Value::is_array),
+        ai_sets_new_clips: meta.get("ai_sets_new_clips").and_then(Value::as_bool).unwrap_or(true),
     }
 }
 
@@ -139,6 +176,51 @@ pub fn set_captions(dir: &Path, choice: &str) -> Result<FilmLook> {
 /// dock's display fallback ("off" for unreadable settings) is not a saved choice.
 pub(crate) fn save_captions(dir: &Path, choice: &str) -> Result<bool> {
     let captions = Captions::parse(choice).ok_or_else(|| not_offered(format!("\"{choice}\" is not a captions choice.")))?;
+    update_meta(dir, |object| {
+        if object.get("captions").and_then(Value::as_str) == Some(captions.id()) {
+            return Ok(false);
+        }
+        object.insert("captions".into(), json!(captions.id()));
+        Ok(true)
+    })
+}
+
+/// Change the film's own values in film.json (0.9.0): `changes` by their names there (`captions`,
+/// `ai_sets_new_clips`; the shape changes with `set_format`), and the values set by hand, `add`ed
+/// to the list or `drop`ped from it. Written under the film's lock, the rest of film.json as it was.
+pub fn set_film(dir: &Path, changes: &Map<String, Value>, add: &[String], drop: &[String]) -> Result<FilmLook> {
+    let mut checked = vec![];
+    for (key, value) in changes {
+        let v = match key.as_str() {
+            "captions" => value.as_str().and_then(Captions::parse).map(|c| json!(c.id())).ok_or_else(|| not_offered(format!("{value} is not a captions choice.")))?,
+            "ai_sets_new_clips" => value.as_bool().map(Value::Bool).ok_or_else(|| not_offered("ai_sets_new_clips is true or false."))?,
+            "aspect_ratio" => return Err(not_offered("The film's shape changes with its own command, so the engine sizes the film to it.")),
+            _ => return Err(not_offered(format!("\"{key}\" isn't one of the film's settings."))),
+        };
+        checked.push((key.clone(), v));
+    }
+    if let Some(k) = add.iter().chain(drop).find(|k| !FILM_KEYS.contains(&k.as_str())) {
+        return Err(not_offered(format!("\"{k}\" isn't one of the film's settings.")));
+    }
+    update_meta(dir, |object| {
+        let before = Value::Object(object.clone());
+        for (k, v) in &checked {
+            object.insert(k.clone(), v.clone());
+        }
+        let mut list = hand_of(&before);
+        list.extend(add.iter().cloned());
+        list.retain(|k| !drop.contains(k));
+        list.sort();
+        list.dedup();
+        object.insert("set_by_hand".into(), json!(list));
+        Ok(Value::Object(object.clone()) != before)
+    })?;
+    Ok(look(dir))
+}
+
+/// Read film.json, let `change` change it, and write it back if it says it changed: under the
+/// film's lock (the engine takes the same lock), a missing or empty file as `{}`.
+fn update_meta(dir: &Path, change: impl FnOnce(&mut Map<String, Value>) -> Result<bool>) -> Result<bool> {
     let lock = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -158,10 +240,9 @@ pub(crate) fn save_captions(dir: &Path, choice: &str) -> Result<bool> {
         meta = json!({});
     }
     let Some(object) = meta.as_object_mut() else { return Err(unreadable()) };
-    if object.get("captions").and_then(Value::as_str) == Some(captions.id()) {
+    if !change(object)? {
         return Ok(false);
     }
-    object.insert("captions".into(), json!(captions.id()));
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| StudioError::io("Saving the film's settings", &e))?;
     let body = serde_json::to_vec_pretty(&meta).unwrap_or_default();
     tmp.write_all(&body).and_then(|_| tmp.write_all(b"\n")).and_then(|_| tmp.as_file().sync_all()).map_err(|e| StudioError::io("Saving the film's settings", &e))?;
@@ -306,7 +387,7 @@ mod tests {
     fn captions_choice_is_kept_in_film_json_beside_the_format() {
         let dir = tempfile::tempdir().unwrap();
         let film = dir.path();
-        assert_eq!(look(film), FilmLook { aspect_ratio: "16:9".into(), width: 1920, height: 1080, captions: "off".into(), subtitles: vec![] });
+        assert_eq!(look(film), FilmLook { aspect_ratio: "16:9".into(), width: 1920, height: 1080, captions: "off".into(), subtitles: vec![], set_by_hand: vec![], hand_listed: false, ai_sets_new_clips: true });
         fs::write(film.join("film.json"), r#"{"short":{"aspect_ratio":"9:16"},"archived":false}"#).unwrap();
         let l = set_captions(film, "both").unwrap();
         assert_eq!((l.width, l.height, l.captions.as_str()), (1080, 1920, "both"));
@@ -324,6 +405,37 @@ mod tests {
         assert_eq!((l.aspect_ratio.as_str(), l.width, l.height, l.captions.as_str()), ("4:5", 1080, 1350, "burn-in"));
         fs::write(film.join("film.json"), "[1]").unwrap();
         assert!(set_captions(film, "off").is_err(), "a film.json that is not an object is left alone");
+    }
+
+    /// 0.9.0: the film's own values the user set by hand are listed in film.json for the chat, a
+    /// release takes one off the list and leaves the value, and a film from before the list reads
+    /// a choice other than the default as the user's.
+    #[test]
+    fn the_films_values_set_by_hand_are_listed_and_a_release_keeps_the_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        fs::write(film.join("film.json"), r#"{"aspect_ratio":"9:16","captions":"burn-in","title":"Kept"}"#).unwrap();
+        let l = look(film);
+        assert_eq!(l.set_by_hand, ["aspect_ratio", "captions"], "a film from before 0.9.0: its choices are the user's");
+        assert!(!l.hand_listed);
+        assert!(l.ai_sets_new_clips, "on unless film.json says false");
+        let changes = |v: Value| v.as_object().unwrap().clone();
+        let l = set_film(film, &changes(json!({})), &[], &["captions".to_owned()]).unwrap();
+        assert_eq!((l.captions.as_str(), l.set_by_hand.clone()), ("burn-in", vec!["aspect_ratio".to_owned()]), "the release changed the value");
+        let l = set_film(film, &changes(json!({"captions": "export", "ai_sets_new_clips": false})), &["captions".to_owned(), "ai_sets_new_clips".to_owned()], &[]).unwrap();
+        assert_eq!((l.captions.as_str(), l.ai_sets_new_clips), ("export", false));
+        assert_eq!(l.set_by_hand, ["ai_sets_new_clips", "aspect_ratio", "captions"]);
+        assert!(l.hand_listed);
+        let kept: Value = serde_json::from_slice(&fs::read(film.join("film.json")).unwrap()).unwrap();
+        assert_eq!(kept, json!({"aspect_ratio":"9:16","captions":"export","title":"Kept","ai_sets_new_clips":false,"set_by_hand":["ai_sets_new_clips","aspect_ratio","captions"]}));
+        // The list is the truth once written: an empty one is nothing set by hand, whatever the values.
+        let l = set_film(film, &changes(json!({})), &[], &["aspect_ratio".to_owned(), "captions".to_owned(), "ai_sets_new_clips".to_owned()]).unwrap();
+        assert!(l.set_by_hand.is_empty() && l.aspect_ratio == "9:16" && l.captions == "export");
+        let before = fs::read(film.join("film.json")).unwrap();
+        for (bad, add) in [(json!({"captions": "always"}), vec![]), (json!({"ai_sets_new_clips": "yes"}), vec![]), (json!({"aspect_ratio": "1:1"}), vec![]), (json!({"theme": "dark"}), vec![]), (json!({}), vec!["theme".to_owned()])] {
+            assert_eq!(set_film(film, &changes(bad.clone()), &add, &[]).unwrap_err().kind, "refused", "{bad} {add:?}");
+        }
+        assert_eq!(fs::read(film.join("film.json")).unwrap(), before, "a refused change wrote the file");
     }
 
     #[test]

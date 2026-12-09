@@ -229,6 +229,38 @@ await check("a blur box set to end at the playhead (To here) is on in the player
   return `box ${b.start.toFixed(3)}-${b.end.toFixed(3)} s of the source: on at its end frame, off after`;
 });
 
+// 0.9.0: on a locked track a blur box showed in the player and moved under a drag, though nothing
+// was saved; it now stays where it is, and its tip says why.
+await check("on a locked track the blur box shows but stays where it is: a drag moves nothing and saves nothing", async () => {
+  const v1 = (await disk()).tracks.find((t) => t.items.some((i) => i.id === "clip-2")).id;
+  let r0 = await rev();
+  await page.locator(`.edhead button[aria-label^="Lock ${v1}"]`).click();
+  await saved(r0);
+  const el = page.locator(".pp-blur").last();
+  const b0 = await el.boundingBox();
+  assert(b0, "no blur box in the player");
+  r0 = await rev();
+  await page.mouse.move(b0.x + b0.width / 2, b0.y + b0.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b0.x + b0.width / 2 + 60, b0.y + b0.height / 2 + 30, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  const b1 = await el.boundingBox();
+  const fixedNow = await el.evaluate((e) => e.classList.contains("fixed"));
+  // The app shows a title as its own tip (data-tip); the label says the same.
+  const tip = await el.getAttribute("data-tip");
+  const label = await el.getAttribute("aria-label");
+  await page.screenshot({ path: join(SHOTS, `clipfx-blur-locked-${THEME}.png`) });
+  const saves = (await rev()) !== r0;
+  r0 = await rev();
+  await page.locator(`.edhead button[aria-label="Unlock ${v1}"]`).click();
+  await saved(r0);
+  assert(Math.abs(b1.x - b0.x) < 1 && Math.abs(b1.y - b0.y) < 1, `the box moved on screen: (${b0.x.toFixed(0)}, ${b0.y.toFixed(0)}) to (${b1.x.toFixed(0)}, ${b1.y.toFixed(0)})`);
+  assert(!saves, "a save happened for a drag on a locked track");
+  assert(fixedNow && /locked/i.test(tip ?? "") && label === tip, `the box's tip: ${tip}; its label: ${label}`);
+  return tip;
+});
+
 /* ------------------------------------------------------------ the narrow Look dock */
 
 // Beside the Director the Look dock is 256 px wide. 0.8.0's Log footage row let the browser's own

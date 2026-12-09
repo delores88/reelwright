@@ -1235,6 +1235,271 @@ mod by_hand_cases {
         &v["tracks"][0]["items"][i]
     }
 
+    /// 0.9.0 review: the chat changes c2's Clean up and keeps the edit open (a reader that doesn't
+    /// let it be replaced). Let go within a second, the put-back waits for it; held on, the user is
+    /// told plainly, and the next look puts it back once it's let go (before, never).
+    #[cfg(windows)]
+    #[test]
+    fn a_put_back_over_an_edit_the_chat_holds_open_is_tried_again() {
+        let f = Film::new(&base());
+        let path = f.dir().join(FILE);
+        f.chat_edits(None, |v| v["tracks"][0]["items"][1]["effects"]["audio"]["cleanup"] = json!(0.35));
+        let held = crate::replace::tests::hold(&path);
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        });
+        let o = outside_change(f.dir()).expect("seen");
+        release.join().unwrap();
+        assert_eq!(item(&f.disk(), 1)["effects"]["audio"]["cleanup"], json!(1), "{:?}", o.by_hand);
+        // Held on past the retry.
+        f.chat_edits(None, |v| v["tracks"][0]["items"][1]["effects"]["exposure"] = json!(0.9));
+        let held = crate::replace::tests::hold(&path);
+        let o = outside_change(f.dir()).expect("said");
+        let [nk] = o.by_hand.not_kept.as_slice() else { panic!("{:?}", o.by_hand) };
+        assert!(nk.why.contains("another program has it open") && !nk.why.contains("folder"), "{}", nk.why);
+        assert!(outside_change(f.dir()).is_none(), "said again while still held");
+        drop(held);
+        let o = outside_change(f.dir()).expect("tried again once let go");
+        assert!(o.by_hand.kept.iter().any(|k| k.item == "c2" && k.field == "exposure"), "{:?}", o.by_hand);
+        assert_eq!(item(&f.disk(), 1)["effects"]["exposure"], json!(0.2));
+        // The user's save over a held edit says so plainly.
+        let opened = load(f.dir()).unwrap();
+        let _held = crate::replace::tests::hold(&path);
+        let mut user = f.disk();
+        user["tracks"][0]["items"][1]["effects"]["warmth"] = json!(0.1);
+        let e = save(f.dir(), &parse(&serde_json::to_vec(&user).unwrap()).unwrap(), &opened.revision).unwrap_err();
+        assert_eq!(e.kind, "held", "{e:?}");
+    }
+
+    /// 0.9.0 review W1: a put-back already tried for a second while another program holds the edit
+    /// is tried once by each later look. The watcher looks twice a second and the docks before
+    /// every command, all under the lock every film's edit shares: a second's retry each time
+    /// stalled every other film (te measured 19 opens of another film in 5 s instead of about 50).
+    /// The quickest of five looks is measured, so a busy test run can't decide it alone.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_put_back_is_tried_once_by_each_later_look() {
+        use std::time::{Duration, Instant};
+        let f = Film::new(&base());
+        let path = f.dir().join(FILE);
+        f.chat_edits(None, |v| v["tracks"][0]["items"][1]["effects"]["exposure"] = json!(0.9));
+        let held = crate::replace::tests::hold(&path);
+        let t0 = Instant::now();
+        outside_change(f.dir()).expect("said");
+        assert!(t0.elapsed() >= Duration::from_millis(900), "the first look tried for {:?}, not a second", t0.elapsed());
+        let quickest = (0..5)
+            .map(|_| {
+                let t = Instant::now();
+                assert!(outside_change(f.dir()).is_none(), "said again while still held");
+                t.elapsed()
+            })
+            .min()
+            .unwrap();
+        assert!(quickest < Duration::from_millis(300), "a look while it's still held took {quickest:?}");
+        drop(held);
+        let o = outside_change(f.dir()).expect("tried again once let go");
+        assert!(o.by_hand.kept.iter().any(|k| k.item == "c2" && k.field == "exposure"), "{:?}", o.by_hand);
+        assert_eq!(item(&f.disk(), 1)["effects"]["exposure"], json!(0.2));
+    }
+
+    /// W1 as te measured it: film A's put-back is owed and A stays held while the watcher looks at
+    /// it twice a second; film B is opened every 100 ms for 5 s. Timing on a quiet machine:
+    ///   cargo test -p rw-studio --lib held_film_doesnt_stall -- --ignored --test-threads=1 --nocapture
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "timing: run alone"]
+    fn a_held_film_doesnt_stall_another_films_opens() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+        let a = Film::new(&base());
+        let b = Film::new(&base());
+        a.chat_edits(None, |v| v["tracks"][0]["items"][1]["effects"]["exposure"] = json!(0.9));
+        let held = crate::replace::tests::hold(&a.dir().join(FILE));
+        outside_change(a.dir()).expect("said");
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let watcher = {
+            let (dir, stop) = (a.dir().to_path_buf(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = outside_change(&dir);
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            })
+        };
+        let (t0, mut opens, mut waited) = (Instant::now(), 0, Duration::ZERO);
+        while t0.elapsed() < Duration::from_secs(5) {
+            let t = Instant::now();
+            load(b.dir()).unwrap();
+            waited += t.elapsed();
+            opens += 1;
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        stop.store(true, Ordering::Relaxed);
+        watcher.join().unwrap();
+        drop(held);
+        println!("film B: {opens} opens in 5 s, waiting {:.0}% of the time", waited.as_secs_f64() / 5.0 * 100.0);
+        assert!(opens >= 40, "{opens} opens of film B in 5 s");
+    }
+
+    /// 0.9.0 review G2: the chat rewrites c2 without its list while another program holds the edit,
+    /// so the user's Exposure is owed. The docks show the chat's write, with no list for c2, and the
+    /// user changes c2's warmth there: the dock's save lists only "warmth". Once let go, the next
+    /// look puts the user's Exposure back, still listed, and says it kept it (before: Exposure
+    /// stayed the chat's 0.9 and the dock said the chat took it over, which Undo didn't mend). A
+    /// second save from the app's same copy of the edit (it keeps what it sent) carries it too.
+    #[cfg(windows)]
+    #[test]
+    fn a_save_while_a_put_back_is_owed_keeps_the_paths_the_docks_couldnt_show() {
+        for saves in [1, 2] {
+            let f = Film::new(&base());
+            let path = f.dir().join(FILE);
+            f.chat_edits(None, |v| {
+                let e = &mut v["tracks"][0]["items"][1]["effects"];
+                e["exposure"] = json!(0.9);
+                e.as_object_mut().unwrap().remove(byhand::BY_HAND);
+            });
+            let held = crate::replace::tests::hold(&path);
+            let o = outside_change(f.dir()).expect("said");
+            assert!(!o.by_hand.not_kept.is_empty(), "{:?}", o.by_hand);
+            drop(held);
+            // The docks read the chat's write; each change lists warmth on c2, as byhand.ts does.
+            let opened = load(f.dir()).unwrap();
+            let (mut mine, mut revision) = (serde_json::to_value(opened.timeline.unwrap()).unwrap(), opened.revision);
+            for n in 1..=saves {
+                let e = &mut mine["tracks"][0]["items"][1]["effects"];
+                e["warmth"] = json!(0.1 * f64::from(n));
+                e[byhand::BY_HAND] = json!(["warmth"]);
+                revision = save(f.dir(), &serde_json::from_value(mine.clone()).unwrap(), &revision).unwrap().revision;
+            }
+            let o = outside_change(f.dir()).expect("looked");
+            assert!(o.by_hand.released.is_empty(), "{saves} saves: said as released: {:?}", o.by_hand.released);
+            assert!(o.by_hand.kept.iter().any(|k| k.item == "c2" && k.field == "exposure"), "{saves} saves: {:?}", o.by_hand);
+            let c2 = item(&f.disk(), 1).clone();
+            assert_eq!(c2["effects"]["exposure"], json!(0.2), "{saves} saves");
+            assert_eq!(c2["effects"][byhand::BY_HAND], json!(["audio.cleanup", "exposure", "warmth"]), "{saves} saves");
+            assert_eq!(c2["effects"]["warmth"], json!(0.1 * f64::from(saves)));
+        }
+    }
+
+    /// G2's other side: a path the docks did show (the chat's write listed it) and the user took
+    /// off in a dock while the put-back was owed stays off: the save doesn't put it back.
+    #[cfg(windows)]
+    #[test]
+    fn a_release_in_a_dock_while_a_put_back_is_owed_stays_a_release() {
+        let f = Film::new(&base());
+        let path = f.dir().join(FILE);
+        f.chat_edits(None, |v| v["tracks"][0]["items"][1]["effects"]["exposure"] = json!(0.9));
+        let held = crate::replace::tests::hold(&path);
+        outside_change(f.dir()).expect("said");
+        drop(held);
+        let opened = load(f.dir()).unwrap();
+        let mut mine = serde_json::to_value(opened.timeline.unwrap()).unwrap();
+        // Let the AI set Clean up: off the list, the value as it is.
+        mine["tracks"][0]["items"][1]["effects"][byhand::BY_HAND] = json!(["exposure"]);
+        save(f.dir(), &serde_json::from_value(mine).unwrap(), &opened.revision).unwrap();
+        let o = outside_change(f.dir()).expect("looked");
+        assert!(o.by_hand.kept.iter().any(|k| k.field == "exposure"), "{:?}", o.by_hand);
+        let c2 = item(&f.disk(), 1).clone();
+        assert_eq!((c2["effects"]["exposure"].clone(), c2["effects"][byhand::BY_HAND].clone()), (json!(0.2), json!(["exposure"])));
+    }
+
+    type Writer = std::sync::Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>;
+
+    /// The chat's next write as the reviewer's holding writer makes it (contrast 0.77 on c2): it
+    /// takes hold of the edit as the app's copy is written, and writes 300 ms into the retries.
+    #[cfg(windows)]
+    fn chat_holds_and_writes(f: &Film) -> Writer {
+        let mut v = f.disk();
+        v["tracks"][0]["items"][1]["effects"]["contrast"] = json!(0.77);
+        let (path, bytes) = (f.dir().join(FILE), serde_json::to_vec_pretty(&v).unwrap());
+        let writer = Writer::default();
+        let w = writer.clone();
+        WHILE_WRITING.lock().unwrap().insert(
+            f.dir().to_path_buf(),
+            Box::new(move || *w.lock().unwrap() = Some(crate::replace::tests::write_while_holding(&path, bytes, std::time::Duration::from_millis(300)))),
+        );
+        writer
+    }
+    fn written(w: Writer) {
+        w.lock().unwrap().take().expect("the app wrote its copy").join().unwrap();
+    }
+
+    /// 0.9.0 review M1 (H1): the put-back is tried again while the chat holds the edit, and the chat
+    /// writes it 300 ms in (as Python's open "r+" or a .NET writer does), then lets go. Its write
+    /// stays; the next look puts the user's value back on it.
+    #[cfg(windows)]
+    #[test]
+    fn a_chat_write_during_a_held_put_back_is_never_replaced() {
+        let f = Film::new(&base());
+        f.chat_edits(None, |v| v["tracks"][0]["items"][1]["effects"]["exposure"] = json!(0.9));
+        let chat = chat_holds_and_writes(&f);
+        let o = outside_change(f.dir());
+        written(chat);
+        assert!(o.is_none(), "{o:?}");
+        assert_eq!(item(&f.disk(), 1)["effects"]["contrast"], json!(0.77), "the chat's write was replaced");
+        let o = outside_change(f.dir()).expect("its write is looked at");
+        assert!(o.by_hand.kept.iter().any(|k| k.field == "exposure"), "{:?}", o.by_hand);
+        let c2 = item(&f.disk(), 1).clone();
+        assert_eq!((c2["effects"]["contrast"].clone(), c2["effects"]["exposure"].clone()), (json!(0.77), json!(0.2)));
+    }
+
+    /// M1 (H3): the user's save is tried again while the chat holds the edit, and the chat writes it
+    /// 300 ms in. The save is refused as stale (the dock reloads); the chat's write stays.
+    #[cfg(windows)]
+    #[test]
+    fn a_chat_write_during_a_held_save_is_never_replaced() {
+        let f = Film::new(&base());
+        let opened = load(f.dir()).unwrap();
+        let mut user = f.disk();
+        user["tracks"][0]["items"][0]["effects"]["warmth"] = json!(0.1);
+        let chat = chat_holds_and_writes(&f);
+        let r = save(f.dir(), &parse(&serde_json::to_vec(&user).unwrap()).unwrap(), &opened.revision);
+        written(chat);
+        assert_eq!(r.map(|_| ()).unwrap_err().kind, "stale");
+        assert_eq!(item(&f.disk(), 1)["effects"]["contrast"], json!(0.77), "the chat's write was replaced");
+    }
+
+    /// S2 (H4): the put-back is held past the retry and the docks reload the chat's write. The
+    /// file is let go, and a dock save made from the chat's write lands before the next look: it
+    /// changed c2's Clean up (the user's again) and c1's warmth. The next look still puts back the
+    /// Exposure the chat changed, and keeps the save's own values.
+    #[cfg(windows)]
+    #[test]
+    fn a_dock_save_before_the_next_look_keeps_the_owed_put_back() {
+        let f = Film::new(&base());
+        let path = f.dir().join(FILE);
+        f.chat_edits(None, |v| {
+            v["tracks"][0]["items"][1]["effects"]["exposure"] = json!(0.9);
+            v["tracks"][0]["items"][1]["effects"]["audio"]["cleanup"] = json!(0.35);
+        });
+        let held = crate::replace::tests::hold(&path);
+        let o = outside_change(f.dir()).expect("said");
+        assert_eq!(o.by_hand.not_kept.len(), 2, "{:?}", o.by_hand);
+        // The docks reload what the chat wrote (the app's listener does on every outside change).
+        let opened = load(f.dir()).unwrap();
+        drop(held);
+        let mut user = f.disk();
+        user["tracks"][0]["items"][1]["effects"]["audio"]["cleanup"] = json!(0.7);
+        user["tracks"][0]["items"][0]["effects"]["warmth"] = json!(0.1);
+        save(f.dir(), &parse(&serde_json::to_vec(&user).unwrap()).unwrap(), &opened.revision).unwrap();
+        let o = outside_change(f.dir()).expect("the next look puts it back");
+        assert_eq!(o.by_hand.kept.iter().map(|k| (k.item.as_str(), k.field.as_str())).collect::<Vec<_>>(), [("c2", "exposure")], "{:?}", o.by_hand);
+        assert!(o.by_hand.released.is_empty() && o.by_hand.replaced.is_empty(), "{:?}", o.by_hand);
+        let now = f.disk();
+        assert_eq!(item(&now, 1)["effects"]["exposure"], json!(0.2));
+        assert_eq!(item(&now, 1)["effects"]["audio"]["cleanup"], json!(0.7), "the user's save was undone");
+        assert_eq!(item(&now, 0)["effects"]["warmth"], json!(0.1));
+        assert!(outside_change(f.dir()).is_none(), "looked at again");
+        // Undo takes back the save (to the chat's write it was made from), then the chat's write;
+        // never to an edit that wasn't there.
+        let c2 = |o: Undone| serde_json::to_value(o.timeline.unwrap()).unwrap()["tracks"][0]["items"][1]["effects"].clone();
+        let fx = c2(undo(f.dir()).unwrap());
+        assert_eq!((fx["exposure"].clone(), fx["audio"]["cleanup"].clone()), (json!(0.9), json!(0.35)));
+        let fx = c2(undo(f.dir()).unwrap());
+        assert_eq!((fx["exposure"].clone(), fx["audio"]["cleanup"].clone()), (json!(0.2), json!(1)));
+    }
+
     /// Finding 1. The chat speeds c1 up to 1x and closes the gap (c2 moves up to 2 s), and sets
     /// c2's Clean up. Putting 0.5x back would make c1 overlap c2, so it can't be kept; c2's Clean up
     /// has nothing to do with that and is put back, and the user is told about both.
@@ -1477,7 +1742,8 @@ fn a_chat_that_keeps_its_own_copy_of_the_edit_leaves_one_undo_step() {
 /// docs/SETTINGS.md, the film chat's reference for every setting: each control the docks pin
 /// (app/src/state/byhand.ts: SPOTS and the Edit inspector's fields) has an entry; each entry is a
 /// field the files really have (Finish's `Edits` for effects paths, a clip, title or picture for
-/// `item.` paths, the edit for its top); and every setting Finish's `Edits` has is in it.
+/// `item.` paths, the edit for its top, film.json's keys for the film); and every setting Finish's
+/// `Edits` has is in it.
 #[test]
 fn the_settings_reference_covers_every_control_and_names_real_fields() {
     const DOC: &str = include_str!("../../../../docs/SETTINGS.md");
@@ -1542,6 +1808,9 @@ fn the_settings_reference_covers_every_control_and_names_real_fields() {
             true
         } else if section.starts_with("The film's view") {
             has(&view, path)
+        } else if section.starts_with("The film") {
+            // film.json's own keys (0.9.0): those the app keeps as set by hand, and their list.
+            crate::film02::FILM_KEYS.contains(path) || *path == "set_by_hand"
         } else {
             has(&edits, path)
         };

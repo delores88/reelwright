@@ -275,6 +275,82 @@ pub fn keep(before: &Value, after: &mut Value, fits: impl Fn(&Value) -> Result<(
     out
 }
 
+/// The keeper's base after the user saved the edit over a chat write whose put-back is still owed
+/// (another program held the file when it was looked at). `base` is the edit before the chat's
+/// write, `chat` that write, `saved` the user's save, made from it: all as JSON. The save's own
+/// changes count as the user's, so the next look puts back only what the chat changed: a listed
+/// value the save changed from the chat's is taken into the base, and a path the save took off a
+/// list the chat's write still had is the user's own release. Saved more than once, each save's
+/// base is the one before.
+pub fn owed_base(base: &Value, chat: &Value, saved: &Value) -> Value {
+    let mut out = base.clone();
+    let find = |t: &Value, id: &str| items(t).find(|i| i.get("id").and_then(Value::as_str) == Some(id)).cloned();
+    for was in items(base) {
+        let hand = hand_of(was);
+        let id = was.get("id").and_then(Value::as_str).unwrap_or_default();
+        // An item the chat's write took away is said as replaced on the next look, as before.
+        let (false, Some(c)) = (hand.is_empty(), find(chat, id)) else { continue };
+        let o = find_mut(&mut out, id).expect("an item of the base");
+        let Some(s) = find(saved, id) else {
+            // The user's save took it away: nothing of it is owed.
+            o["effects"][BY_HAND] = json!([]);
+            continue;
+        };
+        let chat_listed = c.get("effects").and_then(|e| e.get(BY_HAND)).is_some_and(Value::is_array);
+        let (chat_hand, saved_hand) = (hand_of(&c), hand_of(&s));
+        let mut owed = Vec::new();
+        for path in hand {
+            if !saved_hand.contains(&path) && chat_listed && chat_hand.contains(&path) {
+                continue;
+            }
+            if !same(value_at(&c, &path), value_at(&s, &path)) {
+                put(o, &path, value_at(&s, &path));
+            }
+            owed.push(path);
+        }
+        o["effects"][BY_HAND] = json!(owed);
+    }
+    out
+}
+
+/// The paths still owed to the user that a dock save made from `chat` (the edit on disk, whose
+/// put-back is owed: another program held the file) can't carry, put on `saved`'s lists. A path
+/// the user set by hand in `base` (the keeper's base) is one when the save's item doesn't list it
+/// and the docks couldn't show it: the chat's write left the item's list out (so the docks show
+/// no pin to release it with), or an earlier save put it there for them (`hidden`; the app keeps
+/// its own copy of what it saved). Without it the next look would read the save's list as a
+/// release. A path the docks did show (the chat listed it) and the save left off is the user's
+/// release, and stays off. Returns the paths put on, as (item, path).
+pub fn owed_lists(base: &Value, chat: &Value, saved: &mut Value, hidden: &[(String, String)]) -> Vec<(String, String)> {
+    let mut added = Vec::new();
+    for was in items(base) {
+        let hand = hand_of(was);
+        let id = was.get("id").and_then(Value::as_str).unwrap_or_default();
+        let Some(c) = items(chat).find(|i| i.get("id").and_then(Value::as_str) == Some(id)) else { continue };
+        let chat_listed = c.get("effects").and_then(|e| e.get(BY_HAND)).is_some_and(Value::is_array);
+        let chat_hand = hand_of(c);
+        let Some(s) = find_mut(saved, id) else { continue };
+        let mut list = hand_of(s);
+        let mut more = false;
+        for path in hand {
+            let unseen = !chat_listed || (chat_hand.contains(&path) && hidden.iter().any(|(i, p)| i == id && *p == path));
+            if unseen && !list.contains(&path) {
+                list.push(path.clone());
+                added.push((id.to_owned(), path));
+                more = true;
+            }
+        }
+        if more {
+            list.sort();
+            if !s.get("effects").is_some_and(Value::is_object) {
+                s["effects"] = json!({});
+            }
+            s["effects"][BY_HAND] = json!(list);
+        }
+    }
+    added
+}
+
 /// The paths a dock sets as one change: Edit's Speed sets a clip's speed and, when the clip would
 /// run into the next one, trims its end; on the clip and on its linked half. They go back together.
 pub const TIMING: [&str; 2] = ["item.speed", "item.out"];
@@ -322,6 +398,25 @@ mod tests {
         let mut after = edit(json!([{ "id": "c1", "kind": "clip", "speed": 2.0, "effects": { "exposure": 0.9, "set_by_hand": ["item.speed"] } }]));
         let r = keep(&before, &mut after, |_| Ok(()));
         assert_eq!((r.released.len(), r.relisted.len(), after["tracks"][0]["items"][0]["effects"]["exposure"].clone()), (1, 0, json!(0.9)));
+    }
+
+    /// 0.9.0 review S2: the chat set c1's exposure (listed) and warmth (listed) and the put-back was
+    /// held; the user then saved from the chat's write: warmth changed in the dock, contrast taken
+    /// off the list. The next look puts back exposure only.
+    #[test]
+    fn a_save_over_an_owed_put_back_keeps_its_own_changes() {
+        let fx = |e: f64, w: f64, c: f64, list: Value| json!([{ "id": "c1", "kind": "clip", "effects": { "exposure": e, "warmth": w, "contrast": c, "set_by_hand": list } }, { "id": "c2", "kind": "clip", "effects": { "exposure": 0.1, "set_by_hand": ["exposure"] } }]);
+        let base = edit(fx(0.4, 0.2, 0.3, json!(["contrast", "exposure", "warmth"])));
+        let chat = edit(fx(0.9, 0.8, 0.3, json!(["contrast", "exposure", "warmth"])));
+        let mut saved = edit(fx(0.9, 0.5, 0.3, json!(["exposure", "warmth"])));
+        saved["tracks"][0]["items"].as_array_mut().unwrap().pop();
+        let owed = owed_base(&base, &chat, &saved);
+        assert_eq!(owed["tracks"][0]["items"][0]["effects"], json!({ "exposure": 0.4, "warmth": 0.5, "contrast": 0.3, "set_by_hand": ["exposure", "warmth"] }));
+        assert_eq!(owed["tracks"][0]["items"][1]["effects"]["set_by_hand"], json!([]), "c2, taken away by the save, owes nothing");
+        let r = keep(&owed, &mut saved, |_| Ok(()));
+        assert_eq!(r.kept.iter().map(|k| k.field.as_str()).collect::<Vec<_>>(), ["exposure"]);
+        assert!(r.released.is_empty() && r.replaced.is_empty(), "{r:?}");
+        assert_eq!(saved["tracks"][0]["items"][0]["effects"]["warmth"], json!(0.5));
     }
 
     /// 0.8.3 (K7): a `set_by_hand` that isn't a list (null, a string) is a list left out, not an

@@ -22,6 +22,7 @@ mod assets;
 mod capture;
 mod director;
 mod film02;
+mod finish_file;
 mod finishing;
 mod harness;
 mod jobs;
@@ -765,6 +766,8 @@ fn main() {
         .manage(timeline::Timelines::default())
         .manage(capture::Capture::default())
         .manage(view::ViewWatch::default())
+        .manage(finish_file::FinishWatch::default())
+        .manage(onboarding::Logins::default())
         .setup(|app| {
             update_helper::confirm_launch();
             // The window is made hidden (from tauri.conf.json, with the camera allowed for the app's
@@ -775,6 +778,7 @@ fn main() {
             timeline::watch(app.handle().clone());
             capture::watch(app.handle().clone());
             view::watch(app.handle().clone());
+            finish_file::watch(app.handle().clone());
             Ok(())
         })
         .on_window_event(window::follow)
@@ -836,6 +840,9 @@ fn main() {
             timeline::timeline_import,
             timeline::timeline_undo,
             timeline::timeline_made,
+            finish_file::finish_settings_get,
+            finish_file::finish_settings_set,
+            finish_file::finish_settings_close,
             this_computer,
             list_helpers,
             helper_preview,
@@ -939,6 +946,7 @@ fn main() {
             film02::film_look,
             film02::film_format_set,
             film02::film_captions_set,
+            film02::film_settings_set,
             film02::film_post_text,
             jobs::film_stop,
             jobs::jobs_list,
@@ -995,6 +1003,11 @@ fn main() {
             update_auto_check,
             onboarding::ai_programs,
             onboarding::open_install_page,
+            onboarding::ai_login_start,
+            onboarding::ai_login_state,
+            onboarding::ai_login_code,
+            onboarding::ai_login_cancel,
+            onboarding::ai_login_open_page,
             report::report_prepare,
             report::report_save,
             report::report_open_page,

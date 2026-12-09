@@ -18,6 +18,8 @@ tempfile = "3"
 time = { version = "0.3", features = ["formatting", "parsing"] }
 unicode-segmentation = "1"
 windows-sys = { version = "0.61", features = ["Win32_Foundation","Win32_Security","Win32_System_Pipes","Win32_System_Threading","Win32_System_JobObjects","Win32_Storage_FileSystem","Win32_System_Console"] }
+# A pasted sign-in code is wiped from memory once written to the program (login.rs).
+zeroize = "1"
 
 
 [[test]]

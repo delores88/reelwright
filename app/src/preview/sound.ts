@@ -191,3 +191,12 @@ async function pixabay(path: string, ask: PixabayAsk): Promise<unknown> {
 }
 
 export const previewSoundCalls = () => structuredClone(calls);
+/** The film's chat changes the mix in its settings (`rw film mix` or state.json), without the mixer knowing: `edit` on a copy. */
+export function chatChangesMix(path: string, edit: (m: MixSettings) => void) {
+  const m = structuredClone(mixOf(path)) as MixSettings;
+  edit(m);
+  mixes[path] = m;
+  return structuredClone(m);
+}
+/** The mix as the film keeps it. */
+export const mixNow = (path: string) => structuredClone(mixOf(path));

@@ -15,7 +15,7 @@
 // ?scriptgate=draft: the sample film's script review is a pending 0.3 first draft (preview/draft.ts).
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { DirectorTurn, JobView, Note, OpinionJob, OpinionReport, PreparedReport, ReportClient, ReviewPolicies, ScopeSize, ScriptReview, StageId, Writer } from "../engine";
+import type { DirectorTurn, JobView, LoginView, Note, OpinionJob, OpinionReport, PreparedReport, ReportClient, ReviewPolicies, ScopeSize, ScriptReview, StageId, Writer } from "../engine";
 import { details, issuesChat, library, LIBRARY_CHAT, NOTES, PROVIDERS, REVIEW_CHAT, ROOT, sampleJob, sampleReview, sampleScenes, sampleSelectionId, shortScenes, START_CHAT, TYPED_QID, WRITER_QID } from "./sample";
 import * as s3 from "./slice3";
 import * as s4p from "./slice4";
@@ -26,6 +26,7 @@ import * as txp from "./transcript";
 import * as f02 from "./film02";
 import * as tlp from "./timeline";
 import * as capp from "./capture";
+import * as ffp from "./finishfile";
 import { e3Audio, e3Board, e3Film, e3Open, isE3, loadE3 } from "./e3";
 import { draftReview, isDraftGate } from "./draft";
 import { e2eChat, e2eFilm, e2eJob, e2eMedia, e2eNotes, e2eOpen, e2eReview, isE2E, loadReceipt } from "./e2e";
@@ -47,6 +48,45 @@ const stageBusy = <T extends { name: string }>(scenes: T[]): T[] =>
       }))
     : scenes;
 const busyNotes = (): Note[] => (busy() ? [{ n: 5, t: 3, text: "Use https://example.com/footage/OpeningShotTakeThreeTheLongVersion.mp4 for the opening, and hold it a beat longer before the title and the music come in", state: "act" }] : []);
+
+/** The film chats' turns the preview was sent (harness_send). */
+const harnessSends: { path: string; text: string; at: number }[] = [];
+/** The film last opened (film_open), for the checks. */
+let filmOpened = "";
+/**
+ * Sign in to Claude or Codex in the app (0.8.3, onboarding.rs ai_login_*): the preview's stand-in for the provider's
+ * own sign-in program. It shows its page 300 ms after it starts; the headless checks approve it in the "browser" with
+ * window.__signin.approve(), run out its time with .timeout(), and read what was asked (starts, pages opened, cancels,
+ * codes passed on). A provider signed in here stays signed in for the page's life. .elsewhere() signs the provider in
+ * without the sign-in hearing of it (approved at the moment it was cancelled, say). As in the app, the page's address
+ * (with its state) stays with the "program": the window is only told that there is one.
+ */
+const signedInNow = new Set<string>();
+let previewLogin: LoginView | null = null;
+let previewPage: string | null = null;
+const loginWaits = (v: LoginView | null) => !!v && (v.phase === "starting" || v.phase === "waiting" || v.phase === "checking");
+const signinHooks = {
+  starts: [] as string[],
+  pages: [] as string[],
+  cancels: 0,
+  codes: 0,
+  approve() {
+    if (!previewLogin || !loginWaits(previewLogin)) return false;
+    previewLogin = { ...previewLogin, phase: "signed_in" };
+    signedInNow.add(previewLogin.provider);
+    return true;
+  },
+  timeout() {
+    if (!previewLogin || !loginWaits(previewLogin)) return false;
+    previewLogin = { ...previewLogin, phase: "timed_out" };
+    return true;
+  },
+  elsewhere(id: string) {
+    signedInNow.add(id);
+  },
+};
+(window as { __signin?: unknown }).__signin = signinHooks;
+const PREVIEW_CODE = "preview-code#preview-state";
 
 /** Questions waiting in simulated makes, by question id. */
 const asked = new Map<string, () => void>();
@@ -557,6 +597,10 @@ export function installPreview() {
     },
     /** What a film's view file holds (null without one). */
     viewFile: (path = viewFilm) => structuredClone(viewFiles.get(path) ?? null),
+    /** Finish's settings files and the chat's writes to them (preview/finishfile.ts). */
+    ...ffp.hooks,
+    /** film.json's own values and the chat's writes to them (preview/film02.ts). */
+    ...f02.hooks,
     /** Another editor changes a line of the script on disk; the review on screen still shows the old one. */
     editScriptElsewhere: async (text: string, path = lastReviewed) => {
       const r = await reviewOf(path);
@@ -607,6 +651,13 @@ export function installPreview() {
     },
     /** Every music and mix call (preview/sound.ts). */
     soundCalls: () => snd.previewSoundCalls(),
+    /** The film chats' turns sent (harness_send), oldest first: the text and when. */
+    harnessSends: () => structuredClone(harnessSends),
+    /** The film last opened. */
+    filmOpened: () => filmOpened,
+    /** The chat sets the film mix's narration level (preview/sound.ts), as `rw film mix` would. */
+    chatSetsNarration: (path: string, gain: number) => snd.chatChangesMix(path, (m) => void (m.narration = { ...m.narration, gain })),
+    mixNow: (path: string) => snd.mixNow(path),
     /** Every Director text sent (with its preamble) and every tray and asset call (preview/tray.ts). */
     tray: () => trayp.previewTray(),
     /** The running job says how far it has got (its next frame, or `text`), as the engine's film-job does. */
@@ -725,6 +776,8 @@ export function installPreview() {
       // The edit timeline (0.7.0, preview/timeline.ts), before the clip media and levels below.
       const edit = await tlp.answer(cmd, args);
       if (edit !== undefined) return edit;
+      const finishSettings = ffp.answer(cmd, args);
+      if (finishSettings !== undefined) return finishSettings;
       const two = await f02.answer(cmd, args);
       if (two !== undefined) return two;
       const taking = await capp.answer(cmd, args);
@@ -868,6 +921,7 @@ export function installPreview() {
           return f02.withSubtitles(String(args.path), details(String(args.path)));
         case "film_open": {
           const path = String(args.path);
+          filmOpened = path;
           if (isE2E(path)) return await e2eOpen();
           if (isE3(path)) return e3Open();
           const name = path.split("\\").pop() ?? "";
@@ -890,11 +944,60 @@ export function installPreview() {
         case "providers_list": {
           // ?providers=one: only Claude is signed in (one subscription is always enough; no second opinion is offered).
           // ?claude=signedout|expired|missing: Claude Code is not signed in, has an expired sign-in, or is not installed (Codex stays signed in).
-          const claude = q.get("claude");
+          // A provider signed in with Sign in (ai_login_*) reads as signed in from then on.
+          const claude = signedInNow.has("claude") ? null : q.get("claude");
           const out = (p: (typeof PROVIDERS)[number]) => ({ ...p, signed_in: false, models: [], source: claude === "expired" ? "Sign-in expired" : claude === "missing" ? "Model catalog unavailable" : "Sign-in required" });
-          if (claude && claude !== "ok") return PROVIDERS.map((p) => (p.id === "claude" ? out(p) : p));
-          return q.get("providers") === "one" ? PROVIDERS.map((p) => (p.id === "codex" ? { ...p, signed_in: false } : p)) : PROVIDERS;
+          // With both, neither is signed in (Auto then names Claude, the default).
+          let list = claude && claude !== "ok" ? PROVIDERS.map((p) => (p.id === "claude" ? out(p) : p)) : PROVIDERS;
+          if (q.get("providers") === "one" && !signedInNow.has("codex")) list = list.map((p) => (p.id === "codex" ? { ...p, signed_in: false, models: [], source: "Sign-in required" } : p));
+          return list;
         }
+        case "ai_login_start": {
+          const id = args.id === "codex" ? "codex" : "claude";
+          const name = (p: string) => (p === "codex" ? "Codex" : "Claude Code");
+          if (previewLogin && loginWaits(previewLogin)) {
+            if (previewLogin.provider === id) return { ...previewLogin };
+            throw { kind: "busy", title: `The ${name(previewLogin.provider)} sign-in is still open`, detail: "Reelwright signs in to one program at a time.", fix: `Finish or cancel the ${name(previewLogin.provider)} sign-in, then try again.` };
+          }
+          signinHooks.starts.push(id);
+          const view: LoginView = { provider: id, phase: "starting", why: null, page: false, can_paste: false, refused: 0, said: null, limit_seconds: 600 };
+          previewLogin = view;
+          previewPage = null;
+          setTimeout(() => {
+            if (previewLogin !== view) return;
+            previewPage = id === "claude" ? "https://claude.ai/oauth/authorize?state=preview-page-state" : "https://auth.openai.com/oauth/authorize?state=preview-page-state";
+            previewLogin = { ...view, phase: "waiting", page: true, can_paste: id === "claude" };
+          }, 300);
+          return { ...view };
+        }
+        case "ai_login_state":
+          return previewLogin ? { ...previewLogin } : null;
+        case "ai_login_code": {
+          const v = previewLogin;
+          if (!v || !loginWaits(v) || !v.can_paste) throw { kind: "ended", title: "This sign-in has ended", detail: "It is not waiting for a code any more.", fix: "Start the sign-in again." };
+          signinHooks.codes++;
+          const right = String(args.code).trim() === PREVIEW_CODE;
+          const checking: LoginView = { ...v, phase: "checking", said: null };
+          previewLogin = checking;
+          setTimeout(() => {
+            if (previewLogin !== checking) return;
+            if (right) {
+              previewLogin = { ...checking, phase: "signed_in" };
+              signedInNow.add(checking.provider);
+            } else previewLogin = { ...checking, phase: "waiting", refused: checking.refused + 1, said: "That doesn't look like the full code. Copy all of it, including the # in the middle." };
+          }, 400);
+          return { ...checking };
+        }
+        case "ai_login_cancel":
+          if (previewLogin && loginWaits(previewLogin)) {
+            signinHooks.cancels++;
+            previewLogin = { ...previewLogin, phase: "cancelled" };
+          }
+          return previewLogin ? { ...previewLogin } : null;
+        case "ai_login_open_page":
+          if (!previewPage || !previewLogin || !loginWaits(previewLogin)) throw { kind: "ended", title: "The sign-in page is not open", detail: "This sign-in has ended.", fix: "Start the sign-in again." };
+          signinHooks.pages.push(previewPage);
+          return null;
         case "ai_programs":
           return [
             { id: "claude", name: "Claude Code", found: q.get("claude") !== "missing", version: q.get("claude") === "missing" ? null : "2.1.330", install_page: "https://code.claude.com/docs/en/setup" },
@@ -953,6 +1056,8 @@ export function installPreview() {
         case "harness_media": {
           const file = (args as { file: string }).file;
           if (file.startsWith("work/.live/")) return { path: `/live/${file.split("/").pop()}`, modified_ms: 1 };
+          // ?camlog=1: the chat-made clip is S-Log3 footage, as its camera file would say.
+          if (q.get("camlog") === "1" && file === "out/reelwright-launch-16x9.mp4") return { path: "/preview-clip.mp4", modified_ms: 1, log: "slog3_cine" };
           throw { title: "Not in the preview" };
         }
         case "harness_levels":
@@ -991,9 +1096,12 @@ export function installPreview() {
         case "harness_send": {
           // Preview only (?chats=1): the film's chat answers as Codex does, each step coming in as the
           // engine's film-harness event (what it is doing now, in the words the harness sends), then its reply.
+          // Each turn is kept for the checks (harnessSends), and lasts ?turnms= when that is given.
           if (q.get("chats") !== "1") throw { title: "No film session in the preview" };
           const path = String(args.path);
           const rid = String(args.requestId);
+          const began = Date.now();
+          harnessSends.push({ path, text: String(args.text), at: began });
           const steps: [string, string][] = [
             ["commandExecution", "Read brief.md"],
             ["commandExecution", "Listed the files in assets"],
@@ -1004,6 +1112,8 @@ export function installPreview() {
             await new Promise((r) => setTimeout(r, 120));
             await emit("film-harness", { path, request_id: rid, event: { event: "activity", provider: args.provider, tool, action } });
           }
+          const turn = Number(q.get("turnms") ?? 0);
+          if (turn > Date.now() - began) await new Promise((go) => setTimeout(go, turn - (Date.now() - began)));
           if (q.get("hold") === "1") await new Promise<void>((done) => (releaseChat = done));
           return { request_id: rid, chat: String(args.chat ?? ""), provider: String(args.provider), text: String(args.text), reply: "The first clip is a little brighter now.", status: "completed", detail: "", started_ms: Date.now(), version: null, artifacts: [] };
         }

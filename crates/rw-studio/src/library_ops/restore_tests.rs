@@ -59,6 +59,23 @@ impl Scratch {
         )?;
         Ok(Self(dir))
     }
+    /// A second drive's root permissions as Windows sets them: Authenticated Users may modify,
+    /// and only a folder's owner may change its permissions.
+    fn drive() -> Result<Self> {
+        let dir = tempfile::tempdir()?;
+        icacls(
+            dir.path(),
+            &[
+                "/inheritance:r",
+                "/grant:r",
+                "*S-1-5-18:(OI)(CI)F",
+                "*S-1-5-32-544:(OI)(CI)F",
+                "*S-1-5-11:(OI)(CI)M",
+                "*S-1-5-32-545:(OI)(CI)RX",
+            ],
+        )?;
+        Ok(Self(dir))
+    }
     pub(super) fn path(&self) -> &Path {
         self.0.path()
     }
@@ -517,6 +534,78 @@ fn a_delete_that_does_not_finish_leaves_readable_films() -> Result<()> {
         }
     }
     println!("Stopped batch: Second, Third and Fourth stay; Fifth, staged and sealed (nested ACL while sealed: {sealed}), came back at Refresh.");
+    ensure!(problems.is_empty(), "{}", problems.join("; "));
+    Ok(())
+}
+
+/// (f) A film the user can open and change, but whose permissions they can't change: on a second
+/// drive with Windows' own permissions, a film another account or an elevated tool made. It comes
+/// back, from a delete that never moved it and from the Recycle Bin's Restore, shows in the
+/// Library (an added folder too), and can be deleted again. Its permissions stay as they are, as
+/// in 0.8.2. An OWNER RIGHTS entry on the film stands in for the other account: it takes the
+/// owner's right to change permissions.
+#[test]
+fn a_film_whose_permissions_cant_be_changed_still_comes_back() -> Result<()> {
+    let mut problems = Vec::new();
+    for case in ["never moved", "restored", "added folder, restored"] {
+        let scratch = Scratch::drive()?;
+        let root = scratch.path().join("films");
+        let state = scratch.path().join("state");
+        fs::create_dir(&root)?;
+        let added = case.starts_with("added");
+        let original = if added {
+            scratch.path().join("elsewhere").join("Their film")
+        } else {
+            root.join("Their film")
+        };
+        film(&original)?;
+        icacls(&original, &["/grant", "*S-1-3-4:(OI)(CI)M"])?;
+        let mut index = Library::open(&root, &state)?;
+        if added {
+            index.add_folder(&original)?;
+        }
+        index.rebuild()?;
+        let id = windows_mutations::folder_id(&original)?;
+        if case == "never moved" {
+            // What a delete leaves when its move into staging fails (a file in the film open
+            // in another program).
+            let stage = tempfile::Builder::new().prefix(".rw-recycle-").tempdir_in(&root)?.keep();
+            let control = stage_control(&stage)?;
+            set_stage_sealed(&control, false)?;
+            index.plan_recycle(&id, &original, &stage, &windows_mutations::id_for_handle(&control)?)?;
+        } else {
+            delete(&mut index, &root, &[&original])?;
+            let (_, staged) = staging(&state, &id, &original)?;
+            let bin = windows_mutations::moved_path(&original, &id)?
+                .context("the film is not in the Recycle Bin")?;
+            shell_restore(&bin)?;
+            wait_restored(&original, &staged)?;
+        }
+        let library = crate::library::scan_index(&root, false, &mut index)?;
+        if windows_mutations::folder_id(&original).ok().as_deref() != Some(id.as_str())
+            || !readable(&original)
+        {
+            problems.push(format!("{case}: the film isn't back, readable"));
+        }
+        if !library.films.iter().any(|f| f.selection_id == id) {
+            problems.push(format!("{case}: the film isn't in the Library"));
+        }
+        if recycles(&state)?.get(&id).is_some() {
+            problems.push(format!("{case}: the recycle record outlived the film's return"));
+        }
+        match delete(&mut index, &root, &[&original]) {
+            // Put it back, so nothing is left in the Recycle Bin.
+            Ok(_) => {
+                let (_, staged) = staging(&state, &id, &original)?;
+                let bin = windows_mutations::moved_path(&original, &id)?
+                    .context("the film is not in the Recycle Bin")?;
+                shell_restore(&bin)?;
+                wait_restored(&original, &staged)?;
+                crate::library::scan_index(&root, false, &mut index)?;
+            }
+            Err(e) => problems.push(format!("{case}: it can't be deleted again ({e:#})")),
+        }
+    }
     ensure!(problems.is_empty(), "{}", problems.join("; "));
     Ok(())
 }

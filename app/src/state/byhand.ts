@@ -5,7 +5,7 @@
 // with `item.` (`item.speed`, `item.muted`). The list is sorted, and left out when it's empty.
 //
 // This module is the table of paths and plain helpers; state/pins.ts keeps the docks' view of it.
-import { LOGS, type Edits } from "./finish";
+import { FORMATS, LOGS, type Edits } from "./finish";
 
 export const BY_HAND = "set_by_hand";
 
@@ -75,6 +75,9 @@ export const SPOTS: Spot[] = [
   at("motion.blur", "Blur boxes", "pic", none),
   at("motion.speed", "Speed", "pic", (v) => `${n(v) || 1}x`, undefined, { finishOnly: true }),
   at("motion.smooth", "Smooth slow motion", "pic", (v) => (v ? "on" : "off"), undefined, { finishOnly: true }),
+  // Finish's trim (0.9.0: in the clip's settings file, like the rest).
+  at("start", "Trim In", "pic", (v) => (typeof v === "number" ? secs(v) : "the start"), undefined, { finishOnly: true }),
+  at("end", "Trim Out", "pic", (v) => (typeof v === "number" ? secs(v) : "the end"), undefined, { finishOnly: true }),
   at("gain_db", "Volume", "snd", db),
   at("fade_in", "Fade in", "snd", secs),
   at("fade_out", "Fade out", "snd", secs),
@@ -110,6 +113,12 @@ const ITEM_LABELS: Record<string, [string, (v: unknown) => string]> = {
   "item.source": ["File", (v) => String(v ?? "").split(/[/\u005c]/).pop() ?? ""],
 };
 
+/** Finish's own values outside its edits (state/finish.ts keeps them beside): what it saves as, and its layers. */
+export const FINISH_OWN: Record<string, [string, (v: unknown) => string]> = {
+  format: ["Save as", (v) => FORMATS.find((f) => f.id === v)?.label ?? String(v ?? "")],
+  layers: ["Layers", (v) => `${Array.isArray(v) ? v.length : 0} over the clip`],
+};
+
 const BY_PATH = new Map(SPOTS.map((s) => [s.path, s]));
 export const spot = (path: string): Spot | undefined => BY_PATH.get(path);
 
@@ -117,7 +126,7 @@ export const spot = (path: string): Spot | undefined => BY_PATH.get(path);
 export function describe(path: string, value?: unknown): { label: string; shown: string } {
   const s = BY_PATH.get(path);
   if (s) return { label: s.label, shown: value === undefined ? "" : s.show(value) };
-  const it = ITEM_LABELS[path];
+  const it = ITEM_LABELS[path] ?? FINISH_OWN[path];
   if (it) return { label: it[0], shown: value === undefined ? "" : it[1](value) };
   const last = path.split(".").pop() ?? path;
   return { label: last.charAt(0).toUpperCase() + last.slice(1).replace(/_/g, " "), shown: value === undefined ? "" : String(value) };

@@ -1,6 +1,8 @@
-// Checks --skip (steps.mjs) on the real step names of realtest070 and realtest080: a number skips
+// Checks --skip (steps.mjs) on the real step names of realtest070, realtest080 and realtest090-aiset: a number skips
 // that step and no other, words skip every step whose name has them. The rule the runs used before,
 // planted here, fails the first check (it matched numbers inside names too).
+// And each run turns "AI sets each clip" off in its New film step, before anything goes on the film
+// (0.9.0: on by default, the run's clips would go to the film's real chat).
 //   node --test tools/realtest/steps.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -12,8 +14,14 @@ import { skips } from "./steps.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 /** A run's step names in order, as its source gives them (a template keeps its ${...} as written). */
 const namesOf = (file) =>
-  [...fs.readFileSync(path.join(here, file), "utf8").matchAll(/^\s*await step\((["'`])((?:\.|(?!\1).)*)\1,/gm)].map((m) => m[2]);
-const RUNS = ["realtest070.mjs", "realtest080.mjs"].map((f) => ({ file: f, names: namesOf(f) }));
+  [...fs.readFileSync(path.join(here, file), "utf8").matchAll(/^\s*await step\((["'`])((?:\\.|(?!\1).)*)\1,/gm)].map((m) => m[2]);
+// Each run, the fewest steps it has, and where it turns "AI sets each clip" off: in its New film step
+// (0), or in the step after it (1: realtest090-aiset, whose own check is that switch, by hand).
+const RUNS = [
+  ["realtest070.mjs", 15, 0, /aiSetsEachClipOff\(/],
+  ["realtest080.mjs", 15, 0, /aiSetsEachClipOff\(/],
+  ["realtest090-aiset.mjs", 11, 1, /\.fpass-sw[\s\S]*ai_sets_new_clips === false/],
+].map(([file, min, offAt, off]) => ({ file, min, offAt, off, names: namesOf(file) }));
 /** The rule before: a skip matched its step's number or any name that has it. */
 const before = (list, n, name) => list.some((s) => s === String(n) || name.toLowerCase().includes(s));
 
@@ -27,11 +35,11 @@ function strays(rule, names) {
   return out;
 }
 
-test("the step names are read from both runs", () => {
-  for (const r of RUNS) assert.ok(r.names.length >= 15, `${r.file}: ${r.names.length} steps read`);
+test("the step names are read from every run", () => {
+  for (const r of RUNS) assert.ok(r.names.length >= r.min, `${r.file}: ${r.names.length} steps read`);
 });
 
-test("a number skips that step and no other, in both runs", () => {
+test("a number skips that step and no other, in every run", () => {
   for (const r of RUNS) assert.deepEqual(strays(skips, r.names), [], r.file);
 });
 
@@ -56,4 +64,21 @@ test("words skip every step whose name has them, numbers in words included", () 
   assert.equal(skips(["0.5x"], 12, "Save at 0.5x with smooth on"), true);
   assert.equal(skips(["voice", "stems"], 3, "export stems from the Audio mixer"), true);
   assert.equal(skips([], 3, "export stems from the Audio mixer"), false);
+});
+
+/** The source of a run's step, from its `await step("<name>"` to the next step. */
+function stepSource(file, name) {
+  const src = fs.readFileSync(path.join(here, file), "utf8");
+  const at = Math.max(...[`"`, "'", "`"].map((q) => src.indexOf(`await step(${q}${name}${q}`)));
+  assert.ok(at >= 0, `${file} has no step "${name}"`);
+  const next = src.indexOf("await step(", at + 1);
+  return src.slice(at, next < 0 ? undefined : next);
+}
+
+test('each run turns "AI sets each clip" off in its New film step (or, realtest090-aiset, the next), before anything goes on the film', () => {
+  for (const { file, names, offAt, off } of RUNS) {
+    const i = names.indexOf("New film > Just make the folder");
+    assert.ok(i >= 0, `${file} makes no new film`);
+    assert.match(stepSource(file, names[i + offAt]), off, `${file}: step ${i + offAt + 1} leaves "AI sets each clip" on`);
+  }
 });

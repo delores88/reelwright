@@ -113,7 +113,9 @@ export const LOGS: { id: LogProfile | null; label: string }[] = [
   { id: "slog3", label: "S-Log3 / S-Gamut3" },
 ];
 
-export const [fin, setFin] = createStore<{ edits: Edits; format: Format; levels: number[]; busy: boolean; pct: number; note: string | null; clip: string | null; layers: UiLayer[]; sel: string | null; size: { w: number; h: number }; blurSel: number | null; gpuOk: boolean }>({
+/** The clip's settings file (state/finishfile.ts): not asked for, being read, read, or none yet. */
+export type FileState = "none" | "loading" | "loaded" | "absent";
+export const [fin, setFin] = createStore<{ edits: Edits; format: Format; levels: number[]; busy: boolean; pct: number; note: string | null; clip: string | null; layers: UiLayer[]; sel: string | null; size: { w: number; h: number }; blurSel: number | null; gpuOk: boolean; file: FileState }>({
   edits: none(),
   format: "h264",
   levels: [],
@@ -126,6 +128,7 @@ export const [fin, setFin] = createStore<{ edits: Edits; format: Format; levels:
   size: { w: 1920, h: 1080 },
   blurSel: null,
   gpuOk: false,
+  file: "none",
 });
 
 let seq = 0;
@@ -247,6 +250,8 @@ export async function saveVersion(): Promise<string | null> {
       } else layers.push({ png: layerPng(l, W, H), start: l.start, end: l.end, anim: l.anim, opacity: 1 });
     }
     const rel = await studio.finishClip(film.path, c.path, { ...fin.edits, gpu: useCard(), layers, format: fin.format });
+    // The new version has the user's look baked in: the AI isn't asked to set it again.
+    (await import("./firstpass")).markAsked(film.path, [`finish:${rel}`]);
     await loadMade(film.path);
     const m = await import("../studio/SessionClips");
     await m.playClip({ path: rel, title: rel.split("/").pop() ?? rel, kind: "video", bytes: 0, modified_ms: Date.now(), pinned: false, final_artifact: false, changed: true, order: null });
@@ -275,18 +280,41 @@ export async function loadImage(filmPath: string, file: string): Promise<HTMLIma
   return img;
 }
 
+/** The log footage the clip's camera file names, for the clip in the player. */
+let cameraLog: { key: string; log: LogProfile } | null = null;
+/** What the app itself sets Log footage to for the clip in the player (its camera file's), or null. */
+export const cameraLogNow = (): LogProfile | null => (cameraLog && cameraLog.key === fin.clip ? cameraLog.log : null);
+/**
+ * Convert the clip's log footage as its camera file says, as the app's own change: once its
+ * settings file has been read (or there's none), and only while the file leaves Log footage at
+ * "Not log" and the user didn't choose that by hand.
+ */
+export function useCameraLog() {
+  if (!cameraLog || cameraLog.key !== fin.clip || fin.file === "loading") return;
+  if (fin.edits.log !== null || fin.edits.set_by_hand.includes("log")) return;
+  const { log } = cameraLog;
+  appSet(() => setFin("edits", "log", log));
+}
+
 // A new clip in the player starts from its original settings, with its sound measured for the meter.
 createRoot(() => {
   createEffect(
     on(sessionClip, (c) => {
       const key = c ? `${c.film}|${c.path}` : null;
       if (key === fin.clip) return;
-      setFin({ clip: key, edits: none(), levels: [], note: null, pct: 0, layers: [], sel: null, blurSel: null });
+      // Save as is the clip's own too (0.9.0: kept in its settings file with the rest).
+      setFin({ clip: key, edits: none(), format: "h264", levels: [], note: null, pct: 0, layers: [], sel: null, blurSel: null });
+      cameraLog = null;
       if (!c || (!inTauri() && !isPreview())) return;
-      // Log footage (from its camera sidecar) is converted to normal color by default.
+      // Log footage (from its camera sidecar) is converted to normal color by default (once the
+      // clip's settings file is read, state/finishfile.ts: unless it says what the footage is).
       void studio
         .harnessMedia(c.film, c.path)
-        .then(({ log }) => fin.clip === key && log && appSet(() => setFin("edits", "log", log)))
+        .then(({ log }) => {
+          if (!key || fin.clip !== key || !log) return;
+          cameraLog = { key, log };
+          useCameraLog();
+        })
         .catch(() => {});
       // Whether Save can encode on the graphics card (asked once per film).
       void studio

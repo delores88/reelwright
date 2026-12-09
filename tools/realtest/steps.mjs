@@ -1,4 +1,5 @@
-// Which steps a real-app test (realtest070, realtest080) leaves out for its --skip arguments.
+// Which steps a real-app test (realtest070, realtest080) leaves out for its --skip arguments, and
+// the step every run takes on a new film before anything goes on it.
 
 /**
  * Whether the --skip list (each lower-cased) leaves out step `n`, named `name`. A number skips that
@@ -9,4 +10,27 @@
 export function skips(list, n, name) {
   const lower = name.toLowerCase();
   return list.some((s) => (/^\d+$/.test(s) ? Number(s) === n : lower.includes(s)));
+}
+
+/**
+ * Turns "AI sets each clip" off in a new film's Edit dock and waits until film.json keeps it off.
+ * On by default (0.9.0), a new edit's clips would go to the film's real chat as a request with full
+ * tools; off, they wait behind one click the runs never make. `openEditDock` shows the Edit dock;
+ * `filmJson` reads the film's film.json (null when it can't). Returns what film.json says.
+ */
+export async function aiSetsEachClipOff(page, openEditDock, filmJson) {
+  await openEditDock();
+  const sw = page.locator("[data-firstpass] .fpass-sw").first();
+  await sw.waitFor({ state: "attached", timeout: 10000 });
+  if ((await sw.getAttribute("aria-pressed")) !== "false") await sw.click();
+  const end = Date.now() + 10000;
+  let f = null;
+  while (Date.now() < end) {
+    f = await filmJson().catch(() => null);
+    if (f?.ai_sets_new_clips === false && (await sw.getAttribute("aria-pressed")) === "false") {
+      return `"AI sets each clip" off: film.json ai_sets_new_clips false, set_by_hand ${JSON.stringify(f.set_by_hand ?? [])}`;
+    }
+    await page.waitForTimeout(200);
+  }
+  throw new Error(`"AI sets each clip" didn't stay off (film.json ai_sets_new_clips ${JSON.stringify(f?.ai_sets_new_clips)}): the run's clips would go to the film's real chat`);
 }

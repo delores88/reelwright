@@ -1,4 +1,4 @@
-# Settings reference (0.8.0)
+# Settings reference (0.9.0)
 
 Every value a Reelwright control sets, by the name it has in the film's files: what it does, its unit and range, its default, and the control that sets it. The film's chat reads this to set each clip's look, sound and fixes itself; the user then adjusts what they like in the docks. Reelwright writes this file and `TIMELINE.md` for its own version into every film it opens a chat for, at `.reelwright/reference/`.
 
@@ -7,16 +7,17 @@ Every value a Reelwright control sets, by the name it has in the film's files: w
 - **A clip in the edit:** in `edit/timeline.json` (format: `TIMELINE.md`), in the clip's `effects`. A dotted path is nested keys: `audio.cleanup` is `"effects": { "audio": { "cleanup": 0.6 } }`. A path starting `item.` is the item's own key: `item.speed` is the clip's `"speed"`.
 - **Picture and sound are two clips.** Footage dropped on the edit is a clip on a video track linked (`link`) to a clip on an audio track. The Look and Fix values go on the video clip, the Mixer values on the audio clip.
 - **Values out of range** are clamped when the edit renders. A key that's left out has its default.
-- **Finish** (one clip, saved as a new file) uses the same names for the same controls. Its settings live in the Finish dock until Save; they aren't kept in a file the chat can change.
+- **A clip in Finish** (a clip played in the player, not the edit, and saved as a new file): in `edit/finish/<the clip's path in the film>.json`, so `out/intro.mp4` has `edit/finish/out/intro.mp4.json`. A clip name longer than 200 characters has a shortened file name: its first 100 characters, `~`, and the first 16 hex digits of the SHA-256 of the clip's path in the film (written with `/`), then `.json`. It holds the Look, Fix and Mixer values by the same names as a clip's `effects` (Mute is `mute`), with Finish's own below ("Finish only"). Write the keys you set and `set_by_hand` as you read it; a value that's left out has its default unless it's listed there, and Reelwright writes every key back when the user changes one. Never leave the file broken or remove it to reset a clip: write the defaults instead. If the file can't be read when the user changes a value, Reelwright writes the last good values it read, with the change, and says so. The docks read the file when the clip plays and show your change at once. The settings stay in the file after Save, so the user can change one and save again.
 
 ## Set by hand
 
-An item's `effects` may hold `"set_by_hand": ["audio.cleanup", "exposure", "item.speed"]`: the paths of the values the user set by hand, sorted; the app leaves it out when it's empty (`TIMELINE.md` section 2). Those values are the user's:
+An item's `effects`, and a Finish file, may hold `"set_by_hand": ["audio.cleanup", "exposure", "item.speed"]`: the paths of the values the user set by hand, sorted; the app leaves it out when it's empty (`TIMELINE.md` section 2). Those values are the user's:
 
-- Keep `set_by_hand` as you read it, and the values it lists, when you write the effects again. Leaving the list out, or writing something that isn't a list, changes nothing in it: Reelwright puts it back, with the user's values.
+- Keep `set_by_hand` as you read it, and the values it lists, when you write the effects (or the Finish file) again. Leaving the list out, or writing something that isn't a list, changes nothing in it: Reelwright puts it back, with the user's values.
 - Leave a listed value as it is, unless the user asks for that change in the chat. Then change it and write the list without its path (`"set_by_hand": []` when it was the only one).
-- When the chat writes the edit and changes or leaves out a listed value without taking its path off, Reelwright puts the user's value back and tells them.
-- Everything not listed is the chat's to set.
+- When the chat writes the edit or a Finish file and changes or leaves out a listed value without taking its path off, Reelwright puts the user's value back and tells them.
+- Everything not listed is the chat's to set. The docks mark each value you set with a small "AI"; the user can change it, or pick "Back to the original", and then it's theirs.
+- Moving, trimming, rolling, slipping, dissolves, markers and tracks in the Edit timeline aren't listed, so you can re-cut the edit; Edit > Undo takes back a re-cut the user didn't want.
 
 ## Look (the picture: the clip on a video track)
 
@@ -91,7 +92,7 @@ The Mixer's **Voice** button sets `audio` to `{ "cleanup": 0.35, "highpass": 80,
 
 ## Finish only (one clip, in the Finish dock)
 
-Finish's Look, Fix and Mixer are the tables above, with these too:
+Finish's Look, Fix and Mixer are the tables above, with these too, all in the clip's Finish file:
 
 | Path | What it does | Unit and range | Default | Control |
 |---|---|---|---|---|
@@ -100,9 +101,9 @@ Finish's Look, Fix and Mixer are the tables above, with these too:
 | `mute` | The new version has no sound | `true` / `false` (its set_by_hand path is `item.muted`) | `false` | Mixer: Mute |
 | `motion.speed` | Speed of the new version (a clip in the edit has `item.speed`) | 0.25..4, 0 or 1 is the original | 1 | Fix: Speed (Finish only) |
 | `motion.smooth` | Smooth slow motion: in-between frames are made when slower than 1x | `true` / `false` | `false` | Fix: Smooth slow motion |
-| `layers` | Titles, text and logos over the picture | a list, drawn by the Finish dock (in the edit, use title and image items) | `[]` | Finish: Layers |
+| `layers` | Titles, text and logos over the picture | a list, drawn by the Finish dock (in the edit, use title and image items); each layer: `id`, `kind` (`"lower"`, `"title"`, `"text"` or `"logo"`), `text`, `sub`, `file` (a logo's picture), `pos` (`"tl"`, `"tc"`, `"tr"`, `"ml"`, `"mc"`, `"mr"`, `"bl"`, `"bc"` or `"br"`), `size` (1 is normal), `start` and `end` (seconds; an `end` of 0 is the clip's end), `anim` (`"none"`, `"fade"` or `"slide"`), `opacity` (0..1), `hidden` | `[]` | Finish: Layers |
 | `format` | What the new version is saved as | `"h264"`, `"hevc10"`, `"prores_hq"`, `"prores_4444"` or `"dnxhr_hqx"` | `"h264"` | Finish: Save as |
-| `gpu` | Encode H.264 and HEVC on the graphics card when it can | `true` / `false` | the app's choice | Use the graphics card |
+| `gpu` | Encode H.264 and HEVC on the graphics card when it can | `true` / `false` | the app's choice | Use the graphics card (not in the file: the computer's, see "Not set by the chat") |
 
 ## The edit as a whole (the top of `edit/timeline.json`)
 
@@ -156,6 +157,38 @@ What the Scopes dock beside Look shows. Write it when the user asks to see the s
 
 Give only what you change: a value left out, or a pane left out, stays as it is; an unknown scope or a count outside 1..3 is passed over, and a brightness outside 0.5..4 is brought into it. Three panes are always kept, so a count of 2 keeps the third pane's choice for later.
 
+## The film (`film.json`, in the film folder)
+
+| Key | What it does | Values | Default | Control |
+|---|---|---|---|---|
+| `aspect_ratio` | The film's shape | `"16:9"`, `"9:16"`, `"1:1"` or `"4:5"`. Change it with `rw film format <film> --aspect-ratio 9:16`, which sizes the film to it; don't write it by hand | `"16:9"` | Export: Size |
+| `captions` | Captions the next make adds | `"off"`, `"export"` (SRT and VTT files), `"burn-in"` or `"both"` | `"off"` | Look: Captions |
+| `ai_sets_new_clips` | Reelwright asks the film's chat to set the look and sound of each clip the user adds (to the edit, or played in Finish with nothing set) | `true` / `false` | `true` | Edit and Finish: AI sets the look and sound of new clips |
+| `set_by_hand` | The keys above that the user set by hand | a sorted list of them | `[]` | the pin on each control |
+
+`film.json`'s `set_by_hand` works as an item's does: keep it, and the values it lists, when you write `film.json`; leaving it out (or writing something that isn't a list) changes nothing in it. After your turn Reelwright reads `film.json` again and puts back a listed value you changed, and tells the user. Keep the rest of `film.json` as you read it. A film from before 0.9.0 has no list: there a shape or captions other than the default is the user's.
+
+## Not set by the chat
+
+These are the app's or the computer's, not the film's, or they're the user's own choices about the chat itself. The chat can't read or set them, and shouldn't ask to. `CONTROLS.md` lists every control the chat does set.
+
+| Setting | Where | Why it isn't the chat's |
+|---|---|---|
+| Light or dark theme | The title bar | The app's look on this computer |
+| Auto or Manual | The player | How the app shows its docks |
+| Review stops and second opinion | The Make dialog, the composer | When the user checks the chat's own work |
+| The chat's model, effort, behaviour and time to write | The composer | The user's choice of who the chat is |
+| Standing preferences ("Always...") | The tray | The user's own words to every chat; the chat reads them with each message |
+| Use the graphics card | Finish, Edit's export | This computer's, not the film's (a film moves between computers) |
+| Updates and the Library's place | Settings | The app's |
+| Helpers and their machines | Helpers | The app's |
+| Social accounts and their sign-ins | Socials | The user's accounts and secrets |
+| Publishing and the post's text | Publish | The user sends what's posted; the chat drafts the text with `rw film post-text` |
+| Chat names and the archive | The Navigator | The user's own list |
+| Workspaces, docks, sizes and the Library's view | The window | The window's layout on this computer |
+| A new film's name, project and brief | New film | Made before the film's chat exists; the chat then reads the brief |
+| Look, Cuts and Type; Frames, Format, Color, Loudness and Also | The Look and Export docks | Not saved anywhere yet in 0.9.0: they show Auto's choice |
+
 ## Never baked into a file
 
 When a value above does what's asked, set it. Don't process footage with ffmpeg into a new file for a grade, noise reduction, loudness, a speed change or stabilizing: the user can't see or undo that in the docks. Never overwrite, replace or delete an original in `assets/`. The originals there are read-only on purpose: don't clear that or force past it. When there's no setting for what's asked, write the result as a new file next to the original and record what was done in `<new file>.made.json`:
@@ -165,3 +198,11 @@ When a value above does what's asked, set it. Don't process footage with ffmpeg 
 ```
 
 Keep the new file's timing the same as the original's, so the clip's `in` and `out` fit both. The Edit inspector then shows the clip as made by the chat from its original, with "Use the original": it puts the clip (and its linked sound or picture on the same file) back on the original and lists `item.source` as set by hand.
+
+## Not set by the chat
+
+These are the user's, in Reelwright itself. The chat can't set them, and doesn't ask the user for them.
+
+| What | Whose | Where the user sets it |
+|---|---|---|
+| Signing in to Claude Code or Codex | The user's: the chat can't sign in or out, and never asks for a password or a code | Settings > Claude Code, Sign in to Claude in the composer, or Sign in on the chat's sign-in card |

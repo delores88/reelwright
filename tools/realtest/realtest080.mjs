@@ -11,7 +11,8 @@
 //
 // The steps: make the test media with ffmpeg (a moving test picture with a 440 Hz tone, a shaky
 // clip of a still scene, a quiet speech-like clip, a 523 Hz music WAV, a .cube LUT that swaps red
-// and blue, and two clips with a face-sized checker for the privacy blur); New film > Just make the folder ("realtest-080-<time>"); drop them all on the Assets
+// and blue, and two clips with a face-sized checker for the privacy blur); New film > Just make the folder ("realtest-080-<time>"),
+// with "AI sets each clip" off so nothing goes to the film's real chat; drop them all on the Assets
 // dock; then, each on the clip it needs, picked in the Scenes dock and saved with "Save as a new
 // version":
 //   - drag the Highlights color wheel towards blue: the saved file's pixels change, bluer;
@@ -107,7 +108,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as chk from "./checks080.mjs";
-import { skips } from "./steps.mjs";
+import { aiSetsEachClipOff, skips } from "./steps.mjs";
 import { checkFrameCount, checkPeakMemory, checkUprightPortrait, gb, makePhoneClip, videoFps, watchMemory } from "./checks.mjs";
 
 /* ------------------------------------------------------------ arguments */
@@ -765,7 +766,16 @@ await step("New film > Just make the folder", async () => {
   await page.waitForFunction((name) => document.querySelector(".mb")?.textContent?.includes(name), FILM, { timeout: 10000 }).catch(() => {
     throw new Error("the title bar does not show the new film");
   });
-  return filmPath;
+  // Before anything goes on the film: nothing this run does may go to the film's real chat.
+  const off = await aiSetsEachClipOff(
+    page,
+    async () => {
+      await toStudio();
+      await dock("Edit timeline", ".edtl, .edempty");
+    },
+    () => (REAL ? Promise.resolve(JSON.parse(fs.readFileSync(path.join(filmPath, "film.json"), "utf8"))) : page.evaluate((p) => window.__rwPreview.filmJson(p), filmPath)),
+  );
+  return `${filmPath}; ${off}`;
 });
 
 await step("drop the clips, the music and the .cube LUT on the Assets dock", async () => {
