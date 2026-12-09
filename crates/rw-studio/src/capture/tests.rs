@@ -254,6 +254,35 @@ fn on_the_grid(ffmpeg: &Path, file: &Path, frames: usize) -> String {
     text
 }
 
+/// When the edit before a take can't be kept as a version once the take's edit has replaced it
+/// (here another program clears away the earlier edit written beside the versions, as the
+/// timeline's own test does), placing the take still saves it and says so in the Edit dock's
+/// words, and Undo still goes back to that edit (before this, place() dropped the words).
+#[test]
+fn placing_says_when_the_edit_before_the_take_couldnt_be_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let take = saved(Source::Camera, "assets/recordings/camera-1.mp4", 3.0, 1280, 720, "mic");
+    place(film, 0.0, std::slice::from_ref(&take), Corner::Br).unwrap();
+    let versions_at = film.join(crate::timeline::VERSIONS);
+    crate::timeline::tests::WHILE_WRITING.lock().unwrap().insert(
+        film.to_path_buf(),
+        Box::new(move || {
+            for e in std::fs::read_dir(&versions_at).unwrap().flatten() {
+                if !e.file_name().to_string_lossy().starts_with("timeline-") {
+                    std::fs::remove_file(e.path()).unwrap();
+                }
+            }
+        }),
+    );
+    let second = place(film, 3.0, &[take], Corner::Br).expect("placing failed, though it wrote the edit");
+    let words = second.opened.not_kept.expect("placing didn't say the edit before the take wasn't kept");
+    assert!(words.starts_with("Your edit from before this change couldn't be kept in edit\\.versions: ") && words.ends_with(" Undo still goes back to it until you close Reelwright."), "{words:?}");
+    assert!(second.opened.can_undo);
+    let back = crate::timeline::undo(film).unwrap().timeline.unwrap();
+    assert_eq!(back.tracks.iter().flat_map(|t| &t.items).count(), 2, "Undo didn't go back to the edit before the second take");
+}
+
 /// A real take through ffmpeg (RW_FFMPEG=<ffmpeg.exe>): a fragmented MP4 like the webview's
 /// MediaRecorder writes (H.264 at an uneven rate, AAC), fed in pieces; the finished file is a
 /// constant 30 fps, H.264 and AAC, as long as the take, in assets/recordings.

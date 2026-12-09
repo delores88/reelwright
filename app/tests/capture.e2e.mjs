@@ -539,6 +539,34 @@ await check(`${tag}: a cut-off take that can't be made into a video says where i
   return text;
 });
 
+/* ------------------------------------------------------------ an edit before a take that can't be kept */
+
+/** The engine's words (rw_studio::timeline not_kept_words) when the edit a change replaced couldn't be kept as a version. */
+const NOT_KEPT =
+  "Your edit from before this change couldn't be kept in edit\\.versions: Windows did not allow it. Undo still goes back to it until you close Reelwright.";
+await check(`${tag}: a take whose edit before it can't be kept as a version: the Edit dock says so, as other changes do`, async () => {
+  await open();
+  await hooks("versionsRefused", true, await filmPath());
+  await record(1.2);
+  const placed = (await hooks("capturePlaced")).at(-1);
+  assert(placed, "the take wasn't placed on the edit");
+  const note = page.locator('[data-dock="edit"] .ednote');
+  await page.waitForFunction(() => !!document.querySelector('[data-dock="edit"] .ednote .grow'), null, { timeout: 3000 }).catch(() => {});
+  const said = (await note.count()) ? (await note.innerText()).trim() : "";
+  assert(said === NOT_KEPT, `the Edit dock says ${JSON.stringify(said)}`);
+  const cut = await page.evaluate(() => {
+    const g = document.querySelector('[data-dock="edit"] .ednote .grow');
+    return !g || g.scrollWidth > g.clientWidth + 1 || g.scrollHeight > g.clientHeight + 1;
+  });
+  assert(!cut, "the dock's note is cut short");
+  assert(!(await reddish(note)), "red in the dock's note");
+  assert(await page.locator('[data-dock="edit"] button[aria-label^="Undo (Ctrl+Z)"]').first().isEnabled(), "Undo is off after the take");
+  const dock = await page.locator('[data-dock="edit"]').boundingBox();
+  await page.screenshot({ path: join(SHOTS, `capture-not-kept-${tag}.png`), clip: { x: dock.x, y: dock.y, width: dock.width, height: Math.min(220, dock.height) } });
+  await hooks("versionsRefused", false, await filmPath());
+  return "said whole";
+});
+
 /* ------------------------------------------------------------ sync, measured (RW_FFMPEG) */
 
 if (FF) {

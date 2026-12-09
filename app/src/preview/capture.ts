@@ -107,8 +107,9 @@ function place(path: string, at: number, saved: Saved[], corner: string) {
       tracks.push(a.id);
     }
   }
-  const revision = editStore.put(path, t);
-  return { clips, tracks, opened: { timeline: t, revision, can_undo: editStore.canUndo(path) } };
+  // Saved as the engine's place saves it: with the words for an edit before it that couldn't be kept (versionsRefused).
+  const { revision, not_kept } = editStore.save(path, t);
+  return { clips, tracks, opened: { timeline: t, revision, can_undo: editStore.canUndo(path), not_kept } };
 }
 
 export async function answer(cmd: string, args: Record<string, unknown>): Promise<unknown> {
