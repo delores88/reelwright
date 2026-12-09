@@ -11,6 +11,7 @@ import { cancelWriter, playFilm, resumeWriter, setPrompt, switchWriter, tell } f
 import { openReview, openStage } from "../state/review";
 import { applyJob, jobFor, unsavedReviewFor } from "../state/jobs";
 import { setOnboardingOpen } from "../state/onboarding";
+import { SignInButton, SignInFlow } from "../shell/onboarding";
 import { menuAt, rich, type MenuItem } from "../shell/overlay";
 import { I, IB } from "../ui/icons";
 import Markdown from "../ui/Markdown";
@@ -27,13 +28,13 @@ import { onPhone, phoneItems, PhoneWatch } from "./Phone";
 /** What to do about a sign-in, per provider and reason (rw-agents NeedsSignIn). */
 const SIGN_IN: Record<string, Record<string, [string, string]>> = {
   claude: {
-    not_signed_in: ["Claude is not signed in on this computer", "Open the Claude app (or run claude in a terminal) and sign in, then try again."],
-    expired: ["Your Claude sign-in has expired", "Open the Claude app and sign in again, then try again."],
+    not_signed_in: ["Claude is not signed in on this computer", "Choose Sign in to Claude and approve it in your browser, then try again. Signed in to the Claude app? Claude Code needs its own one-time sign-in; the app can't share it."],
+    expired: ["Your Claude sign-in has expired", "Choose Sign in to Claude and approve it in your browser, then try again."],
     subscription_required: ["Claude Code needs a Claude plan that includes it", "Check your Claude plan, or choose a Codex model in the composer."],
   },
   codex: {
-    not_signed_in: ["Codex is not signed in on this computer", "Open the Codex app and sign in with your ChatGPT account, then try again."],
-    expired: ["Your Codex sign-in has expired", "Open the Codex app and sign in again, then try again."],
+    not_signed_in: ["Codex is not signed in on this computer", "Choose Sign in to Codex and sign in with ChatGPT in your browser, then try again."],
+    expired: ["Your Codex sign-in has expired", "Choose Sign in to Codex and sign in again in your browser, then try again."],
     subscription_required: ["Codex needs a ChatGPT plan that includes it", "Check your ChatGPT plan, or choose a Claude model in the composer."],
   },
 };
@@ -365,6 +366,9 @@ function SignInCard(props: { p: ChatPart; thread: string }) {
   const qid = () => `signin-${props.p.request ?? ""}`;
   const done = () => props.p.answered;
   const writer = () => !props.p.rid && props.thread !== "library";
+  /** Signed in now (in the app, 0.8.3): Try again leads; until then, Sign in does. */
+  const signedIn = () => !!providers().find((p) => p.id === provider())?.signed_in;
+  const plan = () => props.p.reason === "subscription_required";
   /**
    * Try again: exactly the stopped request this card names, with the choices it began with. A card
    * that names no request offers no Try again (it cannot say which request it would resume, and an
@@ -404,12 +408,15 @@ function SignInCard(props: { p: ChatPart; thread: string }) {
         }
       >
         <div class="arow p">
+          <Show when={!signedIn() && !plan()}>
+            <SignInButton id={provider()} class="pbn" inChat />
+          </Show>
           <Show when={writer() && props.p.request}>
-            <button type="button" class="pbn" data-action="signin-retry" disabled={busy() || !!jobFor(props.thread)} onClick={() => void retry()}>
+            <button type="button" class={signedIn() || plan() ? "pbn" : "opt"} data-action="signin-retry" disabled={busy() || !!jobFor(props.thread)} onClick={() => void retry()}>
               Try again
             </button>
           </Show>
-          <Show when={provider() === "claude"}>
+          <Show when={provider() === "claude" && plan()}>
             <button type="button" class="opt" data-action="check-claude" title="See whether Claude Code is installed and signed in, and how to fix it" onClick={() => setOnboardingOpen(true)}>
               Check Claude Code
             </button>
@@ -423,6 +430,7 @@ function SignInCard(props: { p: ChatPart; thread: string }) {
             </button>
           </Show>
         </div>
+        <SignInFlow id={provider()} />
         <Show when={writer() && !props.p.request}>
           <div class="ft" data-unnamed>This card does not name its script request, so it cannot resume it. Once you are signed in, make the film again.</div>
         </Show>

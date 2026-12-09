@@ -14,6 +14,7 @@ import { setUi, ui } from "../state/ui";
 import { menuAt, type MenuItem } from "../shell/overlay";
 import { tell } from "../shell/actions";
 import { setOnboardingOpen } from "../state/onboarding";
+import { SignInChip } from "../shell/onboarding";
 import { levelBars } from "../ui/art";
 import { I, IB } from "../ui/icons";
 import { cancelRecording, extendLimit, recorder, startRecording, stopRecording } from "./recorder-state";
@@ -294,6 +295,7 @@ export default function Composer(props: { thread: string; width: number }) {
         </div>
       </Show>
       <input ref={picker} type="file" multiple hidden onChange={(e) => e.currentTarget.files && attach(e.currentTarget.files)} />
+      <SignInChip />
       <div class="brow">
         <IB n="plus" title="Attach files (documents, recordings, clips, images, logos)" onClick={() => void pick()} />
         <IB n="mic" title="Dictate: speak the request (Ctrl+Shift+M)" onClick={() => void pending.dictate()} />

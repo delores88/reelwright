@@ -50,13 +50,33 @@ impl OwnedProcess {
         cwd: &Path,
         env: &BTreeMap<OsString, OsString>,
     ) -> Result<Self> {
+        Self::spawn_in_job(exe, args, cwd, env, false)
+    }
+    /// As `spawn`, but what the process starts leaves the job: a sign-in's browser
+    /// stays open when the sign-in program is stopped (crate::login).
+    pub fn spawn_releasing_children(
+        exe: &Path,
+        args: &[OsString],
+        cwd: &Path,
+        env: &BTreeMap<OsString, OsString>,
+    ) -> Result<Self> {
+        Self::spawn_in_job(exe, args, cwd, env, true)
+    }
+    fn spawn_in_job(
+        exe: &Path,
+        args: &[OsString],
+        cwd: &Path,
+        env: &BTreeMap<OsString, OsString>,
+        release_children: bool,
+    ) -> Result<Self> {
         unsafe {
             let job = Handle(CreateJobObjectW(null(), null()));
             if job.0.is_null() {
                 return Err(std::io::Error::last_os_error()).context("create owned process job");
             }
             let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                | if release_children { JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK } else { 0 };
             if SetInformationJobObject(
                 job.0,
                 JobObjectExtendedLimitInformation,
