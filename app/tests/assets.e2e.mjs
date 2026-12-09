@@ -225,6 +225,10 @@ await check("in a short Assets dock (the app's first window, 1200x660, with Edit
     window.addEventListener("rw-assets-changed", (e) => window.__heard.push(e.detail?.path));
   }, process.env.RW_THEME ?? null);
   await p2.goto(URL0 + "?chats=1&clip=1");
+  // On first run the row starts folded to its docks' headers when it doesn't fit beside the Edit band
+  // under the picture (tests/layout.e2e.mjs): a click on the Assets dock's name opens it.
+  await p2.locator('.dockrow [data-dock="assets"] .dh > span').first().click({ timeout: 30000 });
+  await p2.waitForSelector(".dockrow:not(.folded)", { timeout: 2000 });
   await p2.waitForSelector("[data-asset-bin]");
   await p2.evaluate(() => {
     const dt = new DataTransfer();
