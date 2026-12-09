@@ -10,8 +10,8 @@
 //   - Stop on the job chip takes a real click; the chip saying what plays then takes its place.
 // For each: every one of them (and everything inside it) is inside the stage, no two overlap, the scene's
 // name keeps at least 100 px (or its whole text), and the chip's Stop and the note's Preview again are on top
-// where a click lands. The job chip's words stay 4.5:1 (its Stop 3:1) over a white frame as over a black one
-// under its see-through background, and nothing on it is red. Before this, in the 280 px column the job chip lay over the scene's name, its finish
+// where a click lands. The words on the top row (the job chip, the scene's name, the chip saying what plays) stay
+// 4.5:1 (the job's Stop 3:1) over a white frame as over a black one under their backgrounds, none of it red. Before this, in the 280 px column the job chip lay over the scene's name, its finish
 // time and Stop ran off the stage's edge, and a pinned note's text ran off the right of the picture.
 // Screenshots of each window go to RW_SHOTS.
 //
@@ -142,12 +142,12 @@ const layout = (page) =>
     };
   });
 /**
- * The job chip's contrast: its words (and its Stop) against its own background laid over a white frame and over a
- * black one, the worst of each, and whether anything on it is red. Also, for the record, the scene's name and the
- * chip saying what plays, which have no background of their own.
+ * A top-row part's contrast: the words on it (and a Stop on it) against the backgrounds under them, laid over a
+ * white frame and over a black one, the worst of each, and whether anything on it is red. `sel` names the part:
+ * the job chip, the scene's name or the chip saying what plays.
  */
-const chipInk = (page) =>
-  page.evaluate(() => {
+const partInk = (page, sel) =>
+  page.evaluate((sel) => {
     const rgba = (s) => {
       const m = s.match(/rgba?\(([^)]+)\)/);
       const [r, g, b, a = 1] = m ? m[1].split(",").map(Number) : [0, 0, 0, 0];
@@ -163,36 +163,43 @@ const chipInk = (page) =>
       return (x + 0.05) / (y + 0.05);
     };
     const red = (c) => c.a > 0 && c.r > c.g + 40 && c.r > c.b + 40;
-    const WHITE = { r: 255, g: 255, b: 255, a: 1 };
-    const BLACK = { r: 0, g: 0, b: 0, a: 1 };
-    const worst = (el, bg) => {
-      const ink = over(rgba(getComputedStyle(el).color), bg);
-      return Math.min(ratio(ink, over(bg, WHITE)), ratio(ink, over(bg, BLACK)));
+    const part = document.querySelector(sel);
+    if (!part) return null;
+    // What lies under an element inside the part: the part's background and each one down to it, over the frame.
+    const under = (el, frame) => {
+      const chain = [];
+      for (let e = el; e; e = e === part ? null : e.parentElement) chain.unshift(e);
+      return chain.reduce((acc, e) => over(rgba(getComputedStyle(e).backgroundColor), acc), frame);
     };
-    const chip = document.querySelector(".stage .jchip");
-    if (!chip) return null;
-    const bg = rgba(getComputedStyle(chip).backgroundColor);
-    // Every element on the chip that holds words of its own.
-    const words = [...chip.querySelectorAll("*")].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && e.getBoundingClientRect().width > 0);
-    const each = words.map((e) => ({ what: e.textContent.trim().slice(0, 24), r: worst(e, bg) }));
+    const worst = (el) =>
+      Math.min(...[{ r: 255, g: 255, b: 255, a: 1 }, { r: 0, g: 0, b: 0, a: 1 }].map((frame) => {
+        const bg = under(el, frame);
+        return ratio(over(rgba(getComputedStyle(el).color), bg), bg);
+      }));
+    // Every element of the part that holds words of its own (the part itself included).
+    const words = [part, ...part.querySelectorAll("*")].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && e.getBoundingClientRect().width > 0);
+    const each = words.map((e) => ({ what: [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim().slice(0, 24), r: worst(e) }));
     const low = each.reduce((a, b) => (b.r < a.r ? b : a), { what: "", r: Infinity });
-    const stop = chip.querySelector(".jstop");
-    const reds = [bg, ...[chip, ...chip.querySelectorAll("*")].map((e) => rgba(getComputedStyle(e).color))].some(red);
-    const bare = (sel) => {
-      const e = document.querySelector(sel);
-      return e ? Math.round(worst(e, { r: 0, g: 0, b: 0, a: 0 }) * 10) / 10 : null;
-    };
+    const stop = part.querySelector(".jstop");
+    const all = [part, ...part.querySelectorAll("*")];
     return {
-      bg: getComputedStyle(chip).backgroundColor,
+      bg: getComputedStyle(part).backgroundColor,
       words: low.r,
       weakest: low.what,
       count: each.length,
-      stop: stop ? worst(stop, bg) : null,
-      red: reds,
-      name: bare(".stage .ov:not(.srcov)"),
-      plays: bare(".stage .srcov"),
+      stop: stop ? worst(stop) : null,
+      red: all.some((e) => red(rgba(getComputedStyle(e).color)) || red(rgba(getComputedStyle(e).backgroundColor))),
     };
-  });
+  }, sel);
+/** Fails unless the part's words are 4.5:1 (a Stop on it 3:1) over a white and a black frame, and nothing on it is red. */
+async function readable(page, sel, what) {
+  const k = await partInk(page, sel);
+  assert(k && k.count >= 1, `${what} shows no words`);
+  assert(k.words >= 4.5, `${what}'s "${k.weakest}" is ${k.words.toFixed(2)}:1 over a white or a black frame (its background ${k.bg})`);
+  assert(k.stop === null || k.stop >= 3, `${what}'s Stop is ${k.stop?.toFixed(2)}:1 over a white or a black frame`);
+  assert(!k.red, `${what} has red on it`);
+  return k;
+}
 
 async function clean(page, want, step) {
   const l = await layout(page);
@@ -217,12 +224,10 @@ for (const theme of ["light", "dark"]) {
         await page.waitForSelector(".stage .onpin", { timeout: 10000 });
         await page.waitForSelector(".stage .jchip", { timeout: 10000 });
         const a = await clean(page, ["name", "chip", "pin"], "the film at 1:48");
-        // The job chip reads over any picture: a white frame or a black one under its background.
-        const k = await chipInk(page);
-        assert(k && k.count >= 2, `the job chip shows ${k?.count ?? 0} pieces of text`);
-        assert(k.words >= 4.5, `the job chip's "${k.weakest}" is ${k.words.toFixed(2)}:1 over a white or a black frame (its background ${k.bg})`);
-        assert(k.stop >= 3, `the job chip's Stop is ${k.stop.toFixed(2)}:1 over a white or a black frame`);
-        assert(!k.red, "the job chip has red on it");
+        // The top row reads over any picture: a white frame or a black one under its backgrounds.
+        const k = await readable(page, ".stage .jchip", "the job chip");
+        assert(k.count >= 2 && k.stop !== null, `the job chip shows ${k.count} pieces of text${k.stop === null ? " and no Stop" : ""}`);
+        const nm = await readable(page, ".stage .ov:not(.srcov)", "the scene's name");
         // The edit's preview plays; the chat writes a shorter edit; K stops it before 0:07, so note 5 (0:03) is pinned.
         const own = page.locator(".edhb button", { hasText: /^\s*Preview/ }).first();
         if (await own.isVisible()) await own.click();
@@ -247,8 +252,9 @@ for (const theme of ["light", "dark"]) {
         await page.waitForSelector(".stage .jchip", { state: "detached", timeout: 5000 });
         await page.waitForSelector(".stage .srcov", { timeout: 5000 });
         const c = await clean(page, ["name", "chip", "pin", "old"], "after Stop");
+        const pl = await readable(page, ".stage .srcov", "the chip saying what plays");
         assert(errors.length === 0, errors.join(" | "));
-        return `${b.stage} stage; job chip words ${k.words.toFixed(1)}:1, Stop ${k.stop.toFixed(1)}:1 (bare name over white/black: ${k.name}:1); at 1:48 ${a.boxes}; stopped preview ${b.boxes}; after Stop ${c.boxes}`;
+        return `${b.stage} stage; over white or black: job chip words ${k.words.toFixed(1)}:1, Stop ${k.stop.toFixed(1)}:1, scene's name ${nm.words.toFixed(1)}:1, what plays ${pl.words.toFixed(1)}:1; at 1:48 ${a.boxes}; stopped preview ${b.boxes}; after Stop ${c.boxes}`;
       } finally {
         await ctx.close();
       }

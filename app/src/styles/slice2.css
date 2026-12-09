@@ -7,23 +7,23 @@
 .frame.vid video { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: contain; background: #000; }
 /* The stage's top row, over the picture: the scene's name on the left, the running job (or what plays) on the right,
    each shortening with an ellipsis. In a narrow stage they stack, the chip under the name, and the job's bar goes
-   (its finish time and Stop stay). A pinned note keeps below the row (--stagetop, read by .onpin). */
+   (its finish time and Stop stay). A pinned note keeps below the row (--stagetop, read by .onpin). All three sit on
+   the same nearly opaque backing, so their words stay 4.5:1 over a white frame as over the stage. */
 .stagetop { position: absolute; left: var(--sp-3); right: var(--sp-3); top: var(--sp-2); z-index: 3; display: flex; align-items: center; gap: var(--sp-3); pointer-events: none; }
 .stagetop > * { pointer-events: auto; }
-.stage .stagetop > .ov { position: static; height: var(--ctl-h-compact); line-height: var(--ctl-h-compact); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stagetop > .scn { flex: 1 1 0; padding-left: var(--sp-1); }
+.stagetop > .ov, .stagetop > .jchip { border-radius: var(--r-ctl); background: rgba(28, 29, 33, .92); }
+.stage .stagetop > .ov { position: static; height: var(--ctl-h-compact); line-height: var(--ctl-h-compact); padding: 0 var(--sp-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stagetop > .scn { flex: 0 1 auto; }
 .stagetop > .srcov, .stagetop > .jchip { flex: 0 1 auto; margin-left: auto; max-width: min(70%, 520px); }
-.stagetop > .srcov { padding-right: var(--sp-1); }
 @container (max-width: 480px) {
   .stagetop { flex-direction: column; align-items: stretch; gap: var(--sp-1); }
-  .stagetop > .scn { flex: none; }
+  .stagetop > .scn { flex: none; align-self: flex-start; max-width: 100%; }
   .stagetop > .srcov, .stagetop > .jchip { align-self: flex-end; margin-left: 0; max-width: 100%; }
   .stagetop .jchip .bar { display: none; }
   .frame { --stagetop: calc(2 * var(--ctl-h-compact) + var(--sp-1)); }
 }
 .stage .ov.srcov b { color: #e9e9e6; font-weight: 600; }
-/* Nearly opaque, so its words stay 4.5:1 over a white frame as over the stage (a short stage puts it over the picture). */
-.jchip { display: flex; align-items: center; gap: var(--sp-2); height: var(--ctl-h-compact); padding: 0 2px 0 var(--sp-3); border-radius: var(--r-ctl); background: rgba(28, 29, 33, .92); font-size: var(--fs-caption); color: #9a9ca3; white-space: nowrap; }
+.jchip { display: flex; align-items: center; gap: var(--sp-2); height: var(--ctl-h-compact); padding: 0 2px 0 var(--sp-3); font-size: var(--fs-caption); color: #9a9ca3; white-space: nowrap; }
 .jchip b { color: #e9e9e6; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .jchip .bar { width: 64px; flex: none; background: rgba(255, 255, 255, .12); }
 .jchip .bar i { background: var(--accent-fill); }
