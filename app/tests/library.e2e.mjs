@@ -10,6 +10,8 @@
 //   and it stays open while the films before it move, then goes in its turn. Keep the rest pressed while the delete
 //   waits for it to close ends the wait at once, and the word to close it, if it comes after, leaves it open.
 // Esc and the dialog's × never stop a running delete.
+// A film put back from the Recycle Bin that the Library couldn't return (0.8.3, lead-083-bin-restore) gets a plain
+// notice saying where it is and what to do: one for a taken name, one for a move that failed. Neither is red.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/library.e2e.mjs
@@ -313,6 +315,40 @@ await check("the film open here stays open while the films before it move, and g
   for (const n of picked) assert(!now.includes(n), `${n} is still listed`);
   assert((await backTo()) === "", `the title bar still says Back to ${await backTo()}`);
   return `${picked[0]} went, then ${open}, closed in its turn`;
+});
+
+await check("films put back from the Recycle Bin but not in their place get a plain notice each, not red", async () => {
+  const other = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  other.on("pageerror", (e) => errors.push(String(e)));
+  await other.addInitScript((theme) => {
+    localStorage.setItem("reelwright.window.v1", JSON.stringify({ ...(theme ? { theme } : {}), view: "library", mode: "manual", onboarded: true }));
+  }, process.env.RW_THEME ?? null);
+  await other.goto(URL0 + "?conflict=2");
+  await other.waitForSelector(".libconf .lcf", { timeout: 30000 });
+  const rows = other.locator(".libconf .lcf");
+  assert((await rows.count()) === 2, `${await rows.count()} notices`);
+  const taken = (await rows.nth(0).innerText()).replace(/\s+/g, " ");
+  const held = (await rows.nth(1).innerText()).replace(/\s+/g, " ");
+  assert(taken.includes('"Front Desk Tour" is back from the Recycle Bin, but its old place is taken.'), taken);
+  assert(taken.includes("Rename or move the other folder, then refresh the Library"), taken);
+  assert(held.includes(`"Parts counter intro" is back from the Recycle Bin, but Reelwright couldn't put it back in its place.`), held);
+  assert(held.includes("It's kept at .rw-recycle-Rt4mQe\\Parts counter intro. Close anything that has the film open, then refresh the Library to try again."), held);
+  for (const n of [0, 1]) {
+    assert((await rows.nth(n).locator("button", { hasText: "Show it" }).count()) === 1, "no Show it");
+    assert((await rows.nth(n).locator("button", { hasText: "Refresh" }).count()) === 1, "no Refresh");
+  }
+  // No red: the card, its border, its icon and its heading keep away from red hues.
+  const colors = await rows.nth(1).evaluate((row) => {
+    const css = (el, prop) => getComputedStyle(el).getPropertyValue(prop);
+    return [css(row, "background-color"), css(row, "border-top-color"), css(row.querySelector(".lci"), "color"), css(row.querySelector("b"), "color")];
+  });
+  for (const c of colors) {
+    const [r, g, b] = (c.match(/[\d.]+/g) ?? []).map(Number);
+    assert(!(r > 140 && r > g * 1.6 && r > b * 1.6), `a red colour: ${c}`);
+  }
+  await other.screenshot({ path: join(SHOTS, `restore-notices-${THEME}.png`) });
+  await other.close();
+  return colors.join(" / ");
 });
 
 await check("no page errors", async () => {

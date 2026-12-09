@@ -73,12 +73,14 @@ export interface Added {
   skipped: { path: string; reason: "link" | "unreadable" | "too_deep" | "other" }[];
   skipped_total: number;
 }
-/** A film put back from the Recycle Bin while another folder has its old name: both are kept. */
+/** A film put back from the Recycle Bin that the Library couldn't return to its place yet. Nothing is replaced. */
 export interface RestoreConflict {
   selection_id: string;
   name: string;
   original: string;
   restored: string;
+  /** original_name_occupied: another folder has its old name. not_moved_back: the name is free, but the move failed. */
+  reason: "original_name_occupied" | "not_moved_back";
 }
 export interface Library {
   root: string;
