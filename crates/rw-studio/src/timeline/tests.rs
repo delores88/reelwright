@@ -482,6 +482,35 @@ fn the_chat_writing_the_edit_as_it_is_laid_out_its_own_way_is_no_change() {
     assert_eq!(versions(film).len(), 1, "the edit the chat had already kept was kept again: an Undo step that changes nothing");
 }
 
+/// The chat writes the edit as it is with its whole numbers written as floats (`6.0`, `2e0`, as a
+/// writer that keeps numbers as floats does) where the model keeps values as they are: an item of a
+/// kind it doesn't know, a key it doesn't know, a clip's effects. The same edit: the watcher reports
+/// nothing and no version is kept (before, `6` and `6.0` hashed apart there, so this was "The chat
+/// changed the edit" with an Undo step that changed nothing). Another number is still a change.
+#[test]
+fn the_chat_writing_whole_numbers_as_floats_is_no_change() {
+    let floats = SAMPLE
+        .replacen(r#""at": 3, "duration": 2, "sides": 6"#, r#""at": 3.0, "duration": 2e0, "sides": 6.0"#, 1)
+        .replacen(r#""keep": [1, 2]"#, r#""keep": [1.0, 2.0]"#, 1)
+        .replacen(r#""gain_db": -3"#, r#""gain_db": -3.0"#, 1);
+    assert_eq!(floats.matches(".0").count() - SAMPLE.matches(".0").count(), 5, "the sample changed: {floats}");
+    assert_eq!(revision_of(floats.as_bytes()), revision_of(SAMPLE.as_bytes()));
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let t = parse(SAMPLE.as_bytes()).unwrap();
+    let first = save(film, &t, "").unwrap();
+    assert_eq!(outside_change(film), None, "the first look only remembers the edit");
+    std::fs::write(file(film), &floats).unwrap();
+    assert_eq!(outside_change(film), None, "the watcher reported whole numbers written as floats as the chat's change");
+    assert_eq!(load(film).unwrap().revision, first.revision);
+    assert!(versions(film).is_empty(), "the same edit was kept as a version");
+    // Another number is another edit.
+    let other = floats.replacen(r#""sides": 6.0"#, r#""sides": 6.25"#, 1);
+    std::fs::write(file(film), &other).unwrap();
+    assert!(outside_change(film).is_some(), "the watcher missed the chat's change of a number");
+    assert_ne!(revision_of(other.as_bytes()), first.revision);
+}
+
 /// Every answer says whether Undo can go back, so the Edit dock's Undo is offered exactly when
 /// Ctrl+Z would put an earlier edit back: after a change, after the chat's change, on opening a film
 /// that kept versions from before; not for a film's first edit (the Studio's or the chat's), not
