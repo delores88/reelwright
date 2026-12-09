@@ -2,7 +2,7 @@
 // the scene's name, the running job's chip (or, with no job, the chip saying what plays), a note the Director
 // is acting on pinned on the picture, and the note that the edit preview is of an older edit. Driven through
 // the browser preview with the stage at its fullest (?publish=1: the film has a video; ?stagebusy=1: long
-// scene names and a long acted note at 0:03, a file's name in it), in the light and the dark theme, in the app's
+// scene names and a long acted note at 0:03 starting "Use https://…"), in the light and the dark theme, in the app's
 // smallest window (960 x 600, tauri.conf's minimum: a short stage), a 1366 x 768 laptop at 125% (1093 x 614), a
 // tall narrow one (960 x 1064, the player a 280 px column) and four larger ones:
 //   - the film at 1:48 with a job running: the scene's name, the job chip and note 2's pin;
@@ -11,8 +11,10 @@
 //   - Stop on the job chip takes a real click; the chip saying what plays then takes its place.
 // For each: every one of them (and everything inside it) is inside the stage, no two overlap, the scene's
 // name keeps at least 100 px (or its whole text), and the chip's Stop and the note's Preview again are on top
-// where a click lands; the note's words never run past its edge (a file's name breaks), and in a short stage it keeps
-// to one line. The job's words, cut short or not, are whole in its tooltip; the chip saying what plays gives way to
+// where a click lands; the note's words never run past its edge (a web address breaks, or its one line ends in an
+// ellipsis), it shows more than its first word (the address starts on a line that shows), and in a short, narrow
+// stage it keeps to one line. The job's words, cut short or not, are whole in its tooltip, which follows them as the
+// job gets on; the chip saying what plays gives way to
 // the scene's name only past 70% of the row, and its tooltip names what plays. The words on the top row (the job chip, the scene's name, the chip saying what plays) stay
 // 4.5:1 (the job's Stop 3:1) over a white frame as over a black one under their backgrounds, none of it red. Before this, in the 280 px column the job chip lay over the scene's name, its finish
 // time and Stop ran off the stage's edge, and a pinned note's text ran off the right of the picture.
@@ -131,9 +133,26 @@ const layout = (page) =>
       const cut = [n, ...n.querySelectorAll("*")].some((e) => e.scrollWidth > e.clientWidth + 1);
       if (w < 100 && cut) bad.push(`the scene's name is squeezed to ${Math.round(w)} px`);
     }
-    // A pinned note's words stay inside it: a word too long for a line (a file's name) breaks rather than being cut.
+    // A pinned note's words stay inside it: a word too long for a line (a web address) breaks rather than being cut,
+    // or the note's one line ends in an ellipsis. And it shows more than its first word: the second starts on a line
+    // that shows, rather than the line clamp leaving "Use…".
     const words = found.pin?.querySelector(".t");
-    if (words && words.scrollWidth > words.clientWidth + 1) bad.push(`the note's words run ${words.scrollWidth - words.clientWidth} px past its edge`);
+    if (words) {
+      const cs = getComputedStyle(words);
+      const oneLine = cs.whiteSpace === "nowrap" && cs.textOverflow === "ellipsis";
+      if (!oneLine && words.scrollWidth > words.clientWidth + 1) bad.push(`the note's words run ${words.scrollWidth - words.clientWidth} px past its edge`);
+      const node = [...words.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+      const second = node ? node.textContent.search(/\s\S/) + 1 : 0;
+      if (node && second > 0) {
+        const rg = document.createRange();
+        rg.setStart(node, second);
+        rg.setEnd(node, second + 1);
+        const r = rg.getBoundingClientRect();
+        const box = words.getBoundingClientRect();
+        if (!(r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5 && r.right <= box.right + 0.5))
+          bad.push(`the note shows only its first word ("${node.textContent.slice(0, second).trim()}…")`);
+      }
+    }
     // The buttons on them are on top where a click lands.
     for (const [k, sel] of [["chip", ".jchip .jstop"], ["old", "[data-old-preview] button"]]) {
       const b = found[k] && document.querySelector(sel);
@@ -211,17 +230,22 @@ async function readable(page, sel, what) {
 
 /**
  * The pointer rests on the element `sel` names: the words the app's tooltip shows (shell/native.ts, after 500 ms),
- * or null when none shows, and the element's own words. The pointer comes to it from the window's corner, after any
- * scroll a step before set off has settled (shell/native.ts drops a tooltip on any scroll: the chat's, after Stop,
- * comes 0.35 s later), and goes back there.
+ * or null when none shows, and the element's own words. The pointer comes to it from the window's corner, as a
+ * user's would, once the step before has settled, and goes back there.
  */
-async function tipOf(page, sel) {
+async function tipOf(page, sel, keep = false) {
   const el = page.locator(sel).first();
   await page.mouse.move(1, 1);
   await page.waitForTimeout(700);
   await el.hover();
   await page.waitForTimeout(800);
-  const r = await page.evaluate((sel) => {
+  const r = await tipShown(page, sel);
+  if (!keep) await page.mouse.move(1, 1);
+  return r;
+}
+/** The tooltip showing now (its words, or null) and the element `sel` names' own words. */
+function tipShown(page, sel) {
+  return page.evaluate((sel) => {
     const t = document.querySelector('.tip[role="tooltip"]');
     const tr = t && !t.hidden ? t.getBoundingClientRect() : null;
     return {
@@ -230,8 +254,6 @@ async function tipOf(page, sel) {
       text: document.querySelector(sel)?.textContent.trim() ?? "",
     };
   }, sel);
-  await page.mouse.move(1, 1);
-  return r;
 }
 
 async function clean(page, want, step) {
@@ -266,9 +288,16 @@ for (const theme of ["light", "dark"]) {
         assert(k.count >= 2 && k.stop !== null, `the job chip shows ${k.count} pieces of text${k.stop === null ? " and no Stop" : ""}`);
         const nm = await readable(page, ".stage .ov:not(.srcov)", "the scene's name");
         // The job's words, cut short or not, are whole in its tooltip.
-        const jt = await tipOf(page, ".stage .jchip b");
+        const jt = await tipOf(page, ".stage .jchip b", true);
         assert(jt.tip === jt.text, `the job chip says "${jt.text}" and resting on it shows ${JSON.stringify(jt.tip)}`);
         assert(jt.inside, "the job chip's tooltip is not whole inside the window");
+        // The job gets on while the tooltip is open: it follows the chip's words.
+        const next = await page.evaluate(() => window.__rwPreview.jobAdvances());
+        await page.waitForFunction((t) => document.querySelector(".stage .jchip b")?.textContent.trim() === t, next, { timeout: 3000 });
+        await page.waitForTimeout(200);
+        const jt2 = await tipShown(page, ".stage .jchip b");
+        assert(jt2.tip === next, `the job got on to "${next}" and its open tooltip still says ${JSON.stringify(jt2.tip)}`);
+        await page.mouse.move(1, 1);
         // The edit's preview plays; the chat writes a shorter edit; K stops it before 0:07, so note 5 (0:03) is pinned.
         const own = page.locator(".edhb button", { hasText: /^\s*Preview/ }).first();
         if (await own.isVisible()) await own.click();
@@ -305,7 +334,7 @@ for (const theme of ["light", "dark"]) {
         const st = await tipOf(page, ".stage .srcov");
         assert(/^Made in this film: Edit preview, /.test(st.tip ?? ""), `the chip says "${st.text}" and resting on it shows ${JSON.stringify(st.tip)}`);
         assert(errors.length === 0, errors.join(" | "));
-        return `${b.stage} stage; job tooltip "${jt.tip}"; "${sv.text}"${sv.cut ? " (cut at 70%)" : " whole"}, its tooltip "${st.tip}"; over white or black: job chip words ${k.words.toFixed(1)}:1, Stop ${k.stop.toFixed(1)}:1, scene's name ${nm.words.toFixed(1)}:1, what plays ${pl.words.toFixed(1)}:1; at 1:48 ${a.boxes}; stopped preview ${b.boxes}; after Stop ${c.boxes}`;
+        return `${b.stage} stage; job tooltip "${jt.tip}", then "${jt2.tip}"; "${sv.text}"${sv.cut ? " (cut at 70%)" : " whole"}, its tooltip "${st.tip}"; over white or black: job chip words ${k.words.toFixed(1)}:1, Stop ${k.stop.toFixed(1)}:1, scene's name ${nm.words.toFixed(1)}:1, what plays ${pl.words.toFixed(1)}:1; at 1:48 ${a.boxes}; stopped preview ${b.boxes}; after Stop ${c.boxes}`;
       } finally {
         await ctx.close();
       }

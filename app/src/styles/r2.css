@@ -91,9 +91,10 @@ b{font-weight:var(--fw-strong)}
 .onpin .p{width:24px;height:24px;border-radius:12px 12px 12px 2px;background:var(--rw-highlight-gradient);border:1.5px solid #8a5f00;color:#3d2900;font-weight:700;font-size:var(--fs-caption);display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 4px rgba(255,207,94,.2)}
 .onpin .c{margin:-2px 0 0 var(--sp-2);background:rgba(14,14,16,.86);color:#fff4d2;font-size:var(--fs-caption);padding:var(--sp-1) var(--sp-2);border-radius:var(--r-ctl);min-width:0;max-width:236px}
 .onpin .c .t{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
-/* In a short stage (the app's smallest window) the note keeps to one line, so it stays clear of the older-edit note
-   at the stage's foot; its tooltip holds all of it. */
-@container (max-height:200px){.onpin .c .t{-webkit-line-clamp:1}}
+/* In a short, narrow stage (the app's smallest window: the top row two deep) the note keeps to one line, cut with an
+   ellipsis, so it stays clear of the older-edit note at the stage's foot; its tooltip holds all of it. A long word
+   (a web address) then starts on that line rather than leaving only the word before it. */
+@container (max-width:480px) and (max-height:200px){.onpin .c .t{display:block;white-space:nowrap;text-overflow:ellipsis}}
 .onpin .c small{display:block;color:#b5b7bd;font-size:var(--fs-caption)}
 .pbar{flex:none;padding:var(--sp-3) var(--sp-4) var(--sp-2)}
 .scrub{position:relative}
