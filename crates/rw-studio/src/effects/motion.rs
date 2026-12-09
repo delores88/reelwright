@@ -314,9 +314,9 @@ mod tests {
             "split[rwb0a][rwb0b];[rwb0b]crop=w='max(16,iw*0.3)':h='max(16,ih*0.25)':x='iw*0.1':y='ih*0.2',boxblur=lr='max(1,(min(w,h)/2-1)*1)':lp=3:cr='max(1,(min(cw,ch)/2-1)*1)':cp=3[rwb0c];[rwb0a][rwb0c]overlay=x='W*0.1':y='H*0.2':enable='between(t,1.9338,4.502)'"
         );
         // Two boxes chain on; a box off the edge is pulled back in; no end means the whole clip.
-        // Without the rate, a frame is a 24 fps one.
+        // Without the rate, a frame is a 24 fps one: two of them before the start.
         let two = blur(&[b, BlurBox { x: 0.95, w: 0.2, end: 0.0, strength: 0.0, ..Default::default() }], 0.0, None, &[], false, "t").unwrap();
-        assert!(two.contains("overlay=x='W*0.1':y='H*0.2':enable='between(t,2.9588,5.502)',split[t1a][t1b];[t1b]crop=w='max(16,iw*0.2)'"), "{two}");
+        assert!(two.contains("overlay=x='W*0.1':y='H*0.2':enable='between(t,2.9172,5.502)',split[t1a][t1b];[t1b]crop=w='max(16,iw*0.2)'"), "{two}");
         assert!(two.contains("x='iw*0.8'") && two.contains("*0.3)':lp=3") && two.ends_with("overlay=x='W*0.8':y='H*0.4'"), "{two}");
         assert_eq!(blur(&[BlurBox { x: f64::NAN, ..Default::default() }], 0.0, Some(30.0), &[], false, "t"), None);
     }
