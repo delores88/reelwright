@@ -26,20 +26,64 @@ impl Drop for Origin {
     }
 }
 
+/// The python that runs the HTTPS test origin (tests/https_origin.py): RW_TEST_PYTHON when it is
+/// set, else the first `python` on PATH. It runs isolated (`-I`), so its `cryptography` must be in
+/// its own site-packages, not the user site (tests/README.md).
+fn test_python() -> (PathBuf, &'static str) {
+    match std::env::var_os("RW_TEST_PYTHON") {
+        Some(p) if !p.is_empty() => (PathBuf::from(p), "RW_TEST_PYTHON"),
+        _ => (PathBuf::from("python"), "the first python on PATH"),
+    }
+}
+
+/// What to do when the origin can't start, after what went wrong.
+const ORIGIN_FIX: &str = "The HTTPS test origin needs a Python whose cryptography package imports \
+    in isolated mode (python -I, which leaves out the user site-packages and PYTHON* variables). \
+    Install it into that Python's own site-packages (python -m pip install cryptography, without \
+    --user), or set RW_TEST_PYTHON to the path of a python that has it \
+    (crates/rw-components/tests/README.md).";
+
 impl Origin {
     fn new() -> Result<Self> {
+        let (python, from) = test_python();
+        Self::start(&python, from, &[])
+    }
+    /// The origin under `python` (named by `from`), with `flags` before its own `-I -u`.
+    fn start(python: &Path, from: &str, flags: &[&str]) -> Result<Self> {
         let dir = tempfile::tempdir()?;
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/https_origin.py");
-        let mut server = Command::new("python")
+        let mut server = Command::new(python)
+            .args(flags)
             .args(["-I", "-u"])
             .arg(script)
             .arg(dir.path())
             .stdout(Stdio::piped())
-            .spawn()?;
+            .spawn()
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "{} ({from}) could not be started: {e}. {ORIGIN_FIX}",
+                    python.display()
+                )
+            })?;
         let mut ready = String::new();
         BufReader::new(server.stdout.take().unwrap()).read_line(&mut ready)?;
-        let port = ready.trim().parse()?;
-        Ok(Self { dir, server, port })
+        if let Ok(port) = ready.trim().parse() {
+            return Ok(Self { dir, server, port });
+        }
+        let _ = server.kill();
+        let status = server.wait()?;
+        match ready.trim().split('\t').collect::<Vec<_>>()[..] {
+            ["no-cryptography", exe, version, error] => anyhow::bail!(
+                "{exe} (Python {version}, {from}) can't import cryptography in isolated mode: \
+                 {error}. {ORIGIN_FIX}"
+            ),
+            _ => anyhow::bail!(
+                "{} ({from}) ran tests/https_origin.py, which ended ({status}) without giving its \
+                 port (its error, if any, is above; first line {:?}). {ORIGIN_FIX}",
+                python.display(),
+                ready.trim()
+            ),
+        }
     }
     fn store(&self) -> PathBuf {
         self.dir.path().join("components")
@@ -117,6 +161,40 @@ fn tampered_manifest_refused_before_network() {
         .unwrap();
     println!("{error:#}");
     assert!(error.to_string().contains("signature rejected"));
+}
+
+#[test]
+fn a_python_that_cannot_import_cryptography_is_named_with_the_fix() {
+    // `-S` leaves out every site-packages, so the test python itself stands in for one without
+    // cryptography: the origin says which python it was and how to point the tests at another.
+    let (python, from) = test_python();
+    let error = Origin::start(&python, from, &["-S"])
+        .err()
+        .expect("no origin without cryptography");
+    let text = error.to_string();
+    println!("{text}");
+    assert!(
+        text.contains("can't import cryptography in isolated mode: No module named 'cryptography'"),
+        "{text}"
+    );
+    assert!(
+        text.contains(" (Python 3.") && text.contains(from),
+        "{text}"
+    );
+    assert!(
+        text.contains("RW_TEST_PYTHON") && text.contains("tests/README.md"),
+        "{text}"
+    );
+    let missing = Path::new(env!("CARGO_MANIFEST_DIR")).join("no-such-python.exe");
+    let text = Origin::start(&missing, "RW_TEST_PYTHON", &[])
+        .err()
+        .expect("no origin from a missing python")
+        .to_string();
+    assert!(
+        text.contains("no-such-python.exe (RW_TEST_PYTHON) could not be started")
+            && text.contains("RW_TEST_PYTHON to the path of a python"),
+        "{text}"
+    );
 }
 
 #[test]
