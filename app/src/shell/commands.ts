@@ -42,6 +42,7 @@ import { checkAi, setOnboardingOpen } from "../state/onboarding";
 import { setReportOpen } from "./report";
 import { goEdit, goView } from "./nav";
 import { closeAnimator } from "../studio/Animate";
+import { recordVideo } from "../studio/capture-state";
 
 export interface Command {
   label: string;
@@ -176,6 +177,7 @@ export const COMMANDS: Record<string, Command> = {
   // Tools
   "tools.recorder": { label: "Record a clip", accel: "Ctrl+Shift+R", icon: "rec", run: toggleRecording },
   "tools.recorderDock": { label: "Recorder dock", icon: "mic2", run: () => toggleDock("recorder"), checked: () => isOpen("recorder") },
+  "tools.recordVideo": { label: "Record the camera or screen", icon: "video", run: recordVideo, enabled: hasFilm },
   "tools.dictate": { label: "Dictate into the composer", accel: "Ctrl+Shift+M", icon: "mic", run: () => void pending.dictate() },
   "tools.accounts": { label: "Socials and accounts", icon: "user", run: () => goView("socials") },
   "tools.engine": {
@@ -232,7 +234,7 @@ export const MENUS: { name: string; items: string[] }[] = [
   },
   { name: "Film", items: ["mode.toggle", "-", "film.draft", "film.stop", "film.publish", "-", "film.play", "play.toggle", "play.J", "play.L", "play.prevScene", "play.nextScene", "-", "trim.in", "trim.out", "-", "film.reviews"] },
   { name: "Machines", items: ["view.machines", "machines.add", "machines.test", "machines.hardware", "-", "dock.jobs"] },
-  { name: "Tools", items: ["tools.recorder", "tools.recorderDock", "tools.dictate", "-", "tools.accounts", "tools.engine", "tools.settings"] },
+  { name: "Tools", items: ["tools.recorder", "tools.recordVideo", "tools.recorderDock", "tools.dictate", "-", "tools.accounts", "tools.engine", "tools.settings"] },
   { name: "Help", items: ["help.keys", "-", "help.claude", "help.updates", "help.report", "-", "help.about"] },
 ];
 

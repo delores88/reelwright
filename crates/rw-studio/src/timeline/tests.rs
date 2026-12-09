@@ -973,6 +973,9 @@ fn the_settings_reference_covers_every_control_and_names_real_fields() {
             items.iter().any(|i| has(i, own))
         } else if section.starts_with("The edit as a whole") {
             has(&edit, path)
+        } else if section.starts_with("Recorder") {
+            // edit/recorder.json: capture::control's own test checks these against its keys.
+            true
         } else {
             has(&edits, path)
         };

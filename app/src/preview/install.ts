@@ -25,6 +25,7 @@ import * as trayp from "./tray";
 import * as txp from "./transcript";
 import * as f02 from "./film02";
 import * as tlp from "./timeline";
+import * as capp from "./capture";
 import { e3Audio, e3Board, e3Film, e3Open, isE3, loadE3 } from "./e3";
 import { draftReview, isDraftGate } from "./draft";
 import { e2eChat, e2eFilm, e2eJob, e2eMedia, e2eNotes, e2eOpen, e2eReview, isE2E, loadReceipt } from "./e2e";
@@ -538,6 +539,9 @@ export function installPreview() {
   (window as { __rwPreview?: unknown }).__rwPreview = {
     /** The edit timeline's pretend disk and calls (preview/timeline.ts). */
     ...tlp.hooks,
+    /** The camera and screen recorder (preview/capture.ts), and the chat changing a mic clip's sidecar. */
+    ...capp.hooks,
+    chatChangesClip: s4p.chatChangesClip,
     /** Another editor changes a line of the script on disk; the review on screen still shows the old one. */
     editScriptElsewhere: async (text: string, path = lastReviewed) => {
       const r = await reviewOf(path);
@@ -691,6 +695,8 @@ export function installPreview() {
       if (edit !== undefined) return edit;
       const two = await f02.answer(cmd, args);
       if (two !== undefined) return two;
+      const taking = await capp.answer(cmd, args);
+      if (taking !== undefined) return taking;
       const four = await s4p.answer(cmd, args);
       if (four !== undefined) return four;
       const music = snd.answer(cmd, args, s5.presentMusic);

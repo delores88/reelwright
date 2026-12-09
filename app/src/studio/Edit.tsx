@@ -1045,6 +1045,47 @@ const POS: [string, string][] = [
   ["br", "Bottom right"],
 ];
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4];
+/** A video clip's box (x, y, w, h in the edit's pixels, as a picture's): full frame, or a corner like the Recorder puts a camera in. */
+const BOX_CORNERS: [string, string][] = [
+  ["full", "Full frame"],
+  ["tl", "Top left"],
+  ["tr", "Top right"],
+  ["bl", "Bottom left"],
+  ["br", "Bottom right"],
+];
+const BOX_SIZES = [0.15, 0.2, 0.25, 0.33, 0.5, 0.75];
+/** The corner a box sits in (the Recorder's margin: 4% of the height), "full" with none, "custom" elsewhere. */
+function boxPlace(c: TlClip): string {
+  const tl = view.tl;
+  if (!tl || c.w == null || c.h == null) return "full";
+  return BOX_CORNERS.slice(1).find(([k]) => {
+    const at = cornerAt(k, c.w!, c.h!);
+    return Math.abs(at.x - (c.x ?? 0)) <= 1 && Math.abs(at.y - (c.y ?? 0)) <= 1;
+  })?.[0] ?? "custom";
+}
+function cornerAt(corner: string, w: number, h: number) {
+  const tl = view.tl!;
+  const m = Math.round(tl.height * 0.04);
+  return { x: Math.max(0, corner.endsWith("l") ? m : tl.width - w - m), y: Math.max(0, corner.startsWith("t") ? m : tl.height - h - m) };
+}
+function placeBox(c: TlClip, corner: string) {
+  const tl = view.tl;
+  if (!tl) return;
+  if (corner === "full") return patch(c.id, { x: undefined, y: undefined, w: undefined, h: undefined });
+  const w = c.w ?? Math.round(tl.width * 0.25);
+  const h = c.h ?? Math.round(w * (9 / 16));
+  patch(c.id, { ...cornerAt(corner, w, h), w, h });
+}
+function sizeBox(c: TlClip, part: number) {
+  const tl = view.tl;
+  if (!tl || c.w == null || c.h == null) return;
+  const w = Math.round(tl.width * part);
+  const h = Math.min(tl.height, Math.round(w * (c.h / c.w)));
+  const corner = boxPlace(c);
+  // A box in a corner stays in it; one put elsewhere keeps its middle.
+  const at = corner !== "custom" ? cornerAt(corner, w, h) : { x: Math.round((c.x ?? 0) + c.w / 2 - w / 2), y: Math.round((c.y ?? 0) + c.h / 2 - h / 2) };
+  patch(c.id, { x: Math.max(0, Math.min(tl.width - w, at.x)), y: Math.max(0, Math.min(tl.height - h, at.y)), w, h });
+}
 
 /** An inspector change: the fields it changed are listed as set by hand on the item (state/byhand.ts). */
 function patch(id: string, p: Record<string, unknown>) {
@@ -1165,6 +1206,23 @@ function Inspector() {
                       <For each={SPEEDS}>{(s) => <option value={String(s)}>{Math.round(s * 100)}%</option>}</For>
                     </select>
                   </Field>
+                  <Show when={ops.trackOf(view.tl!, c().id)?.kind === "video"}>
+                    <Field label="Place" pin={[c(), "item.x"]}>
+                      <select value={boxPlace(c())} onChange={(e) => placeBox(c(), e.currentTarget.value)}>
+                        <For each={BOX_CORNERS}>{([k, name]) => <option value={k}>{name}</option>}</For>
+                        <Show when={boxPlace(c()) === "custom"}>
+                          <option value="custom">Where it was put</option>
+                        </Show>
+                      </select>
+                    </Field>
+                    <Show when={c().w != null}>
+                      <Field label="Size" pin={[c(), "item.w"]}>
+                        <select value={String(BOX_SIZES.reduce((a, b) => (Math.abs(b - c().w! / view.tl!.width) < Math.abs(a - c().w! / view.tl!.width) ? b : a)))} onChange={(e) => sizeBox(c(), Number(e.currentTarget.value))}>
+                          <For each={BOX_SIZES}>{(p) => <option value={String(p)}>{Math.round(p * 100)}% wide</option>}</For>
+                        </select>
+                      </Field>
+                    </Show>
+                  </Show>
                   <Show when={ops.trackOf(view.tl!, c().id)?.kind === "audio"}>
                     <Field label="Volume" pin={[c(), "item.volume_db"]}>
                       <input class="num" type="number" step="1" min="-60" max="12" value={c().volume_db} onChange={(e) => patch(c().id, { volume_db: Math.max(-60, Math.min(12, Number(e.currentTarget.value) || 0)) })} />

@@ -303,6 +303,14 @@ function renderDone(id: string, failed: boolean) {
   };
 }
 /** The native record for those modes (undefined for any other): running for the first 2.5 s of ?render=poll, then finished. */
+/** For the headless checks: the film's chat changes a Recorder clip's sidecar (recordings/<id>.json) behind the card's back. */
+export function chatChangesClip(id: string, change: Partial<ClipView>): boolean {
+  const c = clips.get(id);
+  if (!c) return false;
+  clips.set(id, { ...c, ...change });
+  return true;
+}
+
 export function renderSnapshot(): unknown {
   const mode = q().get("render");
   if (!["fast", "fastfail", "poll"].includes(mode ?? "")) return undefined;

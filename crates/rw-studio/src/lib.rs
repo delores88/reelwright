@@ -24,6 +24,7 @@
 //! - [`engine_setup`]: the first-launch "Get the film engine" step (what to download).
 //! - [`hardware`]: this computer's hardware verdict in plain words (rw-hardware).
 //! - [`recorder`]: Recorder capture, trim, labels and routes (rw-record).
+//! - [`capture`]: video takes from a camera and the screen, made into MP4 as they go and placed on the edit.
 //! - [`publish`]: accounts, review cards, the Publish click and reconcile (rw-publish).
 //! - [`socials`]: the Socials view: the setup knowledge base, checklists, setup chats and their tools.
 //! - [`transcript`]: edit by transcript (0.7.0): a clip's words, cutting them out of the edit, filler and pause suggestions.
@@ -33,6 +34,8 @@
 pub mod artifacts;
 pub mod assets;
 pub mod attach;
+/// Recording from a camera and the screen (0.9.0): takes, their live conform, placing them on the edit.
+pub mod capture;
 pub mod edit;
 /// Pro post tools (0.8.0): color, sound and motion effects for Finish and the timeline.
 pub mod effects;
