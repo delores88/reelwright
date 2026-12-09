@@ -361,10 +361,18 @@ function ConfirmDialog() {
       setConfirm(null);
     }
   };
+  // Esc and the × never stop a running action: only the button that says what it stops does.
   const keep = () => {
     if (busy()) return;
     c.cancel?.();
     setConfirm(null);
+  };
+  const [stopping, setStopping] = createSignal(false);
+  const stoppable = () => busy() && !!c.stop;
+  const stop = () => {
+    if (!c.stop || stopping()) return;
+    setStopping(true);
+    c.stop.run();
   };
   return (
     <Modal
@@ -375,8 +383,15 @@ function ConfirmDialog() {
       foot={
         <>
           <span class="grow" />
-          <button type="button" class="tbn big pl" disabled={busy()} onClick={keep}>
-            Keep it
+          <button
+            type="button"
+            class="tbn big pl"
+            data-confirm-keep
+            disabled={busy() && (!c.stop || stopping())}
+            title={stoppable() ? c.stop!.note : undefined}
+            onClick={() => (busy() ? stop() : keep())}
+          >
+            {stopping() ? "Stopping…" : stoppable() ? c.stop!.label : "Keep it"}
           </button>
           <button type="button" class="pbn big" disabled={busy()} onClick={() => void go()}>
             <I n="trash" s="s" />
@@ -393,6 +408,11 @@ function ConfirmDialog() {
           <p>{c.text}</p>
           <Show when={c.detail}>
             <p class="muted">{c.detail}</p>
+          </Show>
+          <Show when={stoppable()}>
+            <p class="muted" data-confirm-stop>
+              {stopping() ? c.stop!.stopping : c.stop!.note}
+            </p>
           </Show>
         </div>
       </div>

@@ -1,0 +1,172 @@
+// Headless checks of Delete in the Library (0.8.1, pp-recycle-stop), on the preview's sample Library.
+// The films of a delete go to the Recycle Bin one at a time, and the host checks for a stop before each one
+// (rw_studio library_recycle_batch_confirmed; preview/slice3.ts answers as it does, each film held for the check):
+// - Keep the rest, pressed while several films move, stops before the next film: the one being moved finishes,
+//   the films after it stay in the Library, and the notice says how many went.
+// - Keep it before Move forgets the delete: nothing moves.
+// - A single film's delete keeps Keep it locked while the film moves: there is no next film to stop before.
+// - A delete of several films nobody stops moves them all.
+// Esc and the dialog's × never stop a running delete.
+//
+// Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
+// then:                                node tests/library.e2e.mjs
+// Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER as in tests/edit.e2e.mjs; RW_THEME (default: none saved, so dark).
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const pw = process.env.RW_PLAYWRIGHT ? createRequire(join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
+const URL0 = process.env.RW_PREVIEW_URL ?? "http://localhost:1479/";
+const SHOTS = process.env.RW_SHOTS ?? join(here, "out", "library");
+const THEME = process.env.RW_THEME ?? "dark";
+mkdirSync(SHOTS, { recursive: true });
+
+const results = [];
+let failed = 0;
+async function check(name, fn) {
+  try {
+    const note = await fn();
+    results.push({ name, ok: true });
+    console.log(`PASS ${name}${note ? ` — ${note}` : ""}`);
+  } catch (e) {
+    failed++;
+    results.push({ name, ok: false });
+    console.log(`FAIL ${name} — ${e?.stack ?? e}`);
+  }
+}
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
+const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+const errors = [];
+page.on("pageerror", (e) => errors.push(String(e)));
+await page.addInitScript((theme) => {
+  localStorage.setItem("reelwright.window.v1", JSON.stringify({ ...(theme ? { theme } : {}), view: "library", mode: "manual", onboarded: true }));
+}, process.env.RW_THEME ?? null);
+await page.goto(URL0);
+await page.waitForSelector(".pgrid div.pc .nm", { timeout: 30000 });
+
+/* ------------------------------------------------------------ helpers */
+
+const cards = page.locator(".pgrid div.pc");
+const names = () => page.locator(".pgrid div.pc .nm").allInnerTexts();
+const dialog = page.locator('[role="dialog"]');
+const keep = dialog.locator("[data-confirm-keep]");
+const move = dialog.locator(".pbn");
+const close = dialog.locator('.dt button[aria-label="Close (Esc)"]');
+const note = dialog.locator("[data-confirm-stop]");
+const notice = () => page.locator("footer.sb .notice").first().innerText({ timeout: 1000 }).catch(() => "");
+const recycled = () => page.evaluate(() => window.__rwPreview.recycled());
+const hold = (ms) => page.evaluate((ms) => window.__rwPreview.recycleHold(ms), ms);
+
+/** Selects the last `n` films in the grid (the first ones include a film being made, which can't be deleted) and
+ *  presses Delete; returns their names, in the Library's order. */
+async function deleteLast(n) {
+  await page.locator(".pgrid").click({ position: { x: 2, y: 2 } });
+  const all = await names();
+  const from = all.length - n;
+  const picked = all.slice(from);
+  assert(from >= 0, `the Library shows ${all.length} films, not ${n}`);
+  for (let i = 0; i < n; i++) await cards.nth(from + i).click({ modifiers: i ? ["Control"] : [] });
+  await page.keyboard.press("Delete");
+  await dialog.waitFor({ timeout: 5000 });
+  return picked;
+}
+/** Waits until the dialog has gone and the Library has been read again. */
+async function settled() {
+  await dialog.waitFor({ state: "detached", timeout: 15000 });
+  await page.waitForTimeout(400);
+}
+
+/* ------------------------------------------------------------ checks */
+
+await check("Keep the rest, pressed while several films move, stops before the next film, and the rest stay in the Library", async () => {
+  await hold(900);
+  const before = (await recycled()).length;
+  const picked = await deleteLast(4);
+  const title = (await dialog.locator(".dt").innerText()).trim();
+  assert(/Delete 4 films\?/.test(title), `the dialog asks ${JSON.stringify(title)}`);
+  assert((await keep.innerText()).trim() === "Keep it" && (await keep.isEnabled()), "Keep it is not offered before Move");
+  assert(!(await note.count()), "the stop note shows before anything moves");
+  await move.click();
+  // Moving: Keep it now says what it stops, and the dialog says how.
+  await page.waitForFunction(() => /Keep the rest/.test(document.querySelector("[data-confirm-keep]")?.textContent ?? ""), null, { timeout: 2000 });
+  assert(await keep.isEnabled(), "Keep the rest is disabled while the films move");
+  const said = (await note.innerText()).trim();
+  assert(/stops before the next film/.test(said) && /stay in the Library/.test(said), `the dialog says ${JSON.stringify(said)}`);
+  assert(!(await close.isEnabled()), "the × can be pressed while the films move");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+  assert(await dialog.count(), "Esc closed the dialog while the films moved");
+  await page.waitForTimeout(250);
+  await keep.click();
+  await page.waitForFunction(() => /Stopping/.test(document.querySelector("[data-confirm-keep]")?.textContent ?? ""), null, { timeout: 1000 });
+  assert(!(await keep.isEnabled()), "Stopping… can be pressed again");
+  const stopping = (await note.innerText()).trim();
+  assert(/^Stopping before the next film\. The one being moved finishes first\.$/.test(stopping), `while stopping the dialog says ${JSON.stringify(stopping)}`);
+  await dialog.screenshot({ path: join(SHOTS, `library-stopping-${THEME}.png`) });
+  await settled();
+  const told = (await notice()).trim();
+  assert(/^Delete stopped\. 1 of 4 films went to the Recycle Bin\. The other 3 stay in the Library\./.test(told), `the notice says ${JSON.stringify(told)}`);
+  const now = await names();
+  assert(!now.includes(picked[0]), `${picked[0]}, being moved when Keep the rest was pressed, is still listed`);
+  for (const n of picked.slice(1)) assert(now.includes(n), `${n} left the Library though the delete was stopped before it`);
+  const went = (await recycled()).slice(before);
+  assert(went.length === 1, `${went.length} films went to the Recycle Bin`);
+  assert(!(await page.evaluate(() => window.__rwPreview.pendingDeletes())), "a confirmation is still pending");
+  await page.screenshot({ path: join(SHOTS, `library-after-stop-${THEME}.png`) });
+  return `${picked[0]} went; ${picked.slice(1).join(", ")} stayed; "${told.slice(0, 80)}…"`;
+});
+
+await check("Keep it before Move forgets the delete, and nothing moves", async () => {
+  await hold(0);
+  const before = (await recycled()).length;
+  const picked = await deleteLast(2);
+  await keep.click();
+  await settled();
+  const now = await names();
+  for (const n of picked) assert(now.includes(n), `${n} left the Library though Keep it was pressed`);
+  assert((await recycled()).length === before, "a film went to the Recycle Bin");
+  assert(!(await page.evaluate(() => window.__rwPreview.pendingDeletes())), "the kept confirmation is still pending");
+  return `${picked.join(", ")} stayed`;
+});
+
+await check("a single film's delete keeps Keep it locked while it moves: there is no next film to stop before", async () => {
+  await hold(1500);
+  const picked = await deleteLast(1);
+  await move.click();
+  await page.waitForFunction(() => /Working|Recycle Bin/.test(document.querySelector('[role="dialog"] .pbn')?.textContent ?? "") && document.querySelector('[role="dialog"] .pbn')?.disabled, null, { timeout: 1000 });
+  assert((await keep.innerText()).trim() === "Keep it", `Keep it says ${JSON.stringify(await keep.innerText())}`);
+  assert(!(await keep.isEnabled()), "Keep it can be pressed while the one film moves");
+  assert(!(await note.count()), "a stop note shows for a single film");
+  assert(!(await close.isEnabled()), "the × can be pressed while the film moves");
+  await settled();
+  const told = (await notice()).trim();
+  assert(told.startsWith(`Moved "${picked[0]}" to the Recycle Bin.`), `the notice says ${JSON.stringify(told)}`);
+  assert(!(await names()).includes(picked[0]), `${picked[0]} is still listed`);
+  return told;
+});
+
+await check("a delete of several films nobody stops moves them all", async () => {
+  await hold(300);
+  const picked = await deleteLast(2);
+  await move.click();
+  await settled();
+  const told = (await notice()).trim();
+  assert(told.startsWith("Moved 2 films to the Recycle Bin."), `the notice says ${JSON.stringify(told)}`);
+  const now = await names();
+  for (const n of picked) assert(!now.includes(n), `${n} is still listed`);
+  return told;
+});
+
+await check("no page errors", async () => {
+  assert(!errors.length, errors.join("\n"));
+});
+
+await browser.close();
+console.log(`${results.length - failed}/${results.length} passed`);
+process.exit(failed ? 1 : 0);
