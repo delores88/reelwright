@@ -421,7 +421,7 @@ await check("Add stopped while a picked file is copied in says it wasn't added a
     window.__rwPreview.assetLock({ holdAddMs: 1500, stopAdds: 1, steps: [{ doing: "copying picked-photo.jpg into the film", limit_ms: null }] }),
   );
   try {
-    await page.locator(`button:is([data-tip="Add files to the film's assets"], [title="Add files to the film's assets"])`).first().click();
+    await page.locator(`button:is([data-tip^="Add videos, pictures and sound to the film"], [title^="Add videos, pictures and sound to the film"])`).first().click();
     // A pick's card goes to the notice in the dock's foot.
     const said = await page
       .waitForFunction(() => {
@@ -449,7 +449,7 @@ await check("Add says Working… in the dock's foot while the picked files are c
     });
   await page.evaluate(() => window.__rwPreview.assetLock({ holdAddMs: 2500 }));
   try {
-    await page.locator(`button:is([data-tip="Add files to the film's assets"], [title="Add files to the film's assets"])`).first().click();
+    await page.locator(`button:is([data-tip^="Add videos, pictures and sound to the film"], [title^="Add videos, pictures and sound to the film"])`).first().click();
     await page.waitForFunction(() => document.querySelector(".dock:has([data-asset-bin]) .tb2 .inf")?.textContent === "Working…", null, { timeout: 1500 });
     await listed("picked-photo.jpg", 6000);
     await page.waitForFunction(() => document.querySelector(".dock:has([data-asset-bin]) .tb2 .inf")?.textContent === "Drop files here", null, { timeout: 3000 });

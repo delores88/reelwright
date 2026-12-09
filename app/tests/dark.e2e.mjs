@@ -256,9 +256,15 @@ for (const [width, height] of [
     });
     assert(!spill.length, `the Edit dock's header runs past the dock: ${spill.join(", ")} hidden`);
     // 0.9.0: Render became Export video (a sheet), Export became Send to another editor.
+    // In a band under about 760 px (1280 px wide), New and Send fold into More: open them from there.
     for (const m of ["New", "Export video", "Send to another editor"]) {
       const sheet = m === "Export video";
-      await page.locator(".edhb button", { hasText: m }).first().click();
+      const btn = page.locator(".edhb button", { hasText: m }).first();
+      if (await btn.isVisible()) await btn.click();
+      else {
+        await page.locator(".edhb .edmore").click();
+        await page.locator(".pop [role=menuitem]", { hasText: m === "New" ? "New edit" : m }).first().click();
+      }
       await page.waitForSelector(sheet ? ".dlg" : ".pop", { timeout: 5000 });
       notes.push(await audit(page, sheet ? "the Export video sheet" : `the ${m} menu`, [sheet ? ".dlg" : ".pop"], sheet ? `${at}-edit-export` : null));
       await page.keyboard.press("Escape");

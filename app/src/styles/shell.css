@@ -108,6 +108,9 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .pop .pr .ml-l small { display: block; font-size: var(--fs-caption); color: var(--faint); line-height: var(--lh-caption); white-space: normal; }
 .pop .pr .d { margin-left: auto; font-size: var(--fs-caption); color: var(--faint); padding-left: var(--sp-5); white-space: nowrap; }
 .pop .pr .ck + .d { margin-left: var(--sp-2); }
+/* On the row under the pointer or the keys, a row's note and its keys stay readable: --faint over
+   --fill-hover in a menu is 4.09:1 in Dark; --muted is about 5.3:1 in both looks. */
+.pop .pr.on .ml-l small, .pop .pr.on .d { color: var(--muted); }
 .pop .pr { position: relative; }
 .pop .pr .ml-l b { font-weight: var(--fw-strong); }
 .pop.menu-dd { min-width: 264px; }
