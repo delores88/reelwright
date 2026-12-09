@@ -48,8 +48,8 @@ export function libraryOps(lib: Library) {
   const notClosed = (done: number, total: number, name: string) => {
     const rest = total - done;
     const them = rest <= 1 ? "it" : "them";
-    const close = `"${name}" with File > Close film, then delete ${them} again.`;
-    const why = `Reelwright couldn't close "${name}" to move it.`;
+    const close = `"${name}" if it's still open (File > Close film), then delete ${them} again.`;
+    const why = `Reelwright didn't close "${name}" in time to move it.`;
     if (done === 0) {
       const stays = total <= 1 ? "It stays in the Library." : `Nothing went to the Recycle Bin: all ${total} films stay in the Library.`;
       return { kind: "stopped", title: "Delete stopped", detail: `${why} ${stays}`, fix: `Close ${close}` };
@@ -140,7 +140,9 @@ export function libraryOps(lib: Library) {
             const f = films.find((x) => x.selection_id === id);
             if (!unansweredMs) void emit("library-recycle-closing", { token, path: f?.path ?? "" });
             const until = Date.now() + (unansweredMs || 10000);
-            while (!run.closed && Date.now() < until) await new Promise((go) => setTimeout(go, 20));
+            // Keep the rest ends the wait too, and the film stays, as the host does.
+            while (!run.closed && !run.stop && Date.now() < until) await new Promise((go) => setTimeout(go, 20));
+            if (run.stop) throw stopped(n, ids.length);
             if (!run.closed) throw notClosed(n, ids.length, f?.name ?? "");
           }
           if (holdMs) await new Promise((go) => setTimeout(go, holdMs));

@@ -85,11 +85,13 @@ async function deleteLast(n) {
 }
 /** The film open here, as the title bar's Back to button names it in the Library ("" with no film open). */
 const backTo = async () => ((await page.locator("[data-back]").count()) ? (await page.locator("[data-back] b").innerText()).trim() : "");
-/** Opens the last film in the grid (double-click), then comes back to the Library (Ctrl+L) with it open. */
-async function openLast() {
+/** Opens the last film in the grid, or the one `back` from the end (double-click), then comes back to the Library
+ *  (Ctrl+L) with it open. */
+async function openLast(back = 1) {
   await page.locator(".pgrid").click({ position: { x: 2, y: 2 } });
-  const name = (await names()).at(-1);
-  await cards.last().dblclick();
+  const all = await names();
+  const name = all.at(-back);
+  await cards.nth(all.length - back).dblclick();
   await page.waitForFunction(() => !document.querySelector(".pgrid"), null, { timeout: 10000 });
   await page.keyboard.press("Control+l");
   await page.waitForSelector(".pgrid div.pc .nm", { timeout: 10000 });
@@ -210,25 +212,58 @@ await check("the film open here stays open when Keep the rest stops the delete b
   return `${picked[0]} went; ${open} stayed in the Library and open (${now.length} films left)`;
 });
 
+// The words for films that went are checked word for word by rw-studio's words test; here the open film is first,
+// so nothing goes (the preview's Library has one film fewer to spare for the checks after this one).
 await check("when the film open here can't be closed in its turn, the delete stops there and says why and what stays", async () => {
   await hold(300);
   await page.evaluate(() => window.__rwPreview.recycleUnanswered(1500));
+  try {
+    const open = await openLast(2);
+    const picked = await deleteLast(2);
+    assert(picked[0] === open, `the first film picked is ${picked[0]}, not the open ${open}`);
+    await move.click();
+    await settled();
+    const told = (await notice()).trim();
+    const words =
+      `Delete stopped. Reelwright didn't close "${open}" in time to move it. Nothing went to the Recycle Bin: all 2 films stay in the Library. ` +
+      `Close "${open}" if it's still open (File > Close film), then delete them again.`;
+    assert(told === words, `the notice says ${JSON.stringify(told)}`);
+    const now = await names();
+    for (const n of picked) assert(now.includes(n), `${n} went though the delete stopped at ${open}, the first: the Library shows ${now.join(", ")}`);
+    assert((await backTo()) === open, `the title bar says ${JSON.stringify((await backTo()) || "no film open")}: ${open} was closed`);
+    await page.screenshot({ path: join(SHOTS, `library-open-not-closed-${THEME}.png`) });
+    return `nothing went; the notice says why it stopped at ${open}, which stayed open`;
+  } finally {
+    await page.evaluate(() => window.__rwPreview.recycleUnanswered(0));
+  }
+});
+
+await check("Keep the rest, pressed while the delete waits for the film open here to close, stops at once and keeps it", async () => {
+  await hold(300);
+  // The app isn't asked to close the film, so the delete waits for it until Keep the rest.
+  await page.evaluate(() => window.__rwPreview.recycleUnanswered(8000));
   try {
     const open = await openLast();
     const picked = await deleteLast(2);
     assert(picked[1] === open, `the second film picked is ${picked[1]}, not the open ${open}`);
     await move.click();
-    await settled();
+    await page.waitForFunction(() => /Keep the rest/.test(document.querySelector("[data-confirm-keep]")?.textContent ?? ""), null, { timeout: 2000 });
+    // The first film takes 300 ms; then the delete waits on the open film.
+    await page.waitForTimeout(900);
+    const pressed = Date.now();
+    await keep.click();
+    await dialog.waitFor({ state: "detached", timeout: 15000 });
+    const took = Date.now() - pressed;
+    await page.waitForTimeout(400);
+    assert(took < 4000, `the delete went on ${took} ms after Keep the rest`);
     const told = (await notice()).trim();
-    const words =
-      `Delete stopped. Reelwright couldn't close "${open}" to move it. 1 of 2 films went to the Recycle Bin. The other one stays in the Library. ` +
-      `Films that went to the Recycle Bin can be put back until it is emptied. To delete the last one, close "${open}" with File > Close film, then delete it again.`;
-    assert(told === words, `the notice says ${JSON.stringify(told)}`);
+    assert(
+      told === "Delete stopped. 1 of 2 films went to the Recycle Bin. The other one stays in the Library. You can put them back from the Recycle Bin until it is emptied.",
+      `the notice says ${JSON.stringify(told)}`,
+    );
     const now = await names();
     assert(!now.includes(picked[0]) && now.includes(open), `${picked[0]} should have gone and ${open} stayed: the Library shows ${now.join(", ")}`);
-    assert((await backTo()) === open, `the title bar says ${JSON.stringify((await backTo()) || "no film open")}: ${open} was closed`);
-    await page.screenshot({ path: join(SHOTS, `library-open-not-closed-${THEME}.png`) });
-    return `${picked[0]} went; the notice says why it stopped at ${open}, which stayed open`;
+    return `${picked[0]} went; Keep the rest ended the wait ${took} ms later and ${open} stayed`;
   } finally {
     await page.evaluate(() => window.__rwPreview.recycleUnanswered(0));
   }

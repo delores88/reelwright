@@ -46,7 +46,7 @@ pub(crate) fn recycle_confirmed(
     set_stage_sealed(&stage, false)?;
     index.plan_recycle(expected_id, original, &stage_path, &stage_id)?;
     let staged = stage_path.join(name);
-    rename_dir(&source, &staged)?;
+    rename_patiently(&source, &staged)?;
     set_stage_sealed(&stage, true)?;
     // FAT and other filesystems that ignore ACLs must refuse the handoff.
     match directory(&stage_path, FILE_ADD_SUBDIRECTORY.0, 7) {
@@ -63,6 +63,30 @@ pub(crate) fn recycle_confirmed(
     set_stage_sealed(&stage, false)?;
     result?;
     index.mark_recycled(expected_id)
+}
+
+/// How long a film's move into its stage is tried again while a file in it is still open.
+const LET_GO: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Moves the film into its stage. A file open in the film refuses the move with Access is denied
+/// (or a sharing violation) until it is let go: the app's player can still be finishing a read for
+/// the film it just closed. Such a refusal is tried again for up to LET_GO; any other error, or one
+/// that outlasts it, is the move's error as before.
+fn rename_patiently(source: &File, staged: &Path) -> Result<()> {
+    let until = std::time::Instant::now() + LET_GO;
+    loop {
+        match rename_dir(source, staged) {
+            Err(e) if held_open(&e) && std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(50)),
+            result => return result,
+        }
+    }
+}
+
+/// Access is denied (5) or a sharing violation (32), as Windows refuses a folder move with a file open in it.
+fn held_open(e: &anyhow::Error) -> bool {
+    e.chain()
+        .filter_map(|c| c.downcast_ref::<windows::core::Error>())
+        .any(|w| matches!(w.code().0 as u32, 0x8007_0005 | 0x8007_0020))
 }
 
 fn shell_recycle(path: &Path, expected_id: &str) -> Result<()> {

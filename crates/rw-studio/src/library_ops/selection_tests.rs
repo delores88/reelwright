@@ -525,6 +525,76 @@ fn a_film_that_cant_be_made_ready_stays_with_the_ones_after_it() -> Result<()> {
     Ok(())
 }
 
+/// From timeline-ui's review of b56b47f: Keep the rest pressed while the app closes the film it has
+/// open (after the batch asked, before the app's word came) keeps that film: it hasn't started moving.
+#[test]
+fn keep_the_rest_while_the_open_film_closes_keeps_it() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("Library");
+    let (paths, confirmations) = four_films(&root)?;
+    let mut index = Library::open(&root, &temp.path().join("settings"))?;
+    let stop = AtomicBool::new(false);
+    let third = confirmations[2].selection_id.clone();
+    let result = recycle_batch::execute_each(
+        &mut index,
+        &confirmations,
+        &stop,
+        |c| {
+            if c.selection_id == third {
+                // The app is closing Third; the user presses Keep the rest; then the app's word comes.
+                stop.store(true, Ordering::SeqCst);
+            }
+            Ok(())
+        },
+        |index, row| apply_row(index, &root, row, Edit::Recycle),
+    );
+    let still: Vec<bool> = paths.iter().map(|p| p.exists()).collect();
+    let failure = result.err().with_context(|| format!("Keep the rest was pressed before Third moved, yet the batch went on: in the Library now {still:?}"))?;
+    assert_eq!(failure.phase, RecycleBatchPhase::Stopped, "ended as {:?}", failure.phase);
+    assert_eq!(failure.completed, confirmations[..2].iter().map(|c| c.selection_id.clone()).collect::<Vec<_>>());
+    assert!(paths[2].exists() && paths[3].exists(), "Third or Fourth went though Keep the rest came first: {still:?}");
+    only_completed_went(&index, &paths, &confirmations, &failure.completed)?;
+    println!("Keep the rest while Third was being closed: First and Second went, Third and Fourth stayed.");
+    Ok(())
+}
+
+/// A file in the film that is let go a moment after the film is closed (the app's player finishing
+/// a read of a clip, say) doesn't stop the move: it is tried again for a little while.
+#[test]
+fn a_file_let_go_just_after_the_film_closes_doesnt_stop_its_move() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("Library");
+    let (paths, confirmations) = four_films(&root)?;
+    let mut index = Library::open(&root, &temp.path().join("settings"))?;
+    let held = std::sync::Mutex::new(Some(fs::File::open(paths[1].join("brief.md"))?));
+    let mut letting_go = None;
+    let second = confirmations[1].selection_id.clone();
+    let started = Instant::now();
+    let changes = recycle_batch::execute_each(
+        &mut index,
+        &confirmations[..2],
+        &NEVER,
+        |c| {
+            if c.selection_id == second {
+                let file = held.lock().unwrap().take();
+                letting_go = Some(std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(300));
+                    drop(file);
+                }));
+            }
+            Ok(())
+        },
+        |index, row| apply_row(index, &root, row, Edit::Recycle),
+    )
+    .map_err(|f| anyhow::anyhow!("{:?} at {:?}: {}", f.phase, f.failed_selection_id, f.error.detail))
+    .context("a file let go 300 ms after its film was closed stopped the move")?;
+    letting_go.context("Second was never made ready")?.join().unwrap();
+    assert_eq!(changes.len(), 2);
+    assert!(!paths[0].exists() && !paths[1].exists() && paths[2].exists() && paths[3].exists());
+    println!("A file in Second let go 300 ms after it was closed: both went, in {:?}.", started.elapsed());
+    Ok(())
+}
+
 /// Why the app closes the film it has open before that film moves: a file held open in a film (as
 /// the app's player holds one), even shared for delete as Rust opens files, stops Windows moving
 /// the film's folder to the Recycle Bin. The batch stops at that film, which stays where it was.

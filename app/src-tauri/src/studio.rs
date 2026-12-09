@@ -570,10 +570,22 @@ impl Run {
             self.told.notify_all();
         }
     }
-    /// Waits up to `limit` for the app to say it closed its film. True once it has.
+    /// Keep the rest: the batch stops before its next film, and a wait for the app's word ends now.
+    fn stop(&self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        // Under the lock, so a wait about to start sees the stop or is woken by it.
+        if let Ok(_closed) = self.closed.lock() {
+            self.told.notify_all();
+        }
+    }
+    /// Waits up to `limit` for the app to say it closed its film, or for Keep the rest. True once
+    /// the app has said so.
     fn wait_closed(&self, limit: std::time::Duration) -> bool {
         let Ok(closed) = self.closed.lock() else { return false };
-        self.told.wait_timeout_while(closed, limit, |closed| !*closed).map(|(closed, _)| *closed).unwrap_or(false)
+        self.told
+            .wait_timeout_while(closed, limit, |closed| !*closed && !self.stop.load(std::sync::atomic::Ordering::SeqCst))
+            .map(|(closed, _)| *closed)
+            .unwrap_or(false)
     }
 }
 
@@ -610,7 +622,7 @@ impl Recycles {
     /// batch was running.
     fn keep(&mut self, token: &str) -> bool {
         if let Some((_, run)) = self.running.iter().find(|(t, _)| t == token) {
-            run.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            run.stop();
             return true;
         }
         self.asked.retain(|(t, _)| t != token);
@@ -690,11 +702,12 @@ pub async fn library_recycle_confirmed(app: tauri::AppHandle, pending: tauri::St
                 return Ok(());
             }
             let _ = app.emit("library-recycle-closing", serde_json::json!({ "token": asking, "path": library::display(&c.path) }));
-            if run.wait_closed(CLOSE_WAIT) {
+            // Keep the rest during the wait ends it too: the batch's own stop check then keeps the film.
+            if run.wait_closed(CLOSE_WAIT) || run.stop.load(std::sync::atomic::Ordering::SeqCst) {
                 Ok(())
             } else {
                 // The words the user sees are made below, where what went and what stays is known.
-                Err(StudioError::new("stopped", "Delete stopped", format!("Reelwright couldn't close \"{}\" to move it.", c.name), ""))
+                Err(StudioError::new("stopped", "Delete stopped", format!("Reelwright didn't close \"{}\" in time to move it.", c.name), ""))
             }
         };
         match library::library_recycle_batch_confirmed_each(&root, &confirmations, &run.stop, ready) {
@@ -721,6 +734,8 @@ pub async fn library_recycle_confirmed(app: tauri::AppHandle, pending: tauri::St
                         if failure.completed.is_empty() { "" } else { "You can put them back from the Recycle Bin until it is emptied." },
                     ),
                     // The film open in the app didn't close in time: it and the films after it stay.
+                    // Kind "stopped", though the user didn't stop it: the app then adds the fix to the
+                    // notice, as for Keep the rest, and the fix here says how to finish the delete.
                     library::RecycleBatchPhase::NotReady => {
                         let (detail, fix) = library::recycle_not_closed_words(failure.completed.len(), total, &named(&failure.failed_selection_id));
                         StudioError::new(e.kind, e.title, detail, fix)
@@ -1063,6 +1078,22 @@ mod tests {
         recycles.lock().unwrap().finish("a");
         assert!(!recycles.lock().unwrap().closed("a"), "a finished delete still took the word");
         assert!(!recycles.lock().unwrap().closed("never"));
+
+        // Keep the rest while the delete waits for the app's word ends the wait at once, with no word.
+        recycles.lock().unwrap().ask("b".into(), Vec::new());
+        let Some(Begun::Run(_, run)) = recycles.lock().unwrap().begin("b") else { panic!("the second delete did not begin") };
+        let waited = std::thread::scope(|s| {
+            let waiting = s.spawn(|| {
+                let started = std::time::Instant::now();
+                (run.wait_closed(std::time::Duration::from_secs(10)), started.elapsed())
+            });
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(recycles.lock().unwrap().keep("b"), "Keep the rest didn't find the running delete");
+            waiting.join().unwrap()
+        });
+        assert!(!waited.0, "Keep the rest was taken for the app's word");
+        assert!(waited.1 < std::time::Duration::from_secs(5), "the wait went on {:?} after Keep the rest", waited.1);
+        assert!(run.stop.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     /// Codex review of d79eaca (P1): Library file work takes a permit before it

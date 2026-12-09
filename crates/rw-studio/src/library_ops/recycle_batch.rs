@@ -145,12 +145,7 @@ pub(super) fn execute_each(
         // first): it and every film after it stay where they are. A film already being moved
         // finishes first, so what went is always whole films.
         if stop.load(Ordering::SeqCst) {
-            return Err(RecycleBatchFailure {
-                phase: RecycleBatchPhase::Stopped,
-                completed: changes.into_iter().map(|c| c.source_id).collect(),
-                failed_selection_id: None,
-                error: StudioError::new("stopped", "Delete stopped", "", ""),
-            });
+            return Err(stopped(changes));
         }
         if let Err(error) = ready(confirmation) {
             return Err(RecycleBatchFailure {
@@ -159,6 +154,11 @@ pub(super) fn execute_each(
                 failed_selection_id: Some(confirmation.selection_id.clone()),
                 error,
             });
+        }
+        // A stop asked for while this film was made ready (Keep the rest while the app closed
+        // the film it had open): the film hasn't started to move, so it stays with the ones after it.
+        if stop.load(Ordering::SeqCst) {
+            return Err(stopped(changes));
         }
         // Another process can still move a film after preflight. The native operation
         // checks the captured identity again on the DELETE handle before staging.
@@ -221,14 +221,25 @@ pub fn recycle_kept_words(done: usize, total: usize) -> String {
     }
 }
 
+/// A batch the user stopped: the films that went, and nothing about the ones that stay.
+fn stopped(changes: Vec<FilmChange>) -> RecycleBatchFailure {
+    RecycleBatchFailure {
+        phase: RecycleBatchPhase::Stopped,
+        completed: changes.into_iter().map(|c| c.source_id).collect(),
+        failed_selection_id: None,
+        error: StudioError::new("stopped", "Delete stopped", "", ""),
+    }
+}
+
 /// What a batch says when the film open in the app couldn't be closed when the delete reached it
 /// (NotReady): why first, then what went and what stays, then how to get those back and how to
 /// finish the delete. `open` is that film's quoted name. Returns (detail, fix).
 pub fn recycle_not_closed_words(done: usize, total: usize, open: &str) -> (String, String) {
-    let why = format!("Reelwright couldn't close {open} to move it.");
+    // "Didn't close in time": true too when the app closed it after the wait ended.
+    let why = format!("Reelwright didn't close {open} in time to move it.");
     let rest = total.saturating_sub(done);
     let them = if rest <= 1 { "it" } else { "them" };
-    let close = format!("{open} with File > Close film, then delete {them} again.");
+    let close = format!("{open} if it's still open (File > Close film), then delete {them} again.");
     if done == 0 {
         let stays = if total <= 1 { "It stays in the Library.".to_owned() } else { format!("Nothing went to the Recycle Bin: all {total} films stay in the Library.") };
         return (format!("{why} {stays}"), format!("Close {close}"));
@@ -281,16 +292,16 @@ mod words {
     fn a_delete_stopped_at_the_open_film_says_why_and_what_stays() {
         let words = |done, total| super::recycle_not_closed_words(done, total, "\"Week in Review\"");
         let (detail, fix) = words(1, 3);
-        assert_eq!(detail, "Reelwright couldn't close \"Week in Review\" to move it. 1 of 3 films went to the Recycle Bin. The other 2 stay in the Library.");
-        assert_eq!(fix, "Films that went to the Recycle Bin can be put back until it is emptied. To delete the rest, close \"Week in Review\" with File > Close film, then delete them again.");
+        assert_eq!(detail, "Reelwright didn't close \"Week in Review\" in time to move it. 1 of 3 films went to the Recycle Bin. The other 2 stay in the Library.");
+        assert_eq!(fix, "Films that went to the Recycle Bin can be put back until it is emptied. To delete the rest, close \"Week in Review\" if it's still open (File > Close film), then delete them again.");
         let (detail, fix) = words(1, 2);
-        assert_eq!(detail, "Reelwright couldn't close \"Week in Review\" to move it. 1 of 2 films went to the Recycle Bin. The other one stays in the Library.");
-        assert_eq!(fix, "Films that went to the Recycle Bin can be put back until it is emptied. To delete the last one, close \"Week in Review\" with File > Close film, then delete it again.");
+        assert_eq!(detail, "Reelwright didn't close \"Week in Review\" in time to move it. 1 of 2 films went to the Recycle Bin. The other one stays in the Library.");
+        assert_eq!(fix, "Films that went to the Recycle Bin can be put back until it is emptied. To delete the last one, close \"Week in Review\" if it's still open (File > Close film), then delete it again.");
         let (detail, fix) = words(0, 3);
-        assert_eq!(detail, "Reelwright couldn't close \"Week in Review\" to move it. Nothing went to the Recycle Bin: all 3 films stay in the Library.");
-        assert_eq!(fix, "Close \"Week in Review\" with File > Close film, then delete them again.");
+        assert_eq!(detail, "Reelwright didn't close \"Week in Review\" in time to move it. Nothing went to the Recycle Bin: all 3 films stay in the Library.");
+        assert_eq!(fix, "Close \"Week in Review\" if it's still open (File > Close film), then delete them again.");
         let (detail, fix) = words(0, 1);
-        assert_eq!(detail, "Reelwright couldn't close \"Week in Review\" to move it. It stays in the Library.");
-        assert_eq!(fix, "Close \"Week in Review\" with File > Close film, then delete it again.");
+        assert_eq!(detail, "Reelwright didn't close \"Week in Review\" in time to move it. It stays in the Library.");
+        assert_eq!(fix, "Close \"Week in Review\" if it's still open (File > Close film), then delete it again.");
     }
 }
