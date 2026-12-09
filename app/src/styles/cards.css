@@ -141,8 +141,9 @@
 .scrub .trk i.whole { border-radius: 4px; }
 .scrub .trk:has(> i.whole) .phd { top: -4px; height: 38px; }
 .fwave { position: absolute; left: 0; right: 0; top: 0; bottom: 0; width: 100%; height: 100%; pointer-events: none; }
-.fwave rect { fill: var(--faint); opacity: .55; }
-.fwave rect.on { fill: var(--accent); opacity: .9; }
+/* The time strip's sound: the same thin outline as the Edit dock's, softer; lit up to the playhead. */
+.fwave path { fill: var(--faint); fill-opacity: .2; stroke: var(--faint); stroke-opacity: .6; stroke-linejoin: round; }
+.fwave path.on { fill: var(--accent); fill-opacity: .22; stroke: var(--accent); stroke-opacity: .75; }
 .fcut { position: absolute; top: 0; bottom: 0; max-width: 100%; background: rgba(0, 0, 0, .45); pointer-events: none; }
 .fruler { position: relative; height: 16px; margin-top: 2px; font-size: 10px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .fruler span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; padding-top: 4px; }

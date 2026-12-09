@@ -914,7 +914,7 @@ export function installPreview() {
           throw { title: "Not in the preview" };
         }
         case "harness_levels":
-          return Array.from({ length: 600 }, (_, i) => Math.round(55 + 30 * Math.abs(Math.sin(i / 9)) * (0.6 + 0.4 * Math.sin(i / 53))));
+          return tlp.givenLevels((args as { file: string }).file) ?? Array.from({ length: 600 }, (_, i) => Math.round(55 + 30 * Math.abs(Math.sin(i / 9)) * (0.6 + 0.4 * Math.sin(i / 53))));
         // Preview only (?clip=1): the 0.8.0 pro post tools. Scopes are drawn from the player's frame
         // (preview/scopes.ts); the graphics card is there unless ?gpu=0; the stems come from the
         // pretend edit as the engine reads them (preview/timeline.ts), on any film; the clip's LUT

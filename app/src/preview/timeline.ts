@@ -293,11 +293,23 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
     }
     case "harness_levels": {
       const file = String(args.file ?? "");
+      const given = givenLevels(file);
+      if (given) return given;
       if (SHOTS.includes(file) || file === MUSIC) return levelsFor(file);
       return undefined;
     }
   }
   return undefined;
+}
+
+/**
+ * Levels a test hands the preview (`window.__rwLevels`, set before the page loads: a file's own, or
+ * "*" for every file), as the engine's harness_levels gives them (0-100 every 0.05 s): real speech
+ * on the Edit dock's lanes and the player's time strip, where the preview would draw made-up ones.
+ */
+export function givenLevels(file: string): number[] | null {
+  const given = (globalThis as { __rwLevels?: Record<string, number[]> }).__rwLevels;
+  return given?.[file] ?? given?.["*"] ?? null;
 }
 
 /** The stem a track's name puts it in, as effects::stems::role does. */

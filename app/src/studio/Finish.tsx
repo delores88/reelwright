@@ -1,7 +1,7 @@
 // Manual tools for what a film's chat made (0.5.3): the Look and Mixer docks' controls for the clip
 // in the player, the trim bar, the player's live preview, and the time strip's ruler and waveform.
 // Manual means tweaking what the AI did: everything here previews at once and saves as a new version.
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
 import { mediaUrl, studio } from "../engine";
 import { made } from "../state/assets";
 import { menuAt } from "../shell/overlay";
@@ -15,6 +15,7 @@ import { inClip, liveLook, onEdit, renderedLook, target } from "../state/clipfx"
 import { previewStale } from "../state/edit";
 import { sessionClip } from "./player-state";
 import { I } from "../ui/icons";
+import { dpr, outlinePath, waveAmps } from "./edit/media";
 
 const mmss = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 
@@ -235,30 +236,42 @@ export function SessionMixer() {
   );
 }
 
-/** The time strip's waveform as columns (lit up to the playhead), with In/Out shading, for a clip. */
+/**
+ * The time strip's waveform for a clip: a thin outline, one column a device pixel, softer than the
+ * Edit dock's, lit up to the playhead (0.8.2: it was 160 thick bars near full height), with In/Out
+ * shading.
+ */
 export function ClipStrip(props: { pct: (t: number) => string }) {
-  const N = 160;
-  const bars = () => {
+  let box: SVGSVGElement | undefined;
+  const [width, setWidth] = createSignal(0);
+  onMount(() => {
+    if (!box) return;
+    const seen = new ResizeObserver(() => setWidth(box?.clientWidth ?? 0));
+    seen.observe(box);
+    onCleanup(() => seen.disconnect());
+  });
+  const shape = createMemo(() => {
     const l = fin.levels;
-    if (!l.length) return [] as number[];
-    const step = l.length / N;
-    return Array.from({ length: N }, (_, i) => {
-      let peak = 0;
-      for (let j = Math.floor(i * step); j < Math.max(Math.floor(i * step) + 1, Math.floor((i + 1) * step)); j++) peak = Math.max(peak, l[j] ?? 0);
-      return peak;
-    });
-  };
-  const played = () => (film.total ? Math.floor((film.playhead / film.total) * N) : 0);
-  const w = 1000 / N;
+    if (!l.length || !width()) return null;
+    const wave = waveAmps(l, 0, l.length * 0.05, Math.min(6000, Math.max(8, Math.round(width() * dpr()))), 0);
+    return { d: outlinePath(wave, 50, 33), n: wave.n };
+  });
+  const played = () => (film.total ? Math.max(0, Math.min(1, film.playhead / film.total)) : 0);
+  const lit = createUniqueId();
   return (
     <>
-      <svg class="fwave" viewBox="0 0 1000 20" preserveAspectRatio="none" aria-hidden="true">
-        <For each={bars()}>
-          {(v, i) => {
-            const h = Math.max(0.6, (v / 100) * 18);
-            return <rect x={(i() * w + w * 0.18).toFixed(2)} y={(10 - h / 2).toFixed(2)} width={(w * 0.64).toFixed(2)} height={h.toFixed(2)} rx="0.4" class={i() < played() ? "on" : ""} />;
-          }}
-        </For>
+      <svg ref={box} class="fwave" viewBox={`0 0 ${shape()?.n ?? 1} 100`} preserveAspectRatio="none" aria-hidden="true">
+        <Show when={shape()}>
+          {(s) => (
+            <>
+              <clipPath id={lit}>
+                <rect x="0" y="0" width={(played() * s().n).toFixed(1)} height="100" />
+              </clipPath>
+              <path d={s().d} vector-effect="non-scaling-stroke" style={{ "stroke-width": `${1 / dpr()}px` }} />
+              <path class="on" d={s().d} clip-path={`url(#${lit})`} vector-effect="non-scaling-stroke" style={{ "stroke-width": `${1 / dpr()}px` }} />
+            </>
+          )}
+        </Show>
       </svg>
       <Show when={fin.edits.start !== null}>
         <span class="fcut" style={{ left: 0, width: props.pct(fin.edits.start!) }} />
