@@ -3,6 +3,7 @@
 // docs/ARCHITECTURE.md names for generated bindings, is not wired in yet).
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { createSignal } from "solid-js";
 
 export interface BridgeError {
   kind: string;
@@ -264,9 +265,31 @@ export function asError(reason: unknown): BridgeError {
   };
 }
 
+/**
+ * The commands that save the user's work in a film: its edit, script, notes, scenes, settings, recordings, assets and
+ * music. When one succeeds, the status bar's "Saved" shows the time (0.9.0; it showed when the app started, all session).
+ */
+const SAVES = new Set([
+  "timeline_save", "timeline_undo", "timeline_new", "timeline_import", "transcript_cut",
+  "script_set_line", "script_approve", "script_approve_draft", "script_unapprove", "script_second_opinion_apply",
+  "note_add", "note_set", "scene_add", "scene_move", "scene_remove", "take_pick", "shot_apply", "shot_undo", "film_undo",
+  "film_brief_set", "film_captions_set", "film_format_set", "stage_approve", "pronounce_pick",
+  "record_trim", "record_label", "assets_add_pick", "assets_add_staged", "assets_remove",
+  "music_import", "music_import_clip", "music_remove",
+]);
+const [savedAt, setSavedAt] = createSignal<number | null>(null);
+/** When the app last saved the user's work this session; null before its first save. */
+export { savedAt };
+/** A command succeeded: when it saved the user's work, that is the time "Saved" shows. */
+export function finished(command: string) {
+  if (SAVES.has(command)) setSavedAt(Date.now());
+}
+
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
-    return await invoke<T>(command, args);
+    const out = await invoke<T>(command, args);
+    finished(command);
+    return out;
   } catch (reason) {
     throw asError(reason);
   }

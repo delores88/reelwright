@@ -45,7 +45,7 @@ import * as ops from "../state/editops";
 import { dur, endOf, EPS, tc } from "../state/editops";
 import { closeOverlay, contextMenu, menuAt, openOverlay, type MenuItem } from "../shell/overlay";
 import { chord } from "../shell/commands";
-import { revealFilm } from "../shell/actions";
+import { revealFilm, tell } from "../shell/actions";
 import { I } from "../ui/icons";
 import { DockFrame } from "./Docks";
 import { ItemPin, KeptNote } from "./Pin";
@@ -252,6 +252,10 @@ export function fit() {
   });
 }
 
+/** Undo and Redo, saying in the status bar what they took back or put back ("Undid: Split walkthrough.mov."). */
+const undoSaying = () => void undo().then((words) => words && tell(words));
+const redoSaying = () => void redo().then((words) => words && tell(words));
+
 function onKey(e: KeyboardEvent) {
   const target = e.target as HTMLElement;
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable) return;
@@ -288,9 +292,9 @@ function onKey(e: KeyboardEvent) {
     "Shift+Backspace": () => deleteSel(true),
     M: markerHere,
     "Ctrl+D": dissolveHere,
-    "Ctrl+Z": () => void undo(),
-    "Ctrl+Y": () => void redo(),
-    "Ctrl+Shift+Z": () => void redo(),
+    "Ctrl+Z": undoSaying,
+    "Ctrl+Y": redoSaying,
+    "Ctrl+Shift+Z": redoSaying,
     "Ctrl+A": () => setSel(tl()!.tracks.filter((t) => !t.locked).flatMap((t) => t.items.map((i) => i.id))),
     Escape: () => setSel([]),
   };
@@ -1307,8 +1311,8 @@ function Toolbar() {
       <TB n="dissolve" title="Add a dissolve at the cut nearest the playhead (Ctrl+D)" disabled={!has()} onClick={dissolveHere} />
       <TB n="marker" title="Add a marker at the playhead (M)" disabled={!has()} onClick={markerHere} />
       <span class="edsep" />
-      <TB n="undo" title="Undo (Ctrl+Z): the newest change to the edit, yours or the chat's" disabled={!has() || !ed.canUndo} onClick={() => void undo()} />
-      <TB n="redo" title="Redo (Ctrl+Y)" disabled={!has() || !canRedo()} onClick={() => void redo()} />
+      <TB n="undo" title="Undo (Ctrl+Z): the newest change to the edit, yours or the chat's" disabled={!has() || !ed.canUndo} onClick={undoSaying} />
+      <TB n="redo" title="Redo (Ctrl+Y)" disabled={!has() || !canRedo()} onClick={redoSaying} />
       <TB n="magnet" title={snapOn() ? "Snapping is on: edges stick to the playhead, other edges and markers. Click to turn it off." : "Snapping is off. Click to turn it on."} pressed={snapOn()} disabled={!has()} onClick={() => setSnapOn((s) => !s)} />
       <span class="grow" />
       <TB n="zout" title="Zoom out (-)" disabled={!has()} onClick={() => zoomBy(1 / 1.5)} />

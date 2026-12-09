@@ -3,11 +3,13 @@
 // structs by hand, like the rest of engine/.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { asError, type BridgeError } from "../bridge";
+import { asError, type BridgeError, finished } from "../bridge";
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
-    return await invoke<T>(command, args);
+    const out = await invoke<T>(command, args);
+    finished(command);
+    return out;
   } catch (reason) {
     throw asError(reason);
   }

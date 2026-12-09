@@ -2,12 +2,14 @@
 // crates/rw-studio/src/socials.rs). Types mirror the Rust structs by hand.
 // Accounts, Connect and Disconnect are the publishing commands (engine/slice4.ts).
 import { invoke } from "@tauri-apps/api/core";
-import { asError } from "../bridge";
+import { asError, finished } from "../bridge";
 import type { HarnessState, HarnessTurn } from "./index";
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
-    return await invoke<T>(command, args);
+    const out = await invoke<T>(command, args);
+    finished(command);
+    return out;
   } catch (reason) {
     throw asError(reason);
   }

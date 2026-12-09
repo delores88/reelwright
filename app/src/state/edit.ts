@@ -15,6 +15,7 @@ import { useCard } from "./card";
 import { film, seek as seekPlayer } from "./film";
 import { isOpen } from "./ui";
 import * as ops from "./editops";
+import { describeChange } from "./describe";
 import { setTranscriptFocus } from "./transcript";
 
 interface EdState {
@@ -188,50 +189,65 @@ function save(tl: Timeline) {
  */
 let tookBack: Revision | null = null;
 
-/** Undo the newest saved change (the engine's version history, so the chat's edits undo too). */
-export async function undo() {
+/**
+ * Undo the newest saved change (the engine's version history, so the chat's edits undo too). What it says for the
+ * status bar comes back: "Undid: Split walkthrough.mov." or "Nothing to undo. …" (0.9.0; it said nothing, and Nothing
+ * to undo stayed in the dock until the edit changed, hours later if it didn't).
+ */
+export async function undo(): Promise<string | null> {
   const path = ed.path;
-  if (!path || !current) return;
+  if (!path || !current) return null;
   await settled();
   const had = ed.revision;
   try {
     const doc = await api.undo(path);
-    if (ed.path !== path) return;
+    if (ed.path !== path) return null;
     gen++;
     // Redo saves what Undo took back, as the file held it: the chat's change too, when Undo took that back
     // before the watcher told the dock (0.8.2; Redo used to save what the dock showed, and the chat's change was lost).
     if (doc.took_back) setRedo([...redoStack, doc.took_back]);
     tookBack = doc.took_back_revision;
+    const shown = current;
     setEd({ revision: doc.revision, canUndo: doc.can_undo });
     setCurrent(doc.timeline);
     announce(path, doc.timeline, doc.revision, doc.can_undo);
-    // A revision the dock never had: the change Undo took back is one it never showed.
+    // A revision the dock never had: the change Undo took back is one it never showed, and the dock says so.
     const unseen = doc.took_back_revision !== had;
     undoSaid = unseen ? `Undo took back a change the chat had just made, before it showed here.${doc.took_back ? " Redo puts it back." : ""}` : null;
     say(undoSaid);
+    return unseen ? null : `Undid: ${describeChange(doc.timeline, shown)}.`;
   } catch (e) {
-    if (ed.path !== path) return;
-    // 0.8.2: a Redo or a change by hand clears these words (they stayed, and said "Nothing to undo" with Undo on).
-    undoSaid = why(e, "Nothing to undo.");
-    say(undoSaid);
+    if (ed.path !== path) return null;
+    // Nothing to undo is an answer, for the status bar. Why Undo couldn't (a kept version another program holds)
+    // stays in the dock with what to do; a Redo or a change by hand clears it (0.8.2).
+    const words = why(e, "Nothing to undo.");
+    const plain = (e as { title?: string } | null)?.title === "Nothing to undo";
+    changedSinceUndo();
+    if (!plain) {
+      undoSaid = words;
+      say(words);
+    }
     // The engine said no (its kept versions went, or none could be read): read the edit again, so
     // the button takes the engine's answer rather than offering Undo again.
     await load(path, true);
+    return plain ? words : null;
   }
 }
 export const canRedo = () => redoCount() > 0;
-/** Redo: save the timeline the last Undo took back. */
-export async function redo() {
-  if (!redoStack.length || !ed.path) return;
+/** Redo: save the timeline the last Undo took back. What it says for the status bar comes back ("Redid: …", 0.9.0). */
+export async function redo(): Promise<string | null> {
+  if (!redoStack.length || !ed.path) return null;
   // Saves on their way go first, and the step is taken after them: a save the chat's change refuses drops Redo's
   // steps, this one's too (0.8.2; it was taken before, so a second Redo saved over the chat's change).
   await settled();
   const next = redoStack.at(-1);
-  if (!next || !ed.path) return;
+  if (!next || !ed.path) return null;
   setRedo(redoStack.slice(0, -1));
+  const what = describeChange(current, next);
   // commit() clears what Undo said ("Redo puts it back", "Nothing to undo"); other notes stay.
   commit(next, true);
   setVersion((v) => v + 1);
+  return `Redid: ${what}.`;
 }
 
 /** A new edit for the film: its chat-made clips in order, its assets, or nothing. */

@@ -4,12 +4,14 @@
 // those print (crates/rw-core music.rs, music/openverse.rs, mix.rs, join.rs,
 // and the 0.2.1 contract in docs/inbox/codex-rw-021-*.md) by hand.
 import { invoke } from "@tauri-apps/api/core";
-import { asError } from "../bridge";
+import { asError, finished } from "../bridge";
 import type { MediaRef } from "./index";
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
-    return await invoke<T>(command, args);
+    const out = await invoke<T>(command, args);
+    finished(command);
+    return out;
   } catch (reason) {
     throw asError(reason);
   }
