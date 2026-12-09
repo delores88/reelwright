@@ -674,7 +674,12 @@ await check("a drop kept out while a different file of that name is in the film 
     await drop([{ name: "picked-photo.jpg", type: "image/jpeg", bytes: 777 }]);
     await note.waitFor({ state: "detached", timeout: 5000 });
     const why = (await errorText())?.trim() ?? "";
-    assert(/^picked-photo.jpg was not added. A different file already has that name./.test(why), `the bin says ${JSON.stringify(why)}`);
+    // The host's card for the engine's "Another asset already uses the filename" (rw_studio::assets::asset_error).
+    assert(
+      why ===
+        "picked-photo.jpg was not added. A different file already has that name. The film keeps one file per name, and both are kept as they were. Rename your file, then add it again.",
+      `the bin says ${JSON.stringify(why)}`,
+    );
     await binShot("assets-not-added-clash");
     await refresh();
     await footSays("Drop files here", 5000);
