@@ -1034,7 +1034,7 @@ fn clip_effects_render_with_what_prepare_found() {
         f.contains("\n[2:v]trim=start=0:end=3.036367,tpad=stop_mode=clone:stop=1,colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892,lut3d=file=C\\\\:/films/demo/assets/Film.cube:interp=tetrahedral,format=pix_fmts=yuv444p|yuv422p|yuv420p,vidstabtransform=input=C\\\\:/films/demo/work/.stabilize/k.trf:smoothing=26:optzoom=1:interpol=bicubic,unsharp=5:5:0.3:3:3:0.15,settb=1/30000000,setpts=(PTS-0.001/TB)/2,fps=30000/1001:start_time=0:round=up,trim=end_frame=45,scale="),
         "{f}"
     );
-    assert!(!f.contains("setpts=PTS/3") && !f.contains("minterpolate"), "{f}");
+    assert!(!f.contains("setpts=PTS/3") && !f.contains("TB)/3") && !f.contains("minterpolate"), "{f}");
     // The blur box counts from A's in point: 3-4 s of the source is 0.998-1.998 s of the clip.
     assert!(f.contains("enable='between(t,0.998,1.998)'"), "{f}");
     // A window that starts 20 frames into stabilized C still reads C from its in point, so
