@@ -202,9 +202,10 @@ pub fn keep(before: &Value, after: &mut Value, fits: impl Fn(&Value) -> Result<(
             out.replaced.push(Replaced { item: id.to_owned(), kind, fields: hand });
             continue;
         };
-        // A write that leaves the list out (no `set_by_hand` at all) releases nothing: only taking a
-        // path off a list it writes does. The list goes back as it was, and its values below.
-        if now.get("effects").and_then(|e| e.get(BY_HAND)).is_none() {
+        // A write that leaves the list out (no `set_by_hand`, or something that isn't a list) releases
+        // nothing: only taking a path off a list it writes does. The list goes back as it was, and
+        // its values below.
+        if now.get("effects").and_then(|e| e.get(BY_HAND)).and_then(Value::as_array).is_none() {
             if !now.get("effects").is_some_and(Value::is_object) {
                 now["effects"] = json!({});
             }
@@ -321,6 +322,19 @@ mod tests {
         let mut after = edit(json!([{ "id": "c1", "kind": "clip", "speed": 2.0, "effects": { "exposure": 0.9, "set_by_hand": ["item.speed"] } }]));
         let r = keep(&before, &mut after, |_| Ok(()));
         assert_eq!((r.released.len(), r.relisted.len(), after["tracks"][0]["items"][0]["effects"]["exposure"].clone()), (1, 0, json!(0.9)));
+    }
+
+    /// 0.8.3 (K7): a `set_by_hand` that isn't a list (null, a string) is a list left out, not an
+    /// empty one: nothing is released.
+    #[test]
+    fn a_list_that_isnt_a_list_releases_nothing() {
+        let before = edit(json!([{ "id": "c1", "kind": "clip", "effects": { "exposure": 0.4, "set_by_hand": ["exposure"] } }]));
+        for odd in [Value::Null, json!("exposure"), json!({}), json!(1)] {
+            let mut after = edit(json!([{ "id": "c1", "kind": "clip", "effects": { "exposure": 0.9, "set_by_hand": odd } }]));
+            let r = keep(&before, &mut after, |_| Ok(()));
+            assert!(r.released.is_empty(), "{odd}: {:?}", r.released);
+            assert_eq!(after["tracks"][0]["items"][0]["effects"], json!({ "exposure": 0.4, "set_by_hand": ["exposure"] }), "{odd}");
+        }
     }
 
     #[test]

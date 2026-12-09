@@ -676,6 +676,13 @@ fn a_short_chat_write_keeps_the_users_values() {
     assert_eq!(on_disk()["tracks"][0]["items"][0]["effects"], json!({ "contrast": 0.2, "exposure": 0.4, "warmth": 0.2, "set_by_hand": ["exposure", "warmth"] }), "the user's values were lost");
     assert!(o.by_hand.released.is_empty(), "released by leaving the list out: {:?}", o.by_hand.released);
     assert_eq!(o.by_hand.kept.len(), 2);
+    // K7: a list that isn't a list (null, a string) is one left out.
+    for odd in [Value::Null, json!("exposure")] {
+        chat_writes(json!({ "contrast": 0.3, "exposure": 0.9, "set_by_hand": odd }));
+        let o = outside_change(film).expect("seen");
+        assert!(o.by_hand.released.is_empty(), "{odd} released {:?}", o.by_hand.released);
+        assert_eq!(on_disk()["tracks"][0]["items"][0]["effects"]["exposure"], json!(0.4), "{odd}");
+    }
     // An empty list it writes takes them all off: the chat's from then.
     chat_writes(json!({ "contrast": 0.3, "set_by_hand": [] }));
     let o = outside_change(film).expect("seen");

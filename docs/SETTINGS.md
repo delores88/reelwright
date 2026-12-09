@@ -11,9 +11,9 @@ Every value a Reelwright control sets, by the name it has in the film's files: w
 
 ## Set by hand
 
-An item's `effects` may hold `"set_by_hand": ["audio.cleanup", "exposure", "item.speed"]`: the paths of the values the user set by hand, sorted, left out when empty (`TIMELINE.md` section 2). Those values are the user's:
+An item's `effects` may hold `"set_by_hand": ["audio.cleanup", "exposure", "item.speed"]`: the paths of the values the user set by hand, sorted; the app leaves it out when it's empty (`TIMELINE.md` section 2). Those values are the user's:
 
-- Keep `set_by_hand` as you read it, and the values it lists, when you write the effects again. Leaving the list out changes nothing in it: Reelwright puts it back, with the user's values.
+- Keep `set_by_hand` as you read it, and the values it lists, when you write the effects again. Leaving the list out, or writing something that isn't a list, changes nothing in it: Reelwright puts it back, with the user's values.
 - Leave a listed value as it is, unless the user asks for that change in the chat. Then change it and write the list without its path (`"set_by_hand": []` when it was the only one).
 - When the chat writes the edit and changes or leaves out a listed value without taking its path off, Reelwright puts the user's value back and tells them.
 - Everything not listed is the chat's to set.
