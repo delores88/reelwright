@@ -57,5 +57,6 @@
 .mb .wt-film:not(.wt-back) { display: inline-flex; align-items: center; vertical-align: middle; }
 .mb .wt-film:not(.wt-back) > b { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .mb .wt-film:not(.wt-back) > b > .midn { display: block; }
+.mb .wt-film > .wt-rest { white-space: pre; }
 .xsub { font-size: var(--fs-caption); margin: -4px 0 0 calc(72px + var(--sp-3)); }
 @container xform (max-width: 380px) { .xsub { margin-left: 0; } }

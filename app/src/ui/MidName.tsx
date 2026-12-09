@@ -46,8 +46,15 @@ export function MidName(props: { text: string; class?: string }) {
     // otherwise shrink with each cut and cut again.
     setShown(props.text);
     const room = el.clientWidth;
+    // Whole when the page draws it whole. The canvas measure below knows nothing of letter-spacing or
+    // kerning, so a name sized to its own width (the title bar) measured a hair too wide and was cut:
+    // "Front De…Tour" with room to spare.
+    if (el.scrollWidth <= room + 1) return;
     const cs = getComputedStyle(el);
-    setShown(fitMiddle(props.text, room, `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`));
+    const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    // The canvas's widths, scaled to the page's.
+    const k = el.scrollWidth / Math.max(1, widthOf(props.text, font));
+    setShown(fitMiddle(props.text, room / k, font));
   };
   onMount(() => {
     const ro = new ResizeObserver(() => fit());

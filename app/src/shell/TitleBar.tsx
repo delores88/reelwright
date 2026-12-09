@@ -195,7 +195,8 @@ export default function TitleBar() {
               <b>
                 <MidName text={title().b} />
               </b>
-              {title().rest}
+              {/* Its own box keeps the space before " · Final" (a flex item drops a leading space). */}
+              <span class="wt-rest">{title().rest}</span>
               <I n="cd" s="xs" />
             </button>
           }

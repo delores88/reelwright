@@ -946,6 +946,39 @@ await check(`a long film name is cut in the middle, so its end shows, with the w
   return `films list "${got.list}"; title bar "${got.bar}"`;
 });
 
+await check(`a short film name shows whole, with its space before " · Final": the title bar and the films list (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour", theme: THEME, width: 1280, docks: ["director"] });
+  await p.waitForSelector(".vsw");
+  await p.waitForTimeout(800);
+  const got = await p.evaluate(() => {
+    const bar = document.querySelector(".mb .wt-film");
+    const b = bar?.querySelector("b");
+    // The gap the page draws between the name and the "·" after it.
+    let gap = null;
+    if (bar && b) {
+      const walk = document.createTreeWalker(bar, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) {
+        const t = walk.currentNode;
+        if (b.contains(t) || !t.data.includes("·")) continue;
+        const r = document.createRange();
+        r.setStart(t, t.data.indexOf("·"));
+        r.setEnd(t, t.data.indexOf("·") + 1);
+        gap = Math.round((r.getBoundingClientRect().left - b.getBoundingClientRect().right) * 10) / 10;
+        break;
+      }
+    }
+    const row = [...document.querySelectorAll(".nv2-f .nv2-name")].find((x) => /Front De/.test(x.textContent));
+    return { bar: b?.textContent ?? null, gap, list: row?.querySelector("span:last-of-type")?.textContent ?? null };
+  });
+  await p.screenshot({ path: join(SHOTS, `nav-short-name-${THEME}.png`), clip: { x: 0, y: 0, width: 1280, height: 200 } });
+  await c.close();
+  assert(got.bar === "Front Desk Tour", `the title bar shows "${got.bar}" with room to spare`);
+  assert(got.gap !== null && got.gap >= 2, `the title bar draws ${got.gap} px between the name and " · Final"`);
+  assert(got.list === "Front Desk Tour", `the films list shows "${got.list}"`);
+  assert(e.length === 0, e.join(" | "));
+  return `title bar "${got.bar}", ${got.gap} px before the "·"; films list "${got.list}"`;
+});
+
 await check(`the menu says Panels, not Docks: Lock panels, Reset panels, and a panel's close says the Panels menu reopens it (${THEME})`, async () => {
   const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour", theme: THEME, docks: ["director", "edit", "look"] });
   await p.waitForSelector('[data-item="clip-1"]');
