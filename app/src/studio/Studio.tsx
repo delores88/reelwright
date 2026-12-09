@@ -3,7 +3,7 @@
 // player, Director and the Controls strip. Every other dock is in the Docks
 // menu, and each mode remembers its own docks.
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
-import { DOCK_NAMES, isCollapsed, isOpen, paneSize, setPane, setUi, SIZE_DEFAULTS, ui, type DockId } from "../state/ui";
+import { DOCK_NAMES, isCollapsed, isOpen, paneSize, ROW_FOLDED, setPane, setRowOpener, setUi, SIZE_DEFAULTS, ui, type DockId } from "../state/ui";
 import { askRelease, byHandCount, releaseAll, setAskRelease } from "../shell/actions";
 import Gutter, { resizer, type Side, type Split } from "../shell/Gutter";
 import { I } from "../ui/icons";
@@ -26,8 +26,6 @@ const EDIT_MIN = 224;
 /** The Edit band and the row of docks under the player: least, greatest and default heights. A default is the most the panel takes until it is dragged. */
 const BAND = { min: EDIT_MIN, max: 720, def: 380 };
 const ROW = { min: 150, max: 460, def: 246 };
-/** The row folded to its docks' headers (tokens.css --dock-head): the least a drag takes it to, and where first run starts it when it doesn't fit. */
-const ROW_FOLDED = 40;
 /**
  * The picture's share of the window's height: until the docks under it are dragged it gets 45% (they take
  * less than their defaults to leave it that); heights the user dragged give way before it goes under 30%,
@@ -35,6 +33,8 @@ const ROW_FOLDED = 40;
  */
 const PICTURE_SHARE = 0.45;
 const PICTURE_FLOOR = 0.3;
+/** First run folds the row to its docks' headers only when the row and the Edit band at their least heights would leave the picture under this share. */
+const FOLD_UNDER = 0.4;
 const PICTURE_MIN = 160;
 const pictureFloor = (win: number) => Math.max(PICTURE_MIN, PICTURE_FLOOR * win);
 /** A row dock dragged narrower than its own CSS minimum stops here. */
@@ -44,11 +44,12 @@ const DOCK_MIN = 160;
  * The heights of the Edit band and the row under the player, from the window's height and the room the
  * column has for the picture and them (`avail`). Each is absent when not shown, null when never dragged,
  * else the dragged height. A never-dragged one takes what leaves the picture 45% of the window, at most its
- * default and at least its least height. When the row can't fit that way beside the Edit band and `fold`
- * allows it (the user hasn't opened or dragged the row yet), the row is folded to its docks' headers
- * instead. A dragged one keeps its height until the picture would go under 30%, then gives way (down to its
- * least height). When even the least heights don't fit, the picture takes what is left (and .under keeps
- * it 160 px or more).
+ * default and at least its least height. When `fold` allows it (the user hasn't opened the row, dragged it
+ * or opened a dock into it yet) and the row at its least height beside the Edit band (at its least, or the
+ * height it was dragged to) would leave the picture under 40% of the window, the row is folded to its docks'
+ * headers instead; between 40% and 45% the row is open and the picture takes what is left. A dragged one
+ * keeps its height until the picture would go under 30%, then gives way (down to its least height). When
+ * even the least heights don't fit, the picture takes what is left (and .under keeps it 160 px or more).
  */
 export function underHeights(win: number, avail: number, band: number | null | undefined, row: number | null | undefined, fold = false) {
   const target = Math.max(PICTURE_MIN, PICTURE_SHARE * win);
@@ -56,7 +57,7 @@ export function underHeights(win: number, avail: number, band: number | null | u
   if (typeof band === "number") h.band = Math.max(BAND.min, Math.min(BAND.max, band));
   // A dragged row can be anywhere from its headers up; it only gives way down to its least height.
   if (typeof row === "number") h.row = Math.max(ROW_FOLDED, Math.min(ROW.max, row));
-  if (fold && band !== undefined && row === null && avail - target - (h.band ?? BAND.min) < ROW.min) {
+  if (fold && band !== undefined && row === null && avail - (h.band ?? BAND.min) - ROW.min < FOLD_UNDER * win) {
     h.folded = true;
     h.row = ROW_FOLDED;
   }
@@ -178,9 +179,13 @@ export default function Studio() {
     },
   };
   const bandSide: Side = { el: () => band, set: (h) => setPane("studio", "edit", h), min: BAND.min, max: BAND.max };
+  /** The row folded by first run (not by the user): the other bars' drags leave it be, so it opens where it fits. */
+  const firstRunFold = () => !!heights().folded;
   const rowSide: Side = {
     el: () => row,
     set: (h) => {
+      // A move that leaves first run's folded row where it is (a drag on another bar, or this one pushed down) keeps nothing.
+      if (firstRunFold() && h <= ROW_FOLDED + 0.5) return;
       // A drag that changes the row is the user's choice: first run's folding is over.
       if (Math.abs(h - (paneSize("studio", "row") ?? -1)) > 0.5) setUi("rowOpened", true);
       setPane("studio", "row", h);
@@ -196,21 +201,30 @@ export default function Studio() {
    * double-click there doesn't then fold the dock under the pointer.
    */
   let openedAt = 0;
-  const openRow = (e: MouseEvent) => {
-    if (!rowFolded() || (e.target as Element).closest("button, input, select, [role='separator']")) return;
-    openedAt = Date.now();
+  const unfold = () => {
     if (bandSized() && band) setPane("studio", "edit", band.getBoundingClientRect().height);
     setPane("studio", "row", ROW.def);
     setUi("rowOpened", true);
   };
+  const openRow = (e: MouseEvent) => {
+    if (!rowFolded() || (e.target as Element).closest("button, input, select, [role='separator']")) return;
+    openedAt = Date.now();
+    unfold();
+  };
+  // A dock opened into a folded row (the Docks menu, Tools > Record, the chat) opens it the same way.
+  setRowOpener(() => {
+    if (rowShown() && rowFolded()) unfold();
+  });
+  onCleanup(() => setRowOpener(null));
   const keepDock = (e: MouseEvent) => {
     if (Date.now() - openedAt < 600) e.stopPropagation();
   };
   // Before the first move, the band and the row keep the heights they have on screen, so a height that
-  // followed the window (or gave way on a short one) stays put while the picture gives the room.
+  // followed the window (or gave way on a short one) stays put while the picture gives the room. A row folded
+  // by first run isn't kept folded: it still opens on a window where it fits.
   const settle = () => {
     if (bandSized() && band) setPane("studio", "edit", band.getBoundingClientRect().height);
-    if (rowShown() && row) setPane("studio", "row", row.getBoundingClientRect().height);
+    if (rowShown() && row && !firstRunFold()) setPane("studio", "row", row.getBoundingClientRect().height);
   };
   const resetBand = () => setPane("studio", "edit", null);
   // A double-click on the row's bar puts its default height back, open: first run's folding is over.

@@ -100,9 +100,9 @@ interface UiState {
   /** The first-run Claude Code step was seen (it opens once; Settings > Claude Code has it after). */
   onboarded: boolean;
   /**
-   * The user opened the row of docks from its folded strip or dragged its bar (0.9.0). Until then, when the
-   * Edit band and the row don't both fit under a picture of 45% of the window, the row starts folded to its
-   * docks' headers; after, it is never folded for them again.
+   * The user opened the row of docks from its folded strip, dragged its bar or opened a dock into it (0.9.0).
+   * Until then, when the Edit band and the row at their least heights would leave the picture under 40% of
+   * the window, the row starts folded to its docks' headers; after, it is never folded for them again.
    */
   rowOpened: boolean;
 }
@@ -192,6 +192,20 @@ export function setPane(view: View, id: string, px: number | null) {
 export const isOpen = (d: DockId) => ui.open[ui.mode].includes(d);
 export const isCollapsed = (d: DockId) => ui.collapsed.includes(d);
 
+/** The row of docks folded to their names (tokens.css --dock-head): where first run starts it when it doesn't fit, and the least a drag takes it to (Studio.tsx). */
+export const ROW_FOLDED = 40;
+
+let rowOpener: (() => void) | null = null;
+/** The Edit view's way to open its row of docks when it is folded to their names (Studio.tsx). */
+export function setRowOpener(open: (() => void) | null) {
+  rowOpener = open;
+}
+
+/**
+ * Opens or closes a dock. A dock opened into the row (from the Docks menu, Tools > Record, the chat) is
+ * there to be seen: a row folded to its docks' names opens with it, as a click on a dock's name opens it
+ * (0.9.0). Away from the Edit view, first run's folding is over and a row dragged to its names opens.
+ */
 export function setDock(d: DockId, open: boolean) {
   setUi(
     produce((s) => {
@@ -204,6 +218,16 @@ export function setDock(d: DockId, open: boolean) {
       if (!open && s.directorTab === d) s.directorTab = "director";
     }),
   );
+  if (!open || !ROW_DOCKS.includes(d)) return;
+  if (rowOpener) rowOpener();
+  else
+    setUi(
+      produce((s) => {
+        s.rowOpened = true;
+        const row = s.panes.studio?.row;
+        if (row != null && row <= ROW_FOLDED + 0.5) delete s.panes.studio!.row;
+      }),
+    );
 }
 export const toggleDock = (d: DockId) => setDock(d, !isOpen(d));
 export function toggleCollapsed(d: DockId) {

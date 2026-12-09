@@ -345,7 +345,9 @@ input.cwords::placeholder { color: var(--faint); }
    and list drop to fewer columns, and the time strip hides its least useful words first. */
 .body > .surf.dock:not(.folded) { flex-shrink: 1; min-width: 168px; }
 .body > .surf.dock:not(.folded):has(.dp) { min-width: 200px; }
-.body > .director { flex-shrink: 1; min-width: 272px; }
+/* the Director is a .surf.dock too: its own floor has to outrank the side docks' (at the smallest window,
+   Projects and Details dragged wide give way to it, down to theirs) */
+.body > .surf.dock.director:not(.folded) { flex-shrink: 1; min-width: 272px; }
 .body > .col.grow { min-width: 280px; }
 
 /* the Library's toolbar wraps instead of running under the Details dock: the title, search, view

@@ -6,11 +6,14 @@
 // - the sizes survive a reload; a double-click on a bar puts its panel's default size back;
 // - the arrow keys move a focused bar, and don't reach the app's own shortcuts;
 // - a gap that can't resize (nothing under the player, a folded dock) is not drawn or announced as a bar;
-// - the picture isn't crowded out: on first run, at 1536x864, 1707x1066 and 1920x1200, it gets about 45%
-//   of the window's height (the Edit band and the row take less than their defaults to leave it that; when
-//   the row can't fit beside the band it starts folded to its docks' headers), and a height the user
-//   dragged gives way on a smaller window before the picture goes under 30%;
-// - a row the user opened or dragged stays that way after a reload and on another window size.
+// - the picture isn't crowded out: on first run, at 1536x864, 1707x1066, 1920x1080 and 1920x1200, it gets
+//   45% of the window's height (the Edit band and the row take less than their defaults to leave it that),
+//   or at least 40% beside the band and the row at their least; the row starts folded to its docks' headers
+//   only when it would leave the picture under 40% (and a 0.8.1 user's default heights count as first run);
+//   a height the user dragged gives way on a smaller window before the picture goes under 30%;
+// - a row the user opened, dragged or opened a dock into stays that way after a reload and on another
+//   window size, and drags on the other bars don't keep first run's folded row folded;
+// - on the smallest window the Library's docks give way to the Director's and the films' least widths.
 // Panels and bars are found by where they sit in the window (not by names the fix added), so the same
 // checks run against an older build and show what it got wrong.
 //
@@ -247,6 +250,7 @@ const FIRST_RUNS = {
 const WINDOWS = [
   { width: 1536, height: 864 },
   { width: 1707, height: 1066 },
+  { width: 1920, height: 1080 },
   { width: 1920, height: 1200 },
 ];
 async function picture(page) {
@@ -256,6 +260,30 @@ async function picture(page) {
   });
 }
 const pct = (x, win) => `${Math.round((x / win) * 1000) / 10}%`;
+/**
+ * First run folds the row only when the row and the Edit band at their least heights would leave the picture
+ * under 40% of the window: `ifOpen` is the picture that would leave (the column's room less those heights).
+ */
+function foldRule(s) {
+  const ifOpen = s.picture + s.band + s.row - BAND_MIN - ROW_MIN;
+  return { folded: near(s.row, ROW_FOLDED), ifOpen, mustFold: ifOpen < 0.4 * s.win };
+}
+/** A dock's control is on screen where a click lands (the row scrolled sideways to it, as a user would). */
+const reach = (page, sel) =>
+  page.locator(sel).first().scrollIntoViewIfNeeded().then(() =>
+    page.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.x + r.width / 2, r.y + Math.min(r.height / 2, 14));
+      if (hit && (hit === el || el.contains(hit))) return null;
+      return hit ? `${hit.tagName.toLowerCase()}${typeof hit.className === "string" && hit.className.trim() ? "." + hit.className.trim().split(/\s+/).join(".") : ""}` : "nothing";
+    }, sel),
+  );
+async function pickDock(page, name) {
+  await page.locator('button[data-menu="Docks"]').click();
+  await page.locator(".pop.menu-dd button, .pop.menu-dd [role=menuitem]", { hasText: name }).first().click();
+  await page.waitForTimeout(300);
+}
 
 for (const theme of THEMES) {
   /* ------------------------------------------------------------ the picture's share of the window */
@@ -263,20 +291,25 @@ for (const theme of THEMES) {
     const at = `${win.width}x${win.height}`;
     for (const [name, state] of Object.entries(FIRST_RUNS)) {
       const { page, context } = await open(theme, { view: "studio", ...state }, win, { nav: true });
-      await check(`${theme} ${at}: on first run in ${name}, the picture gets about 45% of the window`, async () => {
+      await check(`${theme} ${at}: on first run in ${name}, the picture gets 45% of the window (40% beside the band and the row at their least), and the row folds only when it must`, async () => {
         const s = await picture(page);
         const said = `picture ${Math.round(s.picture)} px (${pct(s.picture, s.win)}), Edit band ${Math.round(s.band)}, row ${Math.round(s.row)}${near(s.row, ROW_FOLDED) ? " (folded)" : ""}`;
         // At 1536x864 the Edit band's least height (224) and the folded row's headers (40) under the 158 px
         // player bar leave the picture 350 px (40.5%): that is the most there is, and it must get all of it.
-        const least = near(s.band, BAND_MIN) && near(s.row, ROW_FOLDED);
-        assert(s.picture >= 0.44 * s.win || (least && s.picture >= 0.4 * s.win), said);
+        // At 1920x1080 the band and the row at their least leave it 42%: the row stays open.
+        const least = near(s.band, BAND_MIN) && (near(s.row, ROW_FOLDED) || near(s.row, ROW_MIN));
+        assert(s.picture >= 0.44 * s.win || (least && s.picture >= 0.4 * s.win - TOL), said);
         assert(!s.row || s.row >= ROW_MIN - TOL || near(s.row, ROW_FOLDED), `${said}: a row between its headers and its least height`);
-        return `${said}${s.picture < 0.44 * s.win ? " (the band at its least, the row folded)" : ""}`;
+        if (s.band && s.row) {
+          const r = foldRule(s);
+          assert(r.folded === r.mustFold, `${said}: ${r.folded ? "folded, though" : "open, though"} the row open at its least would leave the picture ${pct(r.ifOpen, s.win)}`);
+        }
+        return `${said}${s.picture < 0.44 * s.win ? " (the band at its least)" : ""}`;
       });
       if (name === "Manual with the Edit timeline") await page.screenshot({ path: join(SHOTS, `${theme}-first-run-${at}.png`) });
       await context.close();
     }
-    if (win.height === 1066) {
+    if (win.height === 864) {
       // First run folds the row here; a click on a dock's name opens it, and it stays open.
       const fr = await open(theme, { view: "studio", ...FIRST_RUNS["Manual with the Edit timeline"] }, win, { nav: true });
       await check(`${theme} ${at}: a folded row opened with a click stays open after a reload and on a smaller window`, async () => {
@@ -291,17 +324,17 @@ for (const theme of THEMES) {
         await settled(fr.page, "studio");
         const s2 = await picture(fr.page);
         assert(near(s2.row, s1.row), `after a reload the row is ${Math.round(s2.row)} px, was ${Math.round(s1.row)}`);
-        await fr.page.setViewportSize({ width: 1536, height: 864 });
+        await fr.page.setViewportSize({ width: 960, height: 600 });
         await fr.page.waitForTimeout(300);
         const s3 = await picture(fr.page);
-        assert(s3.row >= ROW_MIN - TOL, `on 1536x864 the row folded again (${Math.round(s3.row)} px)`);
-        return `folded ${Math.round(s0.row)} -> open ${Math.round(s1.row)}; after a reload ${Math.round(s2.row)}; at 1536x864 ${Math.round(s3.row)} (picture ${pct(s3.picture, s3.win)})`;
+        assert(s3.row >= ROW_MIN - TOL, `on 960x600 the row folded again (${Math.round(s3.row)} px)`);
+        return `folded ${Math.round(s0.row)} -> open ${Math.round(s1.row)}; after a reload ${Math.round(s2.row)}; at 960x600 ${Math.round(s3.row)} (picture ${pct(s3.picture, s3.win)})`;
       });
       await fr.context.close();
       const fd = await open(theme, { view: "studio", ...FIRST_RUNS["Manual with the Edit timeline"] }, win, { nav: true });
       const found = await tag(fd.page);
       await check(`${theme} ${at}: the folded row's bar opens it 1:1, and the height is kept after a reload`, async () => {
-        const note = await moves(fd.page, found, "row", -100, { row: 100, picture: -100 }, { skip: [] });
+        const note = await moves(fd.page, found, "row", -80, { row: 80, picture: -80 }, { skip: [] });
         const before = await picture(fd.page);
         await fd.page.reload();
         await settled(fd.page, "studio");
@@ -310,6 +343,57 @@ for (const theme of THEMES) {
         return `${note}; row ${Math.round(after.row)} after a reload`;
       });
       await fd.context.close();
+
+      // drags on the picture's and the Edit band's bars leave first run's folded row alone, so it still
+      // opens on a window where it fits (it was kept at its 40 px headers for good).
+      const f1 = await open(theme, { view: "studio", ...FIRST_RUNS["Manual with the Edit timeline"] }, win, { nav: true });
+      await tag(f1.page);
+      await check(`${theme} ${at}: drags on the picture's and the Edit band's bars leave the folded row to open on a bigger window`, async () => {
+        const s0 = await picture(f1.page);
+        assert(near(s0.row, ROW_FOLDED), `the row starts at ${Math.round(s0.row)} px, not folded`);
+        await drag(f1.page, "picture", -40);
+        await drag(f1.page, "edit", 40);
+        const s1 = await picture(f1.page);
+        assert(near(s1.row, ROW_FOLDED), `the drags changed the row to ${Math.round(s1.row)} px`);
+        await f1.page.setViewportSize({ width: 2560, height: 1440 });
+        await f1.page.waitForTimeout(500);
+        const s2 = await picture(f1.page);
+        assert(s2.row >= ROW_MIN - TOL, `at 2560x1440 the row is still folded (${Math.round(s2.row)} px)`);
+        return `folded ${Math.round(s0.row)} px; after the drags ${Math.round(s1.row)}; at 2560x1440 ${Math.round(s2.row)}`;
+      });
+      await f1.context.close();
+
+      // a dock opened into the folded row from the Docks menu opens the row; then what the docks hold
+      // (a Look and a Mixer control, the Recorder's Record) takes a real click on this small window.
+      const f2 = await open(theme, { view: "studio", ...FIRST_RUNS["Manual with the Edit timeline"] }, win, { nav: true });
+      await check(`${theme} ${at}: Docks > Recorder opens the folded row, and a Look and a Mixer control and the Recorder's Record take a real click`, async () => {
+        const s0 = await picture(f2.page);
+        assert(near(s0.row, ROW_FOLDED), `the row starts at ${Math.round(s0.row)} px, not folded`);
+        await pickDock(f2.page, "Recorder");
+        const s1 = await picture(f2.page);
+        assert(s1.row >= ROW_MIN - TOL, `after Docks > Recorder the row is ${Math.round(s1.row)} px`);
+        const bad = [];
+        for (const sel of ['[data-dock="look"] > :not(.dh) button', '[data-dock="mixer"] > :not(.dh) button', '[data-dock="recorder"] :is(.recgo, .ringw)']) {
+          const why = await reach(f2.page, sel);
+          if (why) bad.push(`${sel} is under ${why}`);
+        }
+        await f2.page.screenshot({ path: join(SHOTS, `${theme}-${at}-docks-recorder.png`) });
+        assert(!bad.length, bad.join("; "));
+        return `row ${Math.round(s0.row)} -> ${Math.round(s1.row)} px, picture ${pct(s1.picture, s1.win)}; Look, Mixer and Record reachable`;
+      });
+      await f2.context.close();
+    }
+    if (win.height === 1080) {
+      // a 0.8.1 user whose Edit band and row were at their default heights (saved whether dragged or not)
+      // opens 0.9.0 as a first run: at 1080 px the row at its least leaves the picture 42%, so it stays open.
+      const up = await open(theme, { view: "studio", ...FIRST_RUNS["Manual with the Edit timeline"], editHeight: 380, rowHeight: 246 }, win, { nav: true });
+      await check(`${theme} ${at}: a 0.8.1 user with Edit and the row at their default heights keeps the row open`, async () => {
+        const s = await picture(up.page);
+        const said = `picture ${Math.round(s.picture)} px (${pct(s.picture, s.win)}), Edit band ${Math.round(s.band)}, row ${Math.round(s.row)}`;
+        assert(s.row >= ROW_MIN - TOL && s.picture >= 0.4 * s.win - TOL, said);
+        return said;
+      });
+      await up.context.close();
     }
     // A height dragged on a bigger window: kept where it fits, giving way before the picture goes under 30%.
     const dragged = { view: "studio", mode: "auto", open: { auto: ["director", "edit"], manual: MANUAL }, editHeight: 560, panes: { studio: { edit: 560 } } };
@@ -543,6 +627,30 @@ for (const theme of THEMES) {
     if (errors.length) await check(`${theme}: the Library ran without page errors`, async () => assert(false, errors.join(" | ")));
     await context.close();
   }
+  {
+    // The smallest window with Projects and Details dragged to their widest and a wide Director: the
+    // Library's docks give way (down to their own floors), not the Director (272 px) or the films (280 px).
+    const state = {
+      view: "library",
+      mode: "auto",
+      open: { auto: ["director", "projects", "details"], manual: MANUAL },
+      directorWidth: { studio: 440, library: 760, machines: 440, socials: 440 },
+      panes: { library: { projects: 560, details: 560 } },
+    };
+    const { page, context } = await open(theme, state, { width: 960, height: 600 });
+    await check(`${theme} 960x600: with Projects and Details dragged to their widest, the Director keeps 272 px and the films 280; Projects and Details give way`, async () => {
+      const w = await page.evaluate(() => {
+        const w = (s) => document.querySelector(s)?.getBoundingClientRect().width ?? 0;
+        return { director: w(".body > .director"), films: w(".body > .col.grow"), projects: w('.body > [data-pane="projects"]'), details: w('.body > [data-pane="details"]'), past: document.documentElement.scrollWidth - innerWidth };
+      });
+      const said = `Director ${Math.round(w.director)}, films ${Math.round(w.films)}, Projects ${Math.round(w.projects)}, Details ${Math.round(w.details)}`;
+      await page.screenshot({ path: join(SHOTS, `${theme}-library-960x600.png`) });
+      assert(w.director >= 272 - TOL && w.films >= 280 - TOL, `${said}: the Director or the films went under their least widths`);
+      assert(w.projects >= 168 - TOL && w.details >= 168 - TOL && w.past <= 0, `${said}, ${w.past} px past the window`);
+      return said;
+    });
+    await context.close();
+  }
 
   /* ------------------------------------------------------------ nothing under the player */
   {
@@ -568,21 +676,12 @@ for (const theme of THEMES) {
     // The windows the clip-effect, pin and Transcript checks ran at before they moved to taller ones
     // (clipfx, pins: 1700x1100, Edit, Look and Mixer on first run; docks: 1600x1000, Edit and Transcript
     // with 0.8.1's saved row height): what those checks use is on screen and takes a real click.
-    const reach = (page, sel) =>
-      page.locator(sel).first().scrollIntoViewIfNeeded().then(() =>
-        page.evaluate((sel) => {
-          const el = document.querySelector(sel);
-          const r = el.getBoundingClientRect();
-          const hit = document.elementFromPoint(r.x + r.width / 2, r.y + Math.min(r.height / 2, 14));
-          if (hit && (hit === el || el.contains(hit))) return null;
-          return hit ? `${hit.tagName.toLowerCase()}${typeof hit.className === "string" && hit.className.trim() ? "." + hit.className.trim().split(/\s+/).join(".") : ""}` : "nothing";
-        }, sel),
-      );
     const fx = await open(theme, { view: "studio", mode: "manual", open: { auto: ["director", "edit"], manual: ["edit", "look", "mixer"] } }, { width: 1700, height: 1100 });
-    await check(`${theme} 1700x1100: on first run with Edit, Look and Mixer, a V1 clip and the Look and Mixer controls take a real click once the row is opened`, async () => {
+    await check(`${theme} 1700x1100: on first run with Edit, Look and Mixer, a V1 clip and the Look and Mixer controls take a real click (the row opened if it starts folded)`, async () => {
       const s0 = await picture(fx.page);
-      assert(near(s0.row, ROW_FOLDED) && s0.picture >= 0.44 * s0.win, `first run: picture ${pct(s0.picture, s0.win)}, row ${Math.round(s0.row)}`);
-      await fx.page.locator('.dockrow .dock[data-dock="look"] .dh > span').first().click();
+      const r0 = foldRule(s0);
+      assert(r0.folded === r0.mustFold && s0.picture >= 0.4 * s0.win - TOL, `first run: picture ${pct(s0.picture, s0.win)}, row ${Math.round(s0.row)}; the row open would leave ${pct(r0.ifOpen, s0.win)}`);
+      if (r0.folded) await fx.page.locator('.dockrow .dock[data-dock="look"] .dh > span').first().click();
       await fx.page.waitForSelector(".dockrow:not(.folded)", { timeout: 2000 });
       await fx.page.waitForTimeout(150);
       const s1 = await picture(fx.page);
