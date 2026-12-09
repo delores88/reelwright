@@ -1,8 +1,10 @@
 // Headless check for the Recorder's camera and screen side (0.9.0), with Chromium's fake camera,
 // microphone and screen (--use-fake-device-for-media-stream, --use-fake-ui-for-media-stream):
-// opening a film opens no camera and writes nothing in it, the live preview, the device lists, a pick that is pinned and remembered, Record / Stop at the
-// playhead (a new Camera and Camera voice track pair), a screen take with the camera (two files,
-// the camera boxed in its corner), plain words when the camera won't open (Windows' privacy
+// opening a film opens no camera and writes nothing in it, the live preview (open to look at: Record
+// and the picture take a click without scrolling), Tools > Record showing a Recorder folded to its
+// name, the device lists, a pick that is pinned and remembered, Record / Stop at the playhead (a new
+// Camera and Camera voice track pair), a screen take with the camera (two files, the camera boxed in
+// its corner), plain words when the camera won't open (Windows' privacy
 // switch, another app, none connected), the chat starting and stopping a take through
 // edit/recorder.json, and the cards reading their files again when they change (a mic clip's
 // recordings/<id>.json, a take removed).
@@ -133,8 +135,14 @@ async function open(query = "") {
   await page.goto(URL0 + "?keeptakes=1" + query);
   await page.waitForSelector(".recpanel", { timeout: 30000 });
   await page.waitForSelector(".edlane", { timeout: 30000 });
-  await tab("Camera and screen").click();
+  // As a user opens it: Tools > Record the camera or screen (its dock on the camera and screen side, the
+  // row of docks opened if a short window started it folded to their names).
+  await toolsRecord();
   await page.waitForSelector(".capture", { timeout: 5000 });
+}
+async function toolsRecord() {
+  await page.locator('button[data-menu="Tools"]').click();
+  await page.locator(".pop.menu-dd button, .pop.menu-dd [role=menuitem]", { hasText: "Record the camera or screen" }).first().click();
 }
 /** The camera's preview has a picture. */
 const cameraLive = () => page.waitForFunction(() => {
@@ -212,6 +220,19 @@ await check(`${tag}: the camera's live preview, and the cameras and microphones 
   assert(cams.length >= 2 && mics.some((m) => m === "No microphone"), `cameras ${cams}, microphones ${mics}`);
   const s = await settingsFile();
   assert(s.state === "previewing" && s.cameras.length >= 1, `recorder.json: ${JSON.stringify(s)}`);
+  // The Recorder is open to look at, not folded to its name: the dock has room, and the preview and the
+  // Record button are where a click lands without scrolling the row (a folded row hides them).
+  const seen = await page.evaluate(() => {
+    const dock = document.querySelector('[data-dock="recorder"]')?.getBoundingClientRect();
+    const lands = (el) => {
+      const r = el?.getBoundingClientRect();
+      if (!r || !r.width || !r.height) return false;
+      const y = Math.min(r.top + 12, r.bottom - 1);
+      return el.contains(document.elementFromPoint(r.left + r.width / 2, y));
+    };
+    return { dock: Math.round(dock?.height ?? 0), preview: lands(document.querySelector(".capview")), record: lands(document.querySelector(".capture .recgo")) };
+  });
+  assert(seen.dock >= 150 && seen.preview && seen.record, `the Recorder isn't open to look at: ${JSON.stringify(seen)}`);
   await page.locator(".recpanel").screenshot({ path: join(SHOTS, `capture-preview-${tag}.png`) });
   return `cameras ${JSON.stringify(s.cameras)}, microphones ${JSON.stringify(s.microphones)}`;
 });
@@ -225,6 +246,23 @@ await check(`${tag}: a camera picked by hand is pinned in recorder.json and reme
   assert(JSON.stringify(s.set_by_hand) === '["camera"]', `set_by_hand ${JSON.stringify(s.set_by_hand)}`);
   const kept = await page.evaluate(() => JSON.parse(localStorage.getItem("rw.capture.devices") ?? "{}"));
   assert(kept.camera === name, `remembered ${JSON.stringify(kept)}`);
+  await cameraLive();
+});
+
+await check(`${tag}: Tools > Record the camera or screen shows the Recorder when its dock was folded to its name`, async () => {
+  await page.locator('[data-dock="recorder"] .dh').first().dblclick();
+  const folded = page.locator(".dockrow button.dock.folded", { hasText: "Recorder" });
+  await folded.waitFor({ timeout: 5000 });
+  try {
+    await toolsRecord();
+    await page.waitForTimeout(300);
+    assert(!(await folded.count()), "the Recorder is still folded to its name");
+    await page.waitForSelector('[data-dock="recorder"] .capture', { timeout: 5000 });
+  } finally {
+    // The next checks need the Recorder open.
+    if (await folded.count()) await folded.click();
+    await page.waitForSelector('[data-dock="recorder"] .capture', { timeout: 5000 }).catch(() => {});
+  }
   await cameraLive();
 });
 

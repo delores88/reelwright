@@ -575,11 +575,11 @@ export async function cancelTake() {
   void report();
 }
 
-/** Tools > Record the camera or screen: the Recorder dock on its video side; while a take records, Stop. */
+/** Tools > Record the camera or screen: the Recorder dock on its video side, opened (and unfolded) if it wasn't; while a take records, Stop. */
 export function recordVideo() {
   if (cap.phase === "recording") return void stopTake();
   setCap("mode", "video");
-  if (!isOpen("recorder")) setDock("recorder", true);
+  setDock("recorder", true);
 }
 
 export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -663,7 +663,7 @@ function fromChat(s: Settings, record: Settings["record"]) {
   }
   if (record === "start") {
     setCap("mode", "video");
-    if (!isOpen("recorder")) setDock("recorder", true);
+    setDock("recorder", true);
     void startTake("chat");
   } else if (record === "stop") void stopTake();
   else if (record === "cancel") void cancelTake();

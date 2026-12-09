@@ -304,6 +304,10 @@ await step("Tools > Record the camera or screen: the camera's live preview shows
   } else camera = "real";
   await menu("Tools", "Record the camera or screen");
   await page.waitForSelector(".capture", { timeout: 10000 });
+  // Tools > Record shows the Recorder open, even where 0.9.0's first run folded the row of docks (or the
+  // Recorder) to their names on a short window.
+  const folded = (await page.locator(".dockrow.folded").count()) + (await page.locator(".dockrow button.dock.folded", { hasText: "Recorder" }).count());
+  assert(!folded, "Tools > Record left the Recorder folded to its name");
   const cam = page.locator(".capsrc button", { hasText: /^Camera$/ });
   if ((await cam.getAttribute("aria-checked")) !== "true") await cam.click();
   await page.waitForFunction(() => {

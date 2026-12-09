@@ -76,7 +76,7 @@ export function CaptureRecorder() {
           )}
         </For>
       </div>
-      <Preview />
+      {/* Record and Stop come before the preview, so a short dock row still shows them without scrolling. */}
       <div class="caprow">
         <span class="capmeter" title="The microphone's level">
           <i style={{ width: `${Math.round(cap.level * 100)}%` }} />
@@ -101,6 +101,7 @@ export function CaptureRecorder() {
           </button>
         </Show>
       </div>
+      <Preview />
       <Show when={cap.problem}>
         {(p) => (
           <div class="callout capprob" role="alert">
