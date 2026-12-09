@@ -200,6 +200,13 @@ export const editStore = {
     write(f, timeline);
     return f.rev;
   },
+  /** `put` as a save answers it: the revision, and the words for an edit before it that couldn't be kept (versionsRefused). */
+  save: (path: string, timeline: Timeline): { revision: number; not_kept: string | null } => {
+    const f = filmOf(path);
+    const had = !!f.tl;
+    const changed = write(f, timeline);
+    return { revision: f.rev, not_kept: had && changed && noNewVersions.has(path) ? notKept("this change") : null };
+  },
   /** The engine's can_undo for the film now. */
   canUndo: (path: string): boolean => canUndo(filmOf(path)),
 };

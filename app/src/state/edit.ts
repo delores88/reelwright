@@ -70,6 +70,14 @@ const why = (e: unknown, fallback: string) => {
   return err?.title ? [`${err.title}.`, err.detail, err.fix].filter(Boolean).join(" ") : fallback;
 };
 export const say = (note: string | null) => setEd("note", note);
+/** What the last Undo said ("Nothing to undo…", "Undo took back a change the chat had just made…"): words about that
+ * step, which the next change makes untrue. */
+let undoSaid: string | null = null;
+/** The edit changed (by hand, Redo, the Transcript panel): what Undo said is done with, and goes. Other notes stay. */
+function changedSinceUndo() {
+  if (undoSaid !== null && ed.note === undoSaid) say(null);
+  undoSaid = null;
+}
 
 /** Draw a timeline (a drag's preview, or the committed one again). */
 export function show(tl: Timeline | null) {
@@ -131,6 +139,7 @@ export async function load(path: string | null, keepNote = false): Promise<Timel
 export function commit(next: Timeline, keepRedo = false) {
   if (!ed.path || !current || next === current) return;
   if (!keepRedo) setRedo([]);
+  changedSinceUndo();
   setCurrent(next);
   save(next);
 }
@@ -198,10 +207,13 @@ export async function undo() {
     announce(path, doc.timeline, doc.revision, doc.can_undo);
     // A revision the dock never had: the change Undo took back is one it never showed.
     const unseen = doc.took_back_revision !== had;
-    say(unseen ? `Undo took back a change the chat had just made, before it showed here.${doc.took_back ? " Redo puts it back." : ""}` : null);
+    undoSaid = unseen ? `Undo took back a change the chat had just made, before it showed here.${doc.took_back ? " Redo puts it back." : ""}` : null;
+    say(undoSaid);
   } catch (e) {
     if (ed.path !== path) return;
-    say(why(e, "Nothing to undo."));
+    // 0.8.2: a Redo or a change by hand clears these words (they stayed, and said "Nothing to undo" with Undo on).
+    undoSaid = why(e, "Nothing to undo.");
+    say(undoSaid);
     // The engine said no (its kept versions went, or none could be read): read the edit again, so
     // the button takes the engine's answer rather than offering Undo again.
     await load(path, true);
@@ -217,10 +229,9 @@ export async function redo() {
   const next = redoStack.at(-1);
   if (!next || !ed.path) return;
   setRedo(redoStack.slice(0, -1));
+  // commit() clears what Undo said ("Redo puts it back", "Nothing to undo"); other notes stay.
   commit(next, true);
   setVersion((v) => v + 1);
-  // What Undo said ("Redo puts it back") is done with.
-  say(null);
 }
 
 /** A new edit for the film: its chat-made clips in order, its assets, or nothing. */
@@ -410,6 +421,7 @@ createRoot(() => {
     void settled().then(() => {
       if (ed.path !== d.path) return;
       setRedo([]);
+      changedSinceUndo();
       setEd({ revision: d.revision, canUndo: d.canUndo });
       setCurrent(d.timeline);
     });

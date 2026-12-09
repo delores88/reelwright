@@ -340,6 +340,101 @@ fn an_edit_a_save_replaced_that_cant_be_kept_is_said_and_undo_still_goes_back_to
     assert_eq!(undo(film).unwrap().revision, first.revision);
 }
 
+/// An earlier edit Undo can't read as an edit, which Windows won't let it move aside (another
+/// program has it open, letting it be read but not moved), with a readable one behind it: Undo
+/// passes it by where it is and puts back the one behind, and can_undo agrees at every step (before
+/// 0.8.2 Undo stopped there with the move's error, "could not use a folder", while Undo stayed on).
+#[cfg(windows)]
+#[test]
+fn an_unreadable_earlier_edit_that_cant_be_moved_aside_is_passed_by_and_can_undo_agrees() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let mut t = parse(SAMPLE.as_bytes()).unwrap();
+    let first = save(film, &t, "").unwrap();
+    t.markers[0].name = "Mine".into();
+    let mine = save(film, &t, &first.revision).unwrap();
+    t.markers[0].name = "Next".into();
+    save(film, &t, &mine.revision).unwrap();
+    // The newest version (your edit "Mine") torn, and held open: read sharing only, so it can be
+    // read but not moved.
+    let newest = versions(film).last().unwrap().1.clone();
+    std::fs::write(&newest, b"{\"version\": 1, \"tra").unwrap();
+    let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&newest).unwrap();
+    assert!(std::fs::rename(&newest, film.join("probe.json")).is_err(), "Windows let the held version be moved");
+    assert!(can_undo(film), "can_undo says no though a readable edit is behind the torn one");
+    let u = undo(film).expect("Undo stopped at the version it can't read or move");
+    assert_eq!(u.revision, first.revision, "Undo didn't put back the readable edit behind the torn one");
+    assert!(newest.exists(), "the held version was moved");
+    // Only the torn one is left: the button is off, and Undo says Nothing to undo.
+    assert!(!u.can_undo, "Undo's answer offers Undo with only the torn version left");
+    assert!(!can_undo(film));
+    let e = undo(film).unwrap_err();
+    assert_eq!(e.title, "Nothing to undo", "{}: {}", e.title, e.detail);
+    // Once it can be moved, Undo sets it aside as before.
+    drop(held);
+    assert_eq!(undo(film).unwrap_err().title, "Nothing to undo");
+    assert!(!newest.exists() && film.join(VERSIONS).join(format!("unreadable-{}", newest.file_name().unwrap().to_string_lossy())).exists());
+}
+
+/// The edit's JSON with every object's keys written in reverse order, compact.
+fn keys_reversed(v: &Value) -> String {
+    match v {
+        Value::Object(m) => format!("{{{}}}", m.iter().rev().map(|(k, v)| format!("{}:{}", Value::String(k.clone()), keys_reversed(v))).collect::<Vec<_>>().join(",")),
+        Value::Array(a) => format!("[{}]", a.iter().map(keys_reversed).collect::<Vec<_>>().join(",")),
+        other => other.to_string(),
+    }
+}
+
+/// The chat writes the edit as it already is, laid out its own way: compact, with every object's
+/// fields in another order, and pretty with Windows line ends. Nothing changed, so the watcher
+/// reports nothing, no version is kept, Undo isn't offered for it, the revision stays (the
+/// preview isn't an older edit), and the dock's next save, on the revision it had, is taken
+/// (before 0.8.2 the engine compared the file's bytes: each was "The chat changed the edit", with
+/// an Undo step that changed nothing).
+#[test]
+fn the_chat_writing_the_edit_as_it_is_laid_out_its_own_way_is_no_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let mut t = parse(SAMPLE.as_bytes()).unwrap();
+    let first = save(film, &t, "").unwrap();
+    assert_eq!(outside_change(film), None, "the first look only remembers the edit");
+    let as_value = serde_json::to_value(&t).unwrap();
+    let pretty_crlf = String::from_utf8(to_bytes(&t).unwrap()).unwrap().replace('\n', "\r\n");
+    let layouts = [("compact", serde_json::to_vec(&t).unwrap()), ("with its fields in another order", keys_reversed(&as_value).into_bytes()), ("pretty, with Windows line ends", pretty_crlf.into_bytes())];
+    for (how, bytes) in layouts {
+        assert_ne!(bytes, std::fs::read(file(film)).unwrap(), "{how}: the layout is the file's own");
+        std::fs::write(file(film), &bytes).unwrap();
+        assert_eq!(outside_change(film), None, "the watcher reported the edit written {how} as the chat's change");
+        let opened = load(film).unwrap();
+        assert_eq!(opened.revision, first.revision, "the edit written {how} has another revision");
+        assert!(!opened.can_undo, "the edit written {how} made an Undo step");
+        assert!(versions(film).is_empty(), "the edit written {how} was kept as a version");
+    }
+    // The dock saves the edit as it is (over the chat's layout): no change, no Undo step.
+    let same = save(film, &t, &first.revision).expect("the dock's save of the same edit was refused");
+    assert_eq!(same.revision, first.revision);
+    assert!(!same.can_undo && versions(film).is_empty(), "the dock's save of the same edit made an Undo step");
+    t.markers[0].name = "Mine".into();
+    let mine = save(film, &t, &first.revision).expect("the dock's next save, on the revision it had, was refused");
+    assert!(mine.can_undo);
+    assert_eq!(versions(film).len(), 1);
+    let u = undo(film).unwrap();
+    assert_eq!(u.revision, first.revision);
+    assert_eq!(parse(&std::fs::read(file(film)).unwrap()).unwrap(), parse(SAMPLE.as_bytes()).unwrap());
+    // A real change by the chat is still one. The chat kept its own copy of the edit first (compact):
+    // that is the Undo step, and the watcher doesn't keep the same edit again.
+    let ours = std::fs::read(file(film)).unwrap();
+    std::fs::create_dir_all(film.join(VERSIONS)).unwrap();
+    std::fs::write(film.join(VERSIONS).join("timeline-1.json"), serde_json::to_vec(&parse(&ours).unwrap()).unwrap()).unwrap();
+    let mut chat = parse(SAMPLE.as_bytes()).unwrap();
+    chat.markers[0].name = "The chat's".into();
+    std::fs::write(file(film), serde_json::to_vec(&chat).unwrap()).unwrap();
+    let o = outside_change(film).expect("the watcher missed a real change by the chat");
+    assert_eq!(o.revision, revision_of(&to_bytes(&chat).unwrap()));
+    assert_eq!(versions(film).len(), 1, "the edit the chat had already kept was kept again: an Undo step that changes nothing");
+}
+
 /// Every answer says whether Undo can go back, so the Edit dock's Undo is offered exactly when
 /// Ctrl+Z would put an earlier edit back: after a change, after the chat's change, on opening a film
 /// that kept versions from before; not for a film's first edit (the Studio's or the chat's), not
@@ -681,8 +776,12 @@ fn set_by_hand_lists_survive_load_and_save_and_the_clips_still_render() {
     assert_eq!(snd.effects["set_by_hand"], json!(["audio.cleanup", "audio.deess", "gain_db", "item.speed"]));
     assert_eq!(title.extra["effects"], json!({ "set_by_hand": ["item.duration", "item.text"] }));
 
-    // Save over the revision it was opened at: every item's effects come back exactly as written.
-    let saved = save(film, &t, &opened.revision).unwrap();
+    // Save over the revision it was opened at, with a marker added so the save writes the file
+    // through the model (the edit as it is, laid out another way, is no change since 0.8.2): every
+    // item's effects come back exactly as written.
+    let mut changed = t.clone();
+    changed.markers.push(Marker { at: 1.0, name: "Doors open".into(), color: String::new(), extra: Map::new() });
+    let saved = save(film, &changed, &opened.revision).unwrap();
     let back: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     for (track, id) in [(0, "c1"), (1, "t1"), (2, "c1a")] {
         assert_eq!(item(&back, track)["id"], id);
@@ -695,7 +794,7 @@ fn set_by_hand_lists_survive_load_and_save_and_the_clips_still_render() {
     // A second load and save: the same bytes, no new version.
     let again = load(film).unwrap();
     assert_eq!(again.revision, saved.revision);
-    assert_eq!(again.timeline.as_ref(), Some(&t));
+    assert_eq!(again.timeline.as_ref(), Some(&changed));
     assert_eq!(save(film, again.timeline.as_ref().unwrap(), &again.revision).unwrap().revision, saved.revision);
     assert_eq!(versions(film).len(), 1);
 

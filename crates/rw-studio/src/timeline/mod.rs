@@ -586,7 +586,21 @@ pub struct Saved {
     pub not_kept: Option<String>,
 }
 
+/// An edit's revision: what the edit says, not how its file is laid out (0.8.2). An edit this
+/// Reelwright can read is hashed as its model writes it (`as_json`: every key it knows, maps in key
+/// order), so the chat writing the edit as it already is, compact or with its fields in another
+/// order, is the same revision: the watcher reports nothing, no Undo step that changes nothing is
+/// kept, the preview isn't marked as an older edit, and the dock's next save is taken (it compared
+/// the file's bytes). Anything else (torn, not an edit) is hashed as its bytes.
 pub fn revision_of(bytes: &[u8]) -> String {
+    match as_json(bytes).and_then(|v| serde_json::to_vec(&v).ok()) {
+        Some(said) => digest(&said),
+        None => digest(bytes),
+    }
+}
+
+/// SHA-256 of `bytes`, in hex.
+pub(crate) fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -714,8 +728,8 @@ pub fn load(film: &Path) -> Result<Opened> {
 }
 
 /// Whether Undo has a step to take, judged as Undo goes, newest kept version first. One this
-/// Reelwright can read is a step back. One it can't make sense of (Undo sets it aside) or that has
-/// gone is none, and the look goes on. One that is there but can't be opened (another program has
+/// Reelwright can read is a step back. One it can't make sense of (Undo sets it aside, or passes it
+/// by where Windows won't let it be moved) or that has gone is none, and the look goes on. One that is there but can't be opened (another program has
 /// it open) stops Undo, which says so rather than skip it: that counts too, so Undo is offered and
 /// Ctrl+Z says why instead of "Nothing to undo". (Both read the versions with `read_kept`.)
 pub fn can_undo(film: &Path) -> bool {
@@ -764,7 +778,7 @@ pub fn versions(film: &Path) -> Vec<(u64, PathBuf)> {
 fn keep_version(film: &Path, bytes: &[u8]) -> Result<()> {
     // The same edit as the newest version (a chat that saved its own copy there first) is no new
     // Undo step: a second one would make an Undo that changes nothing.
-    if versions(film).pop().and_then(|(_, newest)| std::fs::read(newest).ok()).as_deref() == Some(bytes) {
+    if versions(film).pop().and_then(|(_, newest)| std::fs::read(newest).ok()).is_some_and(|newest| revision_of(&newest) == revision_of(bytes)) {
         return Ok(());
     }
     add_version(film, version_file(film, bytes)?)
@@ -826,7 +840,8 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
     if base != current_rev {
         return Err(stale());
     }
-    if current.as_deref() == Some(bytes.as_slice()) {
+    // The same edit (laid out its own way, perhaps: the chat's) is no change and no Undo step.
+    if current.is_some() && revision_of(&bytes) == current_rev {
         remember(&mut seen, film, current);
         return Ok(Saved { revision: current_rev, can_undo: can_undo_here(&seen, film), not_kept: None });
     }
@@ -901,7 +916,15 @@ pub fn undo(film: &Path) -> Result<Undone> {
                 found = Some((newest, bytes, t));
                 break;
             }
-            Err(_) => std::fs::rename(&newest, versions_dir(film).join(format!("unreadable-timeline-{n}.json"))).map_err(io("Setting aside an unreadable earlier edit"))?,
+            Err(_) => {
+                // One Windows won't let it move (another program has it open, and lets it be read but
+                // not moved) is passed by where it is, as can_undo passes it by (0.8.2: Undo stopped
+                // there with the move's error while the button stayed on). It holds nothing Undo can
+                // put back, and in this one listing it is looked at once.
+                if std::fs::rename(&newest, versions_dir(film).join(format!("unreadable-timeline-{n}.json"))).is_err() {
+                    continue;
+                }
+            }
         }
     }
     let Some((newest, bytes, timeline)) = found else {

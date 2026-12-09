@@ -1245,7 +1245,8 @@ pub fn output_for(film: &Path, t: &Timeline, quality: Quality, format: Format) -
                     key.extend(format!("\n{lut}|{}|{mtime}", meta.map(|m| m.len()).unwrap_or(0)).as_bytes());
                 }
             }
-            let rev = super::revision_of(&key);
+            // Its bytes, as before 0.8.2 (revision_of now hashes what an edit says): preview names stay.
+            let rev = super::digest(&key);
             Ok(format!("edit/previews/preview-{}.mp4", &rev[..16]))
         }
         Quality::Final => {

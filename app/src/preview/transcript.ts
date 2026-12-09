@@ -313,8 +313,8 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
           refuse("stale", "The edit changed since you opened it", "The film's chat, or another window, saved the edit after you opened it. Your change was not saved.", "The edit reloads; make the cut again.");
         const next = structuredClone(now.timeline) as unknown as Timeline;
         const r = cutTimeline(next, String(args.item), (args.remove as [number, number][]) ?? []);
-        const revision = editStore.put(path, next as never);
-        return { timeline: structuredClone(next), revision, can_undo: editStore.canUndo(path), ...r };
+        const { revision, not_kept } = editStore.save(path, next as never);
+        return { timeline: structuredClone(next), revision, can_undo: editStore.canUndo(path), not_kept, ...r };
       }, 180);
   }
   return undefined;

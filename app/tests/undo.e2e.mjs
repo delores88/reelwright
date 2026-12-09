@@ -4,6 +4,8 @@
 //   - a film opened with an earlier edit kept from before (?edit=kept): Undo is on before any change, and its click
 //     puts that edit back; then Undo is off, and Ctrl+Z says Nothing to undo and changes nothing; Redo is on, and
 //     Ctrl+Y brings the edit back, after which Redo is off;
+//   - Nothing to undo, then Redo (its button) or a change by hand: the dock stops saying Nothing to undo (0.8.2; it
+//     kept saying it with Undo on); a note Undo didn't make (the chat's) stays through a change;
 //   - the chat writes a film's first edit (?edit=none): Undo stays off, and Ctrl+Z says Nothing to undo and
 //     changes nothing; a change by hand turns Undo on, and its Undo turns it off again;
 //   - Undo is on but the film's kept edits went behind the app's back: Ctrl+Z says Nothing to undo, and Undo
@@ -149,6 +151,48 @@ for (const theme of ["light", "dark"]) {
       await buttonsAre(page, { undo: true, redo: false }, "after Redo");
       assert(errors.length === 0, errors.join(" | "));
       return "Undo on at open, its click put back \"Shelf Reset, first cut\"; then Undo off with Nothing to undo; Redo brought the edit back and went off, Undo on again";
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await check(`${theme}: Nothing to undo, then Redo (its button) or a change by hand: the dock stops saying Nothing to undo; a note Undo didn't make stays through a change`, async () => {
+    const { page, ctx, errors } = await open(theme, "?edit=kept");
+    try {
+      await page.waitForSelector('[data-item="clip-1"]', { timeout: 10000 });
+      const back = async (what) => {
+        await page.locator(UNDO).click({ timeout: 3000 });
+        await page.waitForFunction(() => window.__rwPreview.timeline()?.tracks.flatMap((t) => t.items).find((i) => i.id === "title-1")?.text === "Shelf Reset, first cut", null, { timeout: 3000 });
+        await nothingToUndo(page, what);
+      };
+      await back("with the kept edit put back");
+      let r = await rev(page);
+      await page.locator(REDO).click({ timeout: 3000 });
+      await changed(page, r);
+      assert((await titleText(page)) === "Shelf Reset Basics", `Redo left title-1 reading ${JSON.stringify(await titleText(page))}`);
+      await buttonsAre(page, { undo: true, redo: false }, "after Redo");
+      await page.waitForTimeout(300);
+      assert(!/Nothing to undo/.test(await said(page)), `after Redo brought the edit back, the dock still says ${JSON.stringify(await said(page))}`);
+      await page.screenshot({ path: join(SHOTS, `undo-note-after-redo-${theme}.png`) });
+      await back("after Undo again");
+      const id = await page.evaluate(() => window.__rwPreview.timeline()?.tracks.flatMap((t) => t.items).find((i) => i.kind === "clip")?.id);
+      assert(id, "the kept edit has no clip to delete");
+      await deleteItem(page, id);
+      await buttonsAre(page, { undo: true }, "after a change by hand");
+      await page.waitForTimeout(300);
+      assert(!/Nothing to undo/.test(await said(page)), `after a change by hand, the dock still says ${JSON.stringify(await said(page))}`);
+      // The chat's note isn't Undo's: a change by hand leaves it.
+      const tl = await page.evaluate(() => window.__rwPreview.timeline());
+      tl.tracks.flatMap((t) => t.items).find((i) => i.id === "title-1").text = "Shelf Reset, by the chat";
+      await page.evaluate((tl) => window.__rwPreview.chatWritesTimeline(tl), tl);
+      await page.waitForFunction(() => /^The chat changed the edit/.test(document.querySelector('[data-dock="edit"] .ednote')?.textContent?.trim() ?? ""), null, { timeout: 3000 });
+      const chatSaid = await said(page);
+      const next = await page.evaluate(() => window.__rwPreview.timeline()?.tracks.flatMap((t) => t.items).find((i) => i.kind === "clip")?.id);
+      await deleteItem(page, next);
+      await page.waitForTimeout(300);
+      assert((await said(page)) === chatSaid, `a change by hand took away the chat's note: the dock says ${JSON.stringify(await said(page))}`);
+      assert(errors.length === 0, errors.join(" | "));
+      return "Nothing to undo went once Redo brought the edit back, and again once a clip was deleted by hand; the chat's note stayed through the next change";
     } finally {
       await ctx.close();
     }
