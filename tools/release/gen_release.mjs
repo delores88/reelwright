@@ -821,6 +821,7 @@ const KNOWN = {
     "Word times come from Windows' own speech recognizer, so a cut can land a little before or after a word. The recognizer may not write \"um\" or \"uh\" at all, so Remove filler words can find few on real footage.",
     "The Transcript dock has words for footage you added to the film, not for shots Reelwright rendered itself.",
     "Camera RAW (BRAW, R3D, ARRIRAW) isn't supported yet: export ProRes or DNxHR from your camera's software first.",
+    "Files you add to a film are kept read-only, with a second name for each in the film's .reelwright folder (it takes no extra space), so Put back in Assets can restore one that was deleted or replaced. A film in a OneDrive folder gets read-only only, with no second name, so a deleted original there can't be put back. A program that clears read-only and then writes into the file itself changes it under both names, and that can't be put back.",
     "One message runs at a time: a message in another chat waits until the running one finishes.",
   ],
   "0.7.0": [
