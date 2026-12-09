@@ -387,7 +387,7 @@ fn render_builds_a_window_graph_and_the_sound_graph() {
     // C plays at 2x: 90 source frames for 45, its look from Finish's builder.
     let c = path("assets/C.mov");
     assert_eq!(g.inputs[2], ["-threads", "2", "-ss", "0", "-t", "4.036367", "-i", c.as_str()]);
-    assert!(f.contains("\n[2:v]trim=start=0:end=3.036367,tpad=stop_mode=clone:stop=1,setpts=PTS/2,fps=30000/1001:start_time=0,trim=end_frame=45,"), "{f}");
+    assert!(f.contains("\n[2:v]trim=start=0:end=3.036367,tpad=stop_mode=clone:stop=1,setpts=PTS/2+0.008342/TB,fps=30000/1001:start_time=0,trim=end_frame=45,"), "{f}");
     assert!(f.contains("colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892,format=yuva420p,pad="), "{f}");
     assert!(f.contains("setpts=PTS-STARTPTS+400[") && f.contains(":eof_action=pass:enable='between(t,13.329983,14.831483)'"), "{f}");
     // The title is drawn like Finish's Layers, from text files, sliding in and out.
@@ -1479,5 +1479,53 @@ mod real {
         let heard = onset(&ff, &out, last as f64 / 30.0 - 0.5, 0.01);
         println!("last clip at {:.4} s, heard from {heard:.4} s", last as f64 / 30.0);
         assert!((heard - last as f64 / 30.0).abs() < 1.0 / 30.0, "heard at {heard}");
+    }
+
+    /// A clip at another speed shows, on each edit frame, the source frame on screen at its time
+    /// (in + k x speed): 2x, 1.5x, 3x and 0.5x, and 1x around them, from a source with exact
+    /// timestamps (MP4) and one with millisecond ones (Matroska). Each source frame's brightness
+    /// is 8 x its number.
+    #[test]
+    #[ignore]
+    fn real_render_sped_clips_show_the_frame_on_screen() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        let numbered = "color=c=black:s=64x36:r=30000/1001:d=20,format=gray,geq=lum='mod(N*8,256)'";
+        make(&ff, &film.join("assets/n.mkv"), &["-f", "lavfi", "-i", numbered, "-c:v", "ffv1"]);
+        make(&ff, &film.join("assets/n.mp4"), &["-f", "lavfi", "-i", numbered, "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]);
+        let s = |f: i64| f as f64 * 1001.0 / 30000.0;
+        // (speed, in point, edit frames): each clip's source frames stay under 32, so its
+        // brightness names each one.
+        let clips: [(f64, i64, i64); 6] = [(1.0, 3, 6), (2.0, 40, 12), (1.5, 101, 16), (3.0, 150, 10), (0.5, 211, 20), (1.0, 260, 6)];
+        for source in ["assets/n.mkv", "assets/n.mp4"] {
+            let mut t = Timeline { fps: 29.97, width: 320, height: 180, ..Timeline::default() };
+            let mut at = 0;
+            for (k, (speed, from, frames)) in clips.iter().enumerate() {
+                let mut c = clip(&format!("c{k}"), source, s(*from), s(*from) + s(*frames) * speed, s(at));
+                c.speed = *speed;
+                t.tracks[0].items.push(Item::Clip(c));
+                at += frames;
+            }
+            validate(&t).unwrap();
+            let rel = render::render(&ff, film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
+            let out = film.join(&rel);
+            let colors = frame_colors(&ff, &out);
+            assert_eq!(colors.len() as i64, at, "{source}");
+            let (mut k, mut wrong) = (0usize, Vec::new());
+            for (speed, from, frames) in clips {
+                for n in 0..frames {
+                    let want = (from + (n as f64 * speed + 1e-9).floor() as i64) % 32;
+                    let got = ((colors[k][1] as f64 / 8.0).round() as i64) % 32;
+                    if got != want {
+                        wrong.push(format!("{speed}x frame {n}: want {want} got {got}"));
+                    }
+                    k += 1;
+                }
+            }
+            println!("{source}: {} frames, {} wrong {:?}", colors.len(), wrong.len(), wrong.iter().take(8).collect::<Vec<_>>());
+            assert!(wrong.is_empty(), "{source}: {wrong:?}");
+            std::fs::remove_file(out).unwrap();
+        }
     }
 }

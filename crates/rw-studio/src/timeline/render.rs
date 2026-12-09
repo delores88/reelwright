@@ -375,7 +375,13 @@ impl Builder<'_> {
     fn video_clip(&mut self, c: &Clip, skip: i64, frames: i64, fade_in: Option<i64>, in_run: bool) -> Result<String, StudioError> {
         let mut f = vec![self.picture(c, skip, frames)];
         if (c.speed - 1.0).abs() > 1e-6 {
-            f.push(format!("setpts=PTS/{}", num(c.speed)));
+            // Faster or slower, the source's frames fall between the edit's (at 2x every other
+            // one exactly halfway), `setpts` rounds their times down and a container's
+            // timestamps are only so exact, so `fps`, which rounds to the nearest, took a frame
+            // starting after an edit frame for it: 2x showed the in point's next frame, the in
+            // point's never. A quarter of an edit frame later, each edit frame shows the source
+            // frame on screen at its time (in + k x speed).
+            f.push(format!("setpts=PTS/{}+{}/TB", num(c.speed), num(self.rate.seconds(1) / 4.0)));
         }
         // Frames on the edit's grid from the clip's in point; a piece starts on its own frame.
         f.push(format!("fps={}:start_time={}", self.fps(), self.secs(skip)));
