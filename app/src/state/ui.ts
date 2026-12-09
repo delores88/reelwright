@@ -19,6 +19,7 @@ export type DockId =
   | "effects"
   | "mixer"
   | "look"
+  | "scopes"
   | "export"
   | "assets"
   | "transcript"
@@ -38,6 +39,7 @@ export const DOCK_NAMES: Record<DockId, string> = {
   effects: "Animation timeline",
   mixer: "Audio mixer",
   look: "Look",
+  scopes: "Scopes",
   export: "Export",
   assets: "Assets",
   transcript: "Transcript",
@@ -50,9 +52,9 @@ export const DOCK_NAMES: Record<DockId, string> = {
 };
 
 /** Docks that sit in the row under the player, in their default order. */
-export const ROW_DOCKS: DockId[] = ["scenes", "contents", "effects", "mixer", "look", "export", "assets", "transcript", "jobs", "recorder", "accounts"];
+export const ROW_DOCKS: DockId[] = ["scenes", "contents", "effects", "mixer", "look", "scopes", "export", "assets", "transcript", "jobs", "recorder", "accounts"];
 /** Docks Manual opens; Auto starts with them closed. */
-export const MANUAL_DOCKS: DockId[] = ["scenes", "contents", "effects", "mixer", "look", "export", "assets", "notes", "issues"];
+export const MANUAL_DOCKS: DockId[] = ["scenes", "contents", "effects", "mixer", "look", "scopes", "export", "assets", "notes", "issues"];
 
 interface UiState {
   theme: "light" | "dark";
@@ -122,8 +124,22 @@ function load(): UiState {
       const merged = { ...DEFAULTS, ...saved };
       merged.reviews = { ...DEFAULTS.reviews, ...(typeof saved.reviews === "object" ? saved.reviews : {}) };
       if (typeof merged.directorWidth !== "object") merged.directorWidth = { ...DEFAULTS.directorWidth };
-      // A dock added in a later version joins the row at the end.
-      merged.rowOrder = [...merged.rowOrder.filter((d) => ROW_DOCKS.includes(d)), ...ROW_DOCKS.filter((d) => !merged.rowOrder.includes(d))];
+      // A dock added in a later version joins the row after the dock it follows by default (Scopes
+      // after Look, 0.9.0), or at the end; and opens wherever Look was open, as the scopes were in it.
+      const order = merged.rowOrder.filter((d) => ROW_DOCKS.includes(d));
+      for (const d of ROW_DOCKS.filter((x) => !order.includes(x))) {
+        const before = ROW_DOCKS[ROW_DOCKS.indexOf(d) - 1];
+        const at = before ? order.indexOf(before) : -1;
+        order.splice(at < 0 ? order.length : at + 1, 0, d);
+      }
+      if (!merged.rowOrder.includes("scopes") && typeof merged.open === "object" && merged.open) {
+        merged.open = { ...merged.open };
+        for (const m of ["auto", "manual"] as Mode[]) {
+          const list = Array.isArray(merged.open[m]) ? merged.open[m] : [];
+          if (list.includes("look") && !list.includes("scopes")) merged.open[m] = [...list, "scopes"];
+        }
+      }
+      merged.rowOrder = order;
       return merged;
     }
   } catch {

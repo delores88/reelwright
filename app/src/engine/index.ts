@@ -365,6 +365,8 @@ export interface ScopeLevels {
   red: number[];
   green: number[];
   blue: number[];
+  /** BT.709 luma of the same pixels (0.9.0; absent from an older Reelwright's answer). */
+  luma?: number[];
 }
 /**
  * The waveform, RGB parade and vectorscope of one frame with the Look applied
@@ -379,10 +381,11 @@ export interface Scopes {
   histogram: ScopeLevels;
   targets: ScopeTarget[];
 }
-/** A scope's size in device pixels: the waveform and parade are width by height, the vectorscope height square. */
+/** A scope's size in device pixels: the waveform and parade are width by height, the vectorscope `vector` square (height when not given). */
 export interface ScopeSize {
   width: number;
   height: number;
+  vector?: number;
 }
 /** The stems a film's edit timeline gives (rw_studio::effects::stems). */
 export interface StemsPlan {

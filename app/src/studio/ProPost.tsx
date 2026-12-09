@@ -3,8 +3,8 @@
 // stems, and the player's live preview of what CSS can show (the grade as an SVG filter, the
 // speed as the player's rate, blur boxes as a backdrop blur). The rest is applied on save, and
 // says so. The numbers mean what rw_studio::effects means by them (state/grade.ts mirrors it).
-import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
-import { studio, type ScopeLevels, type Scopes, type StemsPlan } from "../engine";
+import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
+import { studio, type StemsPlan } from "../engine";
 import { film } from "../state/film";
 import { made } from "../state/assets";
 import { addBlur, applyVoice, audioChanged, fin, fixChanged, gradeTables, removeBlur, resetFix, setFin, updateBlur, voiceSet, type BlurBox } from "../state/finish";
@@ -14,6 +14,7 @@ import { blurClock, onEdit, target } from "../state/clipfx";
 import { setUseCard, useCard } from "../state/card";
 import { ed, previewStale } from "../state/edit";
 import { I } from "../ui/icons";
+import { isCollapsed, isOpen, setDock } from "../state/ui";
 import { DockPin, KeptNote } from "./Pin";
 import "../styles/propost.css";
 
@@ -313,327 +314,6 @@ function CurveEditor() {
   );
 }
 
-/* ------------------------------------------------------------ Look: scopes */
-
-type ScopeKind = "waveform" | "parade" | "vectorscope" | "histogram";
-const SCOPES: { id: ScopeKind; name: string; short: string; alt: string }[] = [
-  { id: "waveform", name: "Waveform", short: "Wave", alt: "Waveform: brightness across the picture, 0 to 100" },
-  { id: "parade", name: "Parade", short: "Parade", alt: "RGB parade: red, green and blue across the picture, 0 to 100" },
-  { id: "vectorscope", name: "Vectorscope", short: "Vector", alt: "Vectorscope: hue round the circle, saturation out from the middle" },
-  { id: "histogram", name: "Histogram", short: "Hist", alt: "Histogram: how much of the picture sits at each level, red, green and blue" },
-];
-/** The scope picked last, kept between runs. */
-const SCOPE_KEY = "rw.scope";
-const storedScope = (): ScopeKind => {
-  try {
-    const v = localStorage.getItem(SCOPE_KEY);
-    return SCOPES.some((s) => s.id === v) ? (v as ScopeKind) : "waveform";
-  } catch {
-    return "waveform";
-  }
-};
-const [scopeKind, setScopeKind] = createSignal<ScopeKind>(storedScope());
-function pickScope(k: ScopeKind) {
-  try {
-    localStorage.setItem(SCOPE_KEY, k);
-  } catch {
-    // Not kept: it still holds for this run.
-  }
-  setScopeKind(k);
-}
-
-/** The scope frame's layout in CSS pixels: a gutter for the labels, then the plot. */
-const SCOPE_H = 170;
-const PAD = 7;
-const GUTTER = 26;
-const plotOf = (w: number) => ({ x: GUTTER, y: PAD, w: Math.max(40, w - GUTTER - PAD), h: SCOPE_H - 2 * PAD });
-/** A level from 0 to 255 on a 256-row trace, as a height from the plot's top (0 to 1). */
-const rowOf = (level: number) => (255.5 - level) / 256;
-/** The waveform's 0 to 100 are video levels, 16 to 235; the parade's are 0 to 255. */
-const SCALE = [0, 25, 50, 75, 100];
-const TARGET_HUES: Record<string, string> = { R: "#d98080", Yl: "#d6c77a", G: "#82c98c", Cy: "#7cc6cc", B: "#8a9fe0", Mg: "#c98ac4" };
-
-/** The app's own scale over a scope: lines and labels in its type, under the trace. */
-function Graticule(props: { kind: ScopeKind; width: number; targets: Scopes["targets"] }) {
-  const p = () => plotOf(props.width);
-  const line = (y: number) => Math.round(y) + 0.5;
-  return (
-    <svg class="pp-grat" width={props.width} height={SCOPE_H} aria-hidden="true">
-      <Show when={props.kind === "waveform" || props.kind === "parade"}>
-        <For each={SCALE}>
-          {(v) => {
-            const y = () => line(p().y + rowOf(props.kind === "waveform" ? 16 + 2.19 * v : 2.55 * v) * p().h);
-            return (
-              <>
-                <line class={v === 0 || v === 100 ? "pp-gl edge" : "pp-gl"} x1={p().x} x2={p().x + p().w} y1={y()} y2={y()} />
-                <text class="pp-gt" x={p().x - 5} y={y()} text-anchor="end" dominant-baseline="central">
-                  {v}
-                </text>
-              </>
-            );
-          }}
-        </For>
-        <Show when={props.kind === "parade"}>
-          <For each={[1, 2]}>{(k) => <line class="pp-gl" x1={line(p().x + (p().w * k) / 3)} x2={line(p().x + (p().w * k) / 3)} y1={p().y} y2={p().y + p().h} />}</For>
-        </Show>
-      </Show>
-      <Show when={props.kind === "histogram"}>
-        <For each={[0, 0.25, 0.5, 0.75, 1]}>
-          {(q) => <line class={q === 0 || q === 1 ? "pp-gl edge" : "pp-gl"} x1={line(p().x + q * (p().w - 1))} x2={line(p().x + q * (p().w - 1))} y1={p().y} y2={p().y + p().h} />}
-        </For>
-        <line class="pp-gl edge" x1={p().x} x2={p().x + p().w} y1={line(p().y + p().h - 1)} y2={line(p().y + p().h - 1)} />
-      </Show>
-      <Show when={props.kind === "vectorscope"}>
-        {(() => {
-          // The square is the plot's height, in the middle of the frame. Cb across, Cr up.
-          const s = () => p().h;
-          const x0 = () => (props.width - s()) / 2;
-          const at = (x: number, y: number) => [x0() + x * s(), p().y + y * s()] as const;
-          const c = () => at(128.5 / 256, 127.5 / 256);
-          const r = () => (112 / 256) * s();
-          // Skin tones lie along a line about 123 degrees round from Cb (between red and yellow).
-          const skin = () => [c()[0] + Math.cos((123 * Math.PI) / 180) * r(), c()[1] - Math.sin((123 * Math.PI) / 180) * r()] as const;
-          const box = () => Math.max(6, Math.round(s() * 0.05));
-          return (
-            <>
-              <circle class="pp-gl edge" cx={c()[0]} cy={c()[1]} r={r()} fill="none" />
-              <line class="pp-gl" x1={c()[0] - r()} x2={c()[0] + r()} y1={line(c()[1])} y2={line(c()[1])} />
-              <line class="pp-gl" x1={line(c()[0])} x2={line(c()[0])} y1={c()[1] - r()} y2={c()[1] + r()} />
-              <line class="pp-skin" x1={c()[0]} y1={c()[1]} x2={skin()[0]} y2={skin()[1]} />
-              <For each={props.targets}>
-                {(t) => {
-                  const [x, y] = at(t.x, t.y);
-                  const out = Math.hypot(x - c()[0], y - c()[1]) || 1;
-                  const [lx, ly] = [x + ((x - c()[0]) / out) * (box() + 4), y + ((y - c()[1]) / out) * (box() + 4)];
-                  return (
-                    <g style={{ color: TARGET_HUES[t.name] }} data-target={t.name}>
-                      <rect class="pp-tg" x={Math.round(x - box() / 2) + 0.5} y={Math.round(y - box() / 2) + 0.5} width={box()} height={box()} />
-                      <text class="pp-tt" x={lx} y={ly} text-anchor="middle" dominant-baseline="central">
-                        {t.name}
-                      </text>
-                    </g>
-                  );
-                }}
-              </For>
-            </>
-          );
-        })()}
-      </Show>
-    </svg>
-  );
-}
-
-/** The histogram's red, green and blue: the parade's trace colors (scopes.rs TINT). */
-const LEVEL_HUES = [
-  ["red", "#ff5a5a"],
-  ["green", "#5ae66e"],
-  ["blue", "#5a8cff"],
-] as const;
-/** Each level spread over its neighbours (a Gaussian, 1.5 levels wide). */
-const SPREAD = [-4, -3, -2, -1, 0, 1, 2, 3, 4].map((d) => [d, Math.exp(-(d * d) / (2 * 1.5 * 1.5))] as const);
-function smoothLevels(l: number[]): number[] {
-  return l.map((_, i) => {
-    let [sum, wsum] = [0, 0];
-    for (const [d, w] of SPREAD) {
-      const j = i + d;
-      if (j < 0 || j > 255) continue;
-      sum += (l[j] ?? 0) * w;
-      wsum += w;
-    }
-    return sum / wsum;
-  });
-}
-
-/**
- * The histogram, drawn from the frame's levels. 8-bit video turned into RGB leaves every few
- * levels empty, a comb that says nothing about the picture, so each channel is spread over a few
- * levels first. The tallest of the three between the ends sets the height, so a crushed black or
- * a blown white (piled at 0 or 255) shows as a full bar at the edge without flattening the rest.
- * Filled faintly and outlined, the three add up where they overlap, as the parade's traces do.
- */
-function Histogram(props: { levels: ScopeLevels; width: number; alt: string }) {
-  const curves = () => {
-    const p = plotOf(props.width);
-    const smooth = LEVEL_HUES.map(([c]) => smoothLevels(props.levels[c]));
-    const top = Math.max(1e-9, ...smooth.flatMap((v) => v.slice(6, 250)));
-    const base = p.y + p.h;
-    return smooth.map((v, k) => {
-      const pts = v.map((n, i) => `${(p.x + ((i + 0.5) / 256) * p.w).toFixed(1)},${(base - Math.min(1, n / top) * p.h).toFixed(1)}`);
-      return { name: LEVEL_HUES[k][0], hue: LEVEL_HUES[k][1], line: `M${pts.join("L")}`, area: `M${p.x.toFixed(1)},${base}L${pts.join("L")}L${(p.x + p.w).toFixed(1)},${base}Z` };
-    });
-  };
-  return (
-    <svg class="pp-hist" width={props.width} height={SCOPE_H} role="img" aria-label={props.alt} data-scope-picture="histogram">
-      <For each={curves()}>
-        {(c) => (
-          <g style={{ color: c.hue }} data-levels={c.name}>
-            <path class="pp-hfill" d={c.area} />
-            <path class="pp-hline" d={c.line} />
-          </g>
-        )}
-      </For>
-    </svg>
-  );
-}
-
-function ScopesView() {
-  const [s, setS] = createSignal<Scopes | null>(null);
-  const [busy, setBusy] = createSignal(false);
-  const [note, setNote] = createSignal<string | null>(null);
-  const [open, setOpen] = createSignal(false);
-  const [width, setWidth] = createSignal(0);
-  let frame: HTMLDivElement | undefined;
-  let wanted = false;
-  /** The pictures' size in device pixels: the plot's CSS size times the screen's pixel ratio. */
-  const size = () => {
-    const w = frame?.clientWidth || width() || 240;
-    const p = plotOf(w);
-    const dpr = window.devicePixelRatio || 1;
-    return { width: Math.round(p.w * dpr), height: Math.round(p.h * dpr) };
-  };
-  let readSize = "";
-  const read = async () => {
-    const c = sessionClip();
-    if (!c || !film.path) return;
-    if (busy()) {
-      wanted = true;
-      return;
-    }
-    setBusy(true);
-    setNote(null);
-    try {
-      const z = size();
-      readSize = `${z.width}x${z.height}`;
-      const got = await studio.clipScopes(c.film, c.path, film.playhead, { ...fin.edits, format: fin.format }, z);
-      if (film.path === c.film) setS(got);
-    } catch (e) {
-      setNote((e as { detail?: string; title?: string }).detail ?? (e as { title?: string }).title ?? "The scopes could not be read.");
-    } finally {
-      setBusy(false);
-      if (wanted) {
-        wanted = false;
-        void read();
-      }
-    }
-  };
-  // Another film opened (0.9.0): the last film's scopes go, and the new film's are read when it has a clip.
-  createEffect(on(() => film.path, () => (setS(null), setNote(null)), { defer: true }));
-  // Read again once the playhead or the look has stayed put for a moment.
-  let timer: number | undefined;
-  const soon = (ms: number) => {
-    clearTimeout(timer);
-    timer = window.setTimeout(() => void read(), ms);
-  };
-  createEffect(
-    on([() => Math.round(film.playhead * 10), () => JSON.stringify([fin.edits.exposure, fin.edits.contrast, fin.edits.saturation, fin.edits.warmth, fin.edits.log, fin.edits.color]), open], () => {
-      if (open()) soon(450);
-    }),
-  );
-  // The dock resized, or the window moved to a screen with another pixel ratio: read at the new size.
-  const ro = new ResizeObserver(() => {
-    if (!frame) return;
-    setWidth(frame.clientWidth);
-    const z = size();
-    if (open() && s() && readSize && readSize !== `${z.width}x${z.height}`) soon(300);
-  });
-  const dprChanged = () => {
-    const z = size();
-    if (open() && s() && readSize !== `${z.width}x${z.height}`) soon(300);
-  };
-  window.addEventListener("resize", dprChanged);
-  onCleanup(() => {
-    clearTimeout(timer);
-    ro.disconnect();
-    window.removeEventListener("resize", dprChanged);
-  });
-  /** The picture on show (the waveform, parade or vectorscope); the histogram is drawn from levels. */
-  const pic = () => {
-    const x = s();
-    const k = scopeKind();
-    return x && k !== "histogram" ? x[k] : null;
-  };
-  const meta = () => SCOPES.find((k) => k.id === scopeKind())!;
-  /** Where the picture sits in the frame, in CSS pixels: the vectorscope square in the middle. */
-  const place = () => {
-    const p = plotOf(width() || frame?.clientWidth || 240);
-    if (scopeKind() !== "vectorscope") return { left: `${p.x}px`, top: `${p.y}px`, width: `${p.w}px`, height: `${p.h}px` };
-    const w = width() || frame?.clientWidth || 240;
-    return { left: `${(w - p.h) / 2}px`, top: `${p.y}px`, width: `${p.h}px`, height: `${p.h}px` };
-  };
-  return (
-    <details class="pp-sec" data-group="scopes" onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
-      <summary>
-        <I n="cr" s="xs" class="pp-tw" />
-        <span>Scopes</span>
-        <Show when={busy()}>
-          <I n="spin" s="xs" class="pp-spin" />
-        </Show>
-      </summary>
-      <div class="pp-body pp-scopes">
-        <div class="pp-scopebar">
-          <div class="seg3 sm pp-sw" role="radiogroup" aria-label="Scope">
-            <For each={SCOPES}>
-              {(k) => (
-                <span
-                  role="radio"
-                  tabIndex={scopeKind() === k.id ? 0 : -1}
-                  data-scope={k.id}
-                  aria-checked={scopeKind() === k.id}
-                  aria-label={k.name}
-                  title={k.name}
-                  classList={{ on: scopeKind() === k.id }}
-                  onClick={() => pickScope(k.id)}
-                  onKeyDown={(e) => {
-                    const i = SCOPES.findIndex((x) => x.id === scopeKind());
-                    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-                    if (step) {
-                      e.preventDefault();
-                      const next = SCOPES[(i + step + SCOPES.length) % SCOPES.length].id;
-                      pickScope(next);
-                      (e.currentTarget.parentElement?.querySelector(`[data-scope="${next}"]`) as HTMLElement | null)?.focus();
-                    }
-                  }}
-                >
-                  <em class="full">{k.name}</em>
-                  <em class="short">{k.short}</em>
-                </span>
-              )}
-            </For>
-          </div>
-          <span class="grow" />
-          <span class="pp-scopeat">
-            <span class="faint">{s() ? `At ${t1(s()!.at)}` : ""}</span>
-            <button type="button" class="tbn sm" disabled={busy()} onClick={() => void read()}>
-              Read again
-            </button>
-          </span>
-        </div>
-        <div
-          class="pp-scope"
-          data-scope={scopeKind()}
-          ref={(el) => {
-            frame = el;
-            ro.observe(el);
-            queueMicrotask(() => setWidth(el.clientWidth));
-          }}
-        >
-          <Graticule kind={scopeKind()} width={width() || 240} targets={s()?.targets ?? []} />
-          <Show when={s()} fallback={<div class="pp-scopewait">{busy() ? "Reading the frame…" : "The frame at the playhead, with the look as it will be saved."}</div>}>
-            {(x) => (
-              <Show when={pic()} fallback={<Histogram levels={x().histogram} width={width() || 240} alt={meta().alt} />}>
-                {(p) => <img src={p().png} alt={meta().alt} data-scope-picture={scopeKind()} style={place()} draggable={false} />}
-              </Show>
-            )}
-          </Show>
-        </div>
-        <Show when={note()}>
-          <div class="fnote2">{note()}</div>
-        </Show>
-      </div>
-    </details>
-  );
-}
-
 /* ------------------------------------------------------------ Look */
 
 const filmLuts = () => (film.path ? (made[film.path] ?? []) : []).filter((a) => /\.cube$/i.test(a.path));
@@ -681,7 +361,13 @@ export function LookTools() {
         </label>
         <OnSave>{filmLuts().length ? `A .cube LUT from the film, applied after Log footage and the sliders ${whenMade()}.` : `Drop a .cube LUT on the chat to add it to the film, then pick it here. It's applied ${whenMade()}.`}</OnSave>
       </Group>
-      <ScopesView />
+      <Show when={!isOpen("scopes") || isCollapsed("scopes")}>
+        <div class="pp-scopes-link">
+          <button type="button" class="tbn sm" onClick={() => setDock("scopes", true)} title="The scopes have their own dock beside Look (Ctrl+Alt+W)">
+            Show scopes
+          </button>
+        </div>
+      </Show>
       <FixGroup />
     </div>
   );

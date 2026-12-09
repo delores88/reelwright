@@ -11,12 +11,12 @@ import { createEffect, createMemo, createRoot, createSignal, on } from "solid-js
 import { unwrap } from "solid-js/store";
 import type { Timeline, TlClip, TlTrack } from "../engine/timeline";
 import { film } from "./film";
-import { commit, committed, ed, edVersion, sel, view } from "./edit";
+import { commit, committed, ed, edVersion, playerOnEdit, seekEdit, sel, view } from "./edit";
 import * as ops from "./editops";
 import { fin, LOGS, noEdits, setFin, type Edits } from "./finish";
 import { neutralColor, type ColorFx, type Pt } from "./grade";
 import { changedPaths, spot, withHand } from "./byhand";
-import { sessionClip } from "../studio/player-state";
+import { playing, sessionClip } from "../studio/player-state";
 
 /** The player shows the Edit dock's preview render. */
 export const onEdit = () => !!sessionClip()?.edit;
@@ -177,8 +177,11 @@ const lookOn = (e: Edits) => LOOK_KEYS.some((k) => !off(e[k])) || canon(e.color)
 /* ------------------------------------------------------------ the live preview */
 
 // The timeline as the newest preview render was made from it, so the player's live grade is not
-// laid on top of a grade the render already has.
-let startSnap: Timeline | null = null;
+// laid on top of a grade the render already has, and a sound change is heard against the level the
+// preview has. Kept for each film (0.9.0: with several films open in turn, one film's preview was
+// taken as made from the last film rendered).
+const starting = new Map<string, Timeline | null>();
+const made = new Map<string, Timeline | null>();
 const [rendered, setRendered] = createSignal<Timeline | null>(null);
 
 /**
@@ -293,11 +296,27 @@ createRoot(() => {
         const t = target();
         pending = { pic: t.picWhy ? null : (t.pic?.id ?? null), snd: t.sndWhy ? null : (t.snd?.id ?? null), edits: now, paths: new Set([...(pending?.paths ?? []), ...touched]) };
         arm(down ? 2000 : 350);
+        // A look change on a clip the player isn't on (and isn't playing): the player goes to the
+        // clip's first frame, so the change shows (0.9.0: in the newcomer test Temperature +81
+        // changed nothing on screen, the player being on another clip).
+        const c = t.pic;
+        if (c && !t.picWhy && !inClip(c) && !playing() && playerOnEdit() && touched.some((p) => spot(p)?.part === "pic")) seekEdit(c.at + 0.5 / (sessionClip()?.fps ?? 30));
       },
     ),
   );
-  createEffect(on(() => ed.rendering, (r) => r === "preview" && (startSnap = committed())));
-  createEffect(on(() => ed.previewRev, (rev) => setRendered(rev === null ? null : startSnap)));
+  createEffect(on(() => ed.rendering, (r) => r === "preview" && ed.path && starting.set(ed.path, committed())));
+  createEffect(
+    on(
+      () => [ed.path, ed.previewRev] as const,
+      ([path, rev]) => {
+        if (!path || rev === null) return setRendered(null);
+        // A preview just made for this film: the timeline it was made from. Else (the film opened
+        // again) the one its preview was made from before.
+        if (starting.has(path)) made.set(path, starting.get(path) ?? null), starting.delete(path);
+        setRendered(made.get(path) ?? null);
+      },
+    ),
+  );
   // A new press ends the last gesture: its change is saved before this one (an Undo click) acts.
   window.addEventListener(
     "pointerdown",
@@ -316,3 +335,42 @@ createRoot(() => {
   // Undo and Redo take the newest saved change, so a waiting one is saved first.
   window.addEventListener("keydown", (e) => (e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key) && flush(), true);
 });
+
+/* ------------------------------------------------------------ live sound (0.9.0) */
+
+/** Why a sound change isn't heard in the player yet; null when it is, or nothing changed. */
+export type SoundWhy = "away" | "louder" | "mixed" | "loudness" | "other" | "unmade" | null;
+
+/**
+ * The player's volume while it shows the edit's preview, and why the selected clip's sound change
+ * isn't heard there. The preview is one mix, so the player can only turn all of it up or down: the
+ * clip's volume change since the preview was made is heard live where the playhead is in the clip
+ * and no other sound plays (turning the mix down is then turning the clip down), and only down (a
+ * video's volume stops at full). A change with a loudness target, fades, the voice tools, louder
+ * than the preview, or with other sound under it is heard once the edit is rendered.
+ */
+export function liveSound(): { volume: number; why: SoundWhy } {
+  const c = target().snd;
+  if (!onEdit() || !c || target().sndWhy) return { volume: 1, why: null };
+  const r = rendered();
+  const hit = r ? ops.find(r, c.id) : null;
+  const was = hit && hit.item.kind === "clip" ? (hit.item as TlClip) : null;
+  const e = fin.edits;
+  if (!was || !hit) return { volume: 1, why: soundOff(e) ? null : "unmade" };
+  const then = editsOf(null, was);
+  const silent = (muted: boolean) => muted || hit.track.muted;
+  const db = (muted: boolean, gain: number, vol: number) => (silent(muted) ? -Infinity : gain + vol);
+  const now = db(e.mute, e.gain_db, c.volume_db);
+  const before = db(then.mute, then.gain_db, was.volume_db);
+  const rest = e.fade_in !== then.fade_in || e.fade_out !== then.fade_out || canon(e.audio) !== canon(then.audio);
+  if (now === before) return { volume: 1, why: e.loudness !== then.loudness || rest ? "other" : null };
+  if (e.loudness !== null || then.loudness !== null) return { volume: 1, why: "loudness" };
+  if (!inClip(c)) return { volume: 1, why: "away" };
+  // Other sound under the clip here: the mix can't be turned down for this clip alone.
+  const others = r!.tracks.some((tr) => tr.kind === "audio" && !tr.muted && tr.items.some((i) => i.kind === "clip" && i.id !== c.id && !i.muted && inClip(i as TlClip)));
+  if (others) return { volume: 1, why: "mixed" };
+  const k = before === -Infinity ? Infinity : now === -Infinity ? 0 : Math.pow(10, (now - before) / 20);
+  if (k > 1 + 1e-6) return { volume: 1, why: "louder" };
+  return { volume: k, why: rest ? "other" : null };
+}
+const soundOff = (e: Edits) => off(e.gain_db) && !e.mute && e.fade_in <= 0 && e.fade_out <= 0 && e.loudness === null && AUDIO_KEYS.every((k) => off(e.audio[k]));

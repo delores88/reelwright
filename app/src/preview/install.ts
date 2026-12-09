@@ -920,6 +920,8 @@ export function installPreview() {
         // pretend edit as the engine reads them (preview/timeline.ts), on any film; the clip's LUT
         // is in state/finish.ts.
         case "harness_scopes":
+          // What was asked, for the tests: the file, the time, the look and the size.
+          ((window as unknown as { __rwScopesAsked?: unknown[] }).__rwScopesAsked ??= []).push(JSON.parse(JSON.stringify(args)));
           await new Promise((go) => setTimeout(go, 200));
           return previewScopes(Number((args as { at: number }).at) || 0, (args as { size?: ScopeSize }).size);
         case "harness_gpu":

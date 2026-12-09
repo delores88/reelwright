@@ -1,7 +1,7 @@
 // The dark (charcoal) theme, the first thing every new user sees, checked on the 0.7.0 and 0.8.0
 // surfaces at 1600x1000 and 1280x800 through the browser preview: the Edit dock (tracks, ruler,
 // clips, the inspector, the track rename box, its menus), the Transcript dock, Look (wheels,
-// curves, LUT, scopes, Fix), the Audio mixer (Voice, Stems), the view switcher and Back to the
+// curves, LUT, Fix), the Scopes dock (0.9.0), the Audio mixer (Voice, Stems), the view switcher and Back to the
 // film. In each, every element on screen is measured in the page:
 //   - in dark, no light background (a hard-coded light colour shows as a pale patch);
 //   - text at 4.5:1 or more against what is really behind it (its own background and its
@@ -71,7 +71,7 @@ async function open({ width, height, query = "", docks, mode = "manual" }) {
  * the page; `dark` says which rules apply.
  */
 function measure([roots, dark]) {
-  const SKIP = "video, img, canvas, svg, picture, .stage, .pp-scope, [data-group=wheels] .pp-wheels, [data-group=curves] .pp-curve";
+  const SKIP = "video, img, canvas, svg, picture, .stage, .sc-plot, [data-group=wheels] .pp-wheels, [data-group=curves] .pp-curve";
   const parse = (s) => {
     let m = s.match(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/);
     if (m) return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
@@ -283,19 +283,20 @@ for (const [width, height] of [
     assert(!errors.length, errors.join(" | "));
   });
 
-  await check(`${THEME} ${at}: Look (wheels, curves, LUT, scopes, Fix) and the Audio mixer (Voice, Stems)`, async () => {
-    const { page, errors } = await open({ width, height, query: "?clip=1&chats=1", docks: ["edit", "look", "mixer"] });
+  await check(`${THEME} ${at}: Look (wheels, curves, LUT, Fix), the Scopes dock and the Audio mixer (Voice, Stems)`, async () => {
+    const { page, errors } = await open({ width, height, query: "?clip=1&chats=1", docks: ["edit", "look", "scopes", "mixer"] });
     await page.waitForSelector('[data-dock="look"] [data-pro-look]', { timeout: 30000 });
-    for (const g of ["wheels", "curves", "lut", "scopes", "fix"]) await openGroup(page, g);
-    await page.waitForFunction(() => document.querySelector('[data-group="scopes"] img[data-scope-picture]')?.naturalWidth > 0, null, { timeout: 30000 });
+    for (const g of ["wheels", "curves", "lut", "fix"]) await openGroup(page, g);
+    await page.waitForFunction(() => document.querySelector('[data-dock="scopes"] img[data-scope-picture]')?.naturalWidth > 0, null, { timeout: 30000 });
     // "Use the graphics card" sits in Look's save bar (H.264 is the default format).
     await page.locator('[data-dock="look"] label.pp-check', { hasText: "Use the graphics card" }).waitFor({ timeout: 10000 });
     await openGroup(page, "voice");
     await page.waitForSelector('[data-dock="mixer"] [data-stems]', { timeout: 10000 });
-    const docks = ['[data-dock="look"]', '[data-dock="mixer"]'];
-    await audit(page, "Look and the mixer on a film clip", docks, `${at}-look-mixer`);
+    const docks = ['[data-dock="look"]', '[data-dock="scopes"]', '[data-dock="mixer"]'];
+    await audit(page, "Look, the scopes and the mixer on a film clip", docks, `${at}-look-mixer`);
     // The docks scroll: a picture of each group, for checking by eye.
-    for (const g of ["wheels", "curves", "lut", "scopes", "fix", "voice"]) await page.locator(`[data-group="${g}"]`).first().screenshot({ path: join(SHOTS, `${THEME}-${at}-group-${g}.png`) });
+    for (const g of ["wheels", "curves", "lut", "fix", "voice"]) await page.locator(`[data-group="${g}"]`).first().screenshot({ path: join(SHOTS, `${THEME}-${at}-group-${g}.png`) });
+    await page.locator('[data-dock="scopes"]').screenshot({ path: join(SHOTS, `${THEME}-${at}-scopes.png`) });
     await page.locator('[data-dock="mixer"] [data-stems]').screenshot({ path: join(SHOTS, `${THEME}-${at}-group-stems.png`) });
     await page.locator('[data-dock="look"] .fbar').first().screenshot({ path: join(SHOTS, `${THEME}-${at}-look-save.png`) });
     // A timeline clip: Preview, then pick a clip on the edit (the docks say which clip they change).
@@ -304,7 +305,7 @@ for (const [width, height] of [
     await page.waitForSelector('[data-edit-target="pic"]', { timeout: 10000 });
     await clickClip(page, "clip-1");
     await page.waitForSelector('[data-edit-target="pic"] b', { timeout: 10000 });
-    await audit(page, "Look and the mixer on a timeline clip", docks, `${at}-look-mixer-edit`);
+    await audit(page, "Look, the scopes and the mixer on a timeline clip", docks, `${at}-look-mixer-edit`);
     await page.close();
     assert(!errors.length, errors.join(" | "));
   });
