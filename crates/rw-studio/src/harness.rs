@@ -486,6 +486,7 @@ fn drain(child: &mut OwnedProcess) -> Result<i32> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn perform(
     live: &Live,
     exe: &Path,
