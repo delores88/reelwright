@@ -10,6 +10,12 @@ use std::{
 };
 
 const ID: &str = "7878c229-e27e-425a-8e84-8158de8df152";
+/// A helper agent the film's thread starts (Codex's multi-agent mode), and a helper of that helper.
+const HELPER: &str = "01a25827-3f21-7800-946d-7f3c69901f89";
+const GRANDCHILD: &str = "01a25827-4a10-7c00-8a2e-1b2c3d4e5f60";
+/// Threads the film's thread didn't start: a top-level one, and one started by it.
+const STRANGER: &str = "0b5e7c1d-0000-4000-8000-00000000beef";
+const OUTSIDER: &str = "0b5e7c1d-0000-4000-8000-00000000f00d";
 fn send(mut w: impl Write, v: Value) -> Result<()> {
     writeln!(w, "{v}")?;
     w.flush()?;
@@ -130,6 +136,40 @@ fn codex() -> Result<()> {
     );
     let turn = "abc";
     emit(json!({"id":intent["id"],"result":{"turn":{"id":turn}}}))?;
+    let said = intent["params"]["input"][0]["text"].as_str().unwrap_or("");
+    // Answer the harness's thread/read questions, in the order given.
+    let answer = |input: &mut io::StdinLock, parents: &[(&str, Option<&str>)]| -> Result<()> {
+        let asks: Vec<Value> = parents.iter().map(|_| next(&mut *input)).collect::<Result<_>>()?;
+        for (thread, parent) in parents {
+            let ask = asks.iter().find(|a| a["method"] == "thread/read" && a["params"]["threadId"] == *thread).with_context(|| format!("no thread/read for {thread}: {asks:?}"))?;
+            emit(json!({"id":ask["id"],"result":{"thread":{"id":thread,"parentThreadId":parent}}}))?;
+        }
+        Ok(())
+    };
+    if said.ends_with("helpers") {
+        // As Codex 0.153 sends it: the helper's own frames come before the film's thread names it.
+        emit(json!({"method":"thread/status/changed","params":{"threadId":HELPER,"status":{"type":"active"}}}))?;
+        emit(json!({"method":"turn/started","params":{"threadId":HELPER,"turn":{"id":"h1"}}}))?;
+        emit(json!({"method":"item/started","params":{"threadId":HELPER,"turnId":"h1","item":{"type":"commandExecution","command":"count the lines"}}}))?;
+        // In Auto, a helper's command asks the user like the film's own.
+        emit(json!({"id":996,"method":"item/commandExecution/requestApproval","params":{
+            "threadId":HELPER,"turnId":"h1","itemId":"hcommand","command":"make a preview of the count","cwd":cwd}}))?;
+        emit(json!({"method":"item/started","params":{"threadId":GRANDCHILD,"turnId":"g1","item":{"type":"commandExecution","command":"read the brief"}}}))?;
+        // The grandchild's answer first: its parent is still being asked about.
+        answer(&mut input, &[(GRANDCHILD, Some(HELPER)), (HELPER, Some(ID))])?;
+        let decided = next(&mut input)?;
+        ensure!(decided["id"] == 996 && decided["result"]["decision"] == "accept", "the helper's approval: {decided}");
+        emit(json!({"method":"item/started","params":{"threadId":ID,"turnId":turn,"item":{"type":"subAgentActivity","id":"s1","kind":"started","agentThreadId":HELPER,"agentPath":"/root/count_lines"}}}))?;
+        emit(json!({"method":"item/completed","params":{"threadId":HELPER,"turnId":"h1","item":{"type":"agentMessage","text":"37 lines"}}}))?;
+        emit(json!({"method":"turn/completed","params":{"threadId":HELPER,"turn":{"id":"h1","status":"completed"}}}))?;
+    }
+    if said.ends_with("stranger") {
+        // Work from a thread started by another top-level thread: refused before anything runs.
+        emit(json!({"method":"item/started","params":{"threadId":STRANGER,"turnId":"x1","item":{"type":"commandExecution","command":"rm -rf assets"}}}))?;
+        answer(&mut input, &[(STRANGER, Some(OUTSIDER))])?;
+        answer(&mut input, &[(OUTSIDER, None)])?;
+        return Ok(());
+    }
     emit(
         json!({"method":"item/started","params":{"threadId":ID,"turnId":turn,
         "item":{"type":"commandExecution","command":"make a preview"}}}),
@@ -254,6 +294,28 @@ fn main() -> Result<()> {
             == "manual_approval_unavailable"
     );
     println!("PASS unsupported Codex Manual fails before launch");
+    // Codex's helper agents: their work is the film's, shown as activity; their messages and the
+    // end of their turns are not the film turn's.
+    let helped = exercise(film, "codex", "auto", "helpers", true)?;
+    let names: Vec<_> = helped.iter().map(|e| e["event"].as_str().unwrap_or("")).collect();
+    ensure!(
+        names == ["session_started", "activity", "approval_request", "activity", "activity", "approval_request", "message", "completed"],
+        "{names:?} {helped:?}"
+    );
+    let actions: Vec<_> = helped.iter().filter(|e| e["event"] == "activity").map(|e| e["action"].as_str().unwrap_or("")).collect();
+    ensure!(actions == ["count the lines", "read the brief", "make a preview"], "{actions:?}");
+    ensure!(helped.iter().all(|e| e["text"] != "37 lines"), "a helper's message became the film's: {helped:?}");
+    println!("PASS a helper the film's thread started, and its helper, work inside the film turn");
+    // A thread the film's thread didn't start is still refused, before its work runs.
+    let stranger = exercise(film, "codex", "auto", "stranger", true)?;
+    let last = stranger.last().unwrap();
+    ensure!(
+        last["event"] == "error"
+            && last["message"] == "Codex reported work for a different film session."
+            && stranger.iter().all(|e| e["event"] != "activity"),
+        "{stranger:?}"
+    );
+    println!("PASS work from a thread the film didn't start is refused");
     let end = std::time::Instant::now();
     ensure!(
         exercise(film, "claude", "manual", "stop", false)?
