@@ -167,7 +167,12 @@ fn put_back_while_the_recycle_bin_still_holds_the_original() -> Result<()> {
     assert_eq!(r.2, 1);
     assert!(read_only(&f.asset("take.wav")));
     assert_eq!(fs::read(&recycled)?, b"the user's take", "the Recycle Bin's is as it was");
-    let names: Vec<_> = fs::read_dir(f.film.join("assets"))?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    // The disk layer's permanent directory anchor (which the asset index skips) aside.
+    let names: Vec<_> = fs::read_dir(f.film.join("assets"))?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.eq_ignore_ascii_case("!directory-anchor"))
+        .collect();
     assert_eq!(names, ["take.wav"], "nothing left over in assets/");
     Ok(())
 }
