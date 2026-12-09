@@ -4,6 +4,8 @@
 //   its whole text is reachable (it fits, or hovering shows all of it), and the next click takes it away.
 // - A short notice (Archive) still goes after 6 s.
 // - A long one stays 1 s for each 15 characters (past 6 s), and waits while the pointer is on it.
+// - A new notice that comes while the pointer rests on a cut one: the open tooltip reads the new words, or goes when
+//   the new notice fits (shell/native.ts follows its element's data-tip while open).
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/notice.e2e.mjs
@@ -21,6 +23,9 @@ const THEME = process.env.RW_THEME ?? "dark";
 mkdirSync(SHOTS, { recursive: true });
 
 const STOPPED = "Delete stopped. 1 of 4 films went to the Recycle Bin. The other 3 stay in the Library. You can put them back from the Recycle Bin until it is emptied.";
+/** Notices that come after it while the pointer rests on it: one as long (cut short too), then one that fits. */
+const LATER = 'Renamed "Front Desk Tour" to "Front Desk Tour, the long version for everyone who missed the spring planning meeting at the store".';
+const SHORT = "Preview ready. Edits and renders still use the original.";
 /** As the app's rule: 6 s, which reads about 90 characters at 15 a second, and 1 s for each 15 past that. */
 const timed = (text) => Math.max(6000, (text.length / 15) * 1000);
 
@@ -96,6 +101,22 @@ for (const [w, h] of [
       return { text: t.textContent, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, w: Math.round(r.width), h: Math.round(r.height) };
     });
   }
+  /** The tooltip open now (its words and whether it is whole inside the window), or null; the pointer stays put. */
+  const tipNow = () =>
+    page.evaluate(() => {
+      const t = document.querySelector('.tip[role="tooltip"]');
+      if (!t || t.hidden) return null;
+      const r = t.getBoundingClientRect();
+      return { text: t.textContent, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight };
+    });
+  /** A notice comes on its own, through the app's own tell() (as a preview made ready or a writer's warning does):
+   *  the status bar's module as the app loaded it. */
+  const comes = (words) =>
+    page.evaluate(async (words) => {
+      const url = performance.getEntriesByType("resource").map((e) => e.name).find((n) => new URL(n).pathname === "/src/shell/actions.ts");
+      if (!url) throw new Error("the app's shell/actions.ts is not among the page's modules");
+      (await import(url)).tell(words);
+    }, words);
   /** A film's own menu (right-click; the last film's unless named), then one of its rows. */
   async function filmMenu(row, name) {
     const all = await names();
@@ -219,6 +240,33 @@ for (const [w, h] of [
     assert(Math.abs(gone2 - (want2 - 1000)) <= 1200, `off the notice it stayed ${(gone2 / 1000).toFixed(1)} s more, not about ${((want2 - 1000) / 1000).toFixed(1)} s`);
     assert(errors.length === 0, errors.join(" | "));
     return `${said.length} characters went ${(gone / 1000).toFixed(1)} s on (rule ${(want / 1000).toFixed(1)} s); ${said2.length} characters held ${((want2 + 2000) / 1000).toFixed(1)} s under the pointer${held.cut ? ", its tooltip showing all of it" : ""}, then ${(gone2 / 1000).toFixed(1)} s more`;
+  });
+
+  await check("a new notice under the resting pointer: the open tooltip reads its words, or goes when it fits", async () => {
+    const steps = [];
+    await comes(STOPPED);
+    await shows(STOPPED);
+    const first = await look();
+    const tip = await hoverTip();
+    assert(!first.cut || tip?.text === STOPPED, `the notice is cut short (${first.shown} of ${first.needs} px) and resting on it shows ${JSON.stringify(tip?.text ?? null)}`);
+    steps.push(first.cut ? "cut, its tooltip open" : "fits");
+    // The pointer stays where it is while each new notice comes.
+    for (const words of [LATER, SHORT]) {
+      await comes(words);
+      await shows(words);
+      await page.waitForTimeout(300);
+      const now = await look();
+      const t = await tipNow();
+      if (now.cut) {
+        assert(t?.text === words, `a new notice, cut short (${now.shown} of ${now.needs} px), came under the pointer and the open tooltip reads ${JSON.stringify(t?.text ?? null)}`);
+        assert(t.inside, "the tooltip is not whole inside the window");
+      } else assert(t === null, `a new notice that fits came under the pointer and a tooltip still reads ${JSON.stringify(t?.text)}`);
+      steps.push(now.cut ? "the next, cut: its tooltip follows" : "the next fits: no tooltip");
+    }
+    if (w === 1280) assert(first.cut && steps[1].includes("follows"), `at 1280 wide a notice fits (${steps.join("; ")}): this size no longer checks the tooltip following`);
+    await away();
+    assert(errors.length === 0, errors.join(" | "));
+    return steps.join("; ");
   });
 
   await ctx.close();
