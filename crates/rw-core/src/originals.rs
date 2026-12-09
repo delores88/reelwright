@@ -279,8 +279,19 @@ fn put_back(store: &disk::ProjectDir, link: &Path, kept: &File, assets: &disk::P
     let name = dest.file_name().context("name")?.to_string_lossy().into_owned();
     let partial = assets.path().join(free_name(&[assets.path()], &name, "putting back")?);
     let copied = (|| -> Result<()> {
-        fs::copy(link, &partial)?;
-        ensure!(crate::project::file_hash(&partial)? == crate::project::file_hash(link)?, "The copy put back does not match the original.");
+        // A large original on a slow disk keeps saying how far it has got (crate::assets::saying), so the Studio
+        // doesn't take the copy for a stalled engine.
+        let shown = format!("assets/{name}");
+        crate::assets::step(json!({"step": "restore", "file": shown}));
+        let mut from = File::open(link)?;
+        let bytes = from.metadata()?.len();
+        std::io::copy(&mut crate::assets::saying(&mut from, "restore", &shown, bytes), &mut File::create_new(&partial)?)?;
+        let hash = |p: &Path| -> Result<String> {
+            let f = File::open(p)?;
+            let bytes = f.metadata()?.len();
+            crate::project::hash_reader(crate::assets::saying(f, "restore", &shown, bytes))
+        };
+        ensure!(hash(&partial)? == hash(link)?, "The copy put back does not match the original.");
         fs::rename(&partial, dest)?;
         Ok(())
     })();

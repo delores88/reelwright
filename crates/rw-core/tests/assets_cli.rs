@@ -295,3 +295,146 @@ fn indexes_rotated_spoken_video_and_reuses_its_poster() -> Result<()> {
     assert!(poster.is_file());
     Ok(())
 }
+
+/// A file of `bytes` zero bytes, made without writing them (the disk hands back zeros past what was written).
+fn large(path: &Path, bytes: u64) -> Result<()> {
+    fs::File::create(path)?.set_len(bytes)?;
+    Ok(())
+}
+
+/// The step lines of a call, each with its progress, if it said any.
+fn said(lines: &[Value], step: &str) -> Vec<(Option<u64>, Option<u64>)> {
+    lines
+        .iter()
+        .filter(|l| l["event"] == "asset_step" && l["step"] == step)
+        .map(|l| (l["done_bytes"].as_u64(), l["bytes"].as_u64()))
+        .collect()
+}
+
+/// Timeline-core's review M1: a large file's hash and copy say how far they've got (every GiB, or 30 s), so the
+/// Studio, which stops an engine silent for 10 min outside a step with its own limit, never stops a large file on a
+/// slow disk that is still being read. Adding a 1.25 GiB file reads it three times (the source, the copy, the copy
+/// checked) and the folder's read reads it once more: each says it has read 1 GiB of 1.25.
+#[test]
+#[ignore = "reads 5 GB and writes 1.25 GB"]
+fn a_large_files_hash_and_copy_say_how_far_they_have_got() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let project = dir.path().join("film");
+    fs::create_dir(&project)?;
+    let bytes = 5u64 << 28;
+    let source = dir.path().join("long-take.mov");
+    large(&source, bytes)?;
+    let lines = assets_with_steps(&project, "add", &[source.to_str().unwrap()])?;
+    let reply = lines.last().context("no reply")?;
+    assert_eq!(reply["index"]["assets"][0]["size"], bytes, "{reply}");
+    let gib = (Some(1u64 << 30), Some(bytes));
+    assert_eq!(said(&lines, "copy"), [(None, None), gib, gib, gib], "{lines:?}");
+    assert_eq!(said(&lines, "file"), [(None, None), gib], "{lines:?}");
+    assert!(lines.iter().all(|l| l["event"] != "asset_step" || l["file"] == "assets/long-take.mov"), "{lines:?}");
+    Ok(())
+}
+
+/// Timeline-core's review L2 (and L1's question, what a stopped add leaves): rw stopped while it copies a dropped file
+/// in, as the Studio stops an engine that went quiet, leaves no file in the film's assets (the copy is published whole
+/// or not at all) but leaves its staged copy in the film's folder; the next read of the folder clears it.
+#[test]
+#[ignore = "writes about 2 GB"]
+fn a_stopped_add_leaves_nothing_in_assets_and_the_next_read_clears_its_staged_copy() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let project = dir.path().join("film");
+    fs::create_dir(&project)?;
+    let source = dir.path().join("long-take.mov");
+    large(&source, 900 << 20)?;
+    let staged = || -> Result<Vec<std::path::PathBuf>> {
+        Ok(fs::read_dir(&project)?
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".rw-asset-copy-"))
+            .map(|e| e.path())
+            .collect())
+    };
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rw"))
+        .args(["assets", "add"])
+        .arg(&project)
+        .arg(&source)
+        .arg("--steps")
+        .stdout(std::process::Stdio::null())
+        .spawn()?;
+    // Stopped once the copy has begun, as the Studio's watch stops rw (it holds the only handle to rw's job).
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        ensure!(child.try_wait()?.is_none(), "the add ended before it could be stopped mid-copy");
+        ensure!(std::time::Instant::now() < until, "no staged copy appeared");
+        if staged()?.iter().any(|p| fs::metadata(p).is_ok_and(|m| m.len() > 0)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    child.kill()?;
+    child.wait()?;
+    let left = staged()?;
+    assert_eq!(left.len(), 1, "the stopped add left {left:?}");
+    let partial = fs::metadata(&left[0])?.len();
+    assert!(!project.join("assets/long-take.mov").exists(), "a stopped add put its file in the film's assets");
+    let reply = assets(&project, "index", &[], true)?;
+    assert_eq!(reply["index"]["assets"], json!([]));
+    assert_eq!(staged()?, Vec::<std::path::PathBuf>::new(), "the next read left the stopped add's staged copy");
+    println!("Stopped mid-copy with {partial} of {} bytes staged; nothing in assets; the next read cleared it.", 900 << 20);
+    Ok(())
+}
+
+/// Timeline-core's review L3: rw stopped while it listens for speech leaves its scratch folder in the file's
+/// asset-cache folder (the sound it decoded for the recognizer, tens of MB); the next read clears it.
+#[test]
+#[ignore = "requires RW_TEST_FFMPEG, RW_TEST_SPEECH_WAV and an installed en-US desktop recognizer"]
+fn a_stopped_read_leaves_its_scratch_and_the_next_read_clears_it() -> Result<()> {
+    let ffmpeg = std::env::var("RW_TEST_FFMPEG")?;
+    let speech = std::env::var("RW_TEST_SPEECH_WAV")?;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::create_dir(root.join("assets"))?;
+    fs::copy(&speech, root.join("assets/interview.wav"))?;
+    let scratch = || -> Vec<(std::path::PathBuf, u64)> {
+        let mut found = Vec::new();
+        for cache in fs::read_dir(root.join("asset-cache")).into_iter().flatten().flatten() {
+            for entry in fs::read_dir(cache.path()).into_iter().flatten().flatten() {
+                if entry.file_name().to_string_lossy().starts_with(".tmp") {
+                    let wav: u64 = fs::read_dir(entry.path())
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .filter(|e| e.file_name().to_string_lossy().ends_with(".wav"))
+                        .filter_map(|e| e.metadata().ok().map(|m| m.len()))
+                        .sum();
+                    found.push((entry.path(), wav));
+                }
+            }
+        }
+        found
+    };
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rw"))
+        .args(["assets", "index"])
+        .arg(root)
+        .args(["--ffmpeg", ffmpeg.as_str(), "--steps"])
+        .stdout(std::process::Stdio::null())
+        .spawn()?;
+    // Stopped once it has decoded sound for the recognizer.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        ensure!(child.try_wait()?.is_none(), "the read ended before it could be stopped");
+        ensure!(std::time::Instant::now() < until, "no decoded sound appeared");
+        if scratch().iter().any(|(_, wav)| *wav > 1 << 20) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    child.kill()?;
+    child.wait()?;
+    let left = scratch();
+    assert!(!left.is_empty(), "the stopped read left no scratch");
+    let reply = assets(root, "index", &["--ffmpeg", ffmpeg.as_str()], true)?;
+    assert_eq!(reply["index"]["assets"][0]["transcript"]["status"], "ready", "{reply}");
+    assert_eq!(scratch(), Vec::new(), "the next read left the stopped read's scratch");
+    println!("Stopped mid-read with {} bytes of decoded sound in {:?}; the next read cleared it.", left[0].1, left[0].0.file_name());
+    Ok(())
+}
+

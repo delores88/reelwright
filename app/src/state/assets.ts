@@ -57,7 +57,10 @@ interface StepNote {
 }
 function heardStep(s: StepNote | undefined) {
   if (!s?.path || !s.doing || !(working[s.path] > 0)) return;
-  set(s.path, { step: { doing: s.doing, limitMs: s.limit_ms ?? null, at: Date.now() } });
+  // A long hash or copy says how far it has got as it goes (0.8.1): the same step, still going, keeps its clock.
+  const was = bins[s.path]?.step;
+  const limitMs = s.limit_ms ?? null;
+  set(s.path, { step: { doing: s.doing, limitMs, at: was && was.doing === s.doing && was.limitMs === limitMs ? was.at : Date.now() } });
 }
 if (typeof window !== "undefined") window.addEventListener(ASSET_STEP, (ev) => heardStep((ev as CustomEvent<StepNote>).detail));
 if (inTauri()) void import("@tauri-apps/api/event").then(({ listen }) => void listen<StepNote>("assets-step", (e) => heardStep(e.payload)));
@@ -85,7 +88,11 @@ export function stillText(step: EngineStep, now: number): string {
  */
 const turns: Record<string, Promise<void>> = {};
 function inTurn<T>(path: string, work: () => Promise<T>): Promise<T> {
-  const run = (turns[path] ?? Promise.resolve()).then(work);
+  // Each call starts with nothing said: the step and clock of the call before it are not this one's (0.8.1).
+  const run = (turns[path] ?? Promise.resolve()).then(() => {
+    set(path, { step: null });
+    return work();
+  });
   turns[path] = run.then(
     () => undefined,
     () => undefined,
@@ -193,7 +200,7 @@ export async function addDropped(path: string | null, list: FileList | File[]) {
   set(path, { adding: [...(bins[path]?.adding ?? []), ...names] });
   const added: string[] = [];
   const waiting: string[] = [];
-  /** Why each file that was neither added nor kept out by a busy film wasn't added: the bin keeps saying so (0.8.1). */
+  /** What became of each file that was neither added nor kept out by a busy film: the bin keeps saying so (0.8.1). */
   const failed: string[] = [];
   const failedNames: string[] = [];
   try {
@@ -217,6 +224,11 @@ export async function addDropped(path: string | null, list: FileList | File[]) {
             if (isBusy(e)) {
               waiting.push(r.name);
               if ((bins[path]?.index?.assets ?? []).some((a) => nameOf(a) === r.name)) (clashed[path] ??= new Set()).add(r.name);
+            } else if ((e as { kind?: string } | null)?.kind === "assets_added") {
+              // The engine was stopped after the copy reached the film: the file is in, though the bin hasn't read it yet.
+              added.push(r.name);
+              hooks.tell(why(e, `${r.name} is in the film's assets folder.`));
+              failed.push(why(e, `${r.name} is in the film's assets folder.`));
             } else {
               hooks.tell(`${r.name}: ${why(e, "it could not be added")}`);
               failed.push(`${r.name} was not added. ${why(e, "It could not be added.")}`);

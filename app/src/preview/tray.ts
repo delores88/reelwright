@@ -28,11 +28,13 @@ const busyLeft = { n: 0 };
  * asset call that finds the film held is refused as busy at once. `refuseAdds` adds are refused as if a make or the
  * writer held the film.
  * 0.8.1: a held read or add reports `steps` as it starts, as the host passes on the engine's (rw_studio::assets::Step),
- * and the next `stopReads` held reads and `stopAdds` held adds end the way the host ends an engine that went quiet.
+ * and the next `stopReads` held reads and `stopAdds` held adds end the way the host ends an engine that went quiet;
+ * with `stopLanded`, a stopped add's copy had reached the film first (the file is in the folder, not yet read).
  */
 type PreviewStep = { doing: string; limit_ms: number | null };
-const lock = { holdReadMs: 0, holdAddMs: 0, refuseAdds: 0, held: new Set<string>(), refused: 0, steps: [] as PreviewStep[], stopReads: 0, stopAdds: 0 };
-export function assetLock(o: { holdReadMs?: number; holdAddMs?: number; refuseAdds?: number; steps?: PreviewStep[]; stopReads?: number; stopAdds?: number }) {
+const lock = { holdReadMs: 0, holdAddMs: 0, refuseAdds: 0, held: new Set<string>(), refused: 0, steps: [] as PreviewStep[], stopReads: 0, stopAdds: 0, stopLanded: false };
+export function assetLock(o: { holdReadMs?: number; holdAddMs?: number; refuseAdds?: number; steps?: PreviewStep[]; stopReads?: number; stopAdds?: number; stopLanded?: boolean }) {
+  if (o.stopLanded != null) lock.stopLanded = o.stopLanded;
   if (o.holdReadMs != null) lock.holdReadMs = o.holdReadMs;
   if (o.holdAddMs != null) lock.holdAddMs = o.holdAddMs;
   if (o.refuseAdds != null) lock.refuseAdds = o.refuseAdds;
@@ -40,8 +42,9 @@ export function assetLock(o: { holdReadMs?: number; holdAddMs?: number; refuseAd
   if (o.stopReads != null) lock.stopReads = o.stopReads;
   if (o.stopAdds != null) lock.stopAdds = o.stopAdds;
 }
-/** Hold the film for `ms` while reporting the steps, then answer, or end as stopped (rw_studio::assets::run_watched). */
-function held<T>(path: string, ms: number, stop: boolean, answer: () => T): Promise<T> {
+/** Hold the film for `ms` while reporting the steps, then answer, or end as stopped (rw_studio::assets::run_watched and
+ *  stopped): `adding` names an add's file, and `land` puts it in the folder when its copy got there before the stop. */
+function held<T>(path: string, ms: number, stop: boolean, answer: () => T, adding?: { name: string; land: () => void }): Promise<T> {
   lock.held.add(path);
   for (const st of lock.steps) window.dispatchEvent(new CustomEvent("rw-assets-step", { detail: { path, ...st } }));
   const last = lock.steps.at(-1);
@@ -49,13 +52,31 @@ function held<T>(path: string, ms: number, stop: boolean, answer: () => T): Prom
     setTimeout(() => {
       lock.held.delete(path);
       if (!stop) return done(answer());
-      const quiet = Math.max(1, Math.round(((last?.limit_ms ?? 600000) + 60000) / 1000));
-      const said = quiet < 60 ? `${quiet} s` : quiet % 60 ? `${Math.floor(quiet / 60)} min ${quiet % 60} s` : `${quiet / 60} min`;
+      // A step with a limit gets it and a minute's grace; anything else the 10 min quiet.
+      const quiet = Math.max(1, Math.round((last?.limit_ms != null ? last.limit_ms + 60000 : 600000) / 1000));
+      const after = quiet < 60 ? `${quiet} s` : quiet % 60 ? `${Math.floor(quiet / 60)} min ${quiet % 60} s` : `${quiet / 60} min`;
+      const said = `It was ${last?.doing ?? "reading the film's assets"} and said nothing more for ${after}, so Reelwright stopped it.`;
+      const title = "The film engine stopped answering";
+      if (adding && lock.stopLanded) {
+        adding.land();
+        return fail({
+          kind: "assets_added",
+          title,
+          detail: `${said} ${adding.name} is in the film's assets folder; the bin lists it when the folder is read again.`,
+          fix: "Look at the bin again. If reading stops at the same file again, move that file out of the film's assets folder.",
+        });
+      }
+      if (adding)
+        return fail({ kind: "assets", title, detail: `${said} ${adding.name} was not copied into the film.`, fix: "Try again. If it stops again, copy the file onto this computer's own drive, then add it from there." });
       fail({
         kind: "assets",
-        title: "The film engine stopped answering",
-        detail: `It was ${last?.doing ?? "reading the film's assets"} and said nothing more for ${said}, so Reelwright stopped it.`,
-        fix: "Try again. If it stops at the same file again, move that file out of the film's assets folder.",
+        title,
+        detail: said,
+        // As the host: a step that named a file says to move that file out; the others (the folder, speech setup) don't.
+        fix:
+          last?.doing && last.doing !== "reading the film's assets" && !last.doing.startsWith("starting ")
+            ? "Try again. If it stops at the same file again, move that file out of the film's assets folder."
+            : "Try again.",
       });
     }, ms),
   );
@@ -262,7 +283,12 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
       const busy = new URLSearchParams(location.search).get("assetbusy");
       if (busy && (busy === "all" || busyLeft.n++ < Number(busy))) throw busyError();
       if (lock.refuseAdds > 0 && lock.refuseAdds--) throw busyError();
-      if (lock.holdAddMs > 0) return held(path, lock.holdAddMs, lock.stopAdds > 0 && lock.stopAdds-- > 0, () => add(path, staged.split("\\").pop() ?? "file", 1000 + staged.length));
+      const name = staged.split("\\").pop() ?? "file";
+      if (lock.holdAddMs > 0)
+        return held(path, lock.holdAddMs, lock.stopAdds > 0 && lock.stopAdds-- > 0, () => add(path, name, 1000 + staged.length), {
+          name,
+          land: () => void add(path, name, 1000 + staged.length),
+        });
       return add(path, staged.split("\\").pop() ?? "file", 1000 + staged.length);
     }
     case "assets_remove": {
