@@ -78,7 +78,9 @@ fn available(film: &Film) -> Result<()> {
 }
 
 // The failure says what was recycled before the batch stopped; it is made once per batch, so its
-// size doesn't matter (boxing it would change the app's call for nothing).
+// size doesn't matter (boxing it would change the app's call for nothing). The tests' way in: the
+// app goes through execute_each.
+#[cfg(test)]
 #[allow(clippy::result_large_err)]
 pub(super) fn execute(
     index: &mut Library,
