@@ -8,6 +8,8 @@
 //   - the long edit's preview playing in the player, past 7 s, when the chat writes the short edit:
 //     both clips are on screen within 1 s and still are while the old preview plays on past the
 //     end (it isn't stopped); the dock's clock stops at 4 s instead of following it;
+//   - a marker the chat leaves at 70 s, past the 4 s edit: the view still runs to it, so scrolling
+//     reaches it, and the clips are on screen within 1 s;
 //   - a view still on the edit stays: scrolled to about 10 s of the long edit, the chat writes a
 //     60 s edit and the view doesn't move.
 // Before the fix the playhead's line past the end kept the scroll area as wide as the long edit,
@@ -68,16 +70,18 @@ async function open(theme) {
   return { page, ctx, errors };
 }
 
-/** An edit like the preview's own, its first video track holding `n` back-to-back clips over `total` s. */
-async function edit(page, n, total) {
-  return page.evaluate(([n, total]) => {
+/** An edit like the preview's own, its first video track holding `n` back-to-back clips over `total` s,
+    and only the `markers` given. */
+async function edit(page, n, total, markers = []) {
+  return page.evaluate(([n, total, markers]) => {
     const tl = window.__rwPreview.timeline();
     const clip = tl.tracks.flatMap((t) => t.items).find((i) => i.kind === "clip");
+    tl.markers = markers;
     for (const t of tl.tracks) t.items = [];
     const v = tl.tracks.find((t) => t.kind === "video");
     for (let k = 0; k < n; k++) v.items.push({ ...structuredClone(clip), id: `c${n}-${k}`, at: (k * total) / n, in: 0, out: total / n, speed: 1 });
     return tl;
-  }, [n, total]);
+  }, [n, total, markers]);
 }
 /** The chat writes `tl` to the file; resolves once the dock's head counts `n` items. */
 async function chatWrites(page, tl, n) {
@@ -236,6 +240,36 @@ for (const theme of ["light", "dark"]) {
       await page.screenshot({ path: join(SHOTS, `scroll-${theme}-playing.png`) });
       assert(errors.length === 0, errors.join(" | "));
       return `followed the preview to ${playing.scrollLeft} px, clock ${following.text}; short edit at ${v.scrollLeft} of ${v.scrollWidth} px, on screen: ${v.seen.join(", ")}; the old preview at ${pic.t.toFixed(2)} s and playing, the dock's clock ${c.text}`;
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await check(`${theme}: a marker at 70 s stays reachable when the chat shortens the edit to 4 s, and both clips are on screen within 1 s`, async () => {
+    const { page, ctx, errors } = await open(theme);
+    try {
+      const late = [{ at: 70, name: "Late marker", color: "blue" }];
+      await chatWrites(page, await edit(page, 120, 79, late), 120);
+      await zoomIn(page, 7);
+      await page.keyboard.press("End");
+      await wheelToEnd(page);
+      await chatWrites(page, await edit(page, 2, 4, late), 2);
+      await onScreen(page, SHORT, 1000, "the chat's short edit with a marker at 70 s");
+      const short = await view(page);
+      // Scroll on to the marker, as a person would to drag it back.
+      const end = await wheelToEnd(page);
+      const mk = await page.evaluate(() => {
+        const s = document.querySelector(".edscroll");
+        const r = s.getBoundingClientRect();
+        // The app's tooltips keep a title as data-tip; the name also shows in the marker when zoomed in.
+        const el = [...document.querySelectorAll(".edmk")].find((e) => `${e.getAttribute("title") ?? ""} ${e.getAttribute("data-tip") ?? ""} ${e.textContent}`.includes("Late marker"));
+        const b = el?.getBoundingClientRect();
+        return b ? { left: Math.round(b.left - r.left), seen: b.width > 0 && b.left >= r.left + 128 && b.right <= r.left + s.clientWidth } : null;
+      });
+      await page.screenshot({ path: join(SHOTS, `scroll-${theme}-marker.png`) });
+      assert(mk?.seen, `scrolled to the end (${end.scrollLeft} of ${end.scrollWidth} px), the marker at 70 s is ${mk ? `at ${mk.left} px in the lanes, not on screen` : "not drawn"}`);
+      assert(errors.length === 0, errors.join(" | "));
+      return `short edit at ${short.scrollLeft} of ${short.scrollWidth} px, on screen: ${short.seen.join(", ")}; scrolled to ${end.scrollLeft} px, the marker is on screen ${mk.left} px from the lanes' left`;
     } finally {
       await ctx.close();
     }
