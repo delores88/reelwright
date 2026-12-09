@@ -149,15 +149,19 @@ pub fn allow_media(url: &str) -> bool {
 /// app's own page, so WebView2's prompt never shows and can't be left on Block. Its place, size,
 /// title bar and everything else come from the same config entry; `open` then places and shows it.
 pub fn build(app: &tauri::AppHandle) -> tauri::Result<()> {
-    use tauri::webview::{PermissionKind, PermissionResponse};
+    use tauri::webview::{PageLoadEvent, PermissionKind, PermissionResponse};
     let Some(config) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() else { return Ok(()) };
-    // The page's address, from each top-level navigation (the permission request doesn't carry it).
+    // The page's address (the permission request doesn't carry it), taken when a page starts to
+    // load: WebView2's ContentLoading, once a top-level navigation is committed and before any of
+    // the new page's script runs. Not at NavigationStarting: a navigation can start and then be
+    // cancelled (by a handler, window.stop(), a download or a 204), leaving the page as it was.
     let page = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let seen = std::sync::Arc::clone(&page);
     tauri::WebviewWindowBuilder::from_config(app, &config)?
-        .on_navigation(move |url| {
-            *seen.lock().unwrap_or_else(|p| p.into_inner()) = url.to_string();
-            true
+        .on_page_load(move |_, load| {
+            if load.event() == PageLoadEvent::Started {
+                *seen.lock().unwrap_or_else(|p| p.into_inner()) = load.url().to_string();
+            }
         })
         .on_permission_request(move |_, kind| {
             let own = allow_media(&page.lock().unwrap_or_else(|p| p.into_inner()));

@@ -43,6 +43,15 @@ export interface Saved {
   /** The live conversion couldn't finish, so the file was made again from the recorded pieces at Stop. */
   remade: boolean;
 }
+/** A take the app never finished: it closed or crashed while the take recorded (rw_studio::capture::CutOff). */
+export interface CutOff {
+  id: string;
+  source: Source;
+  /** When it started: 2026-12-09-140512. */
+  stamp: string;
+  /** How much was recorded. */
+  bytes: number;
+}
 export interface Placed {
   clips: string[];
   tracks: string[];
@@ -114,6 +123,10 @@ export const capture = {
   end: (take: string) => call<Saved>("capture_end", { take }),
   cancel: (take: string) => call<void>("capture_cancel", { take }),
   place: (path: string, at: number, takes: Saved[], corner: Corner) => call<Placed>("capture_place", { path, at, takes, corner }),
+  /** The takes in the film the app never finished, for the offer to recover them when it opens. */
+  cutOff: (path: string) => call<CutOff[]>("capture_cut_off", { path }),
+  /** Make a cut-off take into its video in assets/recordings, as Stop would have. */
+  recover: (path: string, take: string) => call<Saved>("capture_recover", { path, take }),
   look: (path: string, file: string) => call<Look | null>("capture_look", { path, file }),
   privacy: () => call<Privacy>("capture_privacy"),
   openPrivacy: (device: "camera" | "microphone") => call<void>("capture_open_privacy", { device }),

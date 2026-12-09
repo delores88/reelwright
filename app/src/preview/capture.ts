@@ -6,9 +6,10 @@
 // each take on a new video and audio track pair at the playhead, the camera in a corner box over a screen.
 //
 // URL switches: ?privacy=camera-off (Windows' camera switch for desktop apps is off),
-// ?capture=fail (Stop fails to make the file).
+// ?capture=fail (Stop fails to make the file), ?cutoff=camera|both|bad (the film opens with a take
+// the app never finished: a camera take, a screen take with the camera, or one ffmpeg can't read).
 import { emit } from "@tauri-apps/api/event";
-import type { Saved, Settings } from "../engine/capture";
+import type { CutOff, Saved, Settings } from "../engine/capture";
 import type { Timeline, TlClip, TlTrack } from "../engine/timeline";
 import { editStore } from "./timeline";
 
@@ -25,6 +26,18 @@ const ended: Take[] = [];
 const files = new Map<string, Saved>();
 const settings = new Map<string, Settings>();
 const placed: { path: string; at: number; takes: Saved[]; corner: string }[] = [];
+/** The cut-off takes in each film's recordings/.takes (?cutoff=), until recovered or found unreadable. */
+const cutOffs = new Map<string, (CutOff & { bad?: boolean })[]>();
+const recoveries: string[] = [];
+function cutOffIn(path: string) {
+  if (!cutOffs.has(path)) {
+    const kind = q().get("cutoff");
+    const camera = { id: "take-2026-12-09-140512-camera-1", source: "camera" as const, stamp: "2026-12-09-140512", bytes: 48_200_000 };
+    const screen = { id: "take-2026-12-09-140512-screen-2", source: "screen" as const, stamp: "2026-12-09-140512", bytes: 131_000_000 };
+    cutOffs.set(path, kind === "camera" ? [camera] : kind === "both" ? [screen, camera] : kind === "bad" ? [{ ...camera, bad: true }] : []);
+  }
+  return cutOffs.get(path)!;
+}
 let n = 0;
 const q = () => new URLSearchParams(location.search);
 
@@ -127,6 +140,29 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
       files.set(`${t.path}|${file}`, s);
       return s;
     }
+    case "capture_cut_off":
+      return cutOffIn(String(args.path)).map(({ bad: _, ...c }) => c);
+    case "capture_recover": {
+      const path = String(args.path);
+      const list = cutOffIn(path);
+      const t = list.find((c) => c.id === args.take);
+      if (!t) throw { kind: "capture", title: "That recording is gone", detail: "Its file is no longer in the film's recordings\\.takes folder.", fix: "Nothing to recover." };
+      recoveries.push(t.id);
+      // As the engine takes a moment to make the file.
+      await new Promise((r) => setTimeout(r, 300));
+      cutOffs.set(path, list.filter((c) => c !== t));
+      if (t.bad)
+        throw {
+          kind: "capture",
+          title: "The cut-off recording could not be made into a video",
+          detail: `ffmpeg could not read it. The recording is kept as recordings\\.takes\\${t.id}.part in the film folder.`,
+          fix: "Copy it somewhere else if you want to keep it. Reelwright won't ask about it again.",
+        };
+      const file = freeName(path, t.source, t.stamp);
+      const s: Saved = { source: t.source, file, seconds: Math.round(t.bytes / 600_000), width: t.source === "camera" ? 1280 : 1920, height: t.source === "camera" ? 720 : 1080, fps: 30, audio: true, bytes: Math.round(t.bytes * 0.66), sound: t.source === "camera" ? "mic" : "system", remade: true };
+      files.set(`${path}|${file}`, s);
+      return s;
+    }
     case "capture_cancel":
       takes.delete(String(args.take));
       return null;
@@ -180,6 +216,10 @@ export const hooks = {
     return btoa(s);
   },
   capturePlaced: () => structuredClone(placed),
+  /** The cut-off takes Recover was asked for, by id. */
+  captureRecoveries: () => [...recoveries],
+  /** Whether a take's file is in the film (made by Stop or Recover). */
+  captureHasFile: (path: string, file: string) => files.has(`${path}|${file}`),
   captureSettings: (path: string) => structuredClone(settings.get(path) ?? null),
   captureOpened: () => [...opened],
   /** The chat writes recorder.json: its values over the file's (the user's set_by_hand values kept, as the engine does). */

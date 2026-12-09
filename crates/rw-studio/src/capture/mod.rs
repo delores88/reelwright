@@ -10,8 +10,10 @@
 //!
 //! A finished take is `assets/recordings/<camera|screen>-<when>.mp4` in the film: in the film's
 //! media with its poster and transcript, and never copied twice. Mic-only clips stay rw-record's,
-//! in `recordings/`. The part files are in `recordings/.takes/` until the take is finished or
-//! cancelled.
+//! in `recordings/`. The part files are in `recordings/.takes/`, each with its settings beside it,
+//! until the take is finished or cancelled. A take the app never finished (it closed or crashed
+//! while the take recorded) is offered back the next time the film opens ([`Takes::cut_off`]) and
+//! made into its MP4 as Stop would have ([`Takes::recover`]).
 //!
 //! [`place`] puts finished takes on the film's edit at the playhead, each on a new pair of
 //! tracks; a camera recorded with the screen sits in a corner over it, in a box it can be moved
@@ -29,7 +31,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsString,
     fs::{File, OpenOptions},
     io::Write,
@@ -54,6 +56,8 @@ pub const PARTS_DIR: &str = "recordings/.takes";
 pub const BACKLOG_LIMIT: usize = 256 << 20;
 /// The most one piece may be.
 pub const PIECE_LIMIT: usize = 64 << 20;
+/// How long Stop waits for a live ffmpeg that has stopped reading what it was sent.
+pub const STALL: Duration = Duration::from_secs(30);
 
 /// What a take records.
 #[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -205,6 +209,7 @@ impl Live {
 
 /// One take recording now.
 struct Take {
+    id: String,
     film: PathBuf,
     begin: Begin,
     rate: Rate,
@@ -220,15 +225,71 @@ struct Take {
     ffmpeg: PathBuf,
 }
 
-/// The takes recording now, by id.
+/// The takes recording now, by id, and the cut-off takes being recovered.
 #[derive(Default)]
 pub struct Takes {
     takes: Mutex<HashMap<String, Arc<Mutex<Take>>>>,
     next: AtomicUsize,
+    recovering: Mutex<HashSet<String>>,
 }
 
 fn stamp_ok(stamp: &str) -> bool {
     !stamp.is_empty() && stamp.len() <= 32 && stamp.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+}
+
+/// A take's source and stamp from its id, `take-<stamp>-<camera|screen>-<n>`; None for any other name.
+fn parse_id(id: &str) -> Option<(Source, &str)> {
+    let (rest, n) = id.strip_prefix("take-")?.rsplit_once('-')?;
+    let (stamp, word) = rest.rsplit_once('-')?;
+    let source = match word {
+        "camera" => Source::Camera,
+        "screen" => Source::Screen,
+        _ => return None,
+    };
+    (stamp_ok(stamp) && !n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit())).then_some((source, stamp))
+}
+
+/// A take's file in `recordings/.takes`: `part` (the pieces as they came), `json` (its [`Begin`]),
+/// `mp4` (the live ffmpeg's), `recovered.mp4` (made by Recover), `kept` (a part file Reelwright
+/// couldn't make into a video, and said where it is).
+fn take_file(film: &Path, id: &str, ext: &str) -> PathBuf {
+    film.join(PARTS_DIR).join(format!("{id}.{ext}"))
+}
+
+/// Remove a take's files in `recordings/.takes`, and the folder once nothing else is in it.
+fn clear(film: &Path, id: &str) {
+    for ext in ["part", "json", "mp4", "recovered.mp4"] {
+        let _ = std::fs::remove_file(take_file(film, id, ext));
+    }
+    let _ = std::fs::remove_dir(film.join(PARTS_DIR));
+}
+
+/// True while some program has the file open: a take recording in this app, or in another copy of it.
+fn in_use(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Shared with no one: refused while anyone else has the file open.
+        matches!(OpenOptions::new().read(true).share_mode(0).open(path), Err(e) if e.raw_os_error() == Some(32))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// A take the app never finished: it closed or crashed while the take recorded, and the take's
+/// part file is still in `recordings/.takes`.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct CutOff {
+    /// For [`Takes::recover`].
+    pub id: String,
+    pub source: Source,
+    /// When it started: `2026-12-09-140512`.
+    pub stamp: String,
+    /// How much was recorded.
+    pub bytes: u64,
 }
 
 /// A take's file as it is now, for its card (the film's chat may have trimmed, replaced or removed it).
@@ -278,17 +339,31 @@ impl Takes {
         if !(begin.fps.is_finite() && begin.fps > 0.0) || begin.width == 0 || begin.height == 0 {
             return Err(failed("The take could not start", "The picture has no size or frame rate yet."));
         }
-        let n = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        let id = format!("take-{}-{}-{n}", begin.stamp, begin.source.word());
-        let parts = film.join(PARTS_DIR);
-        std::fs::create_dir_all(&parts).map_err(io("Making the recordings folder"))?;
-        let part_path = parts.join(format!("{id}.part"));
-        let made = parts.join(format!("{id}.mp4"));
-        let part = OpenOptions::new().create(true).truncate(true).write(true).open(&part_path).map_err(io("Starting the take's file"))?;
+        std::fs::create_dir_all(film.join(PARTS_DIR)).map_err(io("Making the recordings folder"))?;
+        // A name no take in the film has: a cut-off take's files stay until it is recovered.
+        let id = loop {
+            let n = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+            let id = format!("take-{}-{}-{n}", begin.stamp, begin.source.word());
+            if ["part", "json", "kept"].iter().all(|ext| !take_file(film, &id, ext).exists()) {
+                break id;
+            }
+        };
+        let part_path = take_file(film, &id, "part");
+        let made = take_file(film, &id, "mp4");
+        // The take's settings first, so a take cut off by a crash can still be made into its video.
+        let settings = serde_json::to_vec(&begin).map_err(|e| failed("The take could not start", e.to_string()))?;
+        std::fs::write(take_file(film, &id, "json"), settings).map_err(io("Starting the take's file"))?;
+        let part = match OpenOptions::new().create_new(true).write(true).open(&part_path) {
+            Ok(f) => f,
+            Err(e) => {
+                clear(film, &id);
+                return Err(StudioError::io("Starting the take's file", &e));
+            }
+        };
         let rate = take_rate(begin.fps);
         let size = even_size(begin.width, begin.height);
         let live = start_live(ffmpeg, input_format(&begin.mime), rate, size, &made).ok();
-        let take = Take { film: film.to_path_buf(), begin, rate, size, part_path, part: Some(part), made, live, bytes: 0, started: Instant::now(), ffmpeg: ffmpeg.to_path_buf() };
+        let take = Take { id: id.clone(), film: film.to_path_buf(), begin, rate, size, part_path, part: Some(part), made, live, bytes: 0, started: Instant::now(), ffmpeg: ffmpeg.to_path_buf() };
         self.takes.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone(), Arc::new(Mutex::new(take)));
         Ok(id)
     }
@@ -349,56 +424,101 @@ impl Takes {
             if let Some(live) = t.live.take() {
                 live.stop();
             }
-            let _ = std::fs::remove_file(&t.part_path);
-            let _ = std::fs::remove_file(&t.made);
-            let _ = std::fs::remove_dir(t.film.join(PARTS_DIR));
+            clear(&t.film, &t.id);
             return Err(failed("Nothing was recorded", "The recorder sent no picture before Stop."));
         }
-        // The live ffmpeg first: told the take is over, it finishes the file.
+        // The live ffmpeg first: told the take is over, it finishes the file. It gets as long as
+        // the take was, and at least a minute, for all of it.
         let mut remade = true;
         if let Some(live) = t.live.take()
-            && finish_live(live, t.started.elapsed())
+            && finish_live(live, t.started.elapsed().max(Duration::from_secs(60)), STALL)
             && good(&t.ffmpeg, &t.made)
         {
             remade = false;
         }
         if remade {
             let _ = std::fs::remove_file(&t.made);
-            let args = conform_args(input_format(&t.begin.mime), &t.part_path, t.rate, t.size, &t.made);
-            let out = crate::finish::command(&t.ffmpeg).args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).output().map_err(|_| crate::tools::ffmpeg_not_set_up())?;
-            if !out.status.success() || !good(&t.ffmpeg, &t.made) {
-                let _ = std::fs::remove_file(&t.made);
-                let said = String::from_utf8_lossy(&out.stderr).lines().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(160).collect::<String>();
-                let part = t.part_path.strip_prefix(&t.film).unwrap_or(&t.part_path).to_string_lossy().replace('/', "\\");
-                return Err(StudioError::new(
-                    "capture",
-                    "The take could not be made into a video",
-                    format!("ffmpeg could not read what was recorded{}. The recording is kept as {part} in the film folder.", if said.is_empty() { String::new() } else { format!(" ({said})") }),
-                    "Record again. If it happens again, send a report from Help.",
-                ));
+            if let Some(said) = rebuild(&t.ffmpeg, &t.begin.mime, &t.part_path, t.rate, t.size, &t.made)? {
+                return Err(not_made(&t.film, &t.id, &said, "The take could not be made into a video", "ffmpeg could not read what was recorded", "Record again. If it happens again, send a report from Help."));
             }
         }
-        let dir = t.film.join(TAKES_DIR);
-        std::fs::create_dir_all(&dir).map_err(io("Making the recordings folder"))?;
-        let name = free_name(&t.film, t.begin.source, &t.begin.stamp);
-        let dest = dir.join(&name);
-        std::fs::rename(&t.made, &dest).map_err(io("Keeping the take"))?;
-        let _ = std::fs::remove_file(&t.part_path);
-        let _ = std::fs::remove_dir(t.film.join(PARTS_DIR));
-        let m = timeline::probe(&t.ffmpeg, &dest).unwrap_or_default();
-        let bytes = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
-        Ok(Saved {
-            source: t.begin.source,
-            file: format!("{TAKES_DIR}/{name}"),
-            seconds: m.seconds,
-            width: if m.width > 0 { m.width } else { t.size.0 },
-            height: if m.height > 0 { m.height } else { t.size.1 },
-            fps: m.fps.unwrap_or_else(|| t.rate.label()),
-            audio: m.audio,
-            bytes,
-            sound: t.begin.sound.clone(),
-            remade,
-        })
+        let saved = keep(&t.film, &t.ffmpeg, &t.begin, t.rate, t.size, &t.made, remade)?;
+        clear(&t.film, &t.id);
+        Ok(saved)
+    }
+
+    /// The takes in `film` the app never finished (it closed or crashed while they recorded):
+    /// each one's part file is still in `recordings/.takes`. A take recording now, in this app or
+    /// another copy of it, isn't one, nor a take whose file couldn't be made into a video before
+    /// (the user was told where it is).
+    pub fn cut_off(&self, film: &Path) -> Vec<CutOff> {
+        let running: HashSet<String> = self.takes.lock().unwrap_or_else(|p| p.into_inner()).keys().cloned().collect();
+        let mut out: Vec<CutOff> = std::fs::read_dir(film.join(PARTS_DIR))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                let id = name.strip_suffix(".part")?;
+                let (source, stamp) = parse_id(id)?;
+                let bytes = e.metadata().ok()?.len();
+                // An empty part file has nothing in it to recover (and may be a take starting now).
+                if bytes == 0 || running.contains(id) || take_file(film, id, "kept").exists() || in_use(&e.path()) {
+                    return None;
+                }
+                Some(CutOff { id: id.to_owned(), source, stamp: stamp.to_owned(), bytes })
+            })
+            .collect();
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        out
+    }
+
+    /// Make a cut-off take into the MP4 Stop would have made, from its part file, in
+    /// `assets/recordings`. If ffmpeg can't read the part file, what the live ffmpeg finished when
+    /// the app closed under it is kept instead; if neither can be, the part file stays where it is,
+    /// the answer says where, and it isn't offered again.
+    pub fn recover(&self, film: &Path, ffmpeg: &Path, id: &str) -> Result<Saved> {
+        let Some((source, stamp)) = parse_id(id) else { return Err(StudioError::refused("That is not a recording Reelwright keeps.")) };
+        let part = take_file(film, id, "part");
+        let busy = || StudioError::new("capture", "That take is still recording", "Stop it first: Stop keeps it in Assets > recordings.", "Nothing to recover.");
+        if self.takes.lock().unwrap_or_else(|p| p.into_inner()).contains_key(id) || in_use(&part) {
+            return Err(busy());
+        }
+        if !self.recovering.lock().unwrap_or_else(|p| p.into_inner()).insert(id.to_owned()) {
+            return Err(StudioError::new("capture", "That recording is being recovered", "Reelwright is already making it into a video.", "Wait for it to finish."));
+        }
+        let result = self.recover_now(film, ffmpeg, id, source, stamp, &part);
+        self.recovering.lock().unwrap_or_else(|p| p.into_inner()).remove(id);
+        result
+    }
+
+    fn recover_now(&self, film: &Path, ffmpeg: &Path, id: &str, source: Source, stamp: &str, part: &Path) -> Result<Saved> {
+        const TITLE: &str = "The cut-off recording could not be made into a video";
+        const FIX: &str = "Copy it somewhere else if you want to keep it. Reelwright won't ask about it again.";
+        if !part.is_file() {
+            return Err(StudioError::new("capture", "That recording is gone", "Its file is no longer in the film's recordings\\.takes folder.", "Nothing to recover."));
+        }
+        // Its settings as the take started, or else what ffmpeg reads in the part file.
+        let begin = std::fs::read(take_file(film, id, "json")).ok().and_then(|b| serde_json::from_slice::<Begin>(&b).ok()).filter(|b| b.source == source && b.stamp == stamp).or_else(|| guess(ffmpeg, part, source, stamp));
+        let Some(begin) = begin.filter(|b| b.width > 0 && b.height > 0 && b.fps.is_finite() && b.fps > 0.0) else {
+            return Err(not_made(film, id, "", TITLE, "ffmpeg found no picture in it", FIX));
+        };
+        let (rate, size) = (take_rate(begin.fps), even_size(begin.width, begin.height));
+        let made = take_file(film, id, "recovered.mp4");
+        let _ = std::fs::remove_file(&made);
+        let made = match rebuild(ffmpeg, &begin.mime, part, rate, size, &made)? {
+            None => made,
+            Some(said) => {
+                let live = take_file(film, id, "mp4");
+                if !good(ffmpeg, &live) {
+                    return Err(not_made(film, id, &said, TITLE, "ffmpeg could not read it", FIX));
+                }
+                live
+            }
+        };
+        let saved = keep(film, ffmpeg, &begin, rate, size, &made, true)?;
+        clear(film, id);
+        Ok(saved)
     }
 
     /// Stop the take and keep nothing of it.
@@ -409,11 +529,67 @@ impl Takes {
             live.stop();
         }
         t.part = None;
-        let _ = std::fs::remove_file(&t.part_path);
-        let _ = std::fs::remove_file(&t.made);
-        let _ = std::fs::remove_dir(t.film.join(PARTS_DIR));
+        clear(&t.film, &t.id);
         Ok(())
     }
+}
+
+/// Make a take's MP4 at `out` from its part file, as Stop does when the live ffmpeg couldn't
+/// finish it: None once ffmpeg made a file it can read, else ffmpeg's first words (and nothing at `out`).
+fn rebuild(ffmpeg: &Path, mime: &str, part: &Path, rate: Rate, size: (u32, u32), out: &Path) -> Result<Option<String>> {
+    let args = conform_args(input_format(mime), part, rate, size, out);
+    let run = crate::finish::command(ffmpeg).args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).output().map_err(|_| crate::tools::ffmpeg_not_set_up())?;
+    if run.status.success() && good(ffmpeg, out) {
+        return Ok(None);
+    }
+    let _ = std::fs::remove_file(out);
+    Ok(Some(String::from_utf8_lossy(&run.stderr).lines().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(160).collect()))
+}
+
+/// The error for a part file that couldn't be made into a video: it says where the recording is
+/// kept, and the part file is marked so it isn't offered back as a cut-off take.
+fn not_made(film: &Path, id: &str, said: &str, title: &str, what: &str, fix: &str) -> StudioError {
+    let _ = std::fs::write(take_file(film, id, "kept"), b"");
+    let _ = std::fs::remove_file(take_file(film, id, "recovered.mp4"));
+    let part = format!("{}\\{id}.part", PARTS_DIR.replace('/', "\\"));
+    let said = if said.is_empty() { String::new() } else { format!(" ({said})") };
+    StudioError::new("capture", title, format!("{what}{said}. The recording is kept as {part} in the film folder."), fix)
+}
+
+/// What a part file with no settings beside it was, from ffmpeg's look at it.
+fn guess(ffmpeg: &Path, part: &Path, source: Source, stamp: &str) -> Option<Begin> {
+    let m = timeline::probe(ffmpeg, part)?;
+    let mut head = [0u8; 8];
+    let mp4 = std::io::Read::read_exact(&mut File::open(part).ok()?, &mut head).is_ok() && &head[4..8] == b"ftyp";
+    let sound = match (m.audio, source) {
+        (false, _) => "none",
+        (true, Source::Camera) => "mic",
+        (true, Source::Screen) => "system",
+    };
+    Some(Begin { source, mime: if mp4 { "video/mp4" } else { "video/x-matroska" }.into(), width: m.width, height: m.height, fps: m.fps.unwrap_or(30.0), stamp: stamp.into(), sound: sound.into() })
+}
+
+/// Move a made take into `assets/recordings` under a name no file has, and say what it is.
+fn keep(film: &Path, ffmpeg: &Path, begin: &Begin, rate: Rate, size: (u32, u32), made: &Path, remade: bool) -> Result<Saved> {
+    let dir = film.join(TAKES_DIR);
+    std::fs::create_dir_all(&dir).map_err(io("Making the recordings folder"))?;
+    let name = free_name(film, begin.source, &begin.stamp);
+    let dest = dir.join(&name);
+    std::fs::rename(made, &dest).map_err(io("Keeping the take"))?;
+    let m = timeline::probe(ffmpeg, &dest).unwrap_or_default();
+    let bytes = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+    Ok(Saved {
+        source: begin.source,
+        file: format!("{TAKES_DIR}/{name}"),
+        seconds: m.seconds,
+        width: if m.width > 0 { m.width } else { size.0 },
+        height: if m.height > 0 { m.height } else { size.1 },
+        fps: m.fps.unwrap_or_else(|| rate.label()),
+        audio: m.audio,
+        bytes,
+        sound: begin.sound.clone(),
+        remade,
+    })
 }
 
 /// Start the ffmpeg that makes the take's MP4 from the pieces as they come, with a thread that
@@ -421,7 +597,12 @@ impl Takes {
 fn start_live(ffmpeg: &Path, format: &str, rate: Rate, size: (u32, u32), out: &Path) -> std::io::Result<Live> {
     let args = conform_args(format, Path::new("pipe:0"), rate, size, out);
     // Its words aren't needed: a live file that fails its check is made again from the part file at Stop.
-    let mut child = crate::finish::command(ffmpeg).args(&args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    let child = crate::finish::command(ffmpeg).args(&args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    feed(child)
+}
+
+/// The thread that writes the pieces to `child`'s input as they come.
+fn feed(mut child: Child) -> std::io::Result<Live> {
     let mut stdin = child.stdin.take().ok_or_else(|| std::io::Error::other("no stdin"))?;
     let (feed, pieces) = mpsc::channel::<Vec<u8>>();
     let backlog = Arc::new(AtomicUsize::new(0));
@@ -442,14 +623,40 @@ fn start_live(ffmpeg: &Path, format: &str, rate: Rate, size: (u32, u32), out: &P
 }
 
 /// Tell the live ffmpeg the take is over and wait for it to finish the file: true when it did.
-/// It may still be reading what it was sent; it gets as long as the take was, and at least a
-/// minute, before it is stopped.
-fn finish_live(mut live: Live, took: Duration) -> bool {
+/// It may still be reading what it was sent (up to [`BACKLOG_LIMIT`] when it fell behind); all of
+/// it, reading and finishing, must be done within `limit`, and it must keep reading (some of what
+/// it was sent read at least every `stall`). Otherwise it is stopped, and Stop makes the file from
+/// the part file instead.
+fn finish_live(mut live: Live, limit: Duration, stall: Duration) -> bool {
+    let deadline = Instant::now() + limit;
     live.feed.take();
-    if let Some(w) = live.writer.take() {
+    let mut writer = live.writer.take();
+    let (mut left, mut moved) = (live.backlog.load(Ordering::Acquire), Instant::now());
+    while writer.as_ref().is_some_and(|w| !w.is_finished()) {
+        let now = Instant::now();
+        let behind = live.backlog.load(Ordering::Acquire);
+        if behind != left {
+            (left, moved) = (behind, now);
+        }
+        if now >= deadline || now.duration_since(moved) >= stall {
+            // Stopped, ffmpeg's end of the pipe closes: the write waiting on it fails, and the writer
+            // skips what is left. It is not waited for past a few seconds more.
+            let _ = live.child.kill();
+            let _ = live.child.wait();
+            let gone = Instant::now() + Duration::from_secs(5);
+            while writer.as_ref().is_some_and(|w| !w.is_finished()) && Instant::now() < gone {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if let Some(w) = writer.take().filter(|w| w.is_finished()) {
+                let _ = w.join();
+            }
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if let Some(w) = writer.take() {
         let _ = w.join();
     }
-    let deadline = Instant::now() + took.max(Duration::from_secs(60));
     loop {
         match live.child.try_wait() {
             Ok(Some(status)) => return status.success() && !live.broken.load(Ordering::Acquire),

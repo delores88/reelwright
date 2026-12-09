@@ -6,8 +6,10 @@
 // Camera and Camera voice track pair), a screen take with the camera (two files, the camera boxed in
 // its corner), plain words when the camera won't open (Windows' privacy
 // switch, another app, none connected), the chat starting and stopping a take through
-// edit/recorder.json, and the cards reading their files again when they change (a mic clip's
-// recordings/<id>.json, a take removed).
+// edit/recorder.json, the cards reading their files again when they change (a mic clip's
+// recordings/<id>.json, a take removed), and a take the app never finished (it closed or crashed
+// while recording) offered back when its film opens: Recover makes it into a video in Assets >
+// recordings, Not now leaves it, and one that can't be made says where it is kept.
 //
 // With RW_FFMPEG set, the takes' raw pieces (?keeptakes=1) are made into MP4 with the engine's
 // arguments (rw_studio::capture::conform_args) and checked: constant 30 fps, and, for a screen
@@ -446,6 +448,96 @@ for (const [query, want, settings] of [
     return text.replace(/\s+/g, " ").slice(0, 140);
   });
 }
+
+/* ------------------------------------------------------------ a take cut off by a crash */
+
+/** True when an element's text, background or border is red (more red than green and blue by far). */
+const reddish = (loc) =>
+  loc.evaluate((root) =>
+    [root, ...root.querySelectorAll("*")].some((e) => {
+      const cs = getComputedStyle(e);
+      return [cs.color, cs.backgroundColor, cs.borderTopColor].some((c) => {
+        const m = /rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?/.exec(c);
+        return m && (m[4] === undefined || Number(m[4]) > 0.1) && Number(m[1]) > 150 && Number(m[1]) - Math.max(Number(m[2]), Number(m[3])) > 80;
+      });
+    }),
+  );
+const offer = () => page.locator('.dlg[role="dialog"]', { has: page.locator(".capcut") });
+async function opened(query) {
+  await page.goto(URL0 + "?keeptakes=1" + query);
+  await page.waitForSelector(".edlane", { timeout: 30000 });
+}
+
+await check(`${tag}: a camera take the app never finished is offered back when its film opens, and Recover makes it into a video`, async () => {
+  await opened("&cutoff=camera");
+  const d = offer();
+  await d.waitFor({ timeout: 10000 });
+  const text = (await d.innerText()).replace(/\s+/g, " ");
+  assert(/A recording was cut off\. Recover it\?/.test(text), text);
+  assert(/Reelwright closed while it was recording the camera, before Stop/.test(text) && /Started Dec 9 at 2:05 PM · 46 MB recorded/.test(text), text);
+  assert(!(await reddish(d)), "red in the offer");
+  await page.screenshot({ path: join(SHOTS, `capture-cutoff-offer-${tag}.png`) });
+  await d.locator("button[data-recover]").click();
+  await d.waitFor({ state: "detached", timeout: 10000 });
+  const path = await filmPath();
+  assert(JSON.stringify(await hooks("captureRecoveries")) === '["take-2026-12-09-140512-camera-1"]', `recovered ${JSON.stringify(await hooks("captureRecoveries"))}`);
+  assert(await hooks("captureHasFile", path, "assets/recordings/camera-2026-12-09-140512.mp4"), "no take in assets/recordings");
+  const notice = (await page.locator("footer.sb .notice").innerText()).replace(/\s+/g, " ");
+  assert(/Recovered camera-2026-12-09-140512\.mp4 into Assets > recordings\. It isn't on the edit: drag it onto the timeline\./.test(notice), `status bar: ${notice}`);
+  // The Recorder shows its card, and the chat reads what happened in recorder.json.
+  await toolsRecord();
+  const card = page.locator('.captake[data-take="assets/recordings/camera-2026-12-09-140512.mp4"]');
+  await card.waitFor({ timeout: 5000 });
+  assert(/made again from the recording/.test(await card.innerText()), await card.innerText());
+  const s = await settingsFile();
+  assert(s && s.last[0] === "assets/recordings/camera-2026-12-09-140512.mp4" && /^Recovered /.test(s.said), `recorder.json ${JSON.stringify(s)}`);
+  await page.screenshot({ path: join(SHOTS, `capture-cutoff-recovered-${tag}.png`) });
+  return notice;
+});
+
+await check(`${tag}: Not now leaves the cut-off take as it is`, async () => {
+  await opened("&cutoff=camera");
+  const d = offer();
+  await d.waitFor({ timeout: 10000 });
+  assert(/Not now asks again the next time this film opens/.test(await d.innerText()), await d.innerText());
+  await d.locator("button[data-recover-later]").click();
+  await d.waitFor({ state: "detached", timeout: 5000 });
+  assert((await hooks("captureRecoveries")).length === 0, "Not now recovered it");
+  assert(!(await hooks("captureHasFile", await filmPath(), "assets/recordings/camera-2026-12-09-140512.mp4")), "a file was made");
+});
+
+await check(`${tag}: a screen take with the camera, both cut off, are offered and recovered together`, async () => {
+  await opened("&cutoff=both");
+  const d = offer();
+  await d.waitFor({ timeout: 10000 });
+  const text = (await d.innerText()).replace(/\s+/g, " ");
+  assert(/2 recordings were cut off\. Recover them\?/.test(text) && /The screen Started Dec 9 at 2:05 PM · 125 MB recorded/.test(text) && /The camera Started Dec 9 at 2:05 PM · 46 MB recorded/.test(text), text);
+  await d.locator("button[data-recover]", { hasText: "Recover them" }).click();
+  await d.waitFor({ state: "detached", timeout: 10000 });
+  const path = await filmPath();
+  for (const f of ["assets/recordings/screen-2026-12-09-140512.mp4", "assets/recordings/camera-2026-12-09-140512.mp4"]) assert(await hooks("captureHasFile", path, f), `no ${f}`);
+  const notice = (await page.locator("footer.sb .notice").innerText()).replace(/\s+/g, " ");
+  assert(/Recovered screen-2026-12-09-140512\.mp4 and camera-2026-12-09-140512\.mp4 into Assets > recordings\. They aren't on the edit/.test(notice), notice);
+  return notice;
+});
+
+await check(`${tag}: a cut-off take that can't be made into a video says where it is kept`, async () => {
+  await opened("&cutoff=bad");
+  const d = offer();
+  await d.waitFor({ timeout: 10000 });
+  await d.locator("button[data-recover]").click();
+  const problem = d.locator("[data-recover-problem]");
+  await problem.waitFor({ timeout: 10000 });
+  const title = await d.locator(".dt").innerText();
+  assert(/The recording could not be recovered/.test(title), title);
+  const text = (await problem.innerText()).replace(/\s+/g, " ");
+  assert(/kept as recordings\\\.takes\\take-2026-12-09-140512-camera-1\.part in the film folder/.test(text) && /won't ask about it again/.test(text), text);
+  assert(!(await reddish(d)), "red in the dialog");
+  await page.screenshot({ path: join(SHOTS, `capture-cutoff-kept-${tag}.png`) });
+  await d.locator("button[data-recover-close]").click();
+  await d.waitFor({ state: "detached", timeout: 5000 });
+  return text;
+});
 
 /* ------------------------------------------------------------ sync, measured (RW_FFMPEG) */
 

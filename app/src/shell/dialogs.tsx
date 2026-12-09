@@ -16,6 +16,7 @@ import { I, IB } from "../ui/icons";
 import { ClaudeCodePanel, OnboardingHost } from "./onboarding";
 import { ReportHost } from "./report";
 import { SoundHost } from "../studio/Sound";
+import { RecoverHost } from "../studio/CaptureRecover";
 import {
   chooseLocation,
   confirm,
@@ -625,6 +626,7 @@ export function Dialogs() {
       </Show>
       <OnboardingHost />
       <ReportHost />
+      <RecoverHost />
     </>
   );
 }
