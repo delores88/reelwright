@@ -1,4 +1,4 @@
-// The AI sets each new clip's look and sound from the start (0.9.0, state/firstpass.ts; Ben, Dec 8:
+// The AI sets each new clip's look and sound from the start (0.9.0, state/firstpass.ts; the brief:
 // "AI is setting each setting from the get go and user can override"). On the browser preview:
 // the edit as it opens asks nothing; a new edit sends the film's chat the prepared request on its
 // own; clips the chat put there itself ask nothing; a request waits while a message runs, then goes;

@@ -1,10 +1,13 @@
-// Every manual control is the user's to override and stays so (0.9.0, Ben, Dec 8: "AI is setting each
+// Every manual control is the user's to override and stays so (0.9.0, the brief: "AI is setting each
 // setting from the get go and user can override or adjust whatever ai did", "the settings AI creates
 // shouldn't be baked in to a point a user can't undo them"). On the browser preview:
 //   1. Captions chosen by hand is listed in film.json's set_by_hand; the pin's release takes it off
 //      the list and keeps the value (before, a release did nothing to film.json).
 //   2. The film's chat changes that listed value during its turn: after the turn it goes back and is
 //      said under the field (before, film.json wasn't read again after a turn).
+//   2c. The user opens another film while the chat's turn runs, or opens it and comes back: the
+//      Captions they set by hand still comes back when the turn ends (before, the turn's end read
+//      the film's look as open then, so the chat's value stayed, still listed as the user's).
 //   3. The Edit item menu's "Mute this clip" lists item.muted as set by hand, as the inspector's does
 //      (before, the chat's next write could unmute it without a word).
 //   4. A change in the film's Mixer is made on the mix as the film has it now: what the chat changed
@@ -154,6 +157,47 @@ await check("2b. the user turns “AI sets each clip” off; the chat turns it o
   await page.locator('[data-dock="edit"]').screenshot({ path: join(SHOTS, `aiset-switch-kept-${THEME}.png`) });
   await page.close();
   return text;
+});
+
+await check("2c. the user opens another film while the chat's turn runs, or opens it and comes back: their Captions still comes back at the turn's end", async () => {
+  const page = await open("?chats=1&turnms=3000");
+  const card = page.locator(".qcard", { hasText: "cost total" }).first();
+  await card.waitFor({ timeout: 10000 });
+  await card.locator(".qrow", { hasText: "$12K" }).click();
+  await card.locator(".qdone").waitFor({ timeout: 5000 });
+  await chooseCaptions(page, "Subtitle files");
+  await until(page, () => (window.__rwPreview.filmJson(window.__rwPreview.timelinePath())?.set_by_hand ?? []).includes("captions"), null, "captions isn't listed");
+  const path = await filmPath(page);
+  const other = page.locator(".nv2-name", { hasText: "Budget Walkthrough" }).first();
+  const back = page.locator(".nv2-name", { hasText: await page.evaluate(() => window.__rwPreview.filmOpened().split("\\").pop()) }).first();
+  const said = [];
+  // Away until the turn ends; then away and back before it ends.
+  for (const [n, comeBack] of [[1, false], [2, true]]) {
+    await newEditTurn(page);
+    await until(page, (k) => window.__rwPreview.harnessSends().length >= k, n, `turn ${n} didn't start`, 8000);
+    await page.evaluate((p) => window.__rwPreview.chatWritesFilm(p, { captions: "off", set_by_hand: ["captions"] }), path);
+    await other.click();
+    await until(page, (p) => window.__rwPreview.filmOpened() !== p, path, `turn ${n}: the other film didn't open`);
+    if (comeBack) {
+      await back.click();
+      await until(page, (p) => window.__rwPreview.filmOpened() === p, path, `turn ${n}: the film didn't open again`);
+    }
+    await until(page, (p) => window.__rwPreview.filmJson(p)?.captions === "export", path, `turn ${n}: the user's captions didn't come back`, 8000);
+    const f = await page.evaluate((p) => window.__rwPreview.filmJson(p), path);
+    assert(JSON.stringify(f.set_by_hand) === '["captions"]', `turn ${n}: film.json's list ${JSON.stringify(f.set_by_hand)}`);
+    if (!comeBack) {
+      await back.click();
+      await until(page, (p) => window.__rwPreview.filmOpened() === p, path, `turn ${n}: the film didn't open again`);
+    }
+    await captionsRow(page).waitFor({ timeout: 5000 });
+    const shown = await captionsRow(page).locator("button.fs").innerText();
+    assert(shown.includes("Subtitle files"), `turn ${n}: the field shows ${shown}`);
+    said.push(`turn ${n}: ${f.captions}, ${JSON.stringify(f.set_by_hand)}`);
+    if (n === 2) await captionsRow(page).screenshot({ path: join(SHOTS, `aiset-captions-kept-away-${THEME}.png`) });
+    await page.waitForTimeout(3500);
+  }
+  await page.close();
+  return said.join("; ");
 });
 
 await check("3. the Edit item menu's Mute this clip lists item.muted as set by hand", async () => {

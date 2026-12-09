@@ -589,7 +589,7 @@ mod tests {
         assert!(set(f, clip, &map(json!({ "set_by_hand": [] })), &[], &[], false).is_err(), "the list is changed by add and drop");
     }
 
-    /// Ben's rule on Finish: the chat sets a value, the user overrides it, and the override survives
+    /// The rule on Finish: the chat sets a value, the user overrides it, and the override survives
     /// the chat's next change, while the chat's other values stay and a released path is the chat's.
     #[test]
     fn the_users_override_survives_the_chats_next_change() {

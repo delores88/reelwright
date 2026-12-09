@@ -1,4 +1,4 @@
-//! docs/CONTROLS.md against the code (0.9.0; Ben, Dec 8: "any manual selection is something our AI
+//! docs/CONTROLS.md against the code (0.9.0; the brief: "any manual selection is something our AI
 //! can lookup and set"). Every control the user sets by hand is listed there under the words the
 //! docks show; each names a key in a file the app reads back while the film is open, which the
 //! film's chat can read and set; what the user sets is kept by a path listed in `set_by_hand`, and

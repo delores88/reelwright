@@ -1,5 +1,5 @@
 // Real-app check for Reelwright 0.9.0's rule that the AI sets every setting and the user can change
-// any of them (Ben, Dec 8: "any manual selection is something our AI can lookup and set ... user can
+// any of them (the brief: "any manual selection is something our AI can lookup and set ... user can
 // override or adjust whatever ai did"), on a clip played in Finish, whose values are in its settings
 // file (edit/finish/<clip>.json, docs/SETTINGS.md and docs/CONTROLS.md). It drives the INSTALLED app
 // through WebView2's DevTools port with Playwright, clicking the way a person does, writes the file

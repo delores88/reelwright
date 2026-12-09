@@ -23,7 +23,7 @@ import { editsOf, onEdit } from "./clipfx";
 import { changedPaths, handOf } from "./byhand";
 import { fin, noEdits } from "./finish";
 import { film } from "./film";
-import { look, lookAfterChat } from "./film02";
+import { look, lookAfterChat, lookBeforeChat } from "./film02";
 import { loadSound, snd } from "./sound";
 import { sessionClip } from "../studio/player-state";
 import { finishFileOf } from "../engine/finishfile";
@@ -201,16 +201,16 @@ createRoot(() => {
     ),
   );
 
-  // A message ended: the film's own settings again, and what waited behind it goes.
+  // A message began: the film's own settings as the user left them, for its end. A message ended:
+  // the film's own settings again (whichever film is open now), and what waited behind it goes.
   createEffect(
     on(
       () => chat.request?.film ?? null,
       (now, was) => {
+        if (was && was !== now && isHarness(was)) void lookAfterChat(was);
+        if (now && now !== was && isHarness(now)) void lookBeforeChat(now);
         if (now || !was) return;
-        if (was === film.path) {
-          if (isHarness(was)) void lookAfterChat(was);
-          if (snd.path === was) void loadSound(was);
-        }
+        if (was === film.path && snd.path === was) void loadSound(was);
         if (fp.waiting.length) timer = setTimeout(() => void flush(), 600);
       },
     ),

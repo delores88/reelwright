@@ -50,6 +50,8 @@ const busyNotes = (): Note[] => (busy() ? [{ n: 5, t: 3, text: "Use https://exam
 
 /** The film chats' turns the preview was sent (harness_send). */
 const harnessSends: { path: string; text: string; at: number }[] = [];
+/** The film last opened (film_open), for the checks. */
+let filmOpened = "";
 /** Questions waiting in simulated makes, by question id. */
 const asked = new Map<string, () => void>();
 // The sample conversation's writer questions wait for one answer each, as a running make's writer does.
@@ -582,6 +584,8 @@ export function installPreview() {
     soundCalls: () => snd.previewSoundCalls(),
     /** The film chats' turns sent (harness_send), oldest first: the text and when. */
     harnessSends: () => structuredClone(harnessSends),
+    /** The film last opened. */
+    filmOpened: () => filmOpened,
     /** The chat sets the film mix's narration level (preview/sound.ts), as `rw film mix` would. */
     chatSetsNarration: (path: string, gain: number) => snd.chatChangesMix(path, (m) => void (m.narration = { ...m.narration, gain })),
     mixNow: (path: string) => snd.mixNow(path),
@@ -840,6 +844,7 @@ export function installPreview() {
           return f02.withSubtitles(String(args.path), details(String(args.path)));
         case "film_open": {
           const path = String(args.path);
+          filmOpened = path;
           if (isE2E(path)) return await e2eOpen();
           if (isE3(path)) return e3Open();
           const name = path.split("\\").pop() ?? "";

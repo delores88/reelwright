@@ -26,6 +26,33 @@ export const formatByName = (name: string) => FORMATS.find((f) => f.name === nam
 export const captionsName = (id: CaptionsChoice) => CAPTIONS.find((c) => c.id === id)?.name ?? "Off";
 export const captionsByName = (name: string) => CAPTIONS.find((c) => c.name === name);
 
+/** The film's own values and its list, as the user left them. */
+type Was = Pick<FilmLook, FilmKey> & { hand: FilmKey[] };
+const wasOf = (l: FilmLook): Was => ({ aspect_ratio: l.aspect_ratio, captions: l.captions, ai_sets_new_clips: l.ai_sets_new_clips, hand: [...l.set_by_hand] as FilmKey[] });
+/**
+ * Each film's values as they stood when the chat's turn on it began, with what the user set by
+ * hand during the turn: what the turn's end compares film.json with, whichever film is open by
+ * then (0.9.0 review: a film switched away from, or opened again, during the turn read the
+ * chat's value as the user's).
+ */
+const beforeTurn = new Map<string, Was>();
+/** A value set (`listed`) or released by hand while a turn runs on the film: the turn's base follows. */
+function handDuringTurn(path: string, key: FilmKey, l: FilmLook, listed: boolean) {
+  const b = beforeTurn.get(path);
+  if (!b) return;
+  beforeTurn.set(path, { ...b, [key]: l[key], hand: listed ? [...new Set([...b.hand, key])] : b.hand.filter((k) => k !== key) });
+}
+
+/** The chat's turn on the film begins: what the user has set is its base. */
+export async function lookBeforeChat(path: string) {
+  if (look.path === path) return void beforeTurn.set(path, wasOf(look));
+  try {
+    beforeTurn.set(path, wasOf(await film02.look(path)));
+  } catch {
+    // An unreadable film.json has nothing set by hand to keep.
+  }
+}
+
 /** Show a look in the docks and the readout: a value film.json lists as set by hand reads as set by you. */
 function apply(path: string | null, l: FilmLook) {
   setLook({ path, ...l, subtitles: [...l.subtitles], set_by_hand: [...l.set_by_hand] });
@@ -51,6 +78,7 @@ export async function chooseLook(id: "size" | "captions", value: string) {
   try {
     if (id === "size") await film02.setFormat(path, (formatByName(value) ?? FORMATS[0]).ratio);
     const l = await film02.setFilm(path, id === "captions" ? { captions: captionsByName(value)?.id ?? "off" } : {}, [KEY_OF[id]], []);
+    handDuringTurn(path, KEY_OF[id], l, true);
     if (film.path === path) apply(path, l);
   } catch (e) {
     const err = e as { title?: string; detail?: string; fix?: string };
@@ -67,6 +95,7 @@ export async function releaseLook(id: "size" | "captions") {
   if (!path) return;
   try {
     const l = await film02.setFilm(path, {}, [], [KEY_OF[id]]);
+    handDuringTurn(path, KEY_OF[id], l, false);
     if (film.path === path) apply(path, l);
   } catch (e) {
     const err = e as { title?: string; fix?: string };
@@ -82,6 +111,7 @@ export async function setAiSetsNewClips(on: boolean) {
   setLook("ai_sets_new_clips", on);
   try {
     const l = await film02.setFilm(path, { ai_sets_new_clips: on }, ["ai_sets_new_clips"], []);
+    handDuringTurn(path, "ai_sets_new_clips", l, true);
     if (film.path === path) apply(path, l);
   } catch (e) {
     const err = e as { title?: string; fix?: string };
@@ -93,18 +123,19 @@ export async function setAiSetsNewClips(on: boolean) {
 const NAMES: Record<FilmKey, string> = { aspect_ratio: "Size", captions: "Captions", ai_sets_new_clips: "AI sets the look and sound of new clips" };
 /**
  * After the film's chat had a turn: film.json again. A value set by hand that the chat changed
- * without taking it off the list goes back (as the edit's do) and is said under its field.
+ * without taking it off the list goes back (as the edit's do), whichever film is open now, and is
+ * said under its field when it's this one.
  */
 export async function lookAfterChat(path: string) {
-  const was = look.path === path ? { aspect_ratio: look.aspect_ratio, captions: look.captions, ai_sets_new_clips: look.ai_sets_new_clips, hand: [...look.set_by_hand] } : null;
+  const was = beforeTurn.get(path) ?? (look.path === path ? wasOf(look) : null);
+  beforeTurn.delete(path);
   let l: FilmLook;
   try {
     l = await film02.look(path);
   } catch {
     return;
   }
-  if (film.path !== path) return;
-  apply(path, l);
+  if (film.path === path) apply(path, l);
   if (!was) return;
   const chat = l;
   // A write that leaves the list out changes nothing in it (as the edit's, 0.8.3): it and its
@@ -120,7 +151,7 @@ export async function lookAfterChat(path: string) {
     const hand = was.hand as FilmKey[];
     if (Object.keys(back).length || relist) l = await film02.setFilm(path, back, relist ? hand : [], relist ? FILM_KEYS.filter((k) => !hand.includes(k)) : []);
   } catch {
-    return void loadLook(path);
+    return void (film.path === path && loadLook(path));
   }
   if (film.path !== path || (!kept.length && !relist)) return;
   apply(path, l);
