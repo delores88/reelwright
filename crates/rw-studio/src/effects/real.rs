@@ -774,12 +774,13 @@ fn numbered(rate: &str, seconds: u32) -> String {
 const SHOWS: f64 = 8.0;
 
 /// The frame number each frame of a `numbered` picture prints, and how much of the checker
-/// under the box shows.
+/// under the box shows: the frames as stored, so a variable-rate file's are read once each, as
+/// `frame_times` lists them (read at a fixed rate, ffmpeg would add copies of its own).
 fn numbered_frames(file: &Path) -> Vec<(i64, f64)> {
     let (w, h) = (320usize, 180usize);
     let mean = |f: &[u8], y0: usize, y1: usize| (y0..y1).flat_map(|y| (20..140).map(move |x| (y, x))).map(|(y, x)| f[y * w + x] as f64).sum::<f64>() / ((y1 - y0) * 120) as f64;
-    grey_frames(file, w, h)
-        .iter()
+    decode(file, &["-vf", "scale=320:180", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gray"])
+        .chunks_exact(w * h)
         .map(|f| {
             let right: Vec<f64> = (66..114).flat_map(|y| (204..260).map(move |x| (y, x))).map(|(y, x)| f[y * w + x] as f64).collect();
             let m = right.iter().sum::<f64>() / right.len() as f64;
@@ -801,13 +802,28 @@ fn frame_times(file: &Path) -> Vec<f64> {
 }
 
 /// 30 fps with every 7th frame dropped (3, 10, 17, ...), as phones record, above all in low
-/// light: the frame before each gap stays on screen for two frames' time.
-fn phone_footage(name: &str) -> (tempfile::TempDir, PathBuf) {
+/// light: the frame before each gap stays on screen for two frames' time. `bframes`: also
+/// stored out of order (B-frames, as phones' H.264 and HEVC are) and starting 1.5 s in, which
+/// the MP4 keeps in an edit list.
+fn phone_footage(name: &str, bframes: bool) -> (tempfile::TempDir, PathBuf) {
     let made = numbered("30", 6);
-    let (film, clip) = film_with(name, &["-f", "lavfi", "-i", &made, "-vf", "select='not(eq(mod(n,7),3))'", "-fps_mode", "passthrough", "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]);
+    let vf = if bframes { "select='not(eq(mod(n,7),3))',setpts=PTS+1.5/TB" } else { "select='not(eq(mod(n,7),3))'" };
+    let mut make = vec!["-f", "lavfi", "-i", &made, "-vf", vf, "-fps_mode", "passthrough", "-c:v", "libx264", "-pix_fmt", "yuv444p"];
+    // Lossless H.264 has no B-frames, and x264 only uses them where they pay unless told to.
+    make.extend(if bframes { ["-crf", "4", "-x264-params", "bframes=3:b-adapt=0:b-pyramid=normal", "-g", "30"].as_slice() } else { ["-qp", "0"].as_slice() });
+    let (film, clip) = film_with(name, &make);
     let t = frame_times(&clip);
     let gaps = t.windows(2).filter(|w| w[1] - w[0] > 1.5 / 30.0).count();
     assert!(t.len() == 180 - 26 && gaps >= 25, "{name}: {} frames, {gaps} gaps", t.len());
+    if bframes {
+        let said = Command::new(ff()).arg("-hide_banner").arg("-i").arg(&clip).stdin(Stdio::null()).output().unwrap();
+        let said = String::from_utf8_lossy(&said.stderr).into_owned();
+        assert!(said.contains("start: 1.5"), "{name} doesn't start 1.5 s in: {said}");
+        assert!(std::fs::read(&clip).unwrap().windows(4).any(|w| w == b"elst"), "{name} has no edit list");
+        let out = Command::new(ff()).args(["-hide_banner", "-nostdin", "-v", "error", "-i"]).arg(&clip).args(["-map", "0:v:0", "-c", "copy", "-f", "framecrc", "-"]).stdin(Stdio::null()).output().unwrap();
+        let stored: Vec<i64> = String::from_utf8_lossy(&out.stdout).lines().filter(|l| l.starts_with("0,")).filter_map(|l| l.split(',').nth(2)?.trim().parse().ok()).collect();
+        assert!(stored.windows(2).any(|w| w[1] < w[0]), "{name} has no B-frames: its frames are stored in order");
+    }
     (film, clip)
 }
 
@@ -817,65 +833,68 @@ fn phone_footage(name: &str) -> (tempfile::TempDir, PathBuf) {
 /// sets it) blurs those frames, with the clip's in point at 12 places across the source's frame
 /// grid; in Finish at 0.5x to 3x, every frame of the save showing a source frame on screen
 /// during the box is blurred, with the box's start at 12 places. Neither blurs a frame that
-/// shows none of the box's source frames, more than one frame outside it.
+/// shows none of the box's source frames, more than one frame outside it. The same again with
+/// the frames stored out of order (B-frames) and the file starting 1.5 s in (an edit list).
 #[test]
 #[ignore]
 fn blur_boxes_cover_the_frame_before_a_dropped_one() {
     use crate::timeline::render::{self as tl, Quality};
-    let (film, clip) = phone_footage("phone.mp4");
     let present: Vec<i64> = (0..180).filter(|n| n % 7 != 3).collect();
     let edit = |k: i64| k as f64 * 1001.0 / 30000.0;
     let (frames, n, m) = (20i64, 5i64, 12i64);
     let mut wrong = Vec::new();
     let mut seen = 0;
-    for speed in [0.5, 1.0, 1.5, 2.0, 3.0] {
-        for k in 0..12 {
-            let src_in = 40.0 / 30.0 + k as f64 * 0.00731;
-            let b = serde_json::json!({ "x": 0.6, "y": 0.3, "w": 0.25, "h": 0.4, "start": src_in + edit(n) * speed, "end": src_in + edit(m) * speed, "strength": 1.0 });
-            let t = one_clip_edit("assets/phone.mp4", src_in, edit(frames) * speed, speed, serde_json::json!({ "motion": { "blur": [b] } }));
-            let rel = tl::render(&ff(), film.path(), &t, Quality::Final, finish::Format::H264, |_| {}).unwrap();
-            let got = numbered_frames(&film.path().join(&rel));
-            std::fs::remove_file(film.path().join(rel)).unwrap();
-            assert_eq!(got.len() as i64, frames, "{speed}x in {src_in:.5}");
-            let inside: Vec<i64> = got[n as usize..=m as usize].iter().map(|f| f.0).collect();
-            let what = format!("timeline {speed}x in {src_in:.5}");
-            let line: String = got.iter().map(|(id, sd)| format!("{id}{} ", if *sd < SHOWS { "*" } else { "" })).collect();
-            println!("{what} (box on frames {n}-{m}; * blurred): {line}");
-            for (i, (id, sd)) in got.iter().enumerate() {
-                let i = i as i64;
-                if (n..=m).contains(&i) && *sd >= SHOWS {
-                    wrong.push(format!("{what}: frame {i} (source frame {id}) shows through, {sd:.0}"));
+    for (name, bframes) in [("phone.mp4", false), ("phone-b.mp4", true)] {
+        let (film, clip) = phone_footage(name, bframes);
+        for speed in [0.5, 1.0, 1.5, 2.0, 3.0] {
+            for k in 0..12 {
+                let src_in = 40.0 / 30.0 + k as f64 * 0.00731;
+                let b = serde_json::json!({ "x": 0.6, "y": 0.3, "w": 0.25, "h": 0.4, "start": src_in + edit(n) * speed, "end": src_in + edit(m) * speed, "strength": 1.0 });
+                let t = one_clip_edit(&format!("assets/{name}"), src_in, edit(frames) * speed, speed, serde_json::json!({ "motion": { "blur": [b] } }));
+                let rel = tl::render(&ff(), film.path(), &t, Quality::Final, finish::Format::H264, |_| {}).unwrap();
+                let got = numbered_frames(&film.path().join(&rel));
+                std::fs::remove_file(film.path().join(rel)).unwrap();
+                assert_eq!(got.len() as i64, frames, "{name} {speed}x in {src_in:.5}");
+                let inside: Vec<i64> = got[n as usize..=m as usize].iter().map(|f| f.0).collect();
+                let what = format!("timeline {name} {speed}x in {src_in:.5}");
+                let line: String = got.iter().map(|(id, sd)| format!("{id}{} ", if *sd < SHOWS { "*" } else { "" })).collect();
+                println!("{what} (box on frames {n}-{m}; * blurred): {line}");
+                for (i, (id, sd)) in got.iter().enumerate() {
+                    let i = i as i64;
+                    if (n..=m).contains(&i) && *sd >= SHOWS {
+                        wrong.push(format!("{what}: frame {i} (source frame {id}) shows through, {sd:.0}"));
+                    }
+                    if (i < n - 1 || i > m + 1) && *sd < SHOWS && !inside.contains(id) {
+                        wrong.push(format!("{what}: frame {i} (source frame {id}) blurred, outside the box"));
+                    }
                 }
-                if (i < n - 1 || i > m + 1) && *sd < SHOWS && !inside.contains(id) {
-                    wrong.push(format!("{what}: frame {i} (source frame {id}) blurred, outside the box"));
-                }
+                seen += 1;
             }
-            seen += 1;
         }
-    }
-    // Finish: the save from source frame 40 (1.333 s), 1.2 s of it, the box 0.25 s long.
-    for speed in [0.5, 1.0, 1.5, 2.0, 3.0] {
-        for k in 0..12 {
-            let (s, e) = (1.5 + k as f64 * 0.0231, 1.75 + k as f64 * 0.0231);
-            let b = BlurBox { x: 0.6, y: 0.3, w: 0.25, h: 0.4, start: s, end: e, strength: 1.0 };
-            let edits = Edits { start: Some(40.0 / 30.0), end: Some(40.0 / 30.0 + 1.2), motion: Motion { speed, blur: vec![b], ..Default::default() }, ..Default::default() };
-            let got = numbered_frames(&save(film.path(), &clip, &edits));
-            // A source frame is on screen from its time to the next one's (later after a gap).
-            let during: Vec<i64> = present.windows(2).filter(|w| w[0] as f64 / 30.0 <= e && w[1] as f64 / 30.0 > s).map(|w| w[0]).collect();
-            let (first, last) = (present.iter().position(|f| *f == during[0]).unwrap(), present.iter().position(|f| f == during.last().unwrap()).unwrap());
-            let near = &present[first - 1..=last + 1];
-            let what = format!("Finish {speed}x box {s:.4}-{e:.4}");
-            let line: String = got.iter().map(|(id, sd)| format!("{id}{} ", if *sd < SHOWS { "*" } else { "" })).collect();
-            println!("{what} (on screen during it: {during:?}; * blurred): {line}");
-            for (i, (id, sd)) in got.iter().enumerate() {
-                if during.contains(id) && *sd >= SHOWS {
-                    wrong.push(format!("{what}: frame {i} (source frame {id}) shows through, {sd:.0}"));
+        // Finish: the save from source frame 40 (1.333 s), 1.2 s of it, the box 0.25 s long.
+        for speed in [0.5, 1.0, 1.5, 2.0, 3.0] {
+            for k in 0..12 {
+                let (s, e) = (1.5 + k as f64 * 0.0231, 1.75 + k as f64 * 0.0231);
+                let b = BlurBox { x: 0.6, y: 0.3, w: 0.25, h: 0.4, start: s, end: e, strength: 1.0 };
+                let edits = Edits { start: Some(40.0 / 30.0), end: Some(40.0 / 30.0 + 1.2), motion: Motion { speed, blur: vec![b], ..Default::default() }, ..Default::default() };
+                let got = numbered_frames(&save(film.path(), &clip, &edits));
+                // A source frame is on screen from its time to the next one's (later after a gap).
+                let during: Vec<i64> = present.windows(2).filter(|w| w[0] as f64 / 30.0 <= e && w[1] as f64 / 30.0 > s).map(|w| w[0]).collect();
+                let (first, last) = (present.iter().position(|f| *f == during[0]).unwrap(), present.iter().position(|f| f == during.last().unwrap()).unwrap());
+                let near = &present[first - 1..=last + 1];
+                let what = format!("Finish {name} {speed}x box {s:.4}-{e:.4}");
+                let line: String = got.iter().map(|(id, sd)| format!("{id}{} ", if *sd < SHOWS { "*" } else { "" })).collect();
+                println!("{what} (on screen during it: {during:?}; * blurred): {line}");
+                for (i, (id, sd)) in got.iter().enumerate() {
+                    if during.contains(id) && *sd >= SHOWS {
+                        wrong.push(format!("{what}: frame {i} (source frame {id}) shows through, {sd:.0}"));
+                    }
+                    if *sd < SHOWS && !near.contains(id) {
+                        wrong.push(format!("{what}: frame {i} (source frame {id}) blurred, outside the box"));
+                    }
                 }
-                if *sd < SHOWS && !near.contains(id) {
-                    wrong.push(format!("{what}: frame {i} (source frame {id}) blurred, outside the box"));
-                }
+                seen += 1;
             }
-            seen += 1;
         }
     }
     println!("{seen} boxes, {} wrong", wrong.len());
@@ -898,7 +917,7 @@ fn smooth_slow_motion_never_mixes_a_sharp_frame_into_a_blur_box() {
         let (film, clip) = match name {
             "s25.mp4" => film_with(name, &["-f", "lavfi", "-i", &made, "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]),
             "s25.mkv" => film_with(name, &["-f", "lavfi", "-i", &made, "-c:v", "ffv1"]),
-            _ => phone_footage(name),
+            _ => phone_footage(name, false),
         };
         let frame = if name == "phone.mp4" { 2.0 / 30.0 } else { 1.0 / 25.0 };
         let from = 1.6;
@@ -925,6 +944,83 @@ fn smooth_slow_motion_never_mixes_a_sharp_frame_into_a_blur_box() {
         }
     }
     println!("{boxes} boxes, {} wrong", wrong.len());
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// How much of a red and green checker shows in each frame of a 320 x 180 picture, as stored
+/// (see `numbered_frames`): its red pixels and its green ones. Blurred, the two mix to the same
+/// level and neither is left; grey shows as neither.
+fn face_pixels(file: &Path) -> Vec<(usize, usize)> {
+    decode(file, &["-vf", "scale=320:180", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24"])
+        .chunks_exact(320 * 180 * 3)
+        .map(|f| {
+            let px = f.as_chunks::<3>().0;
+            (px.iter().filter(|p| p[0] as i32 - p[1] as i32 > 90).count(), px.iter().filter(|p| p[1] as i32 - p[0] as i32 > 90).count())
+        })
+        .collect()
+}
+
+/// A box over a face on shaky footage, stabilized: the box goes on the frames the user drew it
+/// over (the player shows them unstabilized), before vid.stab moves and zooms the picture, so
+/// the face stays hidden on every frame showing a source frame on screen while the box is on,
+/// in Finish and on the timeline, and shows more than a frame before and after it. The
+/// footage: a 400 x 260 picture of grey blocks shaken up to 24 px each way and cropped to
+/// 320 x 180, with every 7th frame dropped as phones do; the face, a red and green checker
+/// right of centre, where the zoom that hides the shaken edges (about 1.36x) carries it out
+/// from under the same box laid over the stabilized picture; the box covers the face wherever
+/// the shake puts it. The box starts while a frame before a dropped one is on screen.
+#[test]
+#[ignore]
+fn a_blur_box_keeps_the_face_hidden_on_a_stabilized_clip() {
+    use crate::timeline::render::{self as tl, Quality};
+    let bg = "60+mod(floor(X/28)*37+floor(Y/28)*91,131)";
+    let face = "between(X,270,309)*between(Y,150,185)";
+    let check = "mod(floor(X/4)+floor(Y/4),2)";
+    let made = format!(
+        "color=c=black:s=400x260:r=30:d=6,format=gbrp,geq=r='if({face},if({check},220,40),{bg})':g='if({face},if({check},40,220),{bg})':b='if({face},40,{bg})',crop=320:180:x='40+16*sin(n*0.9)+8*sin(n*2.3)':y='40+16*sin(n*1.1+1)+8*sin(n*2.9)',select='not(eq(mod(n,7),3))'"
+    );
+    let (film, clip) = film_with("shaky.mkv", &["-f", "lavfi", "-i", &made, "-fps_mode", "passthrough", "-c:v", "ffv1"]);
+    let src = frame_times(&clip);
+    assert_eq!(src.len(), 180 - 26, "shaky.mkv frames");
+    // The source frame on screen at `t` (1 ms early allowed), by its place in `src`.
+    let on_screen = |t: f64| src.iter().rposition(|s| *s <= t + 0.001).unwrap_or(0);
+    // The face is at x 270-309, y 150-185 of the picture, and the crop's corner 16-64 px in,
+    // so in the frames it is somewhere in x 206-294, y 86-170: the box covers that.
+    let (x0, x1, y0, y1) = (202.0, 298.0, 82.0, 174.0);
+    // From 1.51 s, while source frame 44 (from 1.467 s, before dropped 45) is on screen, to
+    // 4.5 s, frame 135's start (before dropped 136).
+    let (bs, be) = (1.51, 4.5);
+    let (first, last) = (on_screen(bs), on_screen(be));
+    assert!(src[first] < bs - 0.04 && (src[last] - be).abs() < 0.002, "the box's edges: {} and {}", src[first], src[last]);
+    let b = BlurBox { x: x0 / 320.0, y: y0 / 180.0, w: (x1 - x0) / 320.0, h: (y1 - y0) / 180.0, start: bs, end: be, strength: 1.0 };
+    let mut wrong = Vec::new();
+    let mut judge = |what: &str, got: &[(usize, usize)], time: &dyn Fn(usize) -> f64| {
+        let line: String = got.iter().enumerate().map(|(i, (r, g))| format!("{:.3}:{r}/{g} ", time(i))).collect();
+        println!("{what} (source time:red/green pixels of the face; the box on source frames {:.3}-{:.3}): {line}", src[first], src[last]);
+        for (i, (r, g)) in got.iter().enumerate() {
+            let (at, j) = (time(i), on_screen(time(i)));
+            if (first..=last).contains(&j) && *r + *g >= 8 {
+                wrong.push(format!("{what}: frame {i} (source frame from {:.3}, on screen while the box is) shows the face, {r} red and {g} green pixels", src[j]));
+            }
+            if (j + 1 < first || j > last + 1) && !(*r >= 8 && *g >= 8) {
+                wrong.push(format!("{what}: frame {i} (source time {at:.3}): no face, outside the box ({r}/{g})"));
+            }
+        }
+    };
+    let e = Edits { motion: Motion { stabilize: 1.0, blur: vec![b.clone()], ..Default::default() }, ..Default::default() };
+    // Saved at 1x to MP4, the frames keep their own times, the dropped ones' gaps included.
+    let out = save(film.path(), &clip, &e);
+    let (got, times) = (face_pixels(&out), frame_times(&out));
+    assert!(got.len() == times.len() && got.len() >= 150, "{} frames saved, {} times", got.len(), times.len());
+    judge("Finish", &got, &|i| times[i]);
+    let src_in = 0.5;
+    let fx = serde_json::json!({ "motion": { "stabilize": 1.0, "blur": [{ "x": b.x, "y": b.y, "w": b.w, "h": b.h, "start": bs, "end": be, "strength": 1.0 }] } });
+    let t = one_clip_edit("assets/shaky.mkv", src_in, 5.0, 1.0, fx);
+    let rel = tl::render(&ff(), film.path(), &t, Quality::Final, finish::Format::H264, |_| {}).unwrap();
+    let got = face_pixels(&film.path().join(&rel));
+    assert!(got.len() >= 140, "{} frames rendered", got.len());
+    judge("timeline", &got, &|k| src_in + k as f64 * 1001.0 / 30000.0);
+    println!("{} wrong", wrong.len());
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
