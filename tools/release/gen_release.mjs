@@ -818,7 +818,6 @@ const KNOWN = {
     "A LUT has to be a .cube file in the film: drop it on the chat, then pick it in Look > LUT. There's no file picker.",
     "The player previews the wheels, curves, tone, white balance, speed and blur boxes. Sharpen, Noise, LUTs, stabilizing and the voice tools are applied only when you save or render. The live grade is drawn by the app, so it's close to the saved picture but not the same pixels.",
     "Blur boxes stay where you put them: they don't follow a face or a plate that moves.",
-    "A blur box that starts or ends partway through a clip can leave the frame at its start or its end unblurred, so a face can show for that one frame. A box for the whole clip covers every frame.",
     "Smooth slow motion works out the frames in between from the movement, so fast movement can smear or wobble.",
     "Stabilize works in 8-bit, the only depth its stabilizer takes, so a stabilized 10-bit clip loses its 10 bits, even in a 10-bit master.",
     "Stems are grouped by the audio tracks' names: tracks named for dialogue, voice or narration, for music, or for effects, foley or ambience go into those stems, and any other track becomes a stem of its own.",
