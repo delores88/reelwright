@@ -356,6 +356,18 @@ fn sample(fps: f64) -> Timeline {
     t
 }
 
+/// A frame pipe's name ends in 122 random bits (a UUID v4), so another program can't guess it
+/// and take the pipe's one instance before the render opens it: two names differ there, not
+/// only in their count.
+#[test]
+fn frame_pipe_names_end_in_random_bits() {
+    let (a, b) = (render::pipe_name(), render::pipe_name());
+    let random = |n: &str| n.rsplit('-').next().unwrap().to_owned();
+    assert!(a.starts_with(r"\\.\pipe\reelwright-render-") && b.starts_with(r"\\.\pipe\reelwright-render-"), "{a} {b}");
+    assert!(random(&a).len() == 32 && random(&a).chars().all(|c| c.is_ascii_hexdigit()), "{a}");
+    assert_ne!(random(&a), random(&b));
+}
+
 #[test]
 fn render_builds_a_window_graph_and_the_sound_graph() {
     let scratch = tempfile::tempdir().unwrap();

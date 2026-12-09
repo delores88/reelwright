@@ -118,17 +118,24 @@ fn decode_threads(preview: bool, pixels: u64) -> u32 {
 /// them; through 16 MB, 73 (measured on Windows, ffmpeg to ffmpeg through a relay as here).
 const PIPE_BYTES: u32 = 16 << 20;
 
+/// A new name for a frame pipe: this process, a count, and a UUID v4's 122 random bits from the
+/// system. A pipe has one instance, so another program that guessed the name could take it in
+/// the instant before the render opens it, and the render would fail.
+pub(crate) fn pipe_name() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    format!(r"\\.\pipe\reelwright-render-{}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed), uuid::Uuid::new_v4().simple())
+}
+
 /// A pipe for raw frames that holds `PIPE_BYTES`: its read end and its write end.
 fn frame_pipe() -> std::io::Result<(std::fs::File, std::fs::File)> {
     use std::os::windows::{ffi::OsStrExt, io::FromRawHandle};
-    use std::sync::atomic::{AtomicU64, Ordering};
     use windows_sys::Win32::{
         Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE},
         Storage::FileSystem::{CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_FIRST_PIPE_INSTANCE, OPEN_EXISTING, PIPE_ACCESS_INBOUND},
         System::Pipes::{CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT},
     };
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let name = format!(r"\\.\pipe\reelwright-render-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let name = pipe_name();
     let wide: Vec<u16> = std::ffi::OsStr::new(&name).encode_wide().chain([0]).collect();
     // SAFETY: `wide` is a NUL-terminated name; no security attributes (the default, not
     // inherited: `Command` passes the child its own copy of the handle).
