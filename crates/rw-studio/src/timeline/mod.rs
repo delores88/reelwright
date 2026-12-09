@@ -881,9 +881,17 @@ pub fn undo(film: &Path) -> Result<Undone> {
     // A change made outside since (and not yet seen) is what this Undo takes back. The answer
     // carries the file as it was, so Redo can put that change back: no version keeps it.
     let before = read(film)?;
-    keep_before_outside_change(&mut seen, film, before.as_deref());
-    let took_back = before.as_deref().and_then(|b| parse(b).ok());
     let took_back_revision = before.as_deref().map(revision_of).unwrap_or_default();
+    // Redo puts that change back as the watcher would have taken it in: with the user's hand-set
+    // values it changed put back while their paths are listed (0.8.2: Redo saved the chat's write
+    // as it was, so the chat's value replaced the user's and kept the pin). Not written here: the
+    // file is about to be the earlier edit. The revision stays the file's, which the dock compares.
+    let took_back = match seen.get(film).filter(|s| s.revision != took_back_revision) {
+        Some(known) => merge_by_hand(known.bytes.as_deref(), before.as_deref()).filter(|(_, by_hand)| !by_hand.kept.is_empty()).and_then(|(merged, _)| serde_json::from_value::<Timeline>(merged).ok()),
+        None => None,
+    }
+    .or_else(|| before.as_deref().and_then(|b| parse(b).ok()));
+    keep_before_outside_change(&mut seen, film, before.as_deref());
     // An earlier edit held because it couldn't be kept as a version is the newest step: Undo puts
     // it back first, never going past it (0.8.2). One this version can't read is no step, as an
     // unreadable version isn't; held only here, it has nowhere to be set aside, so it goes.
@@ -1032,19 +1040,30 @@ fn as_json(bytes: &[u8]) -> Option<Value> {
     serde_json::to_value(parse(bytes).ok()?).ok()
 }
 
-/// Put back the user's hand-set values that `now` (the chat's write) changed while their paths
-/// are still listed, and write the edit so. Returns the edit as it now is on disk and what was
-/// kept; None when a value was to be put back but the file was written again meanwhile.
-fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Option<(Option<Vec<u8>>, byhand::ByHand)> {
-    let as_written = now.map(<[u8]>::to_vec);
+/// `now` (the chat's write) with the user's hand-set values of `before` that it changed put back
+/// while their paths are still listed, as JSON, and what was kept; nothing is written. None when
+/// either isn't an edit this version can read: there is nothing to put back.
+fn merge_by_hand(before: Option<&[u8]>, now: Option<&[u8]>) -> Option<(Value, byhand::ByHand)> {
     let (Some(old), Some(mut new)) = (before.and_then(as_json), now.and_then(as_json)) else {
-        return Some((as_written, byhand::ByHand::default()));
+        return None;
     };
     let fits = |v: &Value| match serde_json::from_value::<Timeline>(v.clone()) {
         Ok(t) => validate_in_dock_words(&t).map_err(|e| e.detail),
         Err(e) => Err(e.to_string()),
     };
     let kept = byhand::keep(&old, &mut new, fits);
+    Some((new, kept))
+}
+
+/// Put back the user's hand-set values that `now` (the chat's write) changed while their paths
+/// are still listed (`merge_by_hand`), and write the edit so. Returns the edit as it now is on
+/// disk and what was kept; None when a value was to be put back but the file was written again
+/// meanwhile.
+fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Option<(Option<Vec<u8>>, byhand::ByHand)> {
+    let as_written = now.map(<[u8]>::to_vec);
+    let Some((new, kept)) = merge_by_hand(before, now) else {
+        return Some((as_written, byhand::ByHand::default()));
+    };
     if kept.kept.is_empty() {
         return Some((as_written, kept));
     }

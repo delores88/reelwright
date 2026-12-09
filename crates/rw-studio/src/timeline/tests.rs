@@ -214,6 +214,53 @@ fn undo_answers_with_what_it_took_back() {
     assert_eq!(u.took_back_revision, revision_of(b"{ torn"));
 }
 
+/// pp-082-redo-pin (0.8.2): the chat changes a value the user set by hand (and one they didn't),
+/// and Ctrl+Z comes before the watcher's look, then Ctrl+Y. Redo puts the chat's change back as the
+/// watcher would have taken it in: the user's value, still pinned, and the chat's other change. The
+/// same edit, byte for byte, as when the watcher looks first. (Before, Undo answered with the
+/// chat's write as it was, and Redo saved the chat's speed over the user's, the pin kept on it;
+/// pro-post's review test, made one here.)
+#[test]
+fn redo_of_a_chat_change_undo_took_back_unseen_keeps_hand_set_values() {
+    const PINNED: &str = r#"{ "version": 1, "fps": 30, "tracks": [
+  { "id": "V1", "kind": "video", "items": [
+    { "id": "c1", "kind": "clip", "source": "assets/A.mov", "in": 0, "out": 4, "at": 0, "speed": 1,
+      "effects": { "exposure": 0.4, "warmth": 0.1, "set_by_hand": ["exposure", "item.speed"] } } ] } ] }"#;
+    // The film's edit after Ctrl+Z and Ctrl+Y, the watcher looking first or not, and Undo's answer.
+    let redo = |watcher_first: bool| -> (Vec<u8>, Undone, Vec<u8>) {
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        std::fs::create_dir_all(file(film).parent().unwrap()).unwrap();
+        std::fs::write(file(film), PINNED).unwrap();
+        load(film).unwrap();
+        // The chat slows the clip (the user's hand-set speed) and warms it (not set by hand).
+        let mut v: Value = serde_json::from_str(PINNED).unwrap();
+        v["tracks"][0]["items"][0]["speed"] = json!(0.5);
+        v["tracks"][0]["items"][0]["effects"]["warmth"] = json!(0.5);
+        let chat = serde_json::to_vec_pretty(&v).unwrap();
+        std::fs::write(file(film), &chat).unwrap();
+        if watcher_first {
+            let o = outside_change(film).expect("the watcher sees the chat's change");
+            assert_eq!(o.by_hand.kept.len(), 1, "the watcher put the hand-set speed back");
+        }
+        let u = undo(film).unwrap();
+        assert_eq!(std::fs::read(file(film)).unwrap(), PINNED.as_bytes(), "Undo put the user's edit back");
+        save(film, u.took_back.as_ref().expect("Undo says what it took back"), &u.revision).unwrap();
+        (std::fs::read(file(film)).unwrap(), u, chat)
+    };
+    let (unseen, u, chat) = redo(false);
+    let now: Value = serde_json::from_slice(&unseen).unwrap();
+    let clip = &now["tracks"][0]["items"][0];
+    assert_eq!(clip["speed"], json!(1.0), "Redo put the chat's speed over the user's hand-set one");
+    assert_eq!(clip["effects"]["set_by_hand"], json!(["exposure", "item.speed"]), "still listed as set by hand");
+    assert_eq!(clip["effects"]["warmth"], json!(0.5), "the chat's own change is back");
+    // The revision Undo answers with is still the file's (the chat's write), which the dock compares
+    // with its own to say Undo took back a change it never showed.
+    assert_eq!(u.took_back_revision, revision_of(&chat));
+    let (seen_first, _, _) = redo(true);
+    assert_eq!(String::from_utf8(unseen).unwrap(), String::from_utf8(seen_first).unwrap(), "Redo's edit is the one the watcher would have written");
+}
+
 /// For a test: Windows refuses new files in `dir` (a deny rule for everyone) until this is dropped.
 #[cfg(windows)]
 struct NoNewFiles(std::path::PathBuf);
