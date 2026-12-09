@@ -35,9 +35,13 @@ const onEditPreview = () => {
 };
 /** The transport's timecode: the edit's frames while the player shows its preview, else the film's 60 a second. */
 export const clock = (t: number) => (onEditPreview() ? tcAt(sessionClip()!.fps ?? 30, t) : timecode(t));
-/** Where one frame forward (1) or back (-1) is: one of the edit's frames on its preview, else 1/60 s. */
+/**
+ * Where one frame forward (1) or back (-1) is: one of the edit's frames on its preview, else one of
+ * the film's 60 a second. Whole frames from the start (frame k is k / rate), so N steps are N frames
+ * and the time is the frame's own, not 1/60 added N times (which drifts under it).
+ */
 export function frameFrom(t: number, n: 1 | -1): number {
-  if (!onEditPreview()) return t + n / 60;
+  if (!onEditPreview()) return (Math.round(t * 60) + n) / 60;
   const r = fpsExact(sessionClip()!.fps ?? 30);
   return (Math.round(t * r) + n) / r;
 }

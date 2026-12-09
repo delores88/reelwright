@@ -17,7 +17,7 @@ import { addParts, chat, chosenProvider, hooks, onAttachWarning, setChat, startI
 import { applyJob, jobFor, jobHooks, lastJobFor, STAGE_WORDS, watchJobs } from "../state/jobs";
 import { closeReview, forgetGates, loadAudio, loadBoard, loadGate, loadReview, openReview, review, setReview } from "../state/review";
 import { recorder, startRecording, stopRecording } from "../studio/recorder-state";
-import { frameFrom, play, shuttle, stop as stopPlayer, toggle as togglePlay } from "../studio/player-state";
+import { frameFrom, play, playing as playerPlays, shuttle, stop as stopPlayer, toggle as togglePlay } from "../studio/player-state";
 import { act } from "../state/updates";
 import { lineLabel, loadOpinion, nameOf, opinion, otherOf, secondOpinionOn, setOpinion } from "../state/opinion";
 
@@ -140,6 +140,8 @@ export function transport(op: "play" | "first" | "last" | "prev" | "next" | "pre
   if (op === "J" || op === "K" || op === "L") shuttle(op);
   if (op === "first") seek(0);
   if (op === "last") seek(film.total);
+  // A frame step stops the player first, so the frame stepped to holds.
+  if ((op === "prev" || op === "next") && playerPlays()) stopPlayer();
   if (op === "prev") seek(frameFrom(film.playhead, -1));
   if (op === "next") seek(frameFrom(film.playhead, 1));
   if (op === "back") seek(film.playhead - 1);

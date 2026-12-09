@@ -137,10 +137,15 @@ export function seek(t: number) {
   seekHook(to);
 }
 
-/** hh:mm:ss:ff at 60 frames a second, as the time strip shows it. */
+/**
+ * hh:mm:ss:ff at 60 frames a second, as the time strip shows it: the nearest frame, as the edit's
+ * timecode counts (editops tcAt), so a time a hair under a frame (1.15 is 1.1499999...) reads that
+ * frame, not the one before.
+ */
 export function timecode(t: number): string {
-  const f = Math.floor((t % 1) * 60);
-  const s = Math.floor(t);
+  const n = Math.round(Math.max(0, t) * 60);
+  const f = n % 60;
+  const s = Math.floor(n / 60);
   const p = (n: number) => String(n).padStart(2, "0");
   return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}:${p(f)}`;
 }

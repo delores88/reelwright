@@ -1,0 +1,59 @@
+// Checks --skip (steps.mjs) on the real step names of realtest070 and realtest080: a number skips
+// that step and no other, words skip every step whose name has them. The rule the runs used before,
+// planted here, fails the first check (it matched numbers inside names too).
+//   node --test tools/realtest/steps.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { skips } from "./steps.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+/** A run's step names in order, as its source gives them (a template keeps its ${...} as written). */
+const namesOf = (file) =>
+  [...fs.readFileSync(path.join(here, file), "utf8").matchAll(/^\s*await step\((["'`])((?:\.|(?!\1).)*)\1,/gm)].map((m) => m[2]);
+const RUNS = ["realtest070.mjs", "realtest080.mjs"].map((f) => ({ file: f, names: namesOf(f) }));
+/** The rule before: a skip matched its step's number or any name that has it. */
+const before = (list, n, name) => list.some((s) => s === String(n) || name.toLowerCase().includes(s));
+
+/** Every --skip <number> that leaves out more (or other) than its own step, with what it leaves out. */
+function strays(rule, names) {
+  const out = [];
+  for (let k = 1; k <= names.length; k++) {
+    const left = names.map((name, i) => (rule([String(k)], i + 1, name) ? i + 1 : 0)).filter(Boolean);
+    if (left.length !== 1 || left[0] !== k) out.push(`--skip ${k} leaves out ${left.join(", ") || "nothing"}`);
+  }
+  return out;
+}
+
+test("the step names are read from both runs", () => {
+  for (const r of RUNS) assert.ok(r.names.length >= 15, `${r.file}: ${r.names.length} steps read`);
+});
+
+test("a number skips that step and no other, in both runs", () => {
+  for (const r of RUNS) assert.deepEqual(strays(skips, r.names), [], r.file);
+});
+
+test("the rule before left out other steps with the number in their names (the check above catches it)", () => {
+  const got = strays(before, RUNS.find((r) => r.file === "realtest080.mjs").names);
+  assert.ok(got.length > 0, "the planted rule passed");
+  assert.ok(got.some((s) => s.startsWith("--skip 1 leaves out 1, ")), got.join("; "));
+});
+
+test("the printed step number works too: 06 skips step 6", () => {
+  const names = RUNS[1].names;
+  assert.equal(skips(["06"], 6, names[5]), true);
+  assert.equal(skips(["06"], 7, names[6]), false);
+  assert.equal(skips(["006"], 6, names[5]), true);
+});
+
+test("words skip every step whose name has them, numbers in words included", () => {
+  assert.equal(skips(["lufs"], 11, "Voice, saved: the sound is levelled to -16 LUFS"), true);
+  assert.equal(skips(["16"], 11, "Voice, saved: the sound is levelled to -16 LUFS"), false);
+  assert.equal(skips(["-16 lufs"], 11, "Voice, saved: the sound is levelled to -16 LUFS"), true);
+  assert.equal(skips(["2x"], 9, "Speed 2x and save: half the duration, the pitch kept"), true);
+  assert.equal(skips(["0.5x"], 12, "Save at 0.5x with smooth on"), true);
+  assert.equal(skips(["voice", "stems"], 3, "export stems from the Audio mixer"), true);
+  assert.equal(skips([], 3, "export stems from the Audio mixer"), false);
+});
