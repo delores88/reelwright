@@ -716,14 +716,15 @@ mod recycle_tests {
     use super::*;
     use std::{
         fs,
-        os::windows::process::CommandExt,
-        process::Command,
         time::{Duration, Instant},
     };
 
+    /// (d) A film put back while another folder has its name stays where the Shell put it,
+    /// readable, with a notice, and returns at the refresh after the name is free. The scratch
+    /// folder has a user profile's kind of permissions (restore_tests).
     #[test]
     fn selection_marker_recycle_and_explorer_restore() -> Result<()> {
-        let scratch = tempfile::tempdir()?;
+        let scratch = super::restore_tests::Scratch::new()?;
         let root = scratch.path().join("Library");
         let state = scratch.path().join("state");
         let project = root.join("Project");
@@ -784,27 +785,7 @@ mod recycle_tests {
         );
         ensure!(registry["recycles"][&id]["bin_verified"] == true && !original.exists());
         fs::rename(&keep, &original)?;
-        // Drive Explorer's normal Restore verb for this exact, disposable Bin
-        // payload. Do not select by filename alone or change any other Bin item.
-        let system = std::env::var_os("SystemRoot").context("Windows directory missing")?;
-        let shell = PathBuf::from(system).join("System32/WindowsPowerShell/v1.0/powershell.exe");
-        let command = r#"$ErrorActionPreference='Stop'
-$wanted=$env:RW_TEST_BIN_PAYLOAD -replace '^\\\\\?\\',''
-$shell=New-Object -ComObject Shell.Application
-$bin=$shell.NameSpace(10)
-$found=@($bin.Items() | Where-Object { [StringComparer]::OrdinalIgnoreCase.Equals($_.Path,$wanted) })
-if($found.Count -ne 1){throw 'expected exactly one matching disposable Bin object'}
-$found[0].InvokeVerb('undelete')"#;
-        let out = Command::new(shell)
-            .args(["-NoProfile", "-NonInteractive", "-Command", command])
-            .env("RW_TEST_BIN_PAYLOAD", &bin)
-            .creation_flags(0x0800_0000)
-            .output()?;
-        ensure!(
-            out.status.success(),
-            "Shell Restore failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        super::restore_tests::shell_restore(&bin)?;
         let start = Instant::now();
         while !staged.is_dir() && start.elapsed() < Duration::from_secs(12) {
             std::thread::sleep(Duration::from_millis(80));
@@ -817,7 +798,12 @@ $found[0].InvokeVerb('undelete')"#;
         ensure!(library.restore_conflicts.len() == 1);
         let conflict = &library.restore_conflicts[0];
         ensure!(
-            conflict.selection_id == id
+            fs::read_dir(&staged).is_ok() && fs::read_to_string(staged.join("film.json"))? == "{}",
+            "the film kept beside its old name can't be read"
+        );
+        ensure!(
+            conflict.reason == "original_name_occupied"
+                && conflict.selection_id == id
                 && conflict.name == "Reelwright native restore fixture"
                 && Path::new(&conflict.original).canonicalize()? == original.canonicalize()?
                 && Path::new(&conflict.restored).canonicalize()? == staged.canonicalize()?
@@ -839,7 +825,8 @@ $found[0].InvokeVerb('undelete')"#;
             windows_mutations::folder_id(&original)? == id
                 && windows_mutations::folder_id(&keep)? == other
         );
-        ensure!(reopened.details(&id)?.id == id && !staged.exists());
+        ensure!(reopened.details(&id)?.id == id && !staged.exists() && !stage.exists());
+        ensure!(fs::read_to_string(original.join("film.json"))? == "{}");
         let registry: serde_json::Value =
             serde_json::from_slice(&fs::read(state.join("library.json"))?)?;
         ensure!(
@@ -854,3 +841,6 @@ $found[0].InvokeVerb('undelete')"#;
 
 #[cfg(test)]
 mod selection_tests;
+
+#[cfg(test)]
+mod restore_tests;
