@@ -59,7 +59,7 @@ export function libraryOps(lib: Library) {
       kind: "stopped",
       title: "Delete stopped",
       detail: `${why} ${stopped(done, total).detail}`,
-      fix: `Films that went to the Recycle Bin can be put back until it is emptied. To delete ${what}, close ${close}`,
+      fix: `You can put them back from the Recycle Bin until it is emptied. To delete ${what}, close ${close}`,
     };
   };
   /** As rw_studio's recycle_kept_words, in the error library_recycle_confirmed gives for a stopped batch. */
