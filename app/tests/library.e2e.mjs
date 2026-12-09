@@ -57,7 +57,9 @@ const names = () => page.locator(".pgrid div.pc .nm").allInnerTexts();
 const dialog = page.locator('[role="dialog"]');
 const keep = dialog.locator("[data-confirm-keep]");
 const move = dialog.locator(".pbn");
-const close = dialog.locator('.dt button[aria-label="Close (Esc)"]');
+// The dialog's ×, by its place: while the action goes ahead its label says it closes by itself (0.8.1), so a
+// locator by "Close (Esc)" would find nothing then.
+const close = dialog.locator(".dt button.ib");
 const note = dialog.locator("[data-confirm-stop]");
 const notice = () => page.locator("footer.sb .notice").first().innerText({ timeout: 1000 }).catch(() => "");
 const recycled = () => page.evaluate(() => window.__rwPreview.recycled());
