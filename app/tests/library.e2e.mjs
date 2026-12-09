@@ -9,6 +9,8 @@
 // Esc and the dialog's × never stop a running delete.
 // A film put back from the Recycle Bin that the Library couldn't return (0.8.3, lead-083-bin-restore) gets a plain
 // notice saying where it is and what to do: one for a taken name, one for a move that failed. Neither is red.
+// A film put back in Explorer shows when the app window comes back (focus), without a click: the same scan as Refresh,
+// at most one every few seconds, none while another runs, and the other films keep their cards (nothing redrawn).
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/library.e2e.mjs
@@ -171,6 +173,70 @@ await check("a delete of several films nobody stops moves them all", async () =>
   const now = await names();
   for (const n of picked) assert(!now.includes(n), `${n} is still listed`);
   return told;
+});
+
+const preview = (fn, ...args) => page.evaluate(([fn, args]) => window.__rwPreview[fn](...args), [fn, args]);
+const focusBack = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+const GAP = 3000;
+
+await check("a film put back from the Recycle Bin in Explorer shows when the window comes back, without a click or a redraw", async () => {
+  await page.waitForTimeout(GAP + 300);
+  await cards.first().evaluate((el) => (el.dataset.keptCard = "1"));
+  const before = await preview("libraryScans");
+  await preview("restoreFilm", "Back From The Bin");
+  await page.waitForTimeout(400);
+  assert(!(await names()).includes("Back From The Bin"), "the film showed before the window came back");
+  await focusBack();
+  await page.waitForFunction(() => [...document.querySelectorAll(".pgrid div.pc .nm")].some((n) => n.textContent === "Back From The Bin"), null, { timeout: 5000 });
+  const scans = (await preview("libraryScans")) - before;
+  assert(scans === 1, `${scans} scans`);
+  assert((await page.locator("[data-kept-card]").count()) === 1, "the other films' cards were drawn again");
+  return "one scan; the film's card appeared and the others kept theirs";
+});
+
+await check("one return (page focus, the window's own focus, shown again) scans once, not once per sign", async () => {
+  await page.waitForTimeout(GAP + 300);
+  const start = await preview("libraryScans");
+  await focusBack();
+  await page.waitForTimeout(100);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.waitForTimeout(250);
+  await focusBack();
+  await page.waitForTimeout(GAP + 1000);
+  const scans = (await preview("libraryScans")) - start;
+  assert(scans === 1, `${scans} scans for one return`);
+  return "focus, shown again and focus within 350 ms: one scan";
+});
+
+await check("the window coming back scans at most once every few seconds, and never while a scan runs", async () => {
+  // Back again a second after a scan: it waits out the gap, and a second return meanwhile adds nothing.
+  await page.waitForTimeout(GAP + 300);
+  let start = await preview("libraryScans");
+  await focusBack();
+  await page.waitForTimeout(1200);
+  assert((await preview("libraryScans")) === start + 1, "the window coming back didn't scan");
+  await focusBack();
+  await focusBack();
+  await page.waitForTimeout(800);
+  assert((await preview("libraryScans")) === start + 1, "it scanned again within a few seconds");
+  await page.waitForTimeout(GAP);
+  assert((await preview("libraryScans")) === start + 2, `${(await preview("libraryScans")) - start - 1} scans after the wait, not 1`);
+  // A slow folder: the scan for the window holds; the window coming back again starts none until it ends.
+  await page.waitForTimeout(GAP + 300);
+  await preview("holdScan");
+  start = await preview("libraryScans");
+  await focusBack();
+  await page.waitForTimeout(300);
+  assert((await preview("libraryScans")) === start + 1, "no scan started");
+  await page.waitForTimeout(1000);
+  await focusBack();
+  await page.waitForTimeout(GAP + 1000);
+  assert((await preview("libraryScans")) === start + 1, "a second scan started while the first ran");
+  await preview("finishScan");
+  await page.waitForTimeout(GAP + 1000);
+  const after = (await preview("libraryScans")) - start;
+  assert(after === 2, `${after} scans in all, not 2 (the held one, then one after it for the later return)`);
+  return "two returns within the gap: one scan; a return during a held scan: one more only after it ended and the gap passed";
 });
 
 await check("films put back from the Recycle Bin but not in their place get a plain notice each, not red", async () => {

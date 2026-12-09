@@ -4,11 +4,11 @@
 // Settings) by library_scan; selection works like a desktop list (click,
 // ctrl-click, shift-click), with a right-click menu. The file operations are
 // rw_studio's Library operations; Delete asks first, then uses the Recycle Bin.
-import { createResource, createSignal, For, Match, onMount, Show, Switch, untrack } from "solid-js";
+import { createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch, untrack } from "solid-js";
 import type { LibFilm } from "../engine";
 import { studio } from "../engine";
 import { s4 } from "../engine/slice4";
-import { ago, colorOf, gb, lib, projectOf, scan, search, select, selectedFilms, setLib, statusOf, visible, type Scope, type SortKey } from "../state/library";
+import { ago, colorOf, gb, lib, projectOf, refreshOnFocus, scan, search, select, selectedFilms, setLib, statusOf, visible, type Scope, type SortKey } from "../state/library";
 import { isCollapsed, isOpen, setDock, setUi, toggleCollapsed, ui } from "../state/ui";
 import { mmss } from "../state/film";
 import { addExistingFolder, archiveFilms, duplicateFilms, moveFilms, newFilm, openFromLibrary, openSettings, playFilm, recycleFilms, renameFilm, revealFilm, shortRoot, tell } from "../shell/actions";
@@ -685,6 +685,8 @@ function RestoreConflicts() {
 
 export default function LibraryView() {
   const [ready, setReady] = createSignal(false);
+  // A film put back from the Recycle Bin in Explorer shows when the window comes back.
+  onCleanup(refreshOnFocus());
   onMount(async () => {
     if (!lib.data) await scan();
     setReady(true);
