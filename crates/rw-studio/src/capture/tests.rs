@@ -144,6 +144,20 @@ fn a_camera_take_goes_at_the_playhead_on_a_new_pair_of_tracks() {
     crate::timeline::validate(&t).unwrap();
 }
 
+/// A take's sound goes down with its picture even when the id it would have is in use (an
+/// earlier take's sound whose picture was deleted): the take gets the next free pair.
+#[test]
+fn a_takes_sound_is_placed_when_its_id_is_in_use() {
+    let mut t = Timeline::default();
+    let old: crate::timeline::Clip = serde_json::from_value(serde_json::json!({ "id": "cam1a", "source": "assets/recordings/camera-0.mp4", "in": 0, "out": 5, "at": 0 })).unwrap();
+    t.tracks[1].items.push(Item::Clip(old));
+    let take = saved(Source::Camera, "assets/recordings/camera-1.mp4", 6.0, 1280, 720, "mic");
+    let (t, clips, tracks) = placed(t, 10.0, &[take], Corner::Br);
+    assert_eq!(clips, ["cam2", "cam2a"]);
+    assert_eq!(tracks, ["V2", "A2"]);
+    crate::timeline::validate(&t).unwrap();
+}
+
 /// Screen and camera together: the screen on its own pair, the camera's pair above it, the camera
 /// in a box in the corner, both at the same time; an empty edit takes the screen's size and uses
 /// its empty V1 and A1.

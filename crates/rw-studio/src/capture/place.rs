@@ -114,10 +114,14 @@ pub fn placed(mut t: Timeline, at: f64, takes: &[Saved], corner: Corner) -> (Tim
             Source::Camera => "cam",
             Source::Screen => "scr",
         };
-        let vid = fresh(&mut ids, stem, 1);
         // A take recorded with no sound may still hold a silent track (the window records one so
         // the file starts when the take did): it gets no audio clip.
-        let aid = (take.audio && take.sound != "none").then(|| format!("{vid}a")).filter(|a| ids.insert(a.clone()));
+        let sound = take.audio && take.sound != "none";
+        // Its sound's id is the picture's with an `a`, so a picture's id is used only when that one
+        // is free too (an earlier take's sound can outlive its picture).
+        let vid = (1..).map(|n| format!("{stem}{n}")).find(|v| !ids.contains(v) && !(sound && ids.contains(&format!("{v}a")))).unwrap_or_default();
+        let aid = sound.then(|| format!("{vid}a"));
+        ids.extend([Some(vid.clone()), aid.clone()].into_iter().flatten());
         let mut extra = Map::new();
         if take.source == Source::Camera && with_screen {
             let (x, y, w, h) = pip_box(t.width, t.height, (take.width, take.height), corner);
