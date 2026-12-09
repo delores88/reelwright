@@ -57,6 +57,7 @@ export function targets(): ScopeTarget[] {
 export function previewScopes(at: number, size?: ScopeSize): Scopes {
   const W = Math.max(96, Math.min(2048, Math.round(size?.width ?? 480)));
   const H = Math.max(64, Math.min(1024, Math.round(size?.height ?? 256)));
+  const V = Math.max(64, Math.min(2048, Math.round(size?.vector ?? H)));
   const v = document.querySelector<HTMLVideoElement>(".stage video, video");
   // One sample column per picture column, as ffmpeg's; 96 rows are enough to stand in.
   const [w, h] = [W, 96];
@@ -87,18 +88,19 @@ export function previewScopes(at: number, size?: ScopeSize): Scopes {
         }
       }
   });
-  const vectorscope = picture(H, H, (img) => {
+  const vectorscope = picture(V, V, (img) => {
     for (let i = 0; i < px.length; i += 4) {
       const [, cb, cr] = ycc(px[i], px[i + 1], px[i + 2]);
-      add(img, ((cb + 0.5) / 256) * H, ((255 - cr + 0.5) / 256) * H, [px[i] * 0.5 + 40, px[i + 1] * 0.5 + 40, px[i + 2] * 0.5 + 40]);
+      add(img, ((cb + 0.5) / 256) * V, ((255 - cr + 0.5) / 256) * V, [px[i] * 0.5 + 40, px[i + 1] * 0.5 + 40, px[i + 2] * 0.5 + 40]);
     }
   });
   // The histogram is counts, as the app's (scopes.rs levels): the dock draws it.
-  const histogram: ScopeLevels = { red: new Array(256).fill(0), green: new Array(256).fill(0), blue: new Array(256).fill(0) };
+  const histogram: ScopeLevels = { red: new Array(256).fill(0), green: new Array(256).fill(0), blue: new Array(256).fill(0), luma: new Array(256).fill(0) };
   for (let i = 0; i < px.length; i += 4) {
     histogram.red[px[i]]++;
     histogram.green[px[i + 1]]++;
     histogram.blue[px[i + 2]]++;
+    histogram.luma![Math.min(255, Math.round(0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]))]++;
   }
   return { at, waveform, parade, vectorscope, histogram, targets: targets() };
 }

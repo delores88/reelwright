@@ -481,7 +481,7 @@ fn scopes_come_at_the_size_asked() {
     let (film, clip) = film_with("bars.mp4", &["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=2", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p"]);
     // The Look dock at its least width on a 1x and a 2x screen, an odd size, the old default, a wide dock, and out of range.
     for ((aw, ah), (w, h)) in [((203, 156), (203, 156)), ((406, 312), (406, 312)), ((337, 155), (337, 155)), ((480, 256), (480, 256)), ((1366, 340), (1366, 340)), ((40, 4000), (96, 1024))] {
-        let s = finish::scopes(&ff(), film.path(), &clip, 1.0, &Edits::default(), Size { width: aw, height: ah }).unwrap();
+        let s = finish::scopes(&ff(), film.path(), &clip, 1.0, &Edits::default(), Size { width: aw, height: ah, vector: None }).unwrap();
         let mut said = vec![];
         for (name, p, (pw, ph)) in [("waveform", &s.waveform, (w, h)), ("parade", &s.parade, (w, h)), ("vectorscope", &s.vectorscope, (h, h))] {
             assert_eq!((p.width, p.height), (pw, ph), "{name}, asked for {aw}x{ah}");
@@ -509,7 +509,7 @@ fn scopes_of_one_flat_colour_are_its_traces_on_black() {
     // Lossless RGB made in RGB (not through YUV), so the levels are exact: R 191, G 64, B 32.
     let (film, clip) = film_with("flat.mkv", &["-f", "lavfi", "-i", "color=c=0xBF4020:s=640x360:r=30:d=1,format=gbrp", "-c:v", "ffv1"]);
     let (w, h) = (420usize, 210usize);
-    let s = finish::scopes(&ff(), film.path(), &clip, 0.5, &Edits::default(), Size { width: w as u32, height: h as u32 }).unwrap();
+    let s = finish::scopes(&ff(), film.path(), &clip, 0.5, &Edits::default(), Size { width: w as u32, height: h as u32, vector: None }).unwrap();
     let (r, g, b) = (191.0 / 255.0, 64.0 / 255.0, 32.0 / 255.0);
     let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     // A level on a 256 grid, as a row of the picture (0 at the top).
@@ -604,7 +604,7 @@ fn the_vectorscope_targets_are_where_the_bars_land() {
     make.extend(["-filter_complex".into(), stack, "-c:v".into(), "ffv1".into()]);
     let (film, clip) = film_with("bars75.mkv", &make.iter().map(String::as_str).collect::<Vec<_>>());
     // 256 high: the vectorscope at ffmpeg's own grid, one pixel per Cb and Cr step.
-    let s = finish::scopes(&ff(), film.path(), &clip, 0.5, &Edits::default(), Size { width: 512, height: 256 }).unwrap();
+    let s = finish::scopes(&ff(), film.path(), &clip, 0.5, &Edits::default(), Size { width: 512, height: 256, vector: None }).unwrap();
     assert_eq!((s.vectorscope.width, s.vectorscope.height), (256, 256));
     let px = rgb_of(film.path(), &s.vectorscope, "vectorscope");
     let mut said = vec![];

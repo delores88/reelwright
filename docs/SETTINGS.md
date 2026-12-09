@@ -135,6 +135,27 @@ The Recorder dock's camera and screen recorder (0.9.0) keeps its settings in `ed
 
 Windows' privacy settings (Settings > Privacy & security > Camera, Microphone) can keep the camera or the microphone from every desktop app. Reelwright says so and offers to open that page; it never changes the setting, and neither should the chat.
 
+## The film's view (`edit/view.json`)
+
+What the Scopes dock beside Look shows. Write it when the user asks to see the scopes or a particular scope ("show me the vectorscope", "put the parade beside the waveform"), and Reelwright shows it within a second. When the film opens, the scopes show what this file holds, and when the user changes them while the film is open, Reelwright writes what is on screen here, so read it to see what they're looking at. With no file, the scopes are as the user last left them in any film. The scopes show the frame at the playhead with its look, read each time the player stops; they change no picture or sound, and aren't listed in `set_by_hand`.
+
+```json
+{ "scopes": { "open": true, "count": 2, "panes": [
+  { "kind": "waveform", "brightness": 1, "zoom": false },
+  { "kind": "vectorscope", "brightness": 1, "zoom": false },
+  { "kind": "parade", "brightness": 1, "zoom": false } ] } }
+```
+
+| Path | What it does | Unit and range | Default | Control |
+|---|---|---|---|---|
+| `scopes.open` | Opens the Scopes dock (`true`) or closes it (`false`) | `true` / `false` | open in Manual, closed in Auto | Docks > Scopes |
+| `scopes.count` | How many scopes show side by side, from the left | 1, 2 or 3 | 2 | Scopes: 1 2 3 |
+| `scopes.panes[i].kind` | The scope in pane `i` (0 is the left) | `"waveform"`, `"parade"` (RGB parade), `"vectorscope"`, `"histogram"` (luma filled, red, green and blue as lines) | waveform, vectorscope, parade | the pane's picker |
+| `scopes.panes[i].brightness` | How bright the pane's trace is drawn | 0.5..4, 1 as read | 1 | the pane's brightness slider |
+| `scopes.panes[i].zoom` | The vectorscope at twice the scale: the middle half of the circle, where most footage sits | `true` / `false` | `false` | 2× |
+
+Give only what you change: a value left out, or a pane left out, stays as it is; an unknown scope or a count outside 1..3 is passed over, and a brightness outside 0.5..4 is brought into it. Three panes are always kept, so a count of 2 keeps the third pane's choice for later.
+
 ## Never baked into a file
 
 When a value above does what's asked, set it. Don't process footage with ffmpeg into a new file for a grade, noise reduction, loudness, a speed change or stabilizing: the user can't see or undo that in the docks. Never overwrite, replace or delete an original in `assets/`. The originals there are read-only on purpose: don't clear that or force past it. When there's no setting for what's asked, write the result as a new file next to the original and record what was done in `<new file>.made.json`:

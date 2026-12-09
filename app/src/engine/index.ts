@@ -369,6 +369,8 @@ export interface ScopeLevels {
   red: number[];
   green: number[];
   blue: number[];
+  /** BT.709 luma of the same pixels (0.9.0; absent from an older Reelwright's answer). */
+  luma?: number[];
 }
 /**
  * The waveform, RGB parade and vectorscope of one frame with the Look applied
@@ -383,10 +385,11 @@ export interface Scopes {
   histogram: ScopeLevels;
   targets: ScopeTarget[];
 }
-/** A scope's size in device pixels: the waveform and parade are width by height, the vectorscope height square. */
+/** A scope's size in device pixels: the waveform and parade are width by height, the vectorscope `vector` square (height when not given). */
 export interface ScopeSize {
   width: number;
   height: number;
+  vector?: number;
 }
 /** The stems a film's edit timeline gives (rw_studio::effects::stems). */
 export interface StemsPlan {
@@ -855,6 +858,10 @@ export const studio = {
   // Pro post (0.8.0): scopes for the frame at the playhead, the graphics card, and stems from the edit.
   clipScopes: (path: string, file: string, at: number, edits: Record<string, unknown>, size?: ScopeSize) => call<Scopes>("harness_scopes", { path, file, at, edits, size }),
   harnessGpu: (path: string) => call<boolean>("harness_gpu", { path }),
+  // The film's view file, edit/view.json (0.9.0, docs/SETTINGS.md "The film's view"): what the Scopes dock shows.
+  filmViewGet: (path: string) => call<unknown>("film_view_get", { path }),
+  filmViewSet: (path: string, view: Record<string, unknown>) => call<void>("film_view_set", { path, view }),
+  onViewChanged: (handler: (e: { path: string; view: unknown }) => void): Promise<UnlistenFn> => listen<{ path: string; view: unknown }>("view-changed", (m) => handler(m.payload)),
   stemsPlan: (path: string) => call<StemsPlan | null>("film_stems_plan", { path }),
   exportStems: (path: string) => call<string[]>("film_stems", { path }),
   // Editable shots (0.5.4): the film's Blender scenes, their objects and keyframes, edits and renders.

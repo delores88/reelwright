@@ -162,6 +162,8 @@ pub mod sound;
 pub mod tools;
 pub mod transcript;
 pub mod tray;
+/// The film's view file: what the Scopes dock shows, which the film's chat can read and change (0.9.0).
+pub mod view;
 
 use serde::Serialize;
 

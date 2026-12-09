@@ -25,6 +25,7 @@ import { PublishPanel } from "./Publish";
 import { MixerBody, mixerSub } from "./Sound";
 import { AssetsDock } from "./Assets";
 import { TranscriptDock } from "./Transcript";
+import { ScopesDock } from "./Scopes";
 
 /* ------------------------------------------------------------ the frame */
 
@@ -534,6 +535,7 @@ export const ROW_PARTS: Record<string, (w: number) => JSX.Element> = {
   ),
   mixer: (w) => <MixerDock width={w} />,
   look: (w) => <LookDock width={w} />,
+  scopes: (w) => <ScopesDock width={w} />,
   export: (w) => <ExportDock width={w} grow />,
   assets: (w) => <AssetsDock width={w} />,
   transcript: (w) => <TranscriptDock width={w} />,
@@ -541,4 +543,4 @@ export const ROW_PARTS: Record<string, (w: number) => JSX.Element> = {
   recorder: (w) => <RecorderDock width={w} />,
   accounts: (w) => <AccountsDock width={w} />,
 };
-export const ROW_WIDTHS: Record<string, number> = { scenes: 222, contents: 248, effects: 680, mixer: 300, look: 216, export: 190, assets: 270, transcript: 560, jobs: 380, recorder: 340, accounts: 600 };
+export const ROW_WIDTHS: Record<string, number> = { scenes: 222, contents: 248, effects: 680, mixer: 300, look: 216, scopes: 540, export: 190, assets: 270, transcript: 560, jobs: 380, recorder: 340, accounts: 600 };

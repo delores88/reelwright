@@ -1,7 +1,7 @@
 // Manual tools for what a film's chat made (0.5.3): the Look and Mixer docks' controls for the clip
 // in the player, the trim bar, the player's live preview, and the time strip's ruler and waveform.
 // Manual means tweaking what the AI did: everything here previews at once and saves as a new version.
-import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show } from "solid-js";
 import { mediaUrl, studio } from "../engine";
 import { made } from "../state/assets";
 import { menuAt } from "../shell/overlay";
@@ -11,7 +11,7 @@ import type { LogProfile } from "../engine";
 import { addLayer, anyChange, clearTrim, fin, FORMATS, levelAt, LOGS, lookChanged, lookFilter, previewRate, previewVolume, removeLayer, resetLook, resetSound, saveVersion, selLayer, setFin, setIn, setOut, soundChanged, trimmed, updateLayer, warmScale, type Format, type UiLayer } from "../state/finish";
 import { BlurOverlay, EditHead, EditNote, GpuOption, GradeSvg, LookTools, SoundTools } from "./ProPost";
 import { DockPin } from "./Pin";
-import { inClip, liveLook, onEdit, renderedLook, target } from "../state/clipfx";
+import { inClip, liveLook, liveSound, onEdit, renderedLook, target, type SoundWhy } from "../state/clipfx";
 import { previewStale } from "../state/edit";
 import { sessionClip } from "./player-state";
 import { I } from "../ui/icons";
@@ -21,7 +21,8 @@ const mmss = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStar
 
 /** Live preview on the player's video: the look as a filter, the sound settings as its volume,
  *  the Fix group's speed as its rate (on top of the player's own: L twice at 2x is 4x). While the
- *  player shows the Edit dock's preview, only the selected clip's look, and only on that clip. */
+ *  player shows the Edit dock's preview, only the selected clip's look, and only on that clip, and
+ *  its volume turned down where it plays alone (0.9.0, state/clipfx.ts liveSound). */
 export function bindPreview(el: HTMLVideoElement) {
   el.addEventListener("loadedmetadata", () => {
     if (el.videoWidth && el.videoHeight) setFin("size", { w: el.videoWidth, h: el.videoHeight });
@@ -29,7 +30,7 @@ export function bindPreview(el: HTMLVideoElement) {
   createEffect(() => {
     const on = !!sessionClip();
     el.style.filter = on && liveLook() ? lookFilter() : "";
-    el.volume = on && !onEdit() ? previewVolume() : 1;
+    el.volume = !on ? 1 : onEdit() ? liveSound().volume : previewVolume();
   });
   // The player sets its rate on play; a rate this didn't set is the player's, and the clip's
   // speed goes on top of it. The sound keeps its pitch, as it does when saved.
@@ -128,9 +129,23 @@ export function FinishBar() {
 }
 
 /** The Look dock for a film made by its chat. */
+/** Why the Mixer's change to a clip in the edit isn't heard in the player yet (state/clipfx.ts liveSound). */
+const SOUND_WHY: Record<Exclude<SoundWhy, null>, string> = {
+  away: "Heard in the player while it plays this clip.",
+  louder: "Turning it up past the preview's level is heard once the edit is rendered.",
+  mixed: "Other sound plays with this clip here, so the change is heard once the edit is rendered.",
+  loudness: "With a loudness target, the change is heard once the edit is rendered.",
+  other: "Fades and the voice tools are heard once the edit is rendered.",
+  unmade: "Heard once the edit is rendered.",
+};
+
 export function SessionLook() {
+  // Another clip: back to the top, where its Exposure, Contrast, Saturation and Warmth are (0.9.0:
+  // the dock kept the last clip's place, scrolled past them).
+  let box: HTMLDivElement | undefined;
+  createEffect(on(() => [sessionClip()?.path, target().pic?.id] as const, () => box && (box.scrollTop = 0), { defer: true }));
   return (
-    <div class="fdock" data-session-look>
+    <div class="fdock" data-session-look ref={box}>
       <Show when={sessionClip()} fallback={<div class="faint fempty">Play one of the film's clips to adjust its look.</div>}>
         <Show when={onEdit()}>
           <EditHead part="pic" />
@@ -194,8 +209,8 @@ export function SessionMixer() {
               <For each={[-60, -48, -36, -24, -12, -6, 0]}>{(db) => <span style={{ left: `${((db + 60) / 60) * 100}%` }}>{db}</span>}</For>
             </div>
             <input class="ffader" type="range" min={-30} max={12} step={0.5} value={fin.edits.gain_db} onInput={(e) => setFin("edits", "gain_db", Number(e.currentTarget.value))} onDblClick={() => setFin("edits", "gain_db", 0)} aria-label="Volume" />
-            <Show when={onEdit() ? soundChanged() : fin.edits.gain_db > 0}>
-              <div class="faint fask">{onEdit() ? "The clip's sound changes are heard once the edit is rendered." : "A boost above 0 dB is heard once it's saved."}</div>
+            <Show when={onEdit() ? liveSound().why : fin.edits.gain_db > 0}>
+              <div class="faint fask" data-sound-why={onEdit() ? (liveSound().why ?? "") : "boost"}>{onEdit() ? SOUND_WHY[liveSound().why ?? "other"] : "A boost above 0 dB is heard once it's saved."}</div>
             </Show>
           </div>
           <div class="fgrid">

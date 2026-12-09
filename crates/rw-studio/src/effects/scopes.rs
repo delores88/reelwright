@@ -23,23 +23,28 @@ pub struct Scopes {
     pub targets: Vec<Target>,
 }
 
-/// How many of the frame's pixels sit at each level, 0 to 255, in red, green and blue (of the
-/// copy the scopes read, at most 640 pixels wide).
+/// How many of the frame's pixels sit at each level, 0 to 255, in red, green and blue, and in
+/// luma (0.9.0: the brightness the waveform shows, BT.709's weights of the same RGB) (of the copy
+/// the scopes read, at most 640 pixels wide).
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Levels {
     pub red: Vec<u32>,
     pub green: Vec<u32>,
     pub blue: Vec<u32>,
+    pub luma: Vec<u32>,
 }
 
 /// Count the levels of RGB bytes, three to a pixel.
 pub fn levels(rgb: &[u8]) -> Result<Levels> {
     ensure!(!rgb.is_empty() && rgb.len().is_multiple_of(3), "the frame's levels are {} bytes, not whole pixels", rgb.len());
-    let mut l = Levels { red: vec![0; 256], green: vec![0; 256], blue: vec![0; 256] };
+    let mut l = Levels { red: vec![0; 256], green: vec![0; 256], blue: vec![0; 256], luma: vec![0; 256] };
     for px in rgb.as_chunks::<3>().0 {
         l.red[px[0] as usize] += 1;
         l.green[px[1] as usize] += 1;
         l.blue[px[2] as usize] += 1;
+        // Luma in whole levels: 0.2126 R + 0.7152 G + 0.0722 B, rounded (the weights in ten-thousandths).
+        let y = (2126 * px[0] as u32 + 7152 * px[1] as u32 + 722 * px[2] as u32 + 5000) / 10000;
+        l.luma[y.min(255) as usize] += 1;
     }
     Ok(l)
 }
@@ -54,24 +59,33 @@ pub struct Target {
 }
 
 /// The size the app shows a scope at, in device pixels. The waveform and the parade are `width`
-/// by `height`; the vectorscope is `height` square. (The app draws the histogram at any size.)
+/// by `height`; the vectorscope is `vector` square, or `height` when that isn't given (0.9.0: the
+/// Scopes dock's panes each have their own size, and a zoomed vectorscope is read twice as large
+/// and shown in part). (The app draws the histogram at any size.)
 #[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq)]
 pub struct Size {
     pub width: u32,
     pub height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vector: Option<u32>,
 }
 
 impl Default for Size {
     fn default() -> Self {
-        Size { width: 480, height: 256 }
+        Size { width: 480, height: 256, vector: None }
     }
 }
 
 impl Size {
-    /// Kept to what a dock can show: 96 to 2048 wide, 64 to 1024 high. Odd sizes stay odd: the
-    /// pictures are RGB PNGs, so the app gets the pixels it asked for, not one fewer.
+    /// Kept to what a dock can show: 96 to 2048 wide, 64 to 1024 high, the vectorscope 64 to 2048
+    /// square (a zoomed one is read at twice its size). Odd sizes stay odd: the pictures are RGB
+    /// PNGs, so the app gets the pixels it asked for, not one fewer.
     pub fn clamped(self) -> Size {
-        Size { width: self.width.clamp(96, 2048), height: self.height.clamp(64, 1024) }
+        Size { width: self.width.clamp(96, 2048), height: self.height.clamp(64, 1024), vector: self.vector.map(|v| v.clamp(64, 2048)) }
+    }
+    /// The vectorscope's side.
+    fn side(self) -> u32 {
+        self.vector.unwrap_or(self.height)
     }
 }
 
@@ -86,7 +100,8 @@ const TINT: &str = "colorchannelmixer=rr=1:rg=0.35:rb=0.35:gr=0.35:gg=0.9:gb=0.5
 /// targets are worked out for.
 pub fn graph(look: Option<&str>, size: Size) -> String {
     let look = look.map(|l| format!("{l},")).unwrap_or_default();
-    let Size { width: w, height: h } = size.clamped();
+    let size = size.clamped();
+    let (w, h, v) = (size.width, size.height, size.side());
     // The parade's three traces share the width; each column of a waveform is one column of the
     // picture, 256 samples high, so the trace is as bright whatever the clip's size.
     let third = w.div_ceil(3);
@@ -101,7 +116,7 @@ pub fn graph(look: Option<&str>, size: Size) -> String {
         channel("g", "r=0:b=0"),
         channel("b", "r=0:g=0"),
         format!("[wr][wg][wb]hstack=inputs=3,{TINT},scale={w}:{h}:flags=bicubic,format=rgb24[parade]"),
-        format!("[y1]vectorscope=mode=color3:intensity=0.03:graticule=none:flags=0:bgopacity=0,scale={h}:{h}:flags=bicubic,format=rgb24[vec]"),
+        format!("[y1]vectorscope=mode=color3:intensity=0.03:graticule=none:flags=0:bgopacity=0,scale={v}:{v}:flags=bicubic,format=rgb24[vec]"),
         "[rgb]format=rgb24[lvl]".into(),
     ]
     .join(";")
@@ -195,7 +210,7 @@ mod tests {
 
     #[test]
     fn one_frame_three_pictures_and_the_levels() {
-        let size = Size { width: 336, height: 256 };
+        let size = Size { width: 336, height: 256, vector: None };
         let a = arguments(Path::new("in.mov"), 2.5, Some("eq=contrast=1.2"), size, Path::new("t")).join(" ");
         assert!(a.starts_with("-hide_banner -nostdin -y -v error -ss 2.500 -i in.mov -filter_complex [0:v]scale=w='min(640,iw)':h=-2:flags=bicubic,eq=contrast=1.2,format=gbrp,split=3"), "{a}");
         for (l, n) in PICTURES {
@@ -219,7 +234,7 @@ mod tests {
     /// scales and labels, so they match its type and colors.
     #[test]
     fn ffmpeg_draws_only_the_traces() {
-        let g = graph(Some("eq=contrast=1.2"), Size { width: 336, height: 256 });
+        let g = graph(Some("eq=contrast=1.2"), Size { width: 336, height: 256, vector: None });
         let filters: Vec<&str> = g.split([';', ',']).collect();
         let scopes: Vec<&&str> = filters.iter().filter(|f| f.contains("waveform=") || f.contains("vectorscope=")).collect();
         // The waveform, the parade's three channels and the vectorscope.
@@ -234,16 +249,24 @@ mod tests {
         assert!(g.contains("vectorscope=mode=color3") && g.contains("[rgb]format=rgb24[lvl]"), "{g}");
     }
 
-    /// Every picture is scaled to the asked size; the vectorscope is square at the asked height.
+    /// Every picture is scaled to the asked size; the vectorscope is square at the asked height,
+    /// or at its own side when one is asked (0.9.0).
     #[test]
     fn pictures_come_at_the_asked_size() {
-        let g = graph(None, Size { width: 501, height: 255 });
+        let g = graph(None, Size { width: 501, height: 255, vector: None });
         // Odd sizes as asked: 501 by 255.
         for label in ["wave", "parade"] {
             assert!(g.contains(&format!("scale=501:255:flags=bicubic,format=rgb24[{label}]")), "{label}: {g}");
         }
         assert!(g.contains("scale=255:255:flags=bicubic,format=rgb24[vec]") && g.contains("scale=167:256:flags=area,format=gbrp,extractplanes"), "{g}");
-        assert_eq!(Size { width: 10, height: 5000 }.clamped(), Size { width: 96, height: 1024 });
+        assert_eq!(Size { width: 10, height: 5000, vector: None }.clamped(), Size { width: 96, height: 1024, vector: None });
+        let g = graph(None, Size { width: 501, height: 255, vector: Some(611) });
+        assert!(g.contains("scale=611:611:flags=bicubic,format=rgb24[vec]") && g.contains("scale=501:255:flags=bicubic,format=rgb24[wave]"), "{g}");
+        assert_eq!(Size { width: 300, height: 200, vector: Some(9000) }.clamped().vector, Some(2048));
+        // The app's request without a side (0.8.x) still reads, and says none back.
+        let old: Size = serde_json::from_str(r#"{"width":300,"height":200}"#).unwrap();
+        assert_eq!(old, Size { width: 300, height: 200, vector: None });
+        assert!(!serde_json::to_string(&old).unwrap().contains("vector"));
     }
 
     /// The histogram counts every pixel once in each channel, at its level; a frame that is not
@@ -252,8 +275,14 @@ mod tests {
     fn levels_count_each_pixel_in_each_channel() {
         let l = levels(&[191, 64, 32, 191, 0, 255, 0, 64, 255]).unwrap();
         assert_eq!((l.red[191], l.red[0], l.green[64], l.green[0], l.blue[255], l.blue[32]), (2, 1, 2, 1, 2, 1));
-        assert!(l.red.len() == 256 && l.green.len() == 256 && l.blue.len() == 256);
+        assert!(l.red.len() == 256 && l.green.len() == 256 && l.blue.len() == 256 && l.luma.len() == 256);
         assert_eq!(l.red.iter().sum::<u32>(), 3);
+        // Luma, BT.709: 0.2126 R + 0.7152 G + 0.0722 B. (191, 64, 32) is 88.69, (191, 0, 255) 59.02,
+        // (0, 64, 255) 64.18; white is 255 and black 0, each pixel counted once.
+        assert_eq!((l.luma[89], l.luma[59], l.luma[64]), (1, 1, 1));
+        assert_eq!(l.luma.iter().sum::<u32>(), 3);
+        let ends = levels(&[255, 255, 255, 0, 0, 0, 255, 255, 255]).unwrap();
+        assert_eq!((ends.luma[255], ends.luma[0]), (2, 1));
         assert!(levels(&[1, 2]).is_err() && levels(&[]).is_err());
     }
 

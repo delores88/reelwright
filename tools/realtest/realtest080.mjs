@@ -15,9 +15,9 @@
 // dock; then, each on the clip it needs, picked in the Scenes dock and saved with "Save as a new
 // version":
 //   - drag the Highlights color wheel towards blue: the saved file's pixels change, bluer;
-//   - the Scopes group's switch shows the waveform, RGB parade and vectorscope (with its six target
-//     marks), each read at the size the dock shows it in device pixels, and the histogram the dock
-//     draws from the frame's levels;
+//   - the Scopes dock (0.9.0) shows the waveform, vectorscope (with its six target marks) and RGB
+//     parade side by side, each read at the size its pane shows it in device pixels, then the
+//     histogram the dock draws from the frame's levels (luma filled, red, green and blue);
 //   - pick the dropped LUT: the saved file is the original with red and blue swapped;
 //   - Stabilize 100% on the shaky clip: the saved file moves less from frame to frame;
 //   - Speed 2x: the saved file is half as long and its tone is still 440 Hz;
@@ -319,6 +319,7 @@ async function toStudio() {
   } else await page.keyboard.press("Control+1");
 }
 const LOOK = '[data-dock="look"]';
+const SCOPES = '[data-dock="scopes"]';
 const MIXER = '[data-dock="mixer"]';
 /** A Look or Fix group, opened (clicking an open group's title would close it). */
 async function group(id) {
@@ -806,79 +807,84 @@ await step("drag the Highlights color wheel towards blue and save: the saved fil
   return `the wheel says ${amount}${sent}; ${saved.rel}: frame 60 is ${g.diff.toFixed(1)} of 255 from the original on average, blue minus red up ${g.blue.toFixed(1)}`;
 });
 
-await step("the Scopes group's switch shows the waveform, parade and vectorscope at the dock's pixel size, and the histogram drawn from the frame's levels", async () => {
+await step("the Scopes dock shows the waveform, vectorscope, RGB parade and histogram side by side, each read at the size its pane shows it, and the histogram drawn from the frame's levels", async () => {
   await dock("Look", `${LOOK} [data-pro-look]`);
-  const d = page.locator(`${LOOK} [data-group="scopes"]`);
-  if (!(await d.evaluate((el) => el.open))) await d.locator("> summary").click();
-  const radios = d.locator('[role="radiogroup"][aria-label="Scope"] [role="radio"]');
-  await radios.first().waitFor({ timeout: 10000 });
-  const kinds = await radios.evaluateAll((rs) => rs.map((r) => r.getAttribute("data-scope")));
-  assert(kinds.join(",") === "waveform,parade,vectorscope,histogram", `the switch offers ${kinds.join(", ")}`);
-  // The user's choice is theirs: put it back afterwards.
-  const was = await d.locator('[role="radio"][aria-checked="true"]').getAttribute("data-scope");
-  const pics = [];
-  for (const k of kinds) {
-    await d.locator(`[role="radio"][data-scope="${k}"]`).click();
-    // The scopes are read once the playhead has stayed put for a moment.
-    await page
-      .waitForFunction(([sel, k]) => {
-        const el = document.querySelector(`${sel} [data-group="scopes"] [data-scope-picture="${k}"]`);
-        if (!el) return false;
-        return el.tagName === "IMG" ? el.complete && el.naturalWidth > 0 : el.querySelectorAll("[data-levels] path.pp-hline").length === 3;
-      }, [LOOK, k], { timeout: 60000 })
+  await dock("Scopes", `${SCOPES} [data-pane]`);
+  const d = page.locator(SCOPES);
+  // The user's choices are theirs: put them back afterwards.
+  const was = { count: await d.locator('[role="radio"][aria-checked="true"]').getAttribute("data-count"), kinds: await d.locator("[data-pane] select").evaluateAll((s) => s.map((x) => x.value)) };
+  const ready = (kinds) =>
+    page
+      .waitForFunction(
+        ([sel, kinds]) =>
+          kinds.every((k, i) => {
+            const el = document.querySelector(`${sel} [data-pane="${i}"] [data-scope-picture="${k}"]`);
+            if (!el) return false;
+            return el.tagName === "IMG" ? el.complete && el.naturalWidth > 0 : el.querySelectorAll("path[data-levels]").length === 4;
+          }),
+        [SCOPES, kinds],
+        { timeout: 60000 },
+      )
       .catch(async () => {
-        const said = await d.locator(".fnote2, .pp-scopewait").allTextContents();
-        throw new Error(`no ${k} picture within 60 s; the group says: ${said.join(" ").trim() || "nothing"}`);
+        const said = await d.locator(".dh .sub, .sc-empty, .sc-note").allTextContents();
+        throw new Error(`no ${kinds.join(", ")} within 60 s; the dock says: ${said.join(" ").trim() || "nothing"}`);
       });
-    if (k === "histogram") {
-      // Drawn by the dock from the levels: three channels across the frame, not flat.
-      pics.push(
-        await d.locator('[data-scope-picture="histogram"]').evaluate((svg) => {
-          const ch = [...svg.querySelectorAll("[data-levels]")].map((g) => {
-            const ys = g.querySelector("path.pp-hline").getAttribute("d").slice(1).split("L").map((p) => Number(p.split(",")[1]));
-            return { name: g.dataset.levels, points: ys.length, reach: Math.max(...ys) - Math.min(...ys) };
-          });
-          return { k: "histogram", drawn: ch, src: [...svg.innerHTML].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) };
-        }),
-      );
-      continue;
+  const picture = (img) => {
+    const r = img.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const c = document.createElement("canvas");
+    [c.width, c.height] = [img.naturalWidth, img.naturalHeight];
+    let lit = null;
+    try {
+      const ctx = c.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      const px = ctx.getImageData(0, 0, c.width, c.height).data;
+      lit = 0;
+      for (let i = 0; i < px.length; i += 4) if (px[i] + px[i + 1] + px[i + 2] > 60) lit++;
+      lit /= px.length / 4;
+    } catch {
+      // a picture the page may not read back: its size is still checked
     }
+    const marks = img.closest("[data-pane]").querySelectorAll("svg [data-target]").length;
+    return { k: img.dataset.scopePicture, w: img.naturalWidth, h: img.naturalHeight, cw: Math.round(r.width * dpr), ch: Math.round(r.height * dpr), lit, marks, src: [...img.src].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) };
+  };
+  const want = ["waveform", "vectorscope", "parade"];
+  const pics = [];
+  try {
+    await d.locator('[role="radio"][data-count="3"]').click();
+    for (let i = 0; i < 3; i++) await d.locator(`[data-pane="${i}"] select`).selectOption(want[i]);
+    await ready(want);
+    for (let i = 0; i < 3; i++) pics.push(await d.locator(`[data-pane="${i}"] img[data-scope-picture]`).evaluate(picture));
+    await d.locator('[data-pane="2"] select').selectOption("histogram");
+    await ready(["waveform", "vectorscope", "histogram"]);
+    // Drawn by the dock from the levels: luma filled, red, green and blue as lines, across the frame, not flat.
     pics.push(
-      await d.locator(`img[data-scope-picture="${k}"]`).evaluate((img, k) => {
-        const r = img.getBoundingClientRect();
-        const dpr = window.devicePixelRatio || 1;
-        const c = document.createElement("canvas");
-        [c.width, c.height] = [img.naturalWidth, img.naturalHeight];
-        let lit = null;
-        try {
-          const ctx = c.getContext("2d");
-          ctx.drawImage(img, 0, 0);
-          const px = ctx.getImageData(0, 0, c.width, c.height).data;
-          lit = 0;
-          for (let i = 0; i < px.length; i += 4) if (px[i] + px[i + 1] + px[i + 2] > 60) lit++;
-          lit /= px.length / 4;
-        } catch {
-          // a picture the page may not read back: its size is still checked
-        }
-        const marks = img.closest(".pp-scope").querySelectorAll("[data-target]").length;
-        return { k, w: img.naturalWidth, h: img.naturalHeight, cw: Math.round(r.width * dpr), ch: Math.round(r.height * dpr), lit, marks, src: [...img.src].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) };
-      }, k),
+      await d.locator('[data-pane="2"] [data-scope-picture="histogram"]').evaluate((svg) => {
+        const ch = [...svg.querySelectorAll("path[data-levels]")].map((p) => {
+          const ys = p.getAttribute("d").replace(/^M/, "").replace(/Z$/, "").split("L").map((q) => Number(q.split(",")[1]));
+          return { name: p.dataset.levels, points: ys.length, reach: Math.max(...ys) - Math.min(...ys) };
+        });
+        return { k: "histogram", drawn: ch, src: [...svg.innerHTML].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) };
+      }),
     );
+  } finally {
+    if (was.count) await d.locator(`[role="radio"][data-count="${was.count}"]`).click();
+    for (let i = 0; i < was.kinds.length; i++) await d.locator(`[data-pane="${i}"] select`).selectOption(was.kinds[i]);
   }
-  if (was && was !== kinds[kinds.length - 1]) await d.locator(`[role="radio"][data-scope="${was}"]`).click();
   for (const p of pics) {
     if (p.drawn) {
-      assert(p.drawn.map((c) => c.name).join(",") === "red,green,blue" && p.drawn.every((c) => c.points === 256 && c.reach > 10), `the histogram draws ${JSON.stringify(p.drawn)}`);
+      assert(p.drawn.map((c) => c.name).join(",") === "luma,red,green,blue" && p.drawn.every((c) => c.points >= 256 && c.reach > 10), `the histogram draws ${JSON.stringify(p.drawn)}`);
       continue;
     }
     assert(Math.abs(p.w - p.cw) <= 1 && Math.abs(p.h - p.ch) <= 1, `the ${p.k} is ${p.w}x${p.h} pixels, shown in ${p.cw}x${p.ch} device pixels: not read at the size it is shown`);
     assert(p.lit === null || (p.lit > 0.002 && p.lit < 0.9), `the ${p.k} is ${p.lit < 0.5 ? "blank" : "nearly all lit"} (${(p.lit * 100).toFixed(1)}% of it lit)`);
   }
-  assert(pics.find((p) => p.k === "vectorscope").w === pics.find((p) => p.k === "vectorscope").h, "the vectorscope is not square");
-  assert(pics.find((p) => p.k === "vectorscope").marks === 6, `the vectorscope shows ${pics.find((p) => p.k === "vectorscope").marks} target marks, not 6`);
+  const v = pics.find((p) => p.k === "vectorscope");
+  assert(v.w === v.h, "the vectorscope is not square");
+  assert(v.marks === 6, `the vectorscope shows ${v.marks} target marks, not 6`);
   assert(new Set(pics.map((p) => p.src)).size === 4, "two of the four scopes are the same picture");
   const said = pics.map((p) => (p.drawn ? `histogram drawn (${p.drawn.map((c) => `${c.name} ${c.reach.toFixed(0)} px high`).join(", ")})` : `${p.k} ${p.w}x${p.h}${p.lit === null ? "" : `, ${(p.lit * 100).toFixed(1)}% lit`}`)).join("; ");
-  return REAL ? `${said}; the switch back on ${was}` : controlsOnly(`${said} (the preview draws stand-in scopes in the browser; the app's come from ffmpeg)`);
+  return REAL ? `${said}; the dock back on ${was.count} (${was.kinds.slice(0, Number(was.count)).join(", ")})` : controlsOnly(`${said} (the preview draws stand-in scopes in the browser; the app's come from ffmpeg)`);
 });
 
 await step("pick the dropped .cube LUT and save: red and blue are swapped in the saved file", async () => {

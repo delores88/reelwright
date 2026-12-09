@@ -73,6 +73,7 @@ const DOCK_KEYS: Partial<Record<DockId, string>> = {
   effects: "Shift+F5",
   mixer: "Ctrl+Alt+A",
   look: "Ctrl+Alt+K",
+  scopes: "Ctrl+Alt+W",
   export: "Ctrl+Alt+E",
   assets: "Ctrl+Alt+F",
   notes: "Ctrl+Alt+N",
@@ -230,7 +231,7 @@ export const MENUS: { name: string; items: string[] }[] = [
   { name: "View", items: ["view.studio", "view.library2", "view.machines", "view.socials", "view.animate", "view.navigator", "-", "view.script", "view.board", "view.audio", "view.music", "view.cut", "-", "view.light", "view.dark", "view.theme"] },
   {
     name: "Docks",
-    items: ["dock.director", "dock.notes", "dock.issues", "-", "dock.edit", "dock.scenes", "dock.contents", "dock.effects", "dock.mixer", "dock.look", "dock.export", "dock.assets", "dock.transcript", "-", "dock.jobs", "dock.recorder", "dock.accounts", "-", "dock.projects", "dock.details", "-", "docks.side", "docks.lock", "docks.reset"],
+    items: ["dock.director", "dock.notes", "dock.issues", "-", "dock.edit", "dock.scenes", "dock.contents", "dock.effects", "dock.mixer", "dock.look", "dock.scopes", "dock.export", "dock.assets", "dock.transcript", "-", "dock.jobs", "dock.recorder", "dock.accounts", "-", "dock.projects", "dock.details", "-", "docks.side", "docks.lock", "docks.reset"],
   },
   { name: "Film", items: ["mode.toggle", "-", "film.draft", "film.stop", "film.publish", "-", "film.play", "play.toggle", "play.J", "play.L", "play.prevScene", "play.nextScene", "-", "trim.in", "trim.out", "-", "film.reviews"] },
   { name: "Machines", items: ["view.machines", "machines.add", "machines.test", "machines.hardware", "-", "dock.jobs"] },

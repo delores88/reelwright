@@ -4,7 +4,7 @@
 // Leaving a film and coming back (0.9.0): a film opened again is as it was left (playhead, the
 // edit's zoom, scroll, playhead and selection, docks, chat scroll), each film keeps its own unsent
 // message, another film's running message, job or render goes on there and marks it busy, the
-// films list keeps its order, choosing a project opens one of its films, and the Look's scopes go.
+// films list keeps its order, choosing a project opens one of its films, and the Scopes dock's pictures go.
 // Screenshots of the title bar's switcher in light and dark are written for a person to look at.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -568,26 +568,23 @@ await check(`choosing a project opens a film in it (${THEME})`, async () => {
   return `Planning: ${w.film} opened`;
 });
 
-await check(`the Look dock's scopes go when another film opens (${THEME})`, async () => {
+await check(`the Scopes dock's pictures go when another film opens (${THEME})`, async () => {
   // The newcomer's case: a film made by its chat, its clip's scopes showing, then a new film with no clip yet.
-  const { page: p, ctx: c, errors: e } = await open({ query: "?clip=1&chats=1", docks: ["director", "look"], clip: true });
+  const { page: p, ctx: c, errors: e } = await open({ query: "?clip=1&chats=1", docks: ["director", "look", "scopes"], clip: true });
   await p.waitForSelector('[data-dock="look"] [data-pro-look]', { timeout: 30000 });
-  const g = p.locator('[data-dock="look"] [data-group="scopes"]');
-  await g.scrollIntoViewIfNeeded();
-  if (!(await g.evaluate((el) => el.open))) await g.locator("> summary").click();
-  await p.waitForSelector('[data-dock="look"] [data-scope-picture]', { timeout: 20000 });
+  await p.waitForSelector('[data-dock="scopes"] [data-scope-picture]', { timeout: 20000 });
   await p.keyboard.press("Control+n");
   await p.locator('.dlg input[aria-label="Film name"]').fill("Scopes check");
   await p.locator(".dlg button", { hasText: "Just make the folder" }).click();
   await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent === "Scopes check", null, { timeout: 5000 });
   await p.waitForSelector('[data-dock="look"] [data-pro-look]', { timeout: 5000 });
   await p.waitForTimeout(1500);
-  const left = await p.evaluate(() => ({ picture: !!document.querySelector('[data-dock="look"] [data-scope-picture]'), at: document.querySelector('[data-dock="look"] [data-group="scopes"]')?.textContent?.match(/At [0-9:.]+/)?.[0] ?? null }));
+  const left = await p.evaluate(() => ({ picture: !!document.querySelector('[data-dock="scopes"] [data-scope-picture]'), says: document.querySelector('[data-dock="scopes"] .sc-empty, [data-dock="scopes"] .sc-note')?.textContent ?? null }));
   await p.screenshot({ path: join(SHOTS, `nav-scopes-new-film-${THEME}.png`) });
   await c.close();
-  assert(!left.picture, `the new film's Look dock shows the last film's scope: ${JSON.stringify(left)}`);
+  assert(!left.picture, `the new film's Scopes dock shows the last film's scope: ${JSON.stringify(left)}`);
   assert(e.length === 0, e.join(" | "));
-  return "no scope until the new film has a clip";
+  return `no scope until the new film has a clip: "${left.says}"`;
 });
 
 await check("no page errors", async () => {

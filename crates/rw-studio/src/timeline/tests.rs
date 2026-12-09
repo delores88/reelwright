@@ -1519,7 +1519,18 @@ fn the_settings_reference_covers_every_control_and_names_real_fields() {
     .map(|j| serde_json::to_value(serde_json::from_str::<Item>(j).unwrap()).unwrap())
     .collect();
     let edit = serde_json::to_value(parse(SAMPLE.as_bytes()).unwrap()).unwrap();
-    let has = |v: &Value, path: &str| path.split('.').try_fold(v, |v, k| v.get(k)).is_some();
+    // A path's `[i]` is each item of a list (the view's panes): checked on the first.
+    let has = |v: &Value, path: &str| path.split('.').try_fold(v, |v, k| match k.strip_suffix("[i]") {
+        Some(list) => v.get(list).and_then(|l| l.get(0)),
+        None => v.get(k),
+    }).is_some();
+    // The film's view file (rw_studio::view, written by the app's state/scopes.ts): as its section's example holds it.
+    let view: Value = {
+        let at = DOC.find("## The film's view").expect("a section for the film's view");
+        let block = DOC[at..].split("```json").nth(1).and_then(|b| b.split("```").next()).expect("the view's example");
+        serde_json::from_str(block).expect("the view's example is JSON")
+    };
+    assert!(crate::view::FILE == "edit/view.json" && DOC.contains("## The film's view (`edit/view.json`)"));
     let mut unreal = vec![];
     for (section, path) in &entries {
         let real = if let Some(own) = path.strip_prefix("item.") {
@@ -1529,6 +1540,8 @@ fn the_settings_reference_covers_every_control_and_names_real_fields() {
         } else if section.starts_with("Recorder") {
             // edit/recorder.json: capture::control's own test checks these against its keys.
             true
+        } else if section.starts_with("The film's view") {
+            has(&view, path)
         } else {
             has(&edits, path)
         };
