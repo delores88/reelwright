@@ -175,7 +175,7 @@ fn tagged(text: &str) -> (Option<Who>, String) {
 }
 
 fn tidy(s: &str) -> String {
-    s.trim().trim_matches(|c: char| c == ':' || c == '-' || c == '—' || c == '·').trim().split_whitespace().collect::<Vec<_>>().join(" ")
+    s.trim().trim_matches(|c: char| c == ':' || c == '-' || c == '—' || c == '·').split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The checklist in a playbook: its numbered or bulleted steps (or step
@@ -367,7 +367,7 @@ pub fn list(root: &Path) -> Vec<SetupChat> {
         }
         c.last_ms = c.last_ms.max(c.created_ms);
     }
-    chats.sort_by(|a, b| b.last_ms.cmp(&a.last_ms));
+    chats.sort_by_key(|c| std::cmp::Reverse(c.last_ms));
     chats
 }
 

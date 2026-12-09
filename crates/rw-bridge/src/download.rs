@@ -2645,7 +2645,7 @@ mod tests {
         fs::write(at.journal(), b"{\"v\":2,\"unique\":").unwrap();
         let kept = keep_earlier(root, &at.dest(), None).unwrap();
         let visible = at.parent.join(format!("job-1-earlier-{}", &unique[..8]));
-        assert_eq!(kept.now_at, [visible.clone()]);
+        assert_eq!(kept.now_at, std::slice::from_ref(&visible));
         assert!(kept.still_hidden.is_empty() && kept.note_stays.is_none());
         assert!(holds(&visible, b"new one", b"new two"), "the set that was in place before");
         let kept_notes: Vec<String> = names(&at.parent).into_iter().filter(|n| n.starts_with(".job-1.publish-kept-")).collect();
@@ -3439,7 +3439,7 @@ mod tests {
             let _busy_index = held_exclusively(&index_dir(root).join(k));
             let _reader = held_exclusively(&aside.join("frame_0001.jpg"));
             let choice = keep_earlier(root, &at.dest(), Some(&aside)).unwrap();
-            assert_eq!(choice.still_hidden, [aside.clone()]);
+            assert_eq!(choice.still_hidden, std::slice::from_ref(&aside));
             assert!(keep_marker(&at, k).is_file(), "the fallback mark kept the choice while the index was busy");
             drop(_reader);
             let outcome = settle_place(&at);

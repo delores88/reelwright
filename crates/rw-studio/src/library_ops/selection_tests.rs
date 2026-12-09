@@ -101,6 +101,7 @@ fn batch_checks_all_confirmations_before_recycling_a_valid_pair() -> Result<()> 
     let a = confirmation(&first)?;
     let b = confirmation(&second)?;
     let mut index = Library::open(&root, &temp.path().join("settings"))?;
+    #[allow(clippy::result_large_err)]
     let mut batch = |items: &[RecycleConfirmation]| {
         recycle_batch::execute(&mut index, items, |index, row| {
             apply_row(index, &root, row, Edit::Recycle)

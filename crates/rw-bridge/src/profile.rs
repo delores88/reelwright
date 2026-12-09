@@ -202,7 +202,7 @@ pub fn slug(name: &str, taken: &[String]) -> String {
     }
     let mut id = base.clone();
     let mut n = 2;
-    while taken.iter().any(|t| *t == id) {
+    while taken.contains(&id) {
         id = format!("{base}-{n}");
         n += 1;
     }

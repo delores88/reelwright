@@ -27,9 +27,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_SHARE_WRITE, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
 };
 
-#[allow(dead_code)]
-#[path = "../../rw-components/src/cloud.rs"]
-mod cloud;
+// rw-components' cloud.rs is already in the crate, inside the Library's disk module: the same
+// functions (it keeps no state), loaded once.
+use crate::library_ops::disk::cloud;
 
 /// The error a link or junction gets, so callers can tell it from a read failure.
 pub const NOT_PLAIN: &str = "a link, junction or mount point";

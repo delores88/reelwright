@@ -324,12 +324,11 @@ fn frame(film: &pin::HeldDir, src: &Source, subs: &[&str], out_name: &str, ffmpe
     let cache = held.last().map(pin::HeldDir::path).unwrap_or(film.path());
     let out = cache.join(out_name);
     // A cached poster counts only as a plain file (never a link left in its place).
-    if let Some(cached) = fs::symlink_metadata(&out).ok().filter(|m| m.is_file()) {
-        if cached.modified().ok() >= src.modified {
-            if let Some(r) = media_ref(&out) {
-                return Ok(r);
-            }
-        }
+    if let Some(cached) = fs::symlink_metadata(&out).ok().filter(|m| m.is_file())
+        && cached.modified().ok() >= src.modified
+        && let Some(r) = media_ref(&out)
+    {
+        return Ok(r);
     }
     // A fresh name made here (create_new never opens what is already there), held
     // without delete sharing so the name keeps naming it while FFmpeg writes.
