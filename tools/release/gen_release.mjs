@@ -836,7 +836,13 @@ const NEWS = {
     "Fixed: in Finish, with In inside the clip's first frame and nothing else changed, saving said there was nothing to trim, though you had moved In. It now says In is already on the first frame, and to move In past it or Out earlier.",
   ],
   "0.8.2": [
-    "Fixed: when the film you had open was among the films you deleted, it closed as soon as you confirmed, before any film moved. If the delete then stopped before it got to that film (you pressed Keep the rest, a film before it couldn't be moved, or one couldn't be checked so nothing was deleted), the film stayed in the Library but closed. It now stays open while the films before it go to the Recycle Bin, and closes only when its turn comes.",
+    "Fixed: when the film you had open was among the films you deleted, it closed as soon as you confirmed, before any film moved. If the delete then stopped before it got to that film (you pressed Keep the rest, a film before it couldn't be moved, or one couldn't be checked so nothing was deleted), the film stayed in the Library but closed. It now stays open while the films before it go to the Recycle Bin, and closes only when its turn comes. If it doesn't close in time, the delete stops there and says which films went and how to finish.",
+    "Fixed: pressing Ctrl+Z just as the film's chat changed the edit, before the Edit dock showed the change, took back the chat's change without a word, and Redo couldn't bring it back. The dock now says Undo took back a change the chat had just made, and Redo puts it back.",
+    "Fixed: pressing Ctrl+Y twice quickly while the chat changed the edit could save the second Redo over the chat's change, though the dock said your change wasn't saved. Redo now waits for the save before it, so it can't.",
+    "Fixed: when Windows didn't let Reelwright keep your edit as an earlier version as the chat changed it, your edit was dropped without a word, and Undo went past it to the one before. A save whose earlier edit couldn't be kept failed, though it had saved. Reelwright now holds such an edit while it's open, the Edit dock or the Transcript panel says so, and Undo goes back to it.",
+    "Fixed: after Ctrl+Z said Nothing to undo, the note stayed up when you changed the edit or pressed Redo, though Undo was on again. Your next change now clears it.",
+    "Fixed: when Undo reached a damaged earlier version of the edit that Windows didn't let Reelwright move aside, it stopped there and said Reelwright could not use a folder, though older versions were behind it. Undo now leaves that version where it is and goes on to the one behind, and the Undo button agrees.",
+    "Fixed: when the chat saved the edit unchanged but laid out its own way (on one line, or with its parts in another order), the Edit dock said the chat had changed the edit, the player marked the preview as an older edit, and Undo got a step that changed nothing. Reelwright now compares what the edit says, not how its file is laid out.",
   ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
@@ -863,7 +869,7 @@ const KNOWN = {
     "Files you add to a film are kept read-only, with a second name for each in the film's .reelwright folder (it takes no extra space), so Put back in Assets can restore one that was deleted or replaced. A film in a OneDrive folder gets read-only only, with no second name, so a deleted original there can't be put back. A program that clears read-only and then writes into the file itself changes it under both names, and that can't be put back.",
     "A file whose reading always runs past its time limit (a damaged clip, for example) holds up the Assets dock's other work on that film for that limit, at least 2 minutes, about once an hour, on whichever read reaches it first. Meanwhile the dock says what it's on and when it will be stopped.",
     "Keep the rest stops a delete of several films only between films: the film being moved always finishes. A single film's delete can't be stopped once it starts.",
-    "Undo moves a damaged earlier version of the edit aside when it reaches it. If Windows doesn't let Reelwright move it, Undo stops there and says Reelwright could not use a folder; if that version is the only one left, the Edit dock's Undo button is off though Ctrl+Z gives that message.",
+    "An earlier edit Reelwright couldn't keep with the edit's earlier versions (Windows didn't let it write there) is held only while Reelwright is open: Undo goes back to it until you close Reelwright, and the Edit dock says so.",
     "One message runs at a time: a message in another chat waits until the running one finishes.",
   ],
   "0.8.1": [
