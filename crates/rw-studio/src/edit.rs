@@ -363,10 +363,10 @@ pub fn presented(rw: &Path, film: &Path, stage: ReviewStage) -> Result<Presented
 }
 
 fn presented_from(stage: ReviewStage, success: bool, row: &Value) -> Result<Presented> {
-    if success && row["ok"] == true && row["stage"] == stage.id() {
-        if let Some(revision) = row["revision"].as_str() {
-            return Ok(Presented { stage, revision: revision.to_owned(), approved: row["approved"] == true, content: row["content"].clone() });
-        }
+    if success && row["ok"] == true && row["stage"] == stage.id()
+        && let Some(revision) = row["revision"].as_str()
+    {
+        return Ok(Presented { stage, revision: revision.to_owned(), approved: row["approved"] == true, content: row["content"].clone() });
     }
     Err(stage_error(stage, row["message"].as_str().unwrap_or("rw film review gave no answer")))
 }

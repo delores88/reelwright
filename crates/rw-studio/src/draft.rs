@@ -176,11 +176,11 @@ pub fn layer_words(layer: &Value, assets: &Value) -> String {
         },
         _ => "Layer".into(),
     };
-    if matches!(layer["kind"].as_str(), Some("video" | "photo" | "logo")) {
-        if let Some(p) = place(&layer["transform"]) {
-            head.push(' ');
-            head.push_str(p);
-        }
+    if matches!(layer["kind"].as_str(), Some("video" | "photo" | "logo"))
+        && let Some(p) = place(&layer["transform"])
+    {
+        head.push(' ');
+        head.push_str(p);
     }
     let m = motion(layer);
     if m.is_empty() { head } else { format!("{head}, {}", m.join(", ")) }

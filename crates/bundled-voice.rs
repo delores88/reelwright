@@ -86,20 +86,18 @@ pub fn select(explicit: Option<&Path>) -> Result<Anchor> {
         dir.join("resources/bin"),
         dir.join("resources"),
     ];
-    if let Some(parent) = dir.parent() {
-        if dir
+    if let Some(parent) = dir.parent()
+        && dir
             .file_name()
             .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+    {
+        roots.push(parent.to_owned());
+        if parent
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("resources"))
+            && let Some(root) = parent.parent()
         {
-            roots.push(parent.to_owned());
-            if parent
-                .file_name()
-                .is_some_and(|name| name.eq_ignore_ascii_case("resources"))
-            {
-                if let Some(root) = parent.parent() {
-                    roots.push(root.to_owned());
-                }
-            }
+            roots.push(root.to_owned());
         }
     }
     for root in roots {
