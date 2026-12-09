@@ -110,7 +110,7 @@ Finish's Look, Fix and Mixer are the tables above, with these too:
 
 ## Never baked into a file
 
-When a value above does what's asked, set it. Don't process footage with ffmpeg into a new file for a grade, noise reduction, loudness, a speed change or stabilizing: the user can't see or undo that in the docks. Never overwrite, replace or delete an original in `assets/`. When there's no setting for what's asked, write the result as a new file next to the original and record what was done in `<new file>.made.json`:
+When a value above does what's asked, set it. Don't process footage with ffmpeg into a new file for a grade, noise reduction, loudness, a speed change or stabilizing: the user can't see or undo that in the docks. Never overwrite, replace or delete an original in `assets/`. The originals there are read-only on purpose: don't clear that or force past it. When there's no setting for what's asked, write the result as a new file next to the original and record what was done in `<new file>.made.json`:
 
 ```json
 { "from": "assets/interview.mov", "what": "Removed the hum at 50 Hz with ffmpeg's bandreject" }
