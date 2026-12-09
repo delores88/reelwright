@@ -16,6 +16,9 @@
 //     playing (0.8.2's start toggled the player, so that Play stopped a few frames in; fixed in 0.8.3);
 //   - with the clip playing, Ctrl+L to the Library, both films picked and deleted: the dialog names the other film
 //     first and the open one second, so the open one is closed only when its turn comes, right before it moves.
+//     The delete takes films in the Library's order, newest edit first, and the clip's drop made the open film the
+//     newest; so before each delete the other film's folder is given a time a minute ahead, as a chat still working
+//     in that film leaves it. The dialog's own order is read; the delete with Keep the rest needs the open one second.
 //     Both folders leave the Library for the Windows Recycle Bin (its own list names them, deleted from the
 //     Library's folder), neither is left in a .rw-recycle- stage, the notice says both moved, and no film is open;
 //   - two more films the same way ("-c" and "-d"), the second one open with the clip playing, deleted the same way,
@@ -315,13 +318,42 @@ const keep = () => dialog().locator("[data-confirm-keep]");
 const move = () => dialog().locator(".pbn");
 
 /**
- * From the Studio, with the clip playing: Ctrl+L to the Library, the two films picked (the open one second) and
- * deleted. The dialog must name exactly these two, in this order, before Move is pressed: nothing else can go.
- * Returns how long it took from leaving the player to pressing Move.
+ * The Library lists films by their last edit, newest first (rw_studio::library: the latest time on a film's folder
+ * and on what's directly in it), and a delete takes them in the Library's order. The clip dropped on the open film
+ * made it the newest, so a delete would take it first. `name`'s folder is given a time a minute ahead, as a chat
+ * still working in that film leaves it, so it's the newer one and the open film comes second (a minute, so the open
+ * film can't overtake it while the app leaves the Studio).
  */
-async function deleteBoth(first, second, before = async () => {}) {
+async function newerThanTheOpenOne(name) {
+  const f = (await scanned()).find((x) => x.name === name);
+  assert(f, `the Library has no film named ${name}`);
+  const t = new Date(Date.now() + 60000);
+  fs.utimesSync(f.path, t, t);
+}
+
+/**
+ * From the Studio, with the clip playing: Ctrl+L to the Library, the two films picked (the open one second) and
+ * deleted. The dialog must name exactly these two before Move is pressed: nothing else can go. It names them in the
+ * Library's order; with `openSecond`, the open film (`second`) must be the one it names second, else Keep is pressed.
+ * Returns how long it took from leaving the player to pressing Move, and the order the dialog named them in.
+ */
+async function deleteBoth(first, second, before = async () => {}, openSecond = false) {
+  if (REAL) await newerThanTheOpenOne(first);
   const left = Date.now();
   await toLibrary();
+  // The Library reads the films again as it opens: wait (a while at most, as a sorted column can hold the grid's
+  // order) until it lists the newer film first, so the delete isn't asked of the order from before.
+  if (REAL)
+    await page
+      .waitForFunction(
+        ([a, b]) => {
+          const n = [...document.querySelectorAll(".pgrid div.pc .nm")].map((e) => e.textContent.trim());
+          return n.indexOf(a) >= 0 && n.indexOf(a) < n.indexOf(b);
+        },
+        [first, second],
+        { timeout: 10000 },
+      )
+      .catch(() => {});
   await grid().click({ position: { x: 2, y: 2 } });
   for (const [i, nm] of [first, second].entries()) {
     const c = card(nm);
@@ -332,14 +364,19 @@ async function deleteBoth(first, second, before = async () => {}) {
   await dialog().waitFor({ timeout: 10000 });
   const title = (await dialog().locator(".dt").innerText()).trim();
   const text = (await dialog().innerText()).replace(/\s+/g, " ");
-  const named = `"${first}", "${second}": their folders go to the Windows Recycle Bin`;
-  if (!/^Delete 2 films\?/.test(title) || !text.includes(named)) {
+  const names = (a, b) => `"${a}", "${b}": their folders go to the Windows Recycle Bin`;
+  const order = [[first, second], [second, first]].find(([a, b]) => text.includes(names(a, b)));
+  if (!/^Delete 2 films\?/.test(title) || !order) {
     await keep().click().catch(() => {});
-    throw new Error(`the delete's dialog asks ${JSON.stringify(title)} and says ${JSON.stringify(text.slice(0, 240))}, not "${named}"; Keep it was pressed`);
+    throw new Error(`the delete's dialog asks ${JSON.stringify(title)} and says ${JSON.stringify(text.slice(0, 240))}, not ${names(first, second)} (in either order); Keep it was pressed`);
+  }
+  if (openSecond && order[1] !== second) {
+    await keep().click().catch(() => {});
+    throw new Error(`the delete's dialog names the open film ${second} first (${names(...order)}), so it would wait for it before anything moved; Keep it was pressed`);
   }
   await before();
   await move().click();
-  return Date.now() - left;
+  return { ms: Date.now() - left, order };
 }
 
 /**
@@ -384,7 +421,11 @@ function wentToRecycleBin(films, root) {
   for (const f of films) {
     const items = bin.filter((b) => b.name === f.name);
     assert(items.length === 1, `the Recycle Bin lists ${items.length} items named ${f.name}`);
-    assert(samePath(items[0].from, root), `${f.name} was deleted from ${items[0].from}, not the Library's ${root}`);
+    // The app moves a film into a sealed .rw-recycle-* stage in the Library's folder before the Recycle Bin takes it
+    // (since 0.4.3), so the Recycle Bin may say it was deleted from that stage.
+    const from = items[0].from;
+    const staged = path.basename(from).startsWith(".rw-recycle-") && samePath(path.dirname(from), root);
+    assert(samePath(from, root) || staged, `${f.name} was deleted from ${from}, not the Library's ${root} or a stage in it`);
   }
   // A film whose stage rename went through but whose move to the Recycle Bin didn't is left in .rw-recycle-*.
   for (const d of fs.readdirSync(root).filter((x) => x.startsWith(".rw-recycle-"))) {
@@ -527,7 +568,7 @@ await step("two films, the one the Library lists second open with a clip playing
 
 await step("deleted with the clip playing: both go to the Recycle Bin, the open one closed in its turn", async () => {
   const before = REAL ? 0 : (await page.evaluate(() => window.__rwPreview.recycled())).length;
-  const ms = await deleteBoth(pair[0], pair[1]);
+  const { ms, order } = await deleteBoth(pair[0], pair[1]);
   await dialog().waitFor({ state: "detached", timeout: REAL ? 120000 : 15000 });
   await page.waitForTimeout(500);
   const told = await lastNotice();
@@ -535,7 +576,7 @@ await step("deleted with the clip playing: both go to the Recycle Bin, the open 
   const left = (await scanned()).map((f) => f.name);
   for (const nm of pair) assert(!left.includes(nm), `${nm} is still in the Library`);
   assert((await backTo()) === "", `the title bar says Back to ${JSON.stringify(await backTo())} after the open film went`);
-  const said = `Move pressed ${ms} ms after leaving the player; "${told}"; no film open`;
+  const said = `the dialog named ${order[0]}, then ${order[1]}; Move pressed ${ms} ms after leaving the player; "${told}"; no film open`;
   if (!REAL) {
     const went = (await page.evaluate(() => window.__rwPreview.recycled())).length - before;
     assert(went === 2, `${went} films went to the preview's Recycle Bin`);
@@ -556,7 +597,7 @@ await step("Keep the rest pressed while the delete waits for the open film to cl
   const before = REAL ? 0 : (await page.evaluate(() => window.__rwPreview.recycled())).length;
   const [first, open] = pair;
   try {
-    const ms = await deleteBoth(first, open, holdCloseWord);
+    const { ms } = await deleteBoth(first, open, holdCloseWord, true);
     await page.waitForFunction(() => (window.__rwHeld?.length ?? 0) > 0, null, { timeout: REAL ? 120000 : 15000 }).catch(async () => {
       throw new Error(`the delete never asked to close ${open}${(await dialog().count()) ? "" : ` (it ended: "${await lastNotice()}")`}`);
     });
@@ -595,6 +636,9 @@ await step("Keep the rest pressed while the delete waits for the open film to cl
     await letGo().catch(() => {});
   }
 });
+
+// TODO (0.8.3, row lead-083-bin-restore): once its fix lands, a step that puts one of the deleted films back from the
+// Recycle Bin (the Shell's Restore) and finds it in the Library under its own name.
 
 await step("no script errors in the app during the run", async () => {
   assert(!pageErrors.length, `${pageErrors.length} error(s): ${pageErrors.slice(0, 3).join(" | ")}`);
