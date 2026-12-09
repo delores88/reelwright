@@ -3,7 +3,8 @@
 // Histogram), its trace brightness and the vectorscope's zoom; every picture read at the size its
 // pane shows it in device pixels, all in one read; the app's own scale over each, grey, never
 // green, the vectorscope's names outside its circle; the choices kept between runs; a window laid
-// out by 0.8.x gets the dock beside Look. Every step is a real click, key press or choice on the
+// out by 0.8.x gets the dock beside Look; the film's chat opens it and picks its views in edit/view.json, and
+// the user's changes are written there for it. Every step is a real click, key press or choice on the
 // preview (?clip=1&chats=1: a clip made by the chat in the player); the preview's harness_scopes
 // draws stand-in pictures in the browser at the size asked and counts its frame's levels (the
 // app's come from ffmpeg, checked by rw-studio's effects::scopes and effects::real). Screenshots
@@ -348,6 +349,79 @@ await check("the dock's width settles: no change over two seconds once read", as
   }
   assert(new Set(widths).size === 1, `the dock's width moved: ${widths.join(", ")}`);
   return `${widths[0]} px`;
+});
+
+await check("the film's chat opens the Scopes dock and picks its views in edit/view.json (a scope it doesn't know passed over, a brightness clamped); the user's own changes are written there for it to read; opening a film writes nothing", async () => {
+  const file = () => page.evaluate(() => window.__rwPreview.viewFile());
+  const fresh = await open();
+  await shown(fresh, ["waveform", "vectorscope"]);
+  await fresh.waitForTimeout(1200);
+  const untouched = await fresh.evaluate(() => window.__rwPreview.viewFile());
+  await fresh.context().close();
+  assert(untouched === null, `opening the film wrote ${JSON.stringify(untouched)}`);
+  // Closed by hand: written for the chat.
+  await dock(page).locator(".dh button[aria-label^='Close Scopes']").click();
+  await page.waitForFunction(() => window.__rwPreview.viewFile()?.scopes?.open === false, null, { timeout: 5000 });
+  // The chat asks for three: the histogram, the vectorscope at 2x (brightness 9: brought to 4), and a scope it made up.
+  await page.evaluate(() => window.__rwPreview.chatWritesView({ scopes: { open: true, count: 3, panes: [{ kind: "histogram" }, { kind: "vectorscope", zoom: true, brightness: 9 }, { kind: "rainbow", brightness: 2 }] } }));
+  await shown(page, ["histogram", "vectorscope", "parade"]);
+  await page.waitForFunction(() => document.querySelector('[data-dock="scopes"] [data-pane="1"] button.sc-tb')?.getAttribute("aria-pressed") === "true", null, { timeout: 5000 });
+  const filters = await dock(page).locator("[data-pane] img[data-scope-picture]").evaluateAll((imgs) => imgs.map((i) => `${i.dataset.scopePicture} ${i.style.filter}`));
+  assert(filters.join("; ") === "vectorscope brightness(4); parade brightness(2)", `the pictures' brightness: ${filters.join("; ")}`);
+  await dock(page).screenshot({ path: join(SHOTS, `scopes-${THEME}-chat-view.png`) });
+  // What the dock shows is written back, whole.
+  await page.waitForFunction(() => window.__rwPreview.viewFile()?.scopes?.panes?.[1]?.brightness === 4, null, { timeout: 5000 });
+  const back = await file();
+  const want = { scopes: { open: true, count: 3, panes: [{ kind: "histogram", brightness: 1, zoom: false }, { kind: "vectorscope", brightness: 4, zoom: true }, { kind: "parade", brightness: 2, zoom: false }] } };
+  assert(JSON.stringify(back) === JSON.stringify(want), `the file holds ${JSON.stringify(back)}`);
+  // The user picks the waveform in the first pane: written for the chat to read.
+  await pick(page, 0, "waveform");
+  await page.waitForFunction(() => window.__rwPreview.viewFile()?.scopes?.panes?.[0]?.kind === "waveform", null, { timeout: 5000 });
+  // The chat closes the dock.
+  await page.evaluate(() => window.__rwPreview.chatWritesView({ scopes: { open: false } }));
+  await page.waitForFunction(() => !document.querySelector('[data-dock="scopes"]'), null, { timeout: 5000 });
+  // Written back whole once it settles: the closed dock, with the user's scopes kept.
+  await page.waitForFunction(() => window.__rwPreview.viewFile()?.scopes?.count !== undefined, null, { timeout: 5000 });
+  const kept = await file();
+  assert(kept.scopes.count === 3 && kept.scopes.panes[0].kind === "waveform" && kept.scopes.open === false, `after the chat closed it, the file holds ${JSON.stringify(kept)}`);
+  return `chat: histogram | vectorscope 2x, brightness 4 | parade, brightness 2; written back; user's waveform written; chat closed it`;
+});
+
+await check("each film shows its own view file when it opens: the scopes its chat set come back with it, another film keeps its own, and opening a film writes nothing", async () => {
+  // Which scopes the dock's panes are set to (a film with no clip selected shows no pictures).
+  const kinds = (n) =>
+    page.waitForFunction((n) => [...document.querySelectorAll('[data-dock="scopes"] [data-pane]')].map((e) => e.dataset.scope).join(" ") === n, n, { timeout: 8000 });
+  const here = (await page.locator(".wt-film b").textContent()).trim();
+  const other = here === "Front Desk Tour" ? "Shelf Reset Basics" : "Front Desk Tour";
+  const toFilm = async (name) => {
+    await page.locator(".nv2-f", { has: page.locator(".nv2-name", { hasText: name }) }).locator(".nv2-name").click();
+    await page.waitForFunction((n) => document.querySelector(".wt-film b")?.textContent === n, name, { timeout: 5000 });
+  };
+  // This film's chat asks for three scopes, the histogram first; it's shown and written back whole.
+  await page.evaluate(() => window.__rwPreview.chatWritesView({ scopes: { open: true, count: 3, panes: [{ kind: "histogram" }, { kind: "vectorscope" }, { kind: "parade" }] } }));
+  await kinds("histogram vectorscope parade");
+  await page.waitForFunction(() => window.__rwPreview.viewFile()?.scopes?.panes?.[0]?.brightness !== undefined && window.__rwPreview.viewFile()?.scopes?.count === 3, null, { timeout: 5000 });
+  const mine = JSON.stringify(await page.evaluate(() => window.__rwPreview.viewFile()));
+  // Another film, with no view file of its own: the scopes stay as they are; the user picks one there.
+  await toFilm(other);
+  await kinds("histogram vectorscope parade");
+  await page.waitForTimeout(800);
+  const opened = await page.evaluate(() => window.__rwPreview.viewFile());
+  await count(page, 1);
+  await kinds("histogram");
+  await page.waitForFunction(() => window.__rwPreview.viewFile()?.scopes?.count === 1, null, { timeout: 5000 });
+  // Back: this film's own three scopes, its file untouched by the opening.
+  await toFilm(here);
+  await kinds("histogram vectorscope parade");
+  await page.waitForTimeout(1200);
+  const back = JSON.stringify(await page.evaluate(() => window.__rwPreview.viewFile()));
+  await dock(page).screenshot({ path: join(SHOTS, `scopes-${THEME}-film-view.png`) });
+  // And the other film's one.
+  await toFilm(other);
+  await kinds("histogram");
+  assert(opened === null, `opening ${other} wrote its view file: ${JSON.stringify(opened)}`);
+  assert(back === mine, `${here}'s file changed on opening it: ${back} (was ${mine})`);
+  return `${here}: three, as its chat set them; ${other}: one, as its user left it; no file written on opening`;
 });
 
 /* ------------------------------------------------------------ on the Edit's preview */

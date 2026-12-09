@@ -534,10 +534,20 @@ export function installPreview() {
   let releaseArchive: (() => void) | undefined;
   let releaseRestage: (() => void) | undefined;
   let reviewWriteBlocked = q.has("blockreviewsave");
+  // Each film's view file, edit/view.json (0.9.0): what the Scopes dock shows; the film last read.
+  const viewFiles = new Map<string, unknown>();
+  let viewFilm = "";
   // For the headless checks only (this file is never in the app): change things behind the interface's back.
   (window as { __rwPreview?: unknown }).__rwPreview = {
     /** The edit timeline's pretend disk and calls (preview/timeline.ts). */
     ...tlp.hooks,
+    /** The film's chat writes its view file (edit/view.json); the watcher tells the Studio. */
+    chatWritesView: (view: unknown, path = viewFilm) => {
+      viewFiles.set(path, structuredClone(view));
+      void emit("view-changed", { path, view });
+    },
+    /** What a film's view file holds (null without one). */
+    viewFile: (path = viewFilm) => structuredClone(viewFiles.get(path) ?? null),
     /** Another editor changes a line of the script on disk; the review on screen still shows the old one. */
     editScriptElsewhere: async (text: string, path = lastReviewed) => {
       const r = await reviewOf(path);
@@ -919,6 +929,12 @@ export function installPreview() {
         // (preview/scopes.ts); the graphics card is there unless ?gpu=0; the stems come from the
         // pretend edit as the engine reads them (preview/timeline.ts), on any film; the clip's LUT
         // is in state/finish.ts.
+        case "film_view_get":
+          viewFilm = String((args as { path?: string }).path ?? "");
+          return structuredClone(viewFiles.get(viewFilm) ?? null);
+        case "film_view_set":
+          viewFiles.set(String((args as { path?: string }).path ?? ""), structuredClone((args as { view?: unknown }).view ?? null));
+          return null;
         case "harness_scopes":
           // What was asked, for the tests: the file, the time, the look and the size.
           ((window as unknown as { __rwScopesAsked?: unknown[] }).__rwScopesAsked ??= []).push(JSON.parse(JSON.stringify(args)));

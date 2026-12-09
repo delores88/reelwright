@@ -848,6 +848,10 @@ export const studio = {
   // Pro post (0.8.0): scopes for the frame at the playhead, the graphics card, and stems from the edit.
   clipScopes: (path: string, file: string, at: number, edits: Record<string, unknown>, size?: ScopeSize) => call<Scopes>("harness_scopes", { path, file, at, edits, size }),
   harnessGpu: (path: string) => call<boolean>("harness_gpu", { path }),
+  // The film's view file, edit/view.json (0.9.0, docs/SETTINGS.md "The film's view"): what the Scopes dock shows.
+  filmViewGet: (path: string) => call<unknown>("film_view_get", { path }),
+  filmViewSet: (path: string, view: Record<string, unknown>) => call<void>("film_view_set", { path, view }),
+  onViewChanged: (handler: (e: { path: string; view: unknown }) => void): Promise<UnlistenFn> => listen<{ path: string; view: unknown }>("view-changed", (m) => handler(m.payload)),
   stemsPlan: (path: string) => call<StemsPlan | null>("film_stems_plan", { path }),
   exportStems: (path: string) => call<string[]>("film_stems", { path }),
   // Editable shots (0.5.4): the film's Blender scenes, their objects and keyframes, edits and renders.

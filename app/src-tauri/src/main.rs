@@ -38,6 +38,7 @@ mod update_storage;
 #[cfg(test)]
 mod update_testkit;
 mod update_verify;
+mod view;
 mod updates;
 mod window;
 
@@ -761,12 +762,14 @@ fn main() {
         .manage(opinion::Opinions::default())
         .manage(report::Reports::default())
         .manage(timeline::Timelines::default())
+        .manage(view::ViewWatch::default())
         .setup(|app| {
             update_helper::confirm_launch();
             // The window is made hidden: placed where it was left (or proportional to the monitor), then shown.
             window::open(app.handle());
             updates::background(app.handle().clone());
             timeline::watch(app.handle().clone());
+            view::watch(app.handle().clone());
             Ok(())
         })
         .on_window_event(window::follow)
@@ -807,6 +810,8 @@ fn main() {
             artifacts::shot_live,
             artifacts::shot_live_close,
             timeline::timeline_get,
+            view::film_view_get,
+            view::film_view_set,
             timeline::timeline_save,
             timeline::timeline_new,
             timeline::timeline_render,
