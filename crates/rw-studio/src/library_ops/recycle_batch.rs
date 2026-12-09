@@ -15,6 +15,9 @@ pub enum RecycleBatchPhase {
     /// Stopped by the user between films (0.8.1): `completed` went to the Recycle Bin,
     /// no film was being moved, and every film after them was not touched.
     Stopped,
+    /// The film whose turn it was couldn't be made ready to move (0.8.2: the app couldn't
+    /// close it): `completed` went, and it and every film after it were not touched.
+    NotReady,
 }
 
 /// Only fully acknowledged preceding changes appear in completed. If an error occurred
@@ -81,6 +84,22 @@ pub(super) fn execute(
     index: &mut Library,
     confirmations: &[RecycleConfirmation],
     stop: &AtomicBool,
+    apply: impl FnMut(&mut Library, Film) -> Result<FilmChange>,
+) -> std::result::Result<Vec<FilmChange>, RecycleBatchFailure> {
+    execute_each(index, confirmations, stop, |_| Ok(()), apply)
+}
+
+/// As `execute`, with `ready` called for each film right before it moves: after every film is
+/// checked and after the stop check, so never for a film the batch doesn't reach. The app closes
+/// the film it has open there (0.8.2): that film stays open until its turn, and a delete stopped
+/// or failed before it leaves it open. An error from `ready` ends the batch with that film and
+/// the ones after it untouched.
+#[allow(clippy::result_large_err)]
+pub(super) fn execute_each(
+    index: &mut Library,
+    confirmations: &[RecycleConfirmation],
+    stop: &AtomicBool,
+    mut ready: impl FnMut(&RecycleConfirmation) -> StudioResult<()>,
     mut apply: impl FnMut(&mut Library, Film) -> Result<FilmChange>,
 ) -> std::result::Result<Vec<FilmChange>, RecycleBatchFailure> {
     let fail =
@@ -131,6 +150,14 @@ pub(super) fn execute(
                 error: StudioError::new("stopped", "Delete stopped", "", ""),
             });
         }
+        if let Err(error) = ready(confirmation) {
+            return Err(RecycleBatchFailure {
+                phase: RecycleBatchPhase::NotReady,
+                completed: changes.into_iter().map(|c| c.source_id).collect(),
+                failed_selection_id: Some(confirmation.selection_id.clone()),
+                error,
+            });
+        }
         // Another process can still move a film after preflight. The native operation
         // checks the captured identity again on the DELETE handle before staging.
         let result = checked(index, confirmation).and_then(|_| apply(index, row));
@@ -157,12 +184,25 @@ pub fn library_recycle_batch_confirmed(
     // film being moved, as a `Stopped` failure naming the films that went.
     stop: &AtomicBool,
 ) -> std::result::Result<Vec<FilmChange>, RecycleBatchFailure> {
+    library_recycle_batch_confirmed_each(root, confirmations, stop, |_| Ok(()))
+}
+
+/// As `library_recycle_batch_confirmed`, with `ready` called for each film right before it
+/// moves (0.8.2): the app closes the film it has open when the batch reaches it. An error from
+/// `ready` ends the batch as a `NotReady` failure: that film and the ones after it stay.
+#[allow(clippy::result_large_err)]
+pub fn library_recycle_batch_confirmed_each(
+    root: &Path,
+    confirmations: &[RecycleConfirmation],
+    stop: &AtomicBool,
+    ready: impl FnMut(&RecycleConfirmation) -> StudioResult<()>,
+) -> std::result::Result<Vec<FilmChange>, RecycleBatchFailure> {
     if confirmations.is_empty() {
         return Ok(Vec::new());
     }
     let mut index =
         crate::library::index_for(root).map_err(|e| RecycleBatchFailure::preflight(None, e))?;
-    execute(&mut index, confirmations, stop, |index, row| {
+    execute_each(&mut index, confirmations, stop, ready, |index, row| {
         apply_row(index, root, row, Edit::Recycle)
     })
 }

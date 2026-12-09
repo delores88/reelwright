@@ -36,8 +36,9 @@ export function libraryOps(lib: Library) {
   };
   const recycled: string[] = [];
   let asks = 0;
-  /** As the app's PendingRecycles: each running delete's stop, and tokens Keep it answered before their batch began. */
-  const running = new Map<string, { stop: boolean }>();
+  /** As the app's PendingRecycles: each running delete's stop and the app's word that it closed its film, and tokens
+   *  Keep it answered before their batch began. */
+  const running = new Map<string, { stop: boolean; closed: boolean }>();
   const kept: string[] = [];
   /** For the checks: how long each film takes to reach the Recycle Bin (0: at once). */
   let holdMs = 0;
@@ -107,12 +108,24 @@ export function libraryOps(lib: Library) {
       const ids = pending.get(token);
       pending.delete(token);
       if (!ids) throw { kind: "local", title: "The delete was not confirmed", detail: "This confirmation was already answered, or it is from before Reelwright restarted.", fix: "Select the films and press Delete again." };
-      const run = { stop: false };
+      const open = args.open ? String(args.open).replace(/^@/, "") : null;
+      const run = { stop: false, closed: false };
       running.set(token, run);
       try {
         let n = 0;
         for (const id of ids) {
           if (run.stop) throw stopped(n, ids.length);
+          // The film open in the app goes in its turn: it is asked to close it now, and the film moves once it has (0.8.2).
+          if (id === open) {
+            const f = films.find((x) => x.selection_id === id);
+            void emit("library-recycle-closing", { token, path: f?.path ?? "" });
+            const until = Date.now() + 10000;
+            while (!run.closed && Date.now() < until) await new Promise((go) => setTimeout(go, 20));
+            if (!run.closed) {
+              const said = stopped(n, ids.length);
+              throw { ...said, detail: `${said.detail} Reelwright couldn't close "${f?.name ?? ""}" to move it.`, fix: "Close the film, then delete it again." };
+            }
+          }
           if (holdMs) await new Promise((go) => setTimeout(go, holdMs));
           const i = films.findIndex((f) => f.selection_id === id);
           if (i >= 0) {
@@ -137,6 +150,12 @@ export function libraryOps(lib: Library) {
       pending.delete(token);
       kept.push(token);
       return false;
+    },
+    /** library_recycle_closed: the app closed the film it had open, as the running delete asked (true while it runs). */
+    recycleClosed(args: Record<string, unknown>) {
+      const run = running.get(String(args.token));
+      if (run) run.closed = true;
+      return !!run;
     },
     recycleHold(ms: number) {
       holdMs = ms;

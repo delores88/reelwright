@@ -720,6 +720,8 @@ export function installPreview() {
           return libOps.recycleConfirmed(args);
         case "library_recycle_cancel":
           return libOps.recycleCancel(args);
+        case "library_recycle_closed":
+          return libOps.recycleClosed(args);
         case "library_search":
           return libOps.search(args);
         case "library_recents":

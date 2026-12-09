@@ -6,6 +6,8 @@
 // - Keep it before Move forgets the delete: nothing moves.
 // - A single film's delete keeps Keep it locked while the film moves: there is no next film to stop before.
 // - A delete of several films nobody stops moves them all.
+// - The film open here is closed only when the delete gets to it (0.8.2): Keep the rest before it leaves it open,
+//   and it stays open while the films before it move, then goes in its turn.
 // Esc and the dialog's × never stop a running delete.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -80,6 +82,20 @@ async function deleteLast(n) {
   await page.keyboard.press("Delete");
   await dialog.waitFor({ timeout: 5000 });
   return picked;
+}
+/** The film open here, as the title bar's Back to button names it in the Library ("" with no film open). */
+const backTo = async () => ((await page.locator("[data-back]").count()) ? (await page.locator("[data-back] b").innerText()).trim() : "");
+/** Opens the last film in the grid (double-click), then comes back to the Library (Ctrl+L) with it open. */
+async function openLast() {
+  await page.locator(".pgrid").click({ position: { x: 2, y: 2 } });
+  const name = (await names()).at(-1);
+  await cards.last().dblclick();
+  await page.waitForFunction(() => !document.querySelector(".pgrid"), null, { timeout: 10000 });
+  await page.keyboard.press("Control+l");
+  await page.waitForSelector(".pgrid div.pc .nm", { timeout: 10000 });
+  await page.locator("[data-back]").waitFor({ timeout: 5000 });
+  assert((await backTo()) === name, `the title bar says Back to ${JSON.stringify(await backTo())}, not ${name}`);
+  return name;
 }
 /** Waits until the dialog has gone and the Library has been read again. */
 async function settled() {
@@ -169,6 +185,48 @@ await check("a delete of several films nobody stops moves them all", async () =>
   const now = await names();
   for (const n of picked) assert(!now.includes(n), `${n} is still listed`);
   return told;
+});
+
+await check("the film open here stays open when Keep the rest stops the delete before it gets there", async () => {
+  await hold(900);
+  const open = await openLast();
+  const picked = await deleteLast(2);
+  assert(picked[1] === open, `the second film picked is ${picked[1]}, not the open ${open}`);
+  await move.click();
+  await page.waitForFunction(() => /Keep the rest/.test(document.querySelector("[data-confirm-keep]")?.textContent ?? ""), null, { timeout: 2000 });
+  await page.waitForTimeout(250);
+  // Stopped while the first film moves: whatever the open film's state, only that first film goes.
+  await keep.click();
+  await settled();
+  const told = (await notice()).trim();
+  assert(
+    told === "Delete stopped. 1 of 2 films went to the Recycle Bin. The other one stays in the Library. You can put them back from the Recycle Bin until it is emptied.",
+    `the notice says ${JSON.stringify(told)}`,
+  );
+  const now = await names();
+  assert(!now.includes(picked[0]) && now.includes(open), `${picked[0]} should have gone and ${open} stayed: the Library shows ${now.join(", ")}`);
+  assert((await backTo()) === open, `after the stop the title bar says ${JSON.stringify((await backTo()) || "no film open")}: ${open} was closed`);
+  await page.screenshot({ path: join(SHOTS, `library-open-kept-${THEME}.png`) });
+  return `${picked[0]} went; ${open} stayed in the Library and open (${now.length} films left)`;
+});
+
+await check("the film open here stays open while the films before it move, and goes in its turn", async () => {
+  await hold(900);
+  const open = await openLast();
+  const picked = await deleteLast(2);
+  assert(picked[1] === open, `the second film picked is ${picked[1]}, not the open ${open}`);
+  await move.click();
+  await page.waitForFunction(() => document.querySelector('[role="dialog"] .pbn')?.disabled, null, { timeout: 2000 });
+  await page.waitForTimeout(300);
+  const during = await backTo();
+  await settled();
+  assert(during === open, `${open} was closed before the delete got to it`);
+  const told = (await notice()).trim();
+  assert(told.startsWith("Moved 2 films to the Recycle Bin."), `the notice says ${JSON.stringify(told)}`);
+  const now = await names();
+  for (const n of picked) assert(!now.includes(n), `${n} is still listed`);
+  assert((await backTo()) === "", `the title bar still says Back to ${await backTo()}`);
+  return `${picked[0]} went, then ${open}, closed in its turn`;
 });
 
 await check("no page errors", async () => {

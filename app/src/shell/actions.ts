@@ -125,13 +125,17 @@ export async function openLibFilm(f: LibFilm) {
   }
 }
 export function closeCurrentFilm() {
+  letFilmGo();
+  show("library");
+}
+/** Close the open film where you are: its player, review and gates. */
+function letFilmGo() {
   stopPlayer();
   closeReview();
   forgetGates();
   closeFilm();
   // Closed on purpose: the next start opens the Library, not this film.
   setUi("lastFilm", null);
-  show("library");
 }
 
 /* ------------------------------------------------------------ Auto and Manual */
@@ -972,9 +976,23 @@ export async function recycleFilms(films: LibFilm[]) {
           run: () => void studio.recycleCancel(ask.token).catch(() => {}),
         },
     run: async () => {
+      // The film open here goes in its turn: the delete asks for it to be closed when it gets to it, and moves it once
+      // it is, so a delete stopped or failed before it leaves it open (0.8.2). You're in the Library already; it is
+      // read again when the delete ends.
+      const open = films.find((f) => f.path === film.path);
+      const off = open
+        ? await studio
+            .onRecycleClosing((e) => {
+              if (e.token !== ask.token) return;
+              letFilmGo();
+              void studio.recycleClosed(ask.token).catch(() => {});
+            })
+            .catch(() => null)
+        : null;
+      // No word can come without the listener: close it first, as before.
+      if (open && !off) closeCurrentFilm();
       try {
-        if (films.some((f) => f.path === film.path)) closeCurrentFilm();
-        const n = await studio.recycleConfirmed(ask.token);
+        const n = await studio.recycleConfirmed(ask.token, open && off ? open.selection_id : null);
         setLib("selected", []);
         await afterOp(`Moved ${n === 1 ? `"${shown[0].name}"` : `${n} films`} to the Recycle Bin.`, "click");
       } catch (e) {
@@ -983,6 +1001,8 @@ export async function recycleFilms(films: LibFilm[]) {
         const back = err?.kind === "stopped" && err.fix ? ` ${err.fix}` : "";
         tell(fail(e, "That could not be deleted.") + back, "info", "click");
         await scan();
+      } finally {
+        off?.();
       }
     },
   });
