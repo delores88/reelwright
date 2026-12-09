@@ -383,13 +383,19 @@ impl Builder<'_> {
         // earlier first, before the speed change (a container's timestamps are only so exact:
         // Matroska's are whole milliseconds), so a frame that starts on an edit frame still
         // counts as on screen there.
-        if (c.speed - 1.0).abs() > 1e-6 {
-            f.push(format!("setpts=(PTS-0.001/TB)/{}", num(c.speed)));
-        } else {
-            f.push("setpts=PTS-0.001/TB".into());
-        }
+        //
+        // The times are counted on a clock of 1000 x the rate's numerator ticks a second, where
+        // an edit frame is a whole number of ticks, and a piece's first frame is taken off them
+        // (the clip's frame `skip`, to the tick), so every piece's frames sit on the clip's own
+        // grid from 0. `fps` given the piece's start as `start_time` rounded it up to the source's
+        // time base (to Matroska's whole millisecond), and a frame up to that much after an edit
+        // frame went on it in a later window but not in one.
+        let speed = if (c.speed - 1.0).abs() > 1e-6 { format!("(PTS-0.001/TB)/{}", num(c.speed)) } else { "PTS-0.001/TB".into() };
+        let first = skip.max(0) as u64 * u64::from(self.rate.den) * 1000;
+        let first = if first > 0 { format!("-{first}") } else { String::new() };
+        f.push(format!("settb=1/{},setpts={speed}{first}", u64::from(self.rate.num) * 1000));
         // Frames on the edit's grid from the clip's in point; a piece starts on its own frame.
-        f.push(format!("fps={}:start_time={}:round=up", self.fps(), self.secs(skip)));
+        f.push(format!("fps={}:start_time=0:round=up", self.fps()));
         f.push(format!("trim=end_frame={frames}"));
         f.push(format!("scale={}:{}:force_original_aspect_ratio=decrease", self.w, self.h));
         f.push("setsar=1".into());
