@@ -834,8 +834,8 @@ At least one output file must be specified
         let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &e, &p, &[]).unwrap().join(" ");
         let at = |s: &str| a.find(s).unwrap_or_else(|| panic!("{s} missing: {a}"));
         assert!(at("colorchannelmixer=rr=1.0600") < at("curves=interp=pchip") && at("curves=") < at("split[rwblur") && at("split[rwblur") < at("deshake"), "{a}");
-        // From a frame before the box (a 24 fps one: the rate isn't known here) to 2 ms after it.
-        assert!(a.contains("enable='between(t,0.9588,2.002)'"), "{a}");
+        // Its frames' times and rate unknown here: from two 24 fps frames before the box to 2 ms after it.
+        assert!(a.contains("enable='between(t,0.9172,2.002)'"), "{a}");
         // The voice tools come before the level, the fades and the leveller.
         let v = Edits { gain_db: -2.0, loudness: Some(-16.0), audio: Audio::voice(), ..Default::default() };
         let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &v, &p, &[]).unwrap().join(" ");

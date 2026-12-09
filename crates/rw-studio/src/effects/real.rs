@@ -1024,6 +1024,46 @@ fn a_blur_box_keeps_the_face_hidden_on_a_stabilized_clip() {
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
+/// The frame times `motion::frame_times` reads from a file's packets, for blur boxes, are the
+/// times the box's filter sees: on footage stored out of order (B-frames), with frames dropped
+/// and starting 1.5 s in (an edit list), and on footage whose picture starts 0.4 s after its
+/// sound. Every frame decoded after a seek as Finish's and the timeline's (each one's time from
+/// `showinfo`, plus the seek) is in the listing, to a tenth of a millisecond, and the listing
+/// has no other frame there.
+#[test]
+#[ignore]
+fn blur_frame_times_are_the_times_the_filter_sees() {
+    let made = numbered("30", 6);
+    let (film, late) = film_with("late.mp4", &[
+        "-f", "lavfi", "-i", &made, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "6",
+        "-filter_complex", "[0:v]select='not(eq(mod(n,7),3))',setpts=PTS+0.4/TB[v]", "-map", "[v]", "-map", "1:a",
+        "-fps_mode", "passthrough", "-c:v", "libx264", "-crf", "4", "-pix_fmt", "yuv444p", "-x264-params", "bframes=3:b-adapt=0:b-pyramid=normal", "-g", "30", "-c:a", "aac",
+    ]);
+    let (_keep, phone) = phone_footage("phone-b.mp4", true);
+    let mut said = Vec::new();
+    for clip in [&phone, &late] {
+        let b = BlurBox { start: 2.0, end: 2.5, w: 0.2, h: 0.2, strength: 1.0, ..Default::default() };
+        let listed = crate::effects::motion::frame_times(&ff(), clip, &[b]);
+        assert!(!listed.is_empty(), "no frame times read from {}", clip.display());
+        for seek in [1.5, 2.2, 2.75] {
+            let out = Command::new(ff()).args(["-hide_banner", "-nostdin", "-ss", &format!("{seek}"), "-t", "1.2", "-i"]).arg(clip).args(["-map", "0:v:0", "-vf", "showinfo", "-f", "null", "-"]).stdin(Stdio::null()).output().unwrap();
+            let text = String::from_utf8_lossy(&out.stderr);
+            let decoded: Vec<f64> = text.split("pts_time:").skip(1).filter_map(|r| r.split_whitespace().next()?.parse::<f64>().ok()).map(|t| t + seek).collect();
+            assert!(decoded.len() >= 25, "{} decoded from {seek} s: {text}", decoded.len());
+            for d in &decoded {
+                assert!(listed.iter().any(|x| (x - d).abs() < 1e-4), "{}: the frame decoded at {d:.5} s isn't in the listing {listed:?}", clip.display());
+            }
+            let (lo, hi) = (decoded[0], decoded[decoded.len() - 1]);
+            for x in listed.iter().filter(|x| **x > lo + 1e-4 && **x < hi - 1e-4) {
+                assert!(decoded.iter().any(|d| (x - d).abs() < 1e-4), "{}: the listing has {x:.5} s, which isn't decoded", clip.display());
+            }
+            said.push(format!("{} from {seek} s: {} frames decoded, {:.4}-{:.4} s, all in the listing", clip.file_name().unwrap().to_string_lossy(), decoded.len(), lo, hi));
+        }
+    }
+    drop(film);
+    println!("{}", said.join("\n"));
+}
+
 #[test]
 #[ignore]
 fn the_graphics_card_encodes_when_it_can() {

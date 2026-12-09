@@ -70,10 +70,13 @@ impl Motion {
 /// halfway between the frames either side of them, so it covers exactly those frames, whatever
 /// their times are rounded to. `mixed`: smooth slow motion mixes each frame with the next, so a
 /// box also covers the first frame after it, and no in-between frame inside it mixes in one
-/// that isn't blurred. Without its frames' times, a box reaches a frame (1/`fps`, or a 24 fps
-/// one, which can only blur more) back, less half a millisecond, and 2 ms past its end.
+/// that isn't blurred. Where its frames' times weren't read, a box can't know how long the
+/// frame on screen at its start has been on, so it reaches back two frames (2/`fps`, or two
+/// 24 fps ones, which can only blur more) or the longest gap between the frames read, whichever
+/// is longer, less half a millisecond; and 2 ms past its end, that much more with `mixed`.
 pub fn blur(boxes: &[BlurBox], offset: f64, fps: Option<f64>, frames: &[f64], mixed: bool, tag: &str) -> Option<String> {
     let frame = 1.0 / fps.filter(|f| f.is_finite() && *f >= 1.0 && *f <= 1000.0).unwrap_or(24.0);
+    let reach = frames.windows(2).map(|w| w[1] - w[0]).fold(2.0 * frame, f64::max);
     let mut g = Vec::new();
     for (i, b) in boxes.iter().enumerate() {
         if ![b.x, b.y, b.w, b.h, b.start, b.end, b.strength].iter().all(|v| v.is_finite()) {
@@ -84,7 +87,7 @@ pub fn blur(boxes: &[BlurBox], offset: f64, fps: Option<f64>, frames: &[f64], mi
         let r = num(0.3 + 0.7 * b.strength.clamp(0.0, 1.0));
         let t = format!("{tag}{i}");
         let enable = if b.end > b.start + 1e-3 {
-            let (from, to) = on_screen(frames, b.start, b.end, mixed, frame).unwrap_or((b.start - frame + 0.0005, b.end + 0.002 + if mixed { frame } else { 0.0 }));
+            let (from, to) = on_screen(frames, b.start, b.end, mixed, frame).unwrap_or((b.start - reach + 0.0005, b.end + 0.002 + if mixed { reach } else { 0.0 }));
             format!(":enable='between(t,{},{})'", num(from - offset), num(to - offset))
         } else {
             String::new()
@@ -257,8 +260,9 @@ mod tests {
         // From halfway between 56 and 57, which starts at 1.9 s; no frame read after the box:
         // none starts for a while, so to a second after it.
         assert_eq!(at(1.9, 2.5, false), "'between(t,0.8833,2.5)'");
-        // The box starts before the first frame read: a frame back, as without its frames.
-        assert_eq!(at(1.3, 1.4, false), "'between(t,0.2672,0.402)'");
+        // The box starts before the first frame read: back by the longest gap read (two
+        // frames, at the dropped one) or two frames, as without its frames.
+        assert_eq!(at(1.3, 1.4, false), "'between(t,0.2338,0.402)'");
     }
 
     #[test]
@@ -281,11 +285,12 @@ mod tests {
     #[test]
     fn a_blur_box_for_a_while() {
         let b = BlurBox { x: 0.1, y: 0.2, w: 0.3, h: 0.25, start: 3.0, end: 5.5, strength: 1.0 };
-        // From a frame (1/30 s) before its start, less half a millisecond, to 2 ms after its end.
+        // Its frames' times unknown: from two frames (2/30 s) before its start, less half a
+        // millisecond, to 2 ms after its end.
         let f = blur(std::slice::from_ref(&b), 1.0, Some(30.0), &[], false, "rwb").unwrap();
         assert_eq!(
             f,
-            "split[rwb0a][rwb0b];[rwb0b]crop=w='max(16,iw*0.3)':h='max(16,ih*0.25)':x='iw*0.1':y='ih*0.2',boxblur=lr='max(1,(min(w,h)/2-1)*1)':lp=3:cr='max(1,(min(cw,ch)/2-1)*1)':cp=3[rwb0c];[rwb0a][rwb0c]overlay=x='W*0.1':y='H*0.2':enable='between(t,1.9672,4.502)'"
+            "split[rwb0a][rwb0b];[rwb0b]crop=w='max(16,iw*0.3)':h='max(16,ih*0.25)':x='iw*0.1':y='ih*0.2',boxblur=lr='max(1,(min(w,h)/2-1)*1)':lp=3:cr='max(1,(min(cw,ch)/2-1)*1)':cp=3[rwb0c];[rwb0a][rwb0c]overlay=x='W*0.1':y='H*0.2':enable='between(t,1.9338,4.502)'"
         );
         // Two boxes chain on; a box off the edge is pulled back in; no end means the whole clip.
         // Without the rate, a frame is a 24 fps one.
