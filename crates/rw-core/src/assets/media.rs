@@ -2,7 +2,7 @@
 //! protocol is enabled on inputs, so demuxers cannot open other project files
 //! or network resources. The caller pins the source and the output directory.
 use crate::child;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -10,8 +10,107 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+/// How long each step of reading one media file may run before it's stopped (0.8.1). The asset bin's
+/// calls on a film take turns, so a step that never ends (FFmpeg on a damaged file, a speech host that
+/// stalls) would hold every later drop, Add and Remove on that film. A stopped step becomes a warning
+/// on that file, as a failed step does, and the read goes on. The limits grow with the file's length,
+/// so a long clip read at a normal pace is never cut off: Windows speech recognized 95.6 s of speech in
+/// 10.5 s on a laptop, host start included, against a limit of 2 min 23 s for that clip.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Limits {
+    /// Reading the file's streams and making its preview picture.
+    pub step: Duration,
+    /// The least time decoding the sound and recognizing its speech each get.
+    pub floor: Duration,
+    /// Speech recognition may take this share of the clip's length, in percent.
+    pub speech_percent: u32,
+    /// Decoding the sound and recognizing speech in a file whose length FFmpeg didn't give.
+    pub unknown_length: Duration,
+}
+
+impl Limits {
+    pub const NORMAL: Limits = Limits {
+        step: Duration::from_secs(120),
+        floor: Duration::from_secs(120),
+        speech_percent: 150,
+        unknown_length: Duration::from_secs(30 * 60),
+    };
+    fn audio(&self, duration_ms: Option<u64>) -> Duration {
+        duration_ms.map_or(self.unknown_length, |ms| self.floor.max(Duration::from_millis(ms)))
+    }
+    fn speech(&self, duration_ms: Option<u64>) -> Duration {
+        duration_ms.map_or(self.unknown_length, |ms| {
+            let share = ms.saturating_mul(u64::from(self.speech_percent)) / 100;
+            self.floor.max(Duration::from_millis(share))
+        })
+    }
+}
+
+/// The words a stopped step's warning holds (see `run_within`), so a stopped result can be told from a failed one.
+const STOPPED: &str = " was stopped after ";
+
+pub(super) fn was_stopped(warning: &str) -> bool {
+    warning.contains(STOPPED)
+}
+
+/// A limit in words: "45 s", "3 min", "3 min 20 s".
+fn spoken(limit: Duration) -> String {
+    let s = limit.as_secs().max(1);
+    match (s / 60, s % 60) {
+        (0, s) => format!("{s} s"),
+        (m, 0) => format!("{m} min"),
+        (m, s) => format!("{m} min {s} s"),
+    }
+}
+
+/// Read a step's output pipe as it runs, keeping at most `keep` bytes. Metadata is user data: a file
+/// with a long comment can't wedge the step on a full pipe, nor grow the reply without bound.
+fn drain<R: Read + Send + 'static>(pipe: Option<R>, keep: u64) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.by_ref().take(keep).read_to_end(&mut kept);
+            let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+        }
+        kept
+    })
+}
+
+/// Run one step (`who` doing `what`), waiting for it at most `limit`. Past that it's stopped and
+/// fails in plain words. The caller sets its pipes; the piped ones come back in the output. `step`
+/// names it in the step report (`super::step`), with its limit.
+fn run_within(command: &mut Command, limit: Duration, step: &str, who: &str, what: &str) -> Result<Output> {
+    super::step(json!({"step": step, "limit_ms": u64::try_from(limit.as_millis()).unwrap_or(u64::MAX)}));
+    let mut process = command
+        .spawn()
+        .with_context(|| format!("{who} could not start {what}."))?;
+    let stdout = drain(process.stdout.take(), 64 << 20);
+    let stderr = drain(process.stderr.take(), 1 << 20);
+    let end = Instant::now() + limit;
+    loop {
+        if let Some(status) = process.try_wait()? {
+            let stdout = stdout.join().unwrap_or_default();
+            let stderr = stderr.join().unwrap_or_default();
+            return Ok(Output { status, stdout, stderr });
+        }
+        let now = Instant::now();
+        if now >= end {
+            let _ = process.kill();
+            let _ = process.wait();
+            // The drains end with the pipes. They aren't waited for, in case something the step
+            // started still holds one; rw's job ends them all when rw exits.
+            bail!(
+                "{who}{STOPPED}{} {what}, far longer than this file should take. It's read again in an hour, or as soon as the file changes.",
+                spoken(limit)
+            );
+        }
+        std::thread::sleep((end - now).min(Duration::from_millis(20)));
+    }
+}
 
 const FORMATS: &str = concat!(
     "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpeg,mpegts,asf,flv,mxf,",
@@ -168,37 +267,25 @@ fn parse_probe(log: &str) -> Result<Probe> {
     Ok(result)
 }
 
-fn probe(ffmpeg: &Path, input: &Path) -> Result<Probe> {
-    let mut process = decoder(ffmpeg, input, "info")?
-        .args([
-            "-map", "0:V:0?", "-map", "0:a:0?", "-t", "0", "-c", "copy", "-f", "null", "-",
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("Could not start the installed FFmpeg component.")?;
-    let mut pipe = process
-        .stderr
-        .take()
-        .context("Missing FFmpeg diagnostic stream.")?;
-    let mut log = Vec::new();
-    // Metadata is user data. Bound retained diagnostics, then drain the rest
-    // so a file containing a long comment cannot wedge the child on a pipe.
-    let read = (|| -> std::io::Result<()> {
-        pipe.by_ref().take(1024 * 1024).read_to_end(&mut log)?;
-        std::io::copy(&mut pipe, &mut std::io::sink())?;
-        Ok(())
-    })();
-    if read.is_err() {
-        let _ = process.kill();
-    }
-    let status = process.wait()?;
-    read?;
+fn probe(ffmpeg: &Path, input: &Path, limit: Duration) -> Result<Probe> {
+    // The diagnostics (at most 1 MiB kept, the rest drained: see `drain`) are the probe.
+    let out = run_within(
+        decoder(ffmpeg, input, "info")?
+            .args([
+                "-map", "0:V:0?", "-map", "0:a:0?", "-t", "0", "-c", "copy", "-f", "null", "-",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped()),
+        limit,
+        "probe",
+        "FFmpeg",
+        "reading this file",
+    )?;
     ensure!(
-        status.success(),
+        out.status.success(),
         "FFmpeg could not read a supported local media stream from this file."
     );
-    parse_probe(&String::from_utf8_lossy(&log))
+    parse_probe(&String::from_utf8_lossy(&out.stderr))
 }
 
 /// Shared square-pixel conversion for the writer's poster and final picture.
@@ -209,27 +296,33 @@ pub fn picture_scale(edge: u32) -> String {
     )
 }
 
-fn poster(ffmpeg: &Path, input: &Path, output: &Path) -> Result<()> {
+fn poster(ffmpeg: &Path, input: &Path, output: &Path, limit: Duration) -> Result<()> {
     let file = File::create_new(output)?;
-    let status = decoder(ffmpeg, input, "error")?
-        .args([
-            "-map",
-            "0:V:0",
-            "-frames:v",
-            "1",
-            "-vf",
-            &picture_scale(640),
-            "-c:v",
-            "mjpeg",
-            "-q:v",
-            "3",
-            "-f",
-            "image2pipe",
-            "pipe:1",
-        ])
-        .stdout(Stdio::from(file))
-        .stderr(Stdio::null())
-        .status()?;
+    let status = run_within(
+        decoder(ffmpeg, input, "error")?
+            .args([
+                "-map",
+                "0:V:0",
+                "-frames:v",
+                "1",
+                "-vf",
+                &picture_scale(640),
+                "-c:v",
+                "mjpeg",
+                "-q:v",
+                "3",
+                "-f",
+                "image2pipe",
+                "pipe:1",
+            ])
+            .stdout(Stdio::from(file))
+            .stderr(Stdio::null()),
+        limit,
+        "poster",
+        "FFmpeg",
+        "making its preview picture",
+    )?
+    .status;
     ensure!(
         status.success() && fs::metadata(output)?.len() > 0,
         "FFmpeg could not decode a poster frame."
@@ -258,11 +351,18 @@ fn speech_host() -> Result<Command> {
 }
 
 pub(super) fn recognizer_identity() -> Option<String> {
-    let output = speech_host()
-        .ok()?
-        .env("RW_ASSET_SPEECH_MODE", "identity")
-        .output()
-        .ok()?;
+    let output = run_within(
+        speech_host()
+            .ok()?
+            .env("RW_ASSET_SPEECH_MODE", "identity")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+        Duration::from_secs(60),
+        "speech_setup",
+        "Windows speech",
+        "naming its recognizer",
+    )
+    .ok()?;
     let model: Value = serde_json::from_slice(&output.stdout).ok()?;
     (output.status.success() && model["id"].is_string()).then(|| model.to_string())
 }
@@ -279,41 +379,60 @@ struct Word {
     end_ms: u64,
 }
 
-fn transcribe(ffmpeg: &Path, input: &Path, dir: &Path, duration: Option<u64>) -> Result<Value> {
+fn transcribe(
+    ffmpeg: &Path,
+    input: &Path,
+    dir: &Path,
+    duration: Option<u64>,
+    limits: &Limits,
+) -> Result<Value> {
     let audio = tempfile::Builder::new()
         .suffix(".wav")
         .tempfile_in(dir)?
         .into_temp_path();
     // A regular output file lets the WAV muxer finish its length fields.
     // Preserve any initial video-only interval and discontinuities as silence.
-    let status = decoder(ffmpeg, input, "error")?
-        .args([
-            "-map",
-            "0:a:0",
-            "-af",
-            "aresample=16000:async=1:first_pts=0",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-c:a",
-            "pcm_s16le",
-            "-f",
-            "wav",
-            "-y",
-        ])
-        .arg(&audio as &Path)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
+    let status = run_within(
+        decoder(ffmpeg, input, "error")?
+            .args([
+                "-map",
+                "0:a:0",
+                "-af",
+                "aresample=16000:async=1:first_pts=0",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "pcm_s16le",
+                "-f",
+                "wav",
+                "-y",
+            ])
+            .arg(&audio as &Path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+        limits.audio(duration),
+        "sound",
+        "FFmpeg",
+        "decoding its sound for speech recognition",
+    )?
+    .status;
     ensure!(
         status.success(),
         "FFmpeg could not decode the source audio for speech recognition."
     );
-    let recognized = speech_host()?
-        .env("RW_ASSET_SPEECH_MODE", "transcribe")
-        .env("RW_ASSET_WAV", &audio as &Path)
-        .output()?;
+    let recognized = run_within(
+        speech_host()?
+            .env("RW_ASSET_SPEECH_MODE", "transcribe")
+            .env("RW_ASSET_WAV", &audio as &Path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+        limits.speech(duration),
+        "speech",
+        "Windows speech recognition",
+        "listening for speech",
+    )?;
     ensure!(
         recognized.status.success(),
         "Windows speech recognition failed: {}",
@@ -346,6 +465,17 @@ pub(super) fn extract(
     ffmpeg: Option<&Path>,
     cache_dir: &Path,
 ) -> Result<Value> {
+    extract_within(path, kind, ffmpeg, cache_dir, &Limits::NORMAL)
+}
+
+/// [`extract`] with each step held to `limits`.
+fn extract_within(
+    path: &Path,
+    kind: &str,
+    ffmpeg: Option<&Path>,
+    cache_dir: &Path,
+    limits: &Limits,
+) -> Result<Value> {
     let mut fields = json!({"kind":kind, "duration_ms":null, "width":null, "height":null,
         "fps":null, "has_audio":null, "rotation":null, "poster":null,
         "transcript":{"status":"not_applicable","language":null,"words":[]}, "warnings":[]});
@@ -371,7 +501,7 @@ pub(super) fn extract(
 
     let probed = ffmpeg
         .context("Install the FFmpeg component to inspect this media file.")
-        .and_then(|exe| probe(exe, path).map(|p| (exe, p)));
+        .and_then(|exe| probe(exe, path, limits.step).map(|p| (exe, p)));
     let (ffmpeg, probe) = match probed {
         Ok(value) => value,
         Err(err) => {
@@ -408,13 +538,13 @@ pub(super) fn extract(
     }
     let mut warnings = Vec::new();
     if probe.has_video {
-        match poster(ffmpeg, path, &cache_dir.join("poster.jpg")) {
+        match poster(ffmpeg, path, &cache_dir.join("poster.jpg"), limits.step) {
             Ok(()) => fields["poster"] = json!("poster.jpg"),
             Err(err) => warnings.push(err.to_string()),
         }
     }
     if probe.has_audio {
-        fields["transcript"] = match transcribe(ffmpeg, path, cache_dir, probe.duration_ms) {
+        fields["transcript"] = match transcribe(ffmpeg, path, cache_dir, probe.duration_ms, limits) {
             Ok(transcript) => transcript,
             Err(err) => {
                 warnings.push(err.to_string());
@@ -540,5 +670,110 @@ At least one output file must be specified
                 false
             )
         );
+    }
+
+    #[test]
+    fn limits_grow_with_the_clip_and_never_drop_below_the_floor() {
+        let l = Limits::NORMAL;
+        assert_eq!(l.speech(Some(10_000)), Duration::from_secs(120));
+        assert_eq!(l.speech(Some(95_600)), Duration::from_millis(143_400));
+        assert_eq!(l.speech(Some(3_600_000)), Duration::from_secs(5_400));
+        assert_eq!(l.audio(Some(10_000)), Duration::from_secs(120));
+        assert_eq!(l.audio(Some(3_600_000)), Duration::from_secs(3_600));
+        assert_eq!(l.speech(None), Duration::from_secs(1_800));
+        assert_eq!(l.audio(None), Duration::from_secs(1_800));
+        assert_eq!(spoken(Duration::from_millis(1)), "1 s");
+        assert_eq!(spoken(Duration::from_secs(45)), "45 s");
+        assert_eq!(spoken(Duration::from_secs(180)), "3 min");
+        assert_eq!(spoken(Duration::from_secs(200)), "3 min 20 s");
+    }
+
+    fn powershell(script: &str) -> Command {
+        let mut command = child::hidden(Path::new("powershell.exe"));
+        command
+            .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    #[test]
+    fn a_step_within_its_limit_gives_its_output() -> Result<()> {
+        let out = run_within(&mut powershell("'hello'"), Duration::from_secs(60), "hello", "PowerShell", "saying hello")?;
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hello");
+        Ok(())
+    }
+
+    #[test]
+    fn a_step_past_its_limit_is_stopped_and_says_so() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let marker = dir.path().join("still-running.txt");
+        // Writes the marker only if it is still running 4 s after it started.
+        let script = format!(
+            "Start-Sleep -Seconds 4; Set-Content -LiteralPath '{}' -Value x",
+            marker.display()
+        );
+        let started = Instant::now();
+        let err = run_within(&mut powershell(&script), Duration::from_secs(1), "wait", "PowerShell", "waiting")
+            .expect_err("a step past its limit");
+        let took = started.elapsed();
+        assert_eq!(
+            err.to_string(),
+            "PowerShell was stopped after 1 s waiting, far longer than this file should take. It's read again in an hour, or as soon as the file changes."
+        );
+        assert!(was_stopped(&err.to_string()));
+        assert!(took < Duration::from_secs(3), "stopping it took {took:?}");
+        std::thread::sleep(Duration::from_secs(5));
+        assert!(!marker.exists(), "the step went on running after it was stopped");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires RW_TEST_FFMPEG pointing to FFmpeg"]
+    fn a_stopped_step_is_a_warning_on_the_file_and_the_rest_is_read() -> Result<()> {
+        let ffmpeg =
+            PathBuf::from(std::env::var_os("RW_TEST_FFMPEG").context("Set RW_TEST_FFMPEG.")?);
+        let dir = tempfile::tempdir()?;
+        let clip = dir.path().join("tone.mp4");
+        let made = child::hidden(&ffmpeg)
+            .args([
+                "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                "testsrc2=size=320x240:rate=30:duration=3", "-f", "lavfi", "-i",
+                "sine=frequency=440:duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a",
+                "aac", "-shortest",
+            ])
+            .arg(&clip)
+            .status()?;
+        ensure!(made.success(), "FFmpeg could not make the test clip.");
+        // Speech recognition gets no time at all: it's stopped, and the rest of the file is read.
+        let none = Limits {
+            step: Duration::from_secs(120),
+            floor: Duration::from_millis(1),
+            speech_percent: 0,
+            unknown_length: Duration::from_millis(1),
+        };
+        let cache = tempfile::tempdir()?;
+        let started = Instant::now();
+        let fields = extract_within(&clip, "video", Some(&ffmpeg), cache.path(), &none)?;
+        let warnings = fields["warnings"].to_string();
+        assert!(
+            warnings.contains("Windows speech recognition was stopped after 1 s listening for speech"),
+            "{warnings}"
+        );
+        assert_eq!(fields["transcript"]["status"], "unavailable");
+        assert_eq!(fields["poster"], "poster.jpg");
+        assert_eq!(fields["kind"], "video");
+        assert!(
+            fields["duration_ms"].as_u64().is_some_and(|ms| (2900..=3100).contains(&ms)),
+            "{fields}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(30), "{:?}", started.elapsed());
+        // The normal limits don't cut a normal read short.
+        let cache = tempfile::tempdir()?;
+        let fields = extract_within(&clip, "video", Some(&ffmpeg), cache.path(), &Limits::NORMAL)?;
+        assert!(!fields["warnings"].to_string().contains("was stopped"), "{fields}");
+        assert_ne!(fields["transcript"]["status"], "unavailable", "{fields}");
+        Ok(())
     }
 }

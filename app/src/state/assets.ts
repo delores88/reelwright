@@ -15,23 +15,71 @@ interface Bin {
   adding: string[];
   /** Dropped files something else on the film kept out (a make, the writer): named in the bin until an add works (0.8.0). */
   notAdded: string[];
+  /** What the film engine is doing in the bin's current call on the film, and since when (0.8.1); null when none runs. */
+  step: EngineStep | null;
+}
+/** A step the film engine reported (rw_studio::assets::Step): in words, with the limit it set itself for it, if any. */
+export interface EngineStep {
+  doing: string;
+  limitMs: number | null;
+  at: number;
 }
 export const [bins, setBins] = createStore<Record<string, Bin>>({});
 
 export const ASSET_WORD: Record<AssetKind, string> = { video: "Video", photo: "Photo", audio: "Audio", music: "Music", logo: "Logo", document: "Document", font: "Font", lut: "Color LUT", other: "File" };
 export const ASSET_ICON: Record<AssetKind, string> = { video: "video", photo: "image", audio: "mic2", music: "sound", logo: "image", document: "brief", font: "text", lut: "gear", other: "file" };
 
+/** A card in words: what went wrong, what happened, and what to try (the card's fix, timeline-ui's review 1). */
 const why = (e: unknown, fallback: string) => {
-  const err = e as { title?: string; detail?: string };
-  return err.title ? `${err.title}. ${err.detail ?? ""}`.trim() : fallback;
+  const err = e as { title?: string; detail?: string; fix?: string } | null;
+  return err?.title ? [`${err.title}.`, err.detail, err.fix].filter((s) => s?.trim()).join(" ") : fallback;
 };
-const EMPTY: Bin = { index: null, busy: false, error: null, adding: [], notAdded: [] };
+const EMPTY: Bin = { index: null, busy: false, error: null, adding: [], notAdded: [], step: null };
 const set = (path: string, b: Partial<Bin>) => setBins(path, (old) => ({ ...EMPTY, ...old, ...b }));
 
 /** The bin's calls on a film asked for and not yet done: while there are any, the dock's foot says "Working…". */
 const working: Record<string, number> = {};
 const begin = (path: string) => set(path, { busy: (working[path] = (working[path] ?? 0) + 1) > 0 });
-const end = (path: string) => set(path, { busy: (working[path] = Math.max(0, (working[path] ?? 1) - 1)) > 0 });
+const end = (path: string) => {
+  const busy = (working[path] = Math.max(0, (working[path] ?? 1) - 1)) > 0;
+  set(path, busy ? { busy } : { busy, step: null });
+};
+
+/**
+ * What the film engine is doing on a film (0.8.1): it reports each file and each step of reading it, and the host
+ * passes each on as "assets-step" (the browser preview sends the same on the window). The bin says so once a step has
+ * run a while, so a long read can be told from a stuck one; the host stops an engine that goes quiet past a step's limit.
+ */
+export const ASSET_STEP = "rw-assets-step";
+interface StepNote {
+  path: string;
+  doing: string;
+  limit_ms: number | null;
+}
+function heardStep(s: StepNote | undefined) {
+  if (!s?.path || !s.doing || !(working[s.path] > 0)) return;
+  // A long hash or copy says how far it has got as it goes (0.8.1): the same step, still going, keeps its clock.
+  const was = bins[s.path]?.step;
+  const limitMs = s.limit_ms ?? null;
+  set(s.path, { step: { doing: s.doing, limitMs, at: was && was.doing === s.doing && was.limitMs === limitMs ? was.at : Date.now() } });
+}
+if (typeof window !== "undefined") window.addEventListener(ASSET_STEP, (ev) => heardStep((ev as CustomEvent<StepNote>).detail));
+if (inTauri()) void import("@tauri-apps/api/event").then(({ listen }) => void listen<StepNote>("assets-step", (e) => heardStep(e.payload)));
+
+/** A limit in words, as the host says it: "45 s", "2 min", "2 min 23 s". */
+export function spokenLimit(ms: number): string {
+  const s = Math.max(1, Math.floor(ms / 1000));
+  const [m, r] = [Math.floor(s / 60), s % 60];
+  return m === 0 ? `${r} s` : r === 0 ? `${m} min` : `${m} min ${r} s`;
+}
+/** The bin's word on a step that has run a while: what, for how long, and when it's stopped if it doesn't end. */
+export function stillText(step: EngineStep, now: number): string {
+  const s = Math.max(0, Math.floor((now - step.at) / 1000));
+  const clock = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  return step.limitMs
+    ? `Still ${step.doing} (${clock}). If that takes more than ${spokenLimit(step.limitMs)}, it's stopped and the rest is read.`
+    : `Still ${step.doing} (${clock}).`;
+}
 
 /**
  * The bin's calls on a film run one at a time, in the order they were asked for (0.8.0). Each `rw assets` call holds
@@ -41,7 +89,11 @@ const end = (path: string) => set(path, { busy: (working[path] = Math.max(0, (wo
  */
 const turns: Record<string, Promise<void>> = {};
 function inTurn<T>(path: string, work: () => Promise<T>): Promise<T> {
-  const run = (turns[path] ?? Promise.resolve()).then(work);
+  // Each call starts with nothing said: the step and clock of the call before it are not this one's (0.8.1).
+  const run = (turns[path] ?? Promise.resolve()).then(() => {
+    set(path, { step: null });
+    return work();
+  });
   turns[path] = run.then(
     () => undefined,
     () => undefined,
@@ -61,11 +113,16 @@ function show(path: string, n: number, index: AssetIndex | null | undefined): bo
   if (n < (shownAt[path] ?? 0)) return true;
   if (!Array.isArray(index?.assets)) return false;
   shownAt[path] = n;
-  // A file the film's assets now list is no longer "not added yet", however it got there.
+  // A file the film's assets now list is no longer "not added yet", however it got there; unless another file of that
+  // name was already in the film when it was kept out: the list naming it then says nothing about the dropped file.
   const listed = new Set(index!.assets.map(nameOf));
-  set(path, { index, error: null, notAdded: (bins[path]?.notAdded ?? []).filter((nm) => !listed.has(nm)) });
+  const clash = clashed[path];
+  set(path, { index, error: null, notAdded: (bins[path]?.notAdded ?? []).filter((nm) => clash?.has(nm) || !listed.has(nm)) });
   return true;
 }
+/** Kept-out names another file of that name was already listed under when the drop was kept out (0.8.1): only adding
+ *  the dropped file, or an add of it that fails for another reason, takes them off the note. */
+const clashed: Record<string, Set<string>> = {};
 
 /** What the film session (0.4) made in the film's folder, by film: storyboards, stills, renders, music, notes. */
 export const [made, setMade] = createStore<Record<string, HarnessArtifact[]>>({});
@@ -144,6 +201,9 @@ export async function addDropped(path: string | null, list: FileList | File[]) {
   set(path, { adding: [...(bins[path]?.adding ?? []), ...names] });
   const added: string[] = [];
   const waiting: string[] = [];
+  /** What became of each file that was neither added nor kept out by a busy film: the bin keeps saying so (0.8.1). */
+  const failed: string[] = [];
+  const failedNames: string[] = [];
   try {
     // Each file's bytes go to the app's inbox first, outside the film's turn: copying a large file holds up no one.
     const ready: { name: string; staged: string }[] = [];
@@ -162,8 +222,19 @@ export async function addDropped(path: string | null, list: FileList | File[]) {
             if (!show(path, n, await addRetrying(path, r.staged))) void loadAssets(path);
             added.push(r.name);
           } catch (e) {
-            if (isBusy(e)) waiting.push(r.name);
-            else hooks.tell(`${r.name}: ${why(e, "it could not be added")}`);
+            if (isBusy(e)) {
+              waiting.push(r.name);
+              if ((bins[path]?.index?.assets ?? []).some((a) => nameOf(a) === r.name)) (clashed[path] ??= new Set()).add(r.name);
+            } else if ((e as { kind?: string } | null)?.kind === "assets_added") {
+              // The engine was stopped after the copy reached the film: the file is in, though the bin hasn't read it yet.
+              added.push(r.name);
+              hooks.tell(why(e, `${r.name} is in the film's assets folder.`));
+              failed.push(why(e, `${r.name} is in the film's assets folder.`));
+            } else {
+              hooks.tell(`${r.name}: ${why(e, "it could not be added")}`);
+              failed.push(`${r.name} was not added. ${why(e, "It could not be added.")}`);
+              failedNames.push(r.name);
+            }
           }
         }
       });
@@ -171,8 +242,10 @@ export async function addDropped(path: string | null, list: FileList | File[]) {
     const adding = [...(bins[path]?.adding ?? [])];
     for (const nm of names) if (adding.includes(nm)) adding.splice(adding.indexOf(nm), 1);
     // The note names every file kept out until that file is added: another file landing doesn't take it away.
-    const kept = [...new Set([...(bins[path]?.notAdded ?? []).filter((nm) => !added.includes(nm)), ...waiting])];
-    set(path, { adding, notAdded: kept });
+    // A file that has since been added, or whose add failed for a reason the bin now gives, is no longer "not added yet".
+    const kept = [...new Set([...(bins[path]?.notAdded ?? []).filter((nm) => !added.includes(nm) && !failedNames.includes(nm)), ...waiting])];
+    for (const nm of [...(clashed[path] ?? [])]) if (!kept.includes(nm) || added.includes(nm)) clashed[path].delete(nm);
+    set(path, failed.length ? { adding, notAdded: kept, error: failed.join(" ") } : { adding, notAdded: kept });
     end(path);
   }
   if (added.length) {

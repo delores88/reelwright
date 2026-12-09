@@ -27,12 +27,76 @@ const busyLeft = { n: 0 };
  * holds the film for `holdReadMs` (a scan that probes clips and listens for speech) and an add for `holdAddMs`, and any
  * asset call that finds the film held is refused as busy at once. `refuseAdds` adds are refused as if a make or the
  * writer held the film.
+ * 0.8.1: a held read or add reports `steps` as it starts, as the host passes on the engine's (rw_studio::assets::Step),
+ * and the next `stopReads` held reads and `stopAdds` held adds end the way the host ends an engine that went quiet;
+ * with `stopLanded`, a stopped add's copy had reached the film first (the file is in the folder, not yet read).
  */
-const lock = { holdReadMs: 0, holdAddMs: 0, refuseAdds: 0, held: new Set<string>(), refused: 0 };
-export function assetLock(o: { holdReadMs?: number; holdAddMs?: number; refuseAdds?: number }) {
+type PreviewStep = { doing: string; limit_ms: number | null };
+const lock = { holdReadMs: 0, holdAddMs: 0, refuseAdds: 0, held: new Set<string>(), refused: 0, steps: [] as PreviewStep[], stopReads: 0, stopAdds: 0, stopLanded: false };
+export function assetLock(o: { holdReadMs?: number; holdAddMs?: number; refuseAdds?: number; steps?: PreviewStep[]; stopReads?: number; stopAdds?: number; stopLanded?: boolean }) {
+  if (o.stopLanded != null) lock.stopLanded = o.stopLanded;
   if (o.holdReadMs != null) lock.holdReadMs = o.holdReadMs;
   if (o.holdAddMs != null) lock.holdAddMs = o.holdAddMs;
   if (o.refuseAdds != null) lock.refuseAdds = o.refuseAdds;
+  if (o.steps != null) lock.steps = o.steps;
+  if (o.stopReads != null) lock.stopReads = o.stopReads;
+  if (o.stopAdds != null) lock.stopAdds = o.stopAdds;
+}
+/** Hold the film for `ms` while reporting the steps, then answer, or end as stopped (rw_studio::assets::run_watched and
+ *  stopped): `adding` names an add's file, and `land` puts it in the folder when its copy got there before the stop. */
+function held<T>(path: string, ms: number, stop: boolean, answer: () => T, adding?: { name: string; staged: boolean; land: () => void }): Promise<T> {
+  // As the host: whether the name was taken in the film's assets folder before the add began.
+  const taken = !!adding && listOf(path).some((a) => a.file === `assets/${adding.name}`);
+  lock.held.add(path);
+  for (const st of lock.steps) window.dispatchEvent(new CustomEvent("rw-assets-step", { detail: { path, ...st } }));
+  const last = lock.steps.at(-1);
+  return new Promise((done, fail) =>
+    setTimeout(() => {
+      lock.held.delete(path);
+      if (!stop) return done(answer());
+      // A step with a limit gets it and a minute's grace; anything else the 10 min quiet.
+      const quiet = Math.max(1, Math.round((last?.limit_ms != null ? last.limit_ms + 60000 : 600000) / 1000));
+      const after = quiet < 60 ? `${quiet} s` : quiet % 60 ? `${Math.floor(quiet / 60)} min ${quiet % 60} s` : `${quiet / 60} min`;
+      const said = `It was ${last?.doing ?? "reading the film's assets"} and said nothing more for ${after}, so Reelwright stopped it.`;
+      const title = "The film engine stopped answering";
+      if (adding && taken)
+        return fail({
+          kind: "assets",
+          title,
+          detail: `${said} A file named ${adding.name} was already in the film's assets folder before this add.`,
+          fix: "Look at the assets folder again. If that's a different file, rename yours and add it again.",
+        });
+      if (adding && lock.stopLanded) {
+        adding.land();
+        return fail({
+          kind: "assets_added",
+          title,
+          detail: `${said} ${adding.name} is in the film's assets folder.`,
+          fix: `Look at the assets folder again to list it. If reading stops at ${adding.name} again, move it out of the film's assets folder.`,
+        });
+      }
+      // A drop was copied from the app's inbox on this computer's own drive; a picked file can be on another drive.
+      if (adding?.staged)
+        return fail({ kind: "assets", title, detail: said, fix: "Try again. If the film is on an external or network drive, check it's connected." });
+      if (adding)
+        return fail({
+          kind: "assets",
+          title,
+          detail: `${said} ${adding.name} was not added.`,
+          fix: "Try again. If it stops again, copy the file onto this computer's own drive, then add it from there.",
+        });
+      fail({
+        kind: "assets",
+        title,
+        detail: said,
+        // As the host: a step that named a file says to move that file out; the others (the folder, speech setup) don't.
+        fix:
+          last?.doing && last.doing !== "reading the film's assets" && !last.doing.startsWith("starting ")
+            ? "Try again. If it stops at the same file again, move that file out of the film's assets folder."
+            : "Try again.",
+      });
+    }, ms),
+  );
 }
 const busyError = () => {
   lock.refused++;
@@ -137,7 +201,8 @@ function add(path: string, name: string, size: number): AssetIndex {
   const file = `assets/${name}`;
   const list = listOf(path);
   const had = list.find((a) => a.file === file);
-  // An identical file is a successful retry; a different one with the name is refused, both kept.
+  // An identical file is a successful retry; a different one with the name is refused, both kept: the engine says
+  // "Another asset already uses the filename …", which the host shows as this card (rw_studio::assets::asset_error).
   if (had && had.size !== size) refuse("A different file already has that name", "The film keeps one file per name, and both are kept as they were.", "Rename your file, then add it again.");
   if (!had) {
     list.push(row(file, size));
@@ -223,17 +288,16 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
   if (cmd !== "tray_preferences" && lock.held.has(path)) throw busyError();
   switch (cmd) {
     case "assets_index":
-      if (lock.holdReadMs > 0) {
-        lock.held.add(path);
-        return new Promise((done) => setTimeout(() => (lock.held.delete(path), done(index(path))), lock.holdReadMs));
-      }
+      if (lock.holdReadMs > 0) return held(path, lock.holdReadMs, lock.stopReads > 0 && lock.stopReads-- > 0, () => index(path));
       return index(path);
     case "assets_add_pick":
       // The Windows picker is the app's; the preview picks this file (held like an add: the copy and the rescan).
-      if (lock.holdAddMs > 0) {
-        lock.held.add(path);
-        return new Promise((done) => setTimeout(() => (lock.held.delete(path), done(add(path, "picked-photo.jpg", 254000))), lock.holdAddMs));
-      }
+      if (lock.holdAddMs > 0)
+        return held(path, lock.holdAddMs, lock.stopAdds > 0 && lock.stopAdds-- > 0, () => add(path, "picked-photo.jpg", 254000), {
+          name: "picked-photo.jpg",
+          staged: false,
+          land: () => void add(path, "picked-photo.jpg", 254000),
+        });
       return add(path, "picked-photo.jpg", 254000);
     case "assets_add_staged": {
       const staged = String(args.staged ?? "");
@@ -242,10 +306,13 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
       const busy = new URLSearchParams(location.search).get("assetbusy");
       if (busy && (busy === "all" || busyLeft.n++ < Number(busy))) throw busyError();
       if (lock.refuseAdds > 0 && lock.refuseAdds--) throw busyError();
-      if (lock.holdAddMs > 0) {
-        lock.held.add(path);
-        return new Promise((done) => setTimeout(() => (lock.held.delete(path), done(add(path, staged.split("\\").pop() ?? "file", 1000 + staged.length))), lock.holdAddMs));
-      }
+      const name = staged.split("\\").pop() ?? "file";
+      if (lock.holdAddMs > 0)
+        return held(path, lock.holdAddMs, lock.stopAdds > 0 && lock.stopAdds-- > 0, () => add(path, name, 1000 + staged.length), {
+          name,
+          staged: true,
+          land: () => void add(path, name, 1000 + staged.length),
+        });
       return add(path, staged.split("\\").pop() ?? "file", 1000 + staged.length);
     }
     case "assets_remove": {

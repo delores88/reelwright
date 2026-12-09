@@ -32,16 +32,16 @@ A v2 scene whose id equals `timeline-v2` case-insensitively uses `render/<scene-
 ## Asset commands
 
 ```text
-rw assets index PROJECT [--ffmpeg EXE]
-rw assets add PROJECT SOURCE [--ffmpeg EXE]
-rw assets remove PROJECT --file assets/relative/name.ext --expected-id SHA256 [--ffmpeg EXE]
-rw assets restore PROJECT --file assets/name.ext [--ffmpeg EXE]
-rw assets forget PROJECT --file assets/name.ext [--ffmpeg EXE]
+rw assets index PROJECT [--ffmpeg EXE] [--steps]
+rw assets add PROJECT SOURCE [--ffmpeg EXE] [--steps]
+rw assets remove PROJECT --file assets/relative/name.ext --expected-id SHA256 [--ffmpeg EXE] [--steps]
+rw assets restore PROJECT --file assets/name.ext [--ffmpeg EXE] [--steps]
+rw assets forget PROJECT --file assets/name.ext [--ffmpeg EXE] [--steps]
 ```
 
 `index` creates the asset directory on first use and recursively scans regular files. `add` copies one host-selected local file to `assets/<basename>` then scans. An identical existing destination is a successful retry. A different file at that name gives an error and preserves both inputs. `remove` selects exactly one indexed pathname and verifies its current bytes against the reviewed hash. Other copies with the same hash stay available. Refuse removal of the last copy used by the current composition. A retry after removal returns the current index. If a filesystem change succeeds and index publication fails, report the failure and rescan on retry. Recheck the requested pathname even when an older index reports it missing. An external rename, edit or deletion is reconciled by the next scan. A missing referenced asset is a scene validation error.
 
-Every command returns one JSON object on stdout. Success is `{"ok":true,"index":Index,"originals":[Kept]}`. Persist only the inner Index. Usage errors exit 2. Operational errors exit 1 with `{"ok":false,"code":"film_error","message":"..."}`. A successful scan can include item-level diagnostics. The following complete record illustrates a spoken clip.
+Every command returns one JSON object on stdout. With `--steps` (0.8.1), lines `{"event":"asset_step","step":STEP,"file"?:"assets/…","limit_ms"?:N}` come first, one before each file (`file`, or `copy` before `add` copies it in) and each step of reading it (`speech_setup`, `probe`, `poster`, `sound`, `speech`), and the reply is the last line. Each of those steps is stopped at `limit_ms` and becomes a warning on that file; the limit grows with the clip's length. A file with a stopped step is not read again for an hour unless it or the tools change. Success is `{"ok":true,"index":Index,"originals":[Kept]}`. Persist only the inner Index. Usage errors exit 2. Operational errors exit 1 with `{"ok":false,"code":"film_error","message":"..."}`. A successful scan can include item-level diagnostics. The following complete record illustrates a spoken clip.
 
 ```json
 {

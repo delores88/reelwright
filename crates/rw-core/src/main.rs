@@ -66,6 +66,9 @@ struct AssetProject {
     project: PathBuf,
     #[arg(long)]
     ffmpeg: Option<PathBuf>,
+    /// Before each file and each step of reading it, print an asset_step line (rw_core::assets::report_steps).
+    #[arg(long)]
+    steps: bool,
 }
 
 #[derive(Subcommand)]
@@ -110,6 +113,9 @@ impl Assets {
             | Self::Forget { project: p, .. } => p,
         };
         child::contain_this_run()?;
+        if input.steps {
+            rw_core::assets::report_steps();
+        }
         let project = Project::open(&input.project)?;
         let installed = std::env::current_exe()?.with_file_name("ffmpeg.exe");
         let program = input.ffmpeg.as_deref().or_else(|| installed.is_file().then_some(installed.as_path()));

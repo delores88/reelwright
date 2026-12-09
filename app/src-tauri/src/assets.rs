@@ -30,16 +30,26 @@ fn warm_previews(app: &tauri::AppHandle, ffmpeg: Option<std::path::PathBuf>, fil
     });
 }
 
+/// Tell the bin what the film engine is doing on this film (0.8.1): "assets-step" with the film's path as the
+/// interface sent it, what the engine is doing in words, and the time limit it set for that step, if any.
+fn steps(app: tauri::AppHandle, path: String) -> impl FnMut(&assets::Step) + Send + 'static {
+    use tauri::Emitter;
+    move |s| {
+        let _ = app.emit("assets-step", serde_json::json!({ "path": path, "doing": s.doing, "limit_ms": s.limit_ms }));
+    }
+}
+
 /// Scan the film's assets folder and return its index (each row with `poster_media`).
 #[tauri::command]
 pub async fn assets_index(app: tauri::AppHandle, path: String) -> StudioResult<Value> {
     let _permit = ADMISSION.enter(work::EDIT)?;
     let root = library_root(&app)?;
     let places = places(&app);
+    let mut on_step = steps(app.clone(), path.clone());
     blocking(move || {
         let dir = intake::film_dir(&root, &path)?;
         let ff = ffmpeg(&places);
-        let index = assets::index(&tools::find(&places, "rw")?, ff.as_deref(), &dir)?;
+        let index = assets::index(&tools::find(&places, "rw")?, ff.as_deref(), &dir, &mut on_step)?;
         warm_previews(&app, ff, &dir, &index);
         Ok(index)
     })
@@ -57,6 +67,7 @@ pub async fn assets_add_pick(app: tauri::AppHandle, path: String) -> StudioResul
     let dialog = app.dialog().clone();
     // The picker opens in the user's Pictures folder (0.3.2), not wherever the app was started from.
     let start = app.path().picture_dir().ok().filter(|d| d.is_dir());
+    let mut on_step = steps(app.clone(), path.clone());
     blocking(move || {
         let dir = intake::film_dir(&root, &path)?;
         let mut picker = dialog.file().set_title("Add photos, clips, audio, music, logos or fonts to the film");
@@ -70,7 +81,7 @@ pub async fn assets_add_pick(app: tauri::AppHandle, path: String) -> StudioResul
         let ff = ffmpeg(&places);
         let mut last = None;
         for file in chosen.into_iter().take(64).filter_map(|f| f.into_path().ok()) {
-            last = Some(assets::add(&rw, ff.as_deref(), &dir, &file)?);
+            last = Some(assets::add(&rw, ff.as_deref(), &dir, &file, &mut on_step)?);
         }
         if let Some(index) = &last {
             warm_previews(&app, ff, &dir, index);
@@ -87,11 +98,12 @@ pub async fn assets_add_staged(app: tauri::AppHandle, path: String, staged: Stri
     let root = library_root(&app)?;
     let places = places(&app);
     let inbox = attach::inbox().ok_or_else(|| StudioError::new("io", "Reelwright could not find its data folder", "Windows did not say where LOCALAPPDATA is.", "Restart Reelwright."))?;
+    let mut on_step = steps(app.clone(), path.clone());
     blocking(move || {
         let dir = intake::film_dir(&root, &path)?;
         let source = assets::staged_source(&inbox, std::path::Path::new(&staged))?;
         let ff = ffmpeg(&places);
-        let index = assets::add(&tools::find(&places, "rw")?, ff.as_deref(), &dir, &source)?;
+        let index = assets::add_staged(&tools::find(&places, "rw")?, ff.as_deref(), &dir, &source, &mut on_step)?;
         warm_previews(&app, ff, &dir, &index);
         Ok(index)
     })
@@ -104,9 +116,10 @@ pub async fn assets_remove(app: tauri::AppHandle, path: String, file: String, ex
     let _permit = ADMISSION.enter(work::EDIT)?;
     let root = library_root(&app)?;
     let places = places(&app);
+    let mut on_step = steps(app.clone(), path.clone());
     blocking(move || {
         let dir = intake::film_dir(&root, &path)?;
-        assets::remove(&tools::find(&places, "rw")?, ffmpeg(&places).as_deref(), &dir, &file, &expected_id)
+        assets::remove(&tools::find(&places, "rw")?, ffmpeg(&places).as_deref(), &dir, &file, &expected_id, &mut on_step)
     })
     .await
 }
@@ -118,10 +131,11 @@ pub async fn assets_original(app: tauri::AppHandle, path: String, file: String, 
     let _permit = ADMISSION.enter(work::EDIT)?;
     let root = library_root(&app)?;
     let places = places(&app);
+    let mut on_step = steps(app.clone(), path.clone());
     blocking(move || {
         let dir = intake::film_dir(&root, &path)?;
         let ff = ffmpeg(&places);
-        let index = assets::original(&tools::find(&places, "rw")?, ff.as_deref(), &dir, &action, &file)?;
+        let index = assets::original(&tools::find(&places, "rw")?, ff.as_deref(), &dir, &action, &file, &mut on_step)?;
         if action == "restore" {
             warm_previews(&app, ff, &dir, &index);
         }

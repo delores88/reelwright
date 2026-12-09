@@ -6,9 +6,9 @@
 // only a view and a way in. The files added here are read-only, and Reelwright
 // keeps a second name for each (rw_core::originals): one deleted or replaced
 // outside the app is listed under the bin to put back, or let go to free its space.
-import { createEffect, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { mediaUrl, type HarnessArtifact } from "../engine";
-import { addDropped, addPicked, ASSET_ICON, askAbout, bins, heard, letGo, loadAssets, loadMade, made, metaOf, nameOf, notAddedText, putBack, removeAsset } from "../state/assets";
+import { addDropped, addPicked, ASSET_ICON, askAbout, bins, heard, letGo, loadAssets, loadMade, made, metaOf, nameOf, notAddedText, putBack, removeAsset, stillText } from "../state/assets";
 import { sizeText } from "../state/chat";
 import { film } from "../state/film";
 import { setConfirm } from "../shell/actions";
@@ -25,6 +25,14 @@ export function AssetsDock(props: { width: number }) {
   const bin = () => (film.path ? bins[film.path] : undefined);
   const list = () => bin()?.index?.assets ?? [];
   const kept = () => bin()?.index?.originals ?? [];
+  // A step the film engine has been on for a few seconds is named, with its clock (0.8.1).
+  const [now, setNow] = createSignal(Date.now());
+  const tick = window.setInterval(() => setNow(Date.now()), 1000);
+  onCleanup(() => window.clearInterval(tick));
+  const longStep = () => {
+    const step = bin()?.busy ? bin()?.step : null;
+    return step && now() - step.at >= 3000 ? step : null;
+  };
   // A file dropped in the bin is also new in the film's folder: list it once, in the bin.
   const madeList = () => {
     const inBin = new Set(list().map((a) => a.file));
@@ -63,6 +71,14 @@ export function AssetsDock(props: { width: number }) {
               <I n="plus" s="s" />
               {`Adding ${bin()!.adding.join(", ")}…`}
             </div>
+          </Show>
+          <Show when={longStep()}>
+            {(step) => (
+              <div class="snote" data-asset-reading>
+                <I n="clock" s="s" />
+                {stillText(step(), now())}
+              </div>
+            )}
           </Show>
           <Show when={bin()?.notAdded.length}>
             <div class="snote" data-asset-not-added>

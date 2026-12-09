@@ -14,8 +14,11 @@ use crate::{Result, StudioError, library, make, media};
 use serde_json::Value;
 use std::{
     ffi::OsString,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
+    sync::mpsc::{RecvTimeoutError, channel},
+    time::Duration,
 };
 
 fn arg(s: impl Into<OsString>) -> OsString {
@@ -102,22 +105,200 @@ pub fn staged_source(inbox: &Path, staged: &Path) -> Result<PathBuf> {
     Ok(file)
 }
 
+/// What the film engine says it is doing (`rw assets … --steps`, 0.8.1), in words for the dock, and the
+/// time limit the engine set itself for that step, if it set one.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Step {
+    pub doing: String,
+    pub limit_ms: Option<u64>,
+}
+
+/// How long the film engine may say nothing (0.8.1). The bin's calls on a film take turns, so an engine
+/// that never answers would hold every later drop, Add and Remove on that film. A step the engine
+/// announces with a limit gets that limit and `grace` (the engine stops the step itself at its limit and
+/// goes on); anything else (hashing a large file, copying it in, writing the index) gets `quiet`. A long
+/// read that keeps reporting its steps is never cut off.
+#[derive(Clone, Copy, Debug)]
+pub struct Watch {
+    pub quiet: Duration,
+    pub grace: Duration,
+}
+
+impl Watch {
+    pub const NORMAL: Watch = Watch { quiet: Duration::from_secs(10 * 60), grace: Duration::from_secs(60) };
+}
+
+/// A step in words: "listening for speech in shop/arrival.mp4".
+fn words(step: Option<&str>, file: Option<&str>) -> String {
+    let name = file.map(|f| f.strip_prefix("assets/").unwrap_or(f));
+    match (step, name) {
+        (Some("speech_setup"), _) => "starting Windows speech recognition".into(),
+        (Some("copy"), Some(n)) => format!("copying {n} into the film"),
+        (Some("remove"), Some(n)) => format!("checking {n} before removing it"),
+        (Some("restore"), Some(n)) => format!("putting back the original of {n}"),
+        (Some("poster"), Some(n)) => format!("making a preview picture of {n}"),
+        (Some("sound"), Some(n)) => format!("decoding the sound of {n}"),
+        (Some("speech"), Some(n)) => format!("listening for speech in {n}"),
+        (_, Some(n)) => format!("reading {n}"),
+        _ => "reading the film's assets".into(),
+    }
+}
+
+/// A time in words: "45 s", "11 min", "1 min 30 s".
+fn spoken(d: Duration) -> String {
+    let s = d.as_secs().max(1);
+    match (s / 60, s % 60) {
+        (0, s) => format!("{s} s"),
+        (m, 0) => format!("{m} min"),
+        (m, s) => format!("{m} min {s} s"),
+    }
+}
+
+enum Heard {
+    /// The engine ended: its status and its last JSON line that was not a step.
+    Done { status: ExitStatus, last: Value },
+    /// The engine said nothing for `after` while `doing` (on `file`, if it named one), and was stopped.
+    Silent { doing: String, after: Duration, file: Option<String> },
+}
+
+/// Start the engine and listen to it, line by line, as `Watch` says; `on_step` hears each step.
+fn watch(call: &mut Command, w: Watch, on_step: &mut dyn FnMut(&Step)) -> std::io::Result<Heard> {
+    let mut child = call.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let stdout = child.stdout.take().ok_or_else(|| std::io::Error::other("no engine output"))?;
+    let (tx, rx) = channel::<String>();
+    std::thread::spawn(move || {
+        let (mut reader, mut line) = (BufReader::new(stdout), Vec::new());
+        loop {
+            line.clear();
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if tx.send(String::from_utf8_lossy(&line).into_owned()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    let (mut file, mut doing, mut allowed, mut last) = (None::<String>, words(None, None), w.quiet, Value::Null);
+    loop {
+        match rx.recv_timeout(allowed) {
+            Ok(line) => {
+                let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { continue };
+                if v["event"] != "asset_step" {
+                    last = v;
+                    continue;
+                }
+                if let Some(f) = v["file"].as_str() {
+                    file = Some(f.to_owned());
+                }
+                let step = Step { doing: words(v["step"].as_str(), file.as_deref()), limit_ms: v["limit_ms"].as_u64() };
+                allowed = step.limit_ms.map_or(w.quiet, |ms| Duration::from_millis(ms).saturating_add(w.grace));
+                on_step(&step);
+                doing = step.doing;
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                // rw holds the only handle to its job, so ending rw ends FFmpeg and the speech host with it.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ok(Heard::Silent { doing, after: allowed, file });
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    Ok(Heard::Done { status: child.wait()?, last })
+}
+
+/// An add the bin asked for, so a stopped add can say what it left: the file it copies in, whether the app staged it
+/// first (a drop, copied into the app's inbox on this computer's own drive), and whether a file of its name was in the
+/// film's assets folder before it began.
+#[derive(Clone, Copy)]
+struct Adding<'a> {
+    source: &'a Path,
+    staged: bool,
+    taken: bool,
+}
+
+impl<'a> Adding<'a> {
+    /// Looked at just before rw starts (timeline-ui's review 3). rw publishes its copy whole, and only under a free
+    /// name, so a file of this name there after a stop, and not before, is this add's copy, unless something outside
+    /// Reelwright put one there in the meantime.
+    fn new(film: &Path, source: &'a Path, staged: bool) -> Self {
+        let taken = source.file_name().is_some_and(|n| std::fs::symlink_metadata(film.join("assets").join(n)).is_ok());
+        Self { source, staged, taken }
+    }
+}
+
 /// Run one `rw assets …` call: its index, with poster references, or the engine's message as a card.
-fn run(rw: &Path, film: &Path, args: Vec<OsString>, what: &str) -> Result<Value> {
+fn run(rw: &Path, film: &Path, mut args: Vec<OsString>, what: &str, adding: Option<Adding>, on_step: &mut dyn FnMut(&Step)) -> Result<Value> {
+    args.push(arg("--steps"));
     let mut call = Command::new(rw);
     call.args(args);
     make::hide(&mut call);
-    let out = call.stdout(Stdio::piped()).stderr(Stdio::null()).output().map_err(|e| {
+    run_watched(&mut call, rw, film, what, adding, Watch::NORMAL, on_step)
+}
+
+/// The card for an engine that was stopped, saying what the stop left (timeline-core's review L1, timeline-ui's 2, 3
+/// and 9). rw stages an added file's copy in the film's folder and publishes it whole, never over a file already
+/// there, so a stopped add put the file in the film's assets folder only if its name was free when the add began and
+/// a file of the added file's size is there now; otherwise nothing of it went in.
+fn stopped(film: &Path, adding: Option<Adding>, file: Option<&str>, said: String) -> StudioError {
+    const TITLE: &str = "The film engine stopped answering";
+    if let Some(a) = adding {
+        let name = a.source.file_name().map_or_else(|| "The file".into(), |n| n.to_string_lossy().into_owned());
+        if a.taken {
+            return StudioError::new(
+                "assets",
+                TITLE,
+                format!("{said} A file named {name} was already in the film's assets folder before this add."),
+                "Look at the assets folder again. If that's a different file, rename yours and add it again.",
+            );
+        }
+        let size = |p: &Path| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len());
+        if size(&film.join("assets").join(&name)).is_some_and(|n| Some(n) == size(a.source)) {
+            return StudioError::new(
+                "assets_added",
+                TITLE,
+                format!("{said} {name} is in the film's assets folder."),
+                format!("Look at the assets folder again to list it. If reading stops at {name} again, move it out of the film's assets folder."),
+            );
+        }
+        // Not copied in. A drop's copy is made from the app's inbox, on this computer's own drive, so its stop points at
+        // the drive the film is on; a picked file can itself be on another drive.
+        return if a.staged {
+            // The bin's line for a drop already says it was not added.
+            StudioError::new("assets", TITLE, said, "Try again. If the film is on an external or network drive, check it's connected.")
+        } else {
+            StudioError::new(
+                "assets",
+                TITLE,
+                format!("{said} {name} was not added."),
+                "Try again. If it stops again, copy the file onto this computer's own drive, then add it from there.",
+            )
+        };
+    }
+    let fix = if file.is_some() { "Try again. If it stops at the same file again, move that file out of the film's assets folder." } else { "Try again." };
+    StudioError::new("assets", TITLE, said, fix)
+}
+
+fn run_watched(call: &mut Command, rw: &Path, film: &Path, what: &str, adding: Option<Adding>, w: Watch, on_step: &mut dyn FnMut(&Step)) -> Result<Value> {
+    let heard = watch(call, w, on_step).map_err(|e| {
         StudioError::new("engine", "The film engine could not start", format!("Starting {} failed: {e}.", library::display(rw)), "Reinstall Reelwright, or check engine.json.")
     })?;
-    let last = String::from_utf8_lossy(&out.stdout).lines().rev().find_map(|l| serde_json::from_str::<Value>(l.trim()).ok()).unwrap_or(Value::Null);
-    if out.status.success() && last["ok"] == true {
+    let (status, last) = match heard {
+        Heard::Done { status, last } => (status, last),
+        Heard::Silent { doing, after, file } => {
+            let said = format!("It was {doing} and said nothing more for {}, so Reelwright stopped it.", spoken(after));
+            return Err(stopped(film, adding, file.as_deref(), said));
+        }
+    };
+    if status.success() && last["ok"] == true {
         let mut index = with_posters(film, last["index"].clone());
         // The originals deleted or replaced outside the app, which the bin offers to put back.
         index["originals"] = if last["originals"].is_array() { last["originals"].clone() } else { serde_json::json!([]) };
         return Ok(index);
     }
-    if out.status.code() == Some(2) {
+    if status.code() == Some(2) {
         // A usage error: this film engine does not know `rw assets` yet.
         return Err(StudioError::new("engine", "This film engine has no asset bin yet", "The asset commands arrive with the 0.3 film engine.", "Update Reelwright, then try again."));
     }
@@ -141,7 +322,9 @@ fn asset_error(what: &str, message: &str) -> StudioError {
     if m.contains("another film operation is using this project") {
         return make::engine_error("busy", message);
     }
-    if m.contains("different file") || m.contains("already exists") {
+    // The engine refuses a different file under a name already in the film with "Another asset already uses the
+    // filename …" (rw-core's import_file); without this it read as "The film could not be made" and "Make it again".
+    if m.contains("already uses the filename") || m.contains("different file") || m.contains("already exists") {
         return StudioError::new("assets", "A different file already has that name", "The film keeps one file per name, and both are kept as they were.", "Rename your file, then add it again.");
     }
     if m.contains("used by the current composition") || m.contains("last copy") {
@@ -159,25 +342,34 @@ fn asset_error(what: &str, message: &str) -> StudioError {
     make::engine_error("assets", &format!("{what}: {message}"))
 }
 
+// Each call below tells `on_step` what the engine is doing as it goes (`Step`), and stops an engine that
+// says nothing for longer than `Watch::NORMAL` allows.
+
 /// Scan the film's `assets` folder (creating it on first use) and return the index.
-pub fn index(rw: &Path, ffmpeg: Option<&Path>, film: &Path) -> Result<Value> {
-    run(rw, film, index_args(film, ffmpeg)?, "The film's assets could not be read")
+pub fn index(rw: &Path, ffmpeg: Option<&Path>, film: &Path, on_step: &mut dyn FnMut(&Step)) -> Result<Value> {
+    run(rw, film, index_args(film, ffmpeg)?, "The film's assets could not be read", None, on_step)
 }
 
-/// Copy one file into the film's assets and return the new index.
-pub fn add(rw: &Path, ffmpeg: Option<&Path>, film: &Path, source: &Path) -> Result<Value> {
-    run(rw, film, add_args(film, source, ffmpeg)?, "The file could not be added")
+/// Copy one picked file into the film's assets and return the new index.
+pub fn add(rw: &Path, ffmpeg: Option<&Path>, film: &Path, source: &Path, on_step: &mut dyn FnMut(&Step)) -> Result<Value> {
+    run(rw, film, add_args(film, source, ffmpeg)?, "The file could not be added", Some(Adding::new(film, source, false)), on_step)
+}
+
+/// Copy one dropped file into the film's assets, by its copy in the app's inbox (`staged_source`), and return the new
+/// index.
+pub fn add_staged(rw: &Path, ffmpeg: Option<&Path>, film: &Path, source: &Path, on_step: &mut dyn FnMut(&Step)) -> Result<Value> {
+    run(rw, film, add_args(film, source, ffmpeg)?, "The file could not be added", Some(Adding::new(film, source, true)), on_step)
 }
 
 /// Put a kept original back in the film's assets (`restore`), or let it go (`forget`).
-pub fn original(rw: &Path, ffmpeg: Option<&Path>, film: &Path, action: &str, file: &str) -> Result<Value> {
+pub fn original(rw: &Path, ffmpeg: Option<&Path>, film: &Path, action: &str, file: &str, on_step: &mut dyn FnMut(&Step)) -> Result<Value> {
     let what = if action == "restore" { "The original could not be put back" } else { "The original could not be let go" };
-    run(rw, film, original_args(action, film, file, ffmpeg)?, what)
+    run(rw, film, original_args(action, film, file, ffmpeg)?, what, None, on_step)
 }
 
 /// Take one indexed file out of the film's assets (checked against the id the bin showed).
-pub fn remove(rw: &Path, ffmpeg: Option<&Path>, film: &Path, file: &str, expected_id: &str) -> Result<Value> {
-    run(rw, film, remove_args(film, file, expected_id, ffmpeg)?, "The file could not be removed")
+pub fn remove(rw: &Path, ffmpeg: Option<&Path>, film: &Path, file: &str, expected_id: &str, on_step: &mut dyn FnMut(&Step)) -> Result<Value> {
+    run(rw, film, remove_args(film, file, expected_id, ffmpeg)?, "The file could not be removed", None, on_step)
 }
 
 #[cfg(test)]
@@ -254,9 +446,192 @@ mod tests {
         assert!(out["assets"][2]["poster_media"].is_null());
     }
 
+    /// The engine's own words, exactly as `rw assets add` sends them for a different file under a name the film already
+    /// has (pinned by rw-core's CLI test `a_different_file_under_a_taken_name_is_refused_in_the_engines_words`).
+    #[test]
+    fn the_engines_clash_refusal_is_the_clash_card() {
+        let card = asset_error("The file could not be added", r#"Another asset already uses the filename "notes.txt"."#);
+        assert_eq!(card.kind, "assets");
+        assert_eq!(card.title, "A different file already has that name");
+        assert_eq!(card.detail, "The film keeps one file per name, and both are kept as they were.");
+        assert_eq!(card.fix, "Rename your file, then add it again.");
+    }
+
     #[test]
     fn engine_refusals_read_plainly() {
         assert_eq!(asset_error("x", "destination assets/a.jpg exists with different file bytes").title, "A different file already has that name");
         assert_eq!(asset_error("x", "refusing to remove the last copy used by the current composition").title, "The film still uses this file");
+    }
+
+    /// A stand-in film engine: PowerShell running `script`, which writes lines as `rw assets … --steps` does.
+    fn engine(script: &str) -> Command {
+        let mut call = Command::new("powershell.exe");
+        call.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script]);
+        make::hide(&mut call);
+        call
+    }
+
+    const REPLY: &str = r#"[Console]::Out.WriteLine('{"ok":true,"index":{"version":1,"assets":[]},"originals":[]}')"#;
+
+    fn step_line(json: &str) -> String {
+        format!("[Console]::Out.WriteLine('{json}'); [Console]::Out.Flush()")
+    }
+
+    /// Whether the process with this id is still running (`tasklist` lists it).
+    fn running(pid: u32) -> bool {
+        let out = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+    }
+
+    #[test]
+    fn an_engine_that_goes_quiet_past_its_steps_limit_is_stopped_and_the_card_says_where() {
+        let temp = tempfile::tempdir().unwrap();
+        let pid = temp.path().join("pid.txt");
+        // Writes its own process id, announces a 500 ms step on a clip, then hangs for 30 s.
+        let script = format!(
+            "Set-Content -LiteralPath '{}' -Value $PID; {}; {}; Start-Sleep -Seconds 30; {REPLY}",
+            pid.display(),
+            step_line(r#"{"event":"asset_step","step":"file","file":"assets/shop/arrival.mp4"}"#),
+            step_line(r#"{"event":"asset_step","step":"speech","limit_ms":500}"#),
+        );
+        let mut heard = Vec::new();
+        let started = std::time::Instant::now();
+        let watch = Watch { quiet: Duration::from_secs(60), grace: Duration::from_millis(500) };
+        let err = run_watched(&mut engine(&script), Path::new("rw.exe"), temp.path(), "x", None, watch, &mut |s| heard.push(s.clone()))
+            .expect_err("a quiet engine is stopped");
+        let took = started.elapsed();
+        // Timeline-core's review T1: the engine itself is gone the moment the watch gives up on it, not 30 s later.
+        let pid: u32 = std::fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
+        assert!(!running(pid), "the engine (process {pid}) is still running after it was stopped");
+        assert!(took < Duration::from_secs(5), "stopping it took {took:?}");
+        assert_eq!(err.kind, "assets");
+        assert_eq!(err.title, "The film engine stopped answering");
+        assert_eq!(err.detail, "It was listening for speech in shop/arrival.mp4 and said nothing more for 1 s, so Reelwright stopped it.");
+        assert_eq!(
+            heard,
+            [
+                Step { doing: "reading shop/arrival.mp4".into(), limit_ms: None },
+                Step { doing: "listening for speech in shop/arrival.mp4".into(), limit_ms: Some(500) },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_long_read_that_keeps_reporting_its_steps_is_not_cut_off() {
+        let temp = tempfile::tempdir().unwrap();
+        // Silent for 6 s, past the 4 s `quiet`, but inside the 8 s limit of the step it announced.
+        let script = format!(
+            "{}; Start-Sleep -Seconds 6; {}; {REPLY}",
+            step_line(r#"{"event":"asset_step","step":"speech","limit_ms":8000}"#),
+            step_line(r#"{"event":"asset_step","step":"file","file":"assets/b.wav"}"#),
+        );
+        let mut heard = 0;
+        let watch = Watch { quiet: Duration::from_secs(4), grace: Duration::from_secs(1) };
+        let index = run_watched(&mut engine(&script), Path::new("rw.exe"), temp.path(), "x", None, watch, &mut |_| heard += 1).expect("the read ends");
+        assert_eq!(index["assets"], serde_json::json!([]));
+        assert_eq!(index["originals"], serde_json::json!([]));
+        assert_eq!(heard, 2);
+    }
+
+    #[test]
+    fn an_engine_that_says_nothing_at_all_gets_the_quiet_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let watch = Watch { quiet: Duration::from_secs(2), grace: Duration::from_secs(60) };
+        let started = std::time::Instant::now();
+        let err = run_watched(&mut engine("Start-Sleep -Seconds 30"), Path::new("rw.exe"), temp.path(), "x", None, watch, &mut |_| ())
+            .expect_err("a silent engine is stopped");
+        assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+        assert_eq!(err.detail, "It was reading the film's assets and said nothing more for 2 s, so Reelwright stopped it.");
+        assert_eq!(err.fix, "Try again.", "with no file named there's no file to move");
+        assert_eq!(spoken(Duration::from_secs(660)), "11 min");
+        assert_eq!(spoken(Duration::from_secs(90)), "1 min 30 s");
+    }
+
+    /// Timeline-core's review M1, as the Studio sees it: a hash or copy has no limit of its own, so the watch allows it
+    /// `quiet` between lines. Read on a slow disk for longer than that, it is not stopped while it keeps saying how far
+    /// it has got (rw-core's progress lines, every GiB or 30 s); the same read, silent, is stopped.
+    #[test]
+    fn a_hash_slowed_past_the_quiet_limit_is_not_stopped_while_it_says_how_far_it_has_got() {
+        let temp = tempfile::tempdir().unwrap();
+        let watch = Watch { quiet: Duration::from_secs(2), grace: Duration::from_secs(60) };
+        let start = step_line(r#"{"event":"asset_step","step":"file","file":"assets/long-take.mov"}"#);
+        let progress: Vec<String> = (1..=6)
+            .map(|i| format!("Start-Sleep -Milliseconds 900; {}", step_line(&format!(r#"{{"event":"asset_step","step":"file","file":"assets/long-take.mov","done_bytes":{},"bytes":6442450944}}"#, i << 30))))
+            .collect();
+        let saying = format!("{start}; {}; {REPLY}", progress.join("; "));
+        let started = std::time::Instant::now();
+        let mut heard = Vec::new();
+        let index = run_watched(&mut engine(&saying), Path::new("rw.exe"), temp.path(), "x", None, watch, &mut |s| heard.push(s.clone()))
+            .expect("a slow read that says how far it has got is not stopped");
+        assert!(started.elapsed() > Duration::from_millis(5400), "the read was not slower than the quiet limit: {:?}", started.elapsed());
+        assert_eq!(index["assets"], serde_json::json!([]));
+        assert_eq!(heard.len(), 7);
+        assert!(heard.iter().all(|s| s.doing == "reading long-take.mov" && s.limit_ms.is_none()), "{heard:?}");
+
+        let silent = format!("{start}; Start-Sleep -Milliseconds 5400; {REPLY}");
+        let err = run_watched(&mut engine(&silent), Path::new("rw.exe"), temp.path(), "x", None, watch, &mut |_| ())
+            .expect_err("the same read, silent, is stopped");
+        assert_eq!(err.detail, "It was reading long-take.mov and said nothing more for 2 s, so Reelwright stopped it.");
+    }
+
+    /// Timeline-core's review L1 and timeline-ui's 2, 3 and 9: a stopped add's card says what the stop left, and what
+    /// to try. rw publishes the copy whole and never over a file already there, so the file is in the film's assets
+    /// folder only if its name was free when the add began and a file of the added file's size is there now.
+    #[test]
+    fn a_stopped_add_says_whether_the_file_reached_the_film() {
+        let temp = tempfile::tempdir().unwrap();
+        let film = temp.path().join("Film");
+        std::fs::create_dir_all(film.join("assets")).unwrap();
+        let source = temp.path().join("clip.mov");
+        std::fs::write(&source, b"0123456789").unwrap();
+        let watch = Watch { quiet: Duration::from_secs(1), grace: Duration::from_secs(60) };
+        // The stand-in engine announces the copy, publishes it if `lands` (as rw does, under the name that was free),
+        // then says nothing more.
+        let quiet = |lands: bool| {
+            let publish = if lands {
+                format!("[IO.File]::WriteAllText('{}', '0123456789'); ", film.join("assets").join("clip.mov").display())
+            } else {
+                String::new()
+            };
+            format!("{}; {publish}Start-Sleep -Seconds 30", step_line(r#"{"event":"asset_step","step":"copy","file":"assets/clip.mov"}"#))
+        };
+        let stop = |staged: bool, lands: bool| {
+            let adding = Adding::new(&film, &source, staged);
+            run_watched(&mut engine(&quiet(lands)), Path::new("rw.exe"), &film, "x", Some(adding), watch, &mut |_| ()).expect_err("stopped")
+        };
+        let said = "It was copying clip.mov into the film and said nothing more for 1 s, so Reelwright stopped it.";
+
+        // A picked file not copied in: it may be on a slow or unplugged drive of its own.
+        let err = stop(false, false);
+        assert_eq!(err.kind, "assets");
+        assert_eq!(err.detail, format!("{said} clip.mov was not added."));
+        assert_eq!(err.fix, "Try again. If it stops again, copy the file onto this computer's own drive, then add it from there.");
+        // A drop not copied in: its copy was made from the app's inbox on this computer's own drive, so the stop is
+        // about the drive the film is on. The bin's line already says it was not added.
+        let err = stop(true, false);
+        assert_eq!(err.kind, "assets");
+        assert_eq!(err.detail, said);
+        assert_eq!(err.fix, "Try again. If the film is on an external or network drive, check it's connected.");
+
+        // The copy was published before the stop: it's in the film.
+        let err = stop(true, true);
+        assert_eq!(err.kind, "assets_added");
+        assert_eq!(err.detail, format!("{said} clip.mov is in the film's assets folder."));
+        assert_eq!(err.fix, "Look at the assets folder again to list it. If reading stops at clip.mov again, move it out of the film's assets folder.");
+
+        // timeline-ui's probe: a different file of that name and size was there before the add. It is not this add's,
+        // and rw never copies over it.
+        std::fs::write(film.join("assets/clip.mov"), b"9876543210").unwrap();
+        let err = stop(true, false);
+        assert_eq!(err.kind, "assets");
+        assert_eq!(err.detail, format!("{said} A file named clip.mov was already in the film's assets folder before this add."));
+        assert_eq!(err.fix, "Look at the assets folder again. If that's a different file, rename yours and add it again.");
+
+        // Not an add, with a file named: that file is the one to move out.
+        let read = format!("{}; Start-Sleep -Seconds 30", step_line(r#"{"event":"asset_step","step":"file","file":"assets/clip.mov"}"#));
+        let err = run_watched(&mut engine(&read), Path::new("rw.exe"), &film, "x", None, watch, &mut |_| ()).expect_err("stopped");
+        assert_eq!(err.fix, "Try again. If it stops at the same file again, move that file out of the film's assets folder.");
+        assert_eq!(words(Some("remove"), Some("assets/clip.mov")), "checking clip.mov before removing it");
+        assert_eq!(words(Some("restore"), Some("assets/clip.mov")), "putting back the original of clip.mov");
     }
 }

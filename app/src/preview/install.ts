@@ -569,7 +569,7 @@ export function installPreview() {
     /** Every Director text sent (with its preamble) and every tray and asset call (preview/tray.ts). */
     tray: () => trayp.previewTray(),
     /** The film engine's lock on a film's assets: hold each index read for a while, or refuse the next adds as busy. */
-    assetLock: (o: { holdReadMs?: number; holdAddMs?: number; refuseAdds?: number }) => trayp.assetLock(o),
+    assetLock: (o: Parameters<typeof trayp.assetLock>[0]) => trayp.assetLock(o),
     /** A chat deletes an original in assets/, or writes another file in its place (rw_core::originals). */
     outsideChange: (path: string, file: string, how: "deleted" | "changed") => trayp.outsideChange(path, file, how),
     /** Every timeline and transcript call with its answer, and the edit as it is now (preview/transcript.ts). */
