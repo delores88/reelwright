@@ -10,7 +10,7 @@ import { commit, committed, ed, view } from "./edit";
 import * as ops from "./editops";
 import { flush, onEdit, target } from "./clipfx";
 import { appSetting, fin, setFin, type Edits } from "./finish";
-import { changedPaths, handOf, keptWords, merged, removedWords, spot, type Part, withHand } from "./byhand";
+import { changedPaths, handOf, keptWords, merged, notKeptWords, releasedWords, removedWords, spot, type Part, withHand } from "./byhand";
 
 const fxOf = (it: TlItem | null | undefined): Record<string, unknown> => {
   const fx = (it as { effects?: unknown } | null | undefined)?.effects;
@@ -108,17 +108,23 @@ const [kept, setKept] = createSignal<Kept[]>([]);
 /** The quiet notes for the values the app kept, newest event's only. */
 export const keptNotes = kept;
 
-/** Show what the app kept (the `rw-kept-by-hand` event): one line per dock, and one in the Edit
- * dock for items set by hand that the chat's write took away. */
+/** Show what the app kept (the `rw-kept-by-hand` event), one quiet line each in the dock the value
+ * belongs to: what it kept; what it couldn't put back, and why; what the chat took over (released);
+ * and, in the Edit dock, items set by hand that the chat's write took away. */
 export function showKept(e: KeptByHand) {
   const gone = e.replaced ?? [];
-  if (!ed.path || e.path !== ed.path || (!e.kept.length && !gone.length)) return;
-  const by = new Map<Kept["part"], KeptByHand["kept"]>();
-  for (const k of e.kept) {
-    const part = spot(k.field)?.part ?? "item";
-    by.set(part, [...(by.get(part) ?? []), k]);
-  }
-  const notes: Kept[] = [...by].map(([part, ks]) => ({ part, text: keptWords(ks), items: [...new Set(ks.map((k) => k.item))] }));
+  const notKept = e.not_kept ?? [];
+  const released = e.released ?? [];
+  if (!ed.path || e.path !== ed.path || (!e.kept.length && !notKept.length && !released.length && !gone.length)) return;
+  const byPart = <T extends { item: string; field: string }>(list: T[], words: (l: T[]) => string): Kept[] => {
+    const by = new Map<Kept["part"], T[]>();
+    for (const k of list) {
+      const part = spot(k.field)?.part ?? "item";
+      by.set(part, [...(by.get(part) ?? []), k]);
+    }
+    return [...by].map(([part, ks]) => ({ part, text: words(ks), items: [...new Set(ks.map((k) => k.item))] }));
+  };
+  const notes: Kept[] = [...byPart(e.kept, keptWords), ...byPart(notKept, notKeptWords), ...byPart(released, releasedWords)];
   if (gone.length) notes.push({ part: "item", text: removedWords(gone), items: gone.map((g) => g.item) });
   setKept(notes);
 }

@@ -1056,7 +1056,10 @@ function setSpeed(id: string, s: number) {
     if (after && c.at + (out - c.in) / s > after.at + EPS) out = c.in + (after.at - c.at) * s;
     const was = c.speed || 1;
     next = ops.setItem(next, c.id, { speed: s, out });
-    if (was !== s) next = markHand(next, c.id, ["item.speed"]);
+    // A speed that would run into the next clip trims the end: both are the user's one change, so
+    // the chat's write can't take one back without the other.
+    const paths = [...(was !== s ? ["item.speed"] : []), ...(Math.abs(out - c.out) > EPS ? ["item.out"] : [])];
+    if (paths.length) next = markHand(next, c.id, paths);
   }
   commit(next);
 }

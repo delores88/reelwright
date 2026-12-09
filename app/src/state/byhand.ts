@@ -102,6 +102,7 @@ const ITEM_LABELS: Record<string, [string, (v: unknown) => string]> = {
   "item.anim": ["Animation", (v) => ({ none: "None", fade: "Fade", slide: "Slide" })[String(v)] ?? String(v)],
   "item.opacity": ["Opacity", (v) => `${Math.round(n(v) * 100)}%`],
   "item.duration": ["Length", secs],
+  "item.out": ["End in the source", secs],
   "item.source": ["File", (v) => String(v ?? "").split(/[/\u005c]/).pop() ?? ""],
 };
 
@@ -166,9 +167,54 @@ export function keptWords(kept: { field: string; value: unknown }[]): string {
 }
 
 /**
- * Items with values set by hand that a chat write took away: "The chat removed 2 clips and a title
- * you'd adjusted by hand. Edit > Undo takes back its change." The watcher can't tell a deletion from
- * a replacement (an id it knew is gone), so "removed"; Undo takes back the chat's whole write.
+ * "Speed at 50% and Clean up at 100%": the values named, each with how it shows in the docks. With
+ * "was", a value the write changed says what it was ("Clean up (was 100%)"); one it left as it was
+ * is named alone.
+ */
+function listed(ks: { field: string; value: unknown; changed?: boolean }[], with_: "at" | "was"): string {
+  const parts = [
+    ...new Set(
+      ks.map((k) => {
+        const d = describe(k.field, k.value);
+        if (!d.shown || (with_ === "was" && k.changed === false)) return d.label;
+        return with_ === "at" ? `${d.label} at ${d.shown}` : `${d.label} (was ${d.shown})`;
+      }),
+    ),
+  ];
+  return parts.length <= 1 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+}
+
+/**
+ * Values set by hand that the chat changed and the app couldn't put back, because the edit wouldn't
+ * work with them (the engine's reason, naming clips as the docks do), one sentence per reason:
+ * "Couldn't put back your Speed at 50%: On track V1, B.mov at 00:00:03:00 overlaps A.mov at
+ * 00:00:00:00 by 1.00 s; … Edit > Undo takes back the chat's change."
+ */
+export function notKeptWords(ks: { field: string; value: unknown; why: string }[]): string {
+  if (!ks.length) return "";
+  const byWhy = new Map<string, typeof ks>();
+  for (const k of ks) byWhy.set(k.why.trim(), [...(byWhy.get(k.why.trim()) ?? []), k]);
+  const said = [...byWhy].map(([why, l]) => `Couldn't put back your ${listed(l, "at")}: ${why}${/[.!?]$/.test(why) ? "" : "."}`);
+  return `${said.join(" ")} Edit > Undo takes back the chat's change.`;
+}
+
+/**
+ * Paths set by hand that the chat's write took off the list: from now on the chat sets them. The
+ * user may have asked for that; or the chat rewrote the edit without the list, or wrote from what it
+ * read before the user's change, which look the same. "The chat took over your Clean up (was 100%)", or
+ * "your Clean up" when the write left the value as it was.
+ */
+export function releasedWords(rs: { field: string; value: unknown; changed?: boolean }[]): string {
+  if (!rs.length) return "";
+  return `The chat took over your ${listed(rs, "was")}. Edit > Undo takes back its change.`;
+}
+
+/**
+ * Items with values set by hand that a chat write took away: "The chat removed or replaced 2 clips
+ * and a title you'd adjusted by hand. Edit > Undo takes back its change." The watcher can't tell a
+ * deletion from a replacement or a renamed item (an id it knew is gone), so it says both; it doesn't
+ * match items by source and time, which could carry the user's values onto a clip the chat meant to
+ * replace. Undo takes back the chat's whole write.
  */
 export function removedWords(gone: { kind: string }[]): string {
   if (!gone.length) return "";
@@ -179,5 +225,5 @@ export function removedWords(gone: { kind: string }[]): string {
     return n === 1 ? `a ${word}` : `${n} ${word}s`;
   });
   const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
-  return `The chat removed ${list} you'd adjusted by hand. Edit > Undo takes back its change.`;
+  return `The chat removed or replaced ${list} you'd adjusted by hand. Edit > Undo takes back its change.`;
 }

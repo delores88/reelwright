@@ -274,17 +274,70 @@ await check("6b. items set by hand that a chat write took away get one quiet lin
       { item: "title-1", kind: "title", fields: ["item.text"] },
     ]),
   );
-  await page.waitForFunction(() => document.querySelector(".edins .kept")?.textContent?.includes("The chat removed"), null, { timeout: 3000 });
+  await page.waitForFunction(() => document.querySelector(".edins .kept")?.textContent?.includes("The chat removed or replaced"), null, { timeout: 3000 });
   const text = (await ins.locator(".kept").innerText()).trim();
-  assert(text === "The chat removed 2 clips and a title you'd adjusted by hand. Edit > Undo takes back its change.", `the inspector says "${text}"`);
+  assert(text === "The chat removed or replaced 2 clips and a title you'd adjusted by hand. Edit > Undo takes back its change.", `the inspector says "${text}"`);
   assert(!(await look.locator(".kept").count()) && !(await mixer.locator(".kept").count()), "the Look or the Mixer shows it too");
   // One item: "a clip".
   await page.evaluate(() => window.__rwPreview.goneByHand([{ item: "clip-2", kind: "clip", fields: ["exposure"] }]));
-  await page.waitForFunction(() => document.querySelector(".edins .kept")?.textContent?.includes("removed a clip you"), null, { timeout: 3000 });
+  await page.waitForFunction(() => document.querySelector(".edins .kept")?.textContent?.includes("replaced a clip you"), null, { timeout: 3000 });
   const one = (await ins.locator(".kept").innerText()).trim();
-  assert(one === "The chat removed a clip you'd adjusted by hand. Edit > Undo takes back its change.", `one item: "${one}"`);
+  assert(one === "The chat removed or replaced a clip you'd adjusted by hand. Edit > Undo takes back its change.", `one item: "${one}"`);
   await ins.screenshot({ path: join(SHOTS, `pins-replaced-${THEME}.png`) });
   return `"${text}"; then "${one}"`;
+});
+
+await check("6c. a value the app couldn't put back says why in its dock; values the chat took over say so in theirs, quietly", async () => {
+  // The engine's reasons name clips as the docks do; a speed and the end it trimmed share one.
+  const why = "On track V1, B.mov at 00:00:04:00 overlaps A.mov at 00:00:00:00 by 2.00 s; items on a track only overlap inside a transition.";
+  const why2 = "On track V1, C.mov at 00:00:09:00 overlaps B.mov at 00:00:04:00 by 1.00 s; items on a track only overlap inside a transition.";
+  await page.evaluate(([why, why2]) =>
+    window.__rwPreview.byHand({
+      kept: [{ item: "clip-2", field: "warmth", value: 0.1 }],
+      not_kept: [
+        { item: "clip-2", field: "item.speed", value: 0.5, why },
+        { item: "clip-2", field: "item.out", value: 2, why },
+        { item: "clip-3", field: "item.speed", value: 2, why: why2 },
+      ],
+      released: [
+        { item: "sound-2", field: "audio.cleanup", value: 1, changed: true },
+        { item: "sound-2", field: "audio.compress", value: 0.5, changed: false },
+        { item: "clip-2", field: "exposure", value: 0.2, changed: true },
+      ],
+    }), [why, why2]);
+  await page.waitForFunction(() => document.querySelector(".edins .kept")?.textContent?.includes("Couldn't put back"), null, { timeout: 3000 });
+  const texts = async (dock) => (await dock.locator(".kept").allInnerTexts()).map((t) => t.trim());
+  const [insT, mixT, lookT] = [await texts(ins), await texts(mixer), await texts(look)];
+  // Every reason, each with its values.
+  const insWant = `Couldn't put back your Speed at 50% and End in the source at 2 s: ${why} Couldn't put back your Speed at 200%: ${why2} Edit > Undo takes back the chat's change.`;
+  assert(JSON.stringify(insT) === JSON.stringify([insWant]), `the inspector says ${JSON.stringify(insT)}`);
+  // "(was …)" only for a value the write changed.
+  assert(JSON.stringify(mixT) === JSON.stringify(["The chat took over your Clean up (was 100%) and Compress. Edit > Undo takes back its change."]), `the Mixer says ${JSON.stringify(mixT)}`);
+  assert(lookT.length === 2 && lookT[0] === "Kept your Warmth at +10" && lookT[1] === "The chat took over your Exposure (was +0.20 EV). Edit > Undo takes back its change.", `the Look dock says ${JSON.stringify(lookT)}`);
+  // Each the same quiet line as a kept value: the faint text colour, no box, no red.
+  const styles = await page.locator(".kept").evaluateAll((els) => {
+    const probe = document.createElement("i");
+    probe.style.color = getComputedStyle(document.querySelector(".rw") ?? document.body).getPropertyValue("--faint").trim();
+    document.body.append(probe);
+    const want = getComputedStyle(probe).color;
+    probe.remove();
+    return els.map((el) => {
+      const s = getComputedStyle(el);
+      return { ok: s.color === want && s.borderTopWidth === "0px" && s.boxShadow === "none", color: s.color, want };
+    });
+  });
+  assert(styles.length === 4 && styles.every((x) => x.ok), `not the quiet line: ${JSON.stringify(styles)}`);
+  // Both of the Look dock's lines in sight, neither drawn over the other, with the dock scrolled.
+  await look.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await page.waitForTimeout(100);
+  const seen = [await topmost(look.locator(".kept").nth(0)), await topmost(look.locator(".kept").nth(1))];
+  assert(seen.every(Boolean), `the Look dock's lines in sight: ${seen}`);
+  // Read in full in a narrow dock: nothing cut off.
+  const cut = await page.locator(".kept span").evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.textContent));
+  assert(!cut.length, `cut off: ${JSON.stringify(cut)}`);
+  await ins.screenshot({ path: join(SHOTS, `pins-notkept-${THEME}.png`) });
+  await look.screenshot({ path: join(SHOTS, `pins-released-look-${THEME}.png`) });
+  return `inspector: "${insT[0]}"; Mixer: "${mixT[0]}"; Look: ${JSON.stringify(lookT)}`;
 });
 
 await check("7. a change in the Edit inspector lists the item's field; its pin lets the AI set it again", async () => {
@@ -307,10 +360,16 @@ await check("7. a change in the Edit inspector lists the item's field; its pin l
     throw new Error(`${e.message.split("\n")[0]}; the inspector says "${(await ins.innerText()).replace(/\s+/g, " ")}"`);
   });
   r0 = await rev();
+  const out0 = find(tl, "clip-2").out;
   await speed.selectOption("0.5");
   tl = await saved(r0);
   assert(find(tl, "clip-2").speed === 0.5 && find(tl, "sound-2").speed === 0.5, "the speed did not reach both halves");
   assert(hand(tl, "clip-2").includes("item.speed") && hand(tl, "sound-2").includes("item.speed"), `speed lists: clip-2 ${JSON.stringify(hand(tl, "clip-2"))}, sound-2 ${JSON.stringify(hand(tl, "sound-2"))}`);
+  // At half speed clip-2 would run into clip-3, so its end was trimmed: the end is the user's too,
+  // listed with the speed, so a chat write can't take one back without the other.
+  const out1 = find(tl, "clip-2").out;
+  assert(out1 < out0, `clip-2's end wasn't trimmed (${out0} -> ${out1}); the check needs a clip right after it`);
+  assert(hand(tl, "clip-2").includes("item.out") && hand(tl, "sound-2").includes("item.out"), `the trimmed end isn't listed: clip-2 ${JSON.stringify(hand(tl, "clip-2"))}, sound-2 ${JSON.stringify(hand(tl, "sound-2"))}`);
   assert(await pinShown(ins, "item.speed"), "no pin on the inspector's Speed");
 
   await ins.locator('[data-byhand="item.speed"]').click();
