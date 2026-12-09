@@ -209,9 +209,28 @@ fn watch(call: &mut Command, w: Watch, on_step: &mut dyn FnMut(&Step)) -> std::i
     Ok(Heard::Done { status: child.wait()?, last })
 }
 
+/// An add the bin asked for, so a stopped add can say what it left: the file it copies in, whether the app staged it
+/// first (a drop, copied into the app's inbox on this computer's own drive), and whether a file of its name was in the
+/// film's assets folder before it began.
+#[derive(Clone, Copy)]
+struct Adding<'a> {
+    source: &'a Path,
+    staged: bool,
+    taken: bool,
+}
+
+impl<'a> Adding<'a> {
+    /// Looked at just before rw starts (timeline-ui's review 3). rw publishes its copy whole, and only under a free
+    /// name, so a file of this name there after a stop, and not before, is this add's copy, unless something outside
+    /// Reelwright put one there in the meantime.
+    fn new(film: &Path, source: &'a Path, staged: bool) -> Self {
+        let taken = source.file_name().is_some_and(|n| std::fs::symlink_metadata(film.join("assets").join(n)).is_ok());
+        Self { source, staged, taken }
+    }
+}
+
 /// Run one `rw assets …` call: its index, with poster references, or the engine's message as a card.
-/// `adding`: the file an add copies in, so a stopped add can say whether it reached the film.
-fn run(rw: &Path, film: &Path, mut args: Vec<OsString>, what: &str, adding: Option<&Path>, on_step: &mut dyn FnMut(&Step)) -> Result<Value> {
+fn run(rw: &Path, film: &Path, mut args: Vec<OsString>, what: &str, adding: Option<Adding>, on_step: &mut dyn FnMut(&Step)) -> Result<Value> {
     args.push(arg("--steps"));
     let mut call = Command::new(rw);
     call.args(args);
@@ -219,27 +238,41 @@ fn run(rw: &Path, film: &Path, mut args: Vec<OsString>, what: &str, adding: Opti
     run_watched(&mut call, rw, film, what, adding, Watch::NORMAL, on_step)
 }
 
-/// The card for an engine that was stopped, saying what the stop left (timeline-core's review L1). rw stages an added
-/// file's copy in the film's folder and publishes it whole, so a stopped add either put the file in the film's assets
-/// folder (the size of the dropped file) or left nothing there; the bin lists it once the folder is read again.
-fn stopped(film: &Path, adding: Option<&Path>, file: Option<&str>, said: String) -> StudioError {
+/// The card for an engine that was stopped, saying what the stop left (timeline-core's review L1, timeline-ui's 2, 3
+/// and 9). rw stages an added file's copy in the film's folder and publishes it whole, never over a file already
+/// there, so a stopped add put the file in the film's assets folder only if its name was free when the add began and
+/// a file of the added file's size is there now; otherwise nothing of it went in.
+fn stopped(film: &Path, adding: Option<Adding>, file: Option<&str>, said: String) -> StudioError {
     const TITLE: &str = "The film engine stopped answering";
-    if let Some(source) = adding {
-        let name = source.file_name().map_or_else(|| "The file".into(), |n| n.to_string_lossy().into_owned());
+    if let Some(a) = adding {
+        let name = a.source.file_name().map_or_else(|| "The file".into(), |n| n.to_string_lossy().into_owned());
+        if a.taken {
+            return StudioError::new(
+                "assets",
+                TITLE,
+                format!("{said} A file named {name} was already in the film's assets folder before this add."),
+                "Look at the assets folder again. If that's a different file, rename yours and add it again.",
+            );
+        }
         let size = |p: &Path| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len());
-        let landed = size(&film.join("assets").join(&name)).is_some_and(|n| Some(n) == size(source));
-        return if landed {
-            StudioError::new(
+        if size(&film.join("assets").join(&name)).is_some_and(|n| Some(n) == size(a.source)) {
+            return StudioError::new(
                 "assets_added",
                 TITLE,
-                format!("{said} {name} is in the film's assets folder; the bin lists it when the folder is read again."),
-                "Look at the bin again. If reading stops at the same file again, move that file out of the film's assets folder.",
-            )
+                format!("{said} {name} is in the film's assets folder."),
+                format!("Look at the assets folder again to list it. If reading stops at {name} again, move it out of the film's assets folder."),
+            );
+        }
+        // Not copied in. A drop's copy is made from the app's inbox, on this computer's own drive, so its stop points at
+        // the drive the film is on; a picked file can itself be on another drive.
+        return if a.staged {
+            // The bin's line for a drop already says it was not added.
+            StudioError::new("assets", TITLE, said, "Try again. If the film is on an external or network drive, check it's connected.")
         } else {
             StudioError::new(
                 "assets",
                 TITLE,
-                format!("{said} {name} was not copied into the film."),
+                format!("{said} {name} was not added."),
                 "Try again. If it stops again, copy the file onto this computer's own drive, then add it from there.",
             )
         };
@@ -248,7 +281,7 @@ fn stopped(film: &Path, adding: Option<&Path>, file: Option<&str>, said: String)
     StudioError::new("assets", TITLE, said, fix)
 }
 
-fn run_watched(call: &mut Command, rw: &Path, film: &Path, what: &str, adding: Option<&Path>, w: Watch, on_step: &mut dyn FnMut(&Step)) -> Result<Value> {
+fn run_watched(call: &mut Command, rw: &Path, film: &Path, what: &str, adding: Option<Adding>, w: Watch, on_step: &mut dyn FnMut(&Step)) -> Result<Value> {
     let heard = watch(call, w, on_step).map_err(|e| {
         StudioError::new("engine", "The film engine could not start", format!("Starting {} failed: {e}.", library::display(rw)), "Reinstall Reelwright, or check engine.json.")
     })?;
@@ -315,9 +348,15 @@ pub fn index(rw: &Path, ffmpeg: Option<&Path>, film: &Path, on_step: &mut dyn Fn
     run(rw, film, index_args(film, ffmpeg)?, "The film's assets could not be read", None, on_step)
 }
 
-/// Copy one file into the film's assets and return the new index.
+/// Copy one picked file into the film's assets and return the new index.
 pub fn add(rw: &Path, ffmpeg: Option<&Path>, film: &Path, source: &Path, on_step: &mut dyn FnMut(&Step)) -> Result<Value> {
-    run(rw, film, add_args(film, source, ffmpeg)?, "The file could not be added", Some(source), on_step)
+    run(rw, film, add_args(film, source, ffmpeg)?, "The file could not be added", Some(Adding::new(film, source, false)), on_step)
+}
+
+/// Copy one dropped file into the film's assets, by its copy in the app's inbox (`staged_source`), and return the new
+/// index.
+pub fn add_staged(rw: &Path, ffmpeg: Option<&Path>, film: &Path, source: &Path, on_step: &mut dyn FnMut(&Step)) -> Result<Value> {
+    run(rw, film, add_args(film, source, ffmpeg)?, "The file could not be added", Some(Adding::new(film, source, true)), on_step)
 }
 
 /// Put a kept original back in the film's assets (`restore`), or let it go (`forget`).
@@ -522,8 +561,9 @@ mod tests {
         assert_eq!(err.detail, "It was reading long-take.mov and said nothing more for 2 s, so Reelwright stopped it.");
     }
 
-    /// Timeline-core's review L1: a stopped add's card says what the stop left. rw publishes the copy whole, so the
-    /// file is either in the film's assets folder, the size of the dropped file, or not there at all.
+    /// Timeline-core's review L1 and timeline-ui's 2, 3 and 9: a stopped add's card says what the stop left, and what
+    /// to try. rw publishes the copy whole and never over a file already there, so the file is in the film's assets
+    /// folder only if its name was free when the add began and a file of the added file's size is there now.
     #[test]
     fn a_stopped_add_says_whether_the_file_reached_the_film() {
         let temp = tempfile::tempdir().unwrap();
@@ -532,24 +572,47 @@ mod tests {
         let source = temp.path().join("clip.mov");
         std::fs::write(&source, b"0123456789").unwrap();
         let watch = Watch { quiet: Duration::from_secs(1), grace: Duration::from_secs(60) };
-        let hang = format!("{}; Start-Sleep -Seconds 30", step_line(r#"{"event":"asset_step","step":"copy","file":"assets/clip.mov"}"#));
-        let stop = || run_watched(&mut engine(&hang), Path::new("rw.exe"), &film, "x", Some(&source), watch, &mut |_| ()).expect_err("stopped");
+        // The stand-in engine announces the copy, publishes it if `lands` (as rw does, under the name that was free),
+        // then says nothing more.
+        let quiet = |lands: bool| {
+            let publish = if lands {
+                format!("[IO.File]::WriteAllText('{}', '0123456789'); ", film.join("assets").join("clip.mov").display())
+            } else {
+                String::new()
+            };
+            format!("{}; {publish}Start-Sleep -Seconds 30", step_line(r#"{"event":"asset_step","step":"copy","file":"assets/clip.mov"}"#))
+        };
+        let stop = |staged: bool, lands: bool| {
+            let adding = Adding::new(&film, &source, staged);
+            run_watched(&mut engine(&quiet(lands)), Path::new("rw.exe"), &film, "x", Some(adding), watch, &mut |_| ()).expect_err("stopped")
+        };
+        let said = "It was copying clip.mov into the film and said nothing more for 1 s, so Reelwright stopped it.";
 
-        let err = stop();
+        // A picked file not copied in: it may be on a slow or unplugged drive of its own.
+        let err = stop(false, false);
         assert_eq!(err.kind, "assets");
-        assert_eq!(err.detail, "It was copying clip.mov into the film and said nothing more for 1 s, so Reelwright stopped it. clip.mov was not copied into the film.");
+        assert_eq!(err.detail, format!("{said} clip.mov was not added."));
         assert_eq!(err.fix, "Try again. If it stops again, copy the file onto this computer's own drive, then add it from there.");
-
-        // Another file of that name, not the dropped one: still not copied.
-        std::fs::write(film.join("assets/clip.mov"), b"other").unwrap();
-        assert_eq!(stop().kind, "assets");
+        // A drop not copied in: its copy was made from the app's inbox on this computer's own drive, so the stop is
+        // about the drive the film is on. The bin's line already says it was not added.
+        let err = stop(true, false);
+        assert_eq!(err.kind, "assets");
+        assert_eq!(err.detail, said);
+        assert_eq!(err.fix, "Try again. If the film is on an external or network drive, check it's connected.");
 
         // The copy was published before the stop: it's in the film.
-        std::fs::write(film.join("assets/clip.mov"), b"0123456789").unwrap();
-        let err = stop();
+        let err = stop(true, true);
         assert_eq!(err.kind, "assets_added");
-        assert_eq!(err.detail, "It was copying clip.mov into the film and said nothing more for 1 s, so Reelwright stopped it. clip.mov is in the film's assets folder; the bin lists it when the folder is read again.");
-        assert!(err.fix.starts_with("Look at the bin again."), "{}", err.fix);
+        assert_eq!(err.detail, format!("{said} clip.mov is in the film's assets folder."));
+        assert_eq!(err.fix, "Look at the assets folder again to list it. If reading stops at clip.mov again, move it out of the film's assets folder.");
+
+        // timeline-ui's probe: a different file of that name and size was there before the add. It is not this add's,
+        // and rw never copies over it.
+        std::fs::write(film.join("assets/clip.mov"), b"9876543210").unwrap();
+        let err = stop(true, false);
+        assert_eq!(err.kind, "assets");
+        assert_eq!(err.detail, format!("{said} A file named clip.mov was already in the film's assets folder before this add."));
+        assert_eq!(err.fix, "Look at the assets folder again. If that's a different file, rename yours and add it again.");
 
         // Not an add, with a file named: that file is the one to move out.
         let read = format!("{}; Start-Sleep -Seconds 30", step_line(r#"{"event":"asset_step","step":"file","file":"assets/clip.mov"}"#));

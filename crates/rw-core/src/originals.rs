@@ -164,7 +164,12 @@ pub(crate) fn keep(project: &Project, assets: &disk::ProjectDir, name: &str, has
         if let Ok(earlier) = fs::symlink_metadata(&link) {
             let again = earlier.is_file()
                 && fs::metadata(&path).is_ok_and(|m| m.len() == earlier.len())
-                && crate::project::file_hash(&link).is_ok_and(|h| h == hash);
+                // Still the "copy" step of the add that keeps it: a large earlier original says how far its hash
+                // has got, so a slow disk isn't taken for a stuck engine (timeline-ui's review 6).
+                && File::open(&link)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|f| crate::project::hash_reader(crate::assets::saying(f, "copy", &format!("assets/{name}"), earlier.len())))
+                    .is_ok_and(|h| h == hash);
             if again {
                 delete_name(&link)?;
             } else {

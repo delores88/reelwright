@@ -103,7 +103,7 @@ pub async fn assets_add_staged(app: tauri::AppHandle, path: String, staged: Stri
         let dir = intake::film_dir(&root, &path)?;
         let source = assets::staged_source(&inbox, std::path::Path::new(&staged))?;
         let ff = ffmpeg(&places);
-        let index = assets::add(&tools::find(&places, "rw")?, ff.as_deref(), &dir, &source, &mut on_step)?;
+        let index = assets::add_staged(&tools::find(&places, "rw")?, ff.as_deref(), &dir, &source, &mut on_step)?;
         warm_previews(&app, ff, &dir, &index);
         Ok(index)
     })
