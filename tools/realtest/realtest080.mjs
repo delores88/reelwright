@@ -430,6 +430,18 @@ async function dropOnBin(list) {
     }
     return t;
   }, files);
+  // The status bar's notices last 6 s: every one from here on is kept, so a failure can say what the app said.
+  await page.evaluate(() => {
+    const w = window;
+    w.__rwtNotices = [];
+    w.__rwtNoticeWatch?.disconnect();
+    const look = () => {
+      const t = document.querySelector("footer .notice")?.textContent?.trim();
+      if (t && w.__rwtNotices.at(-1) !== t) w.__rwtNotices.push(t);
+    };
+    w.__rwtNoticeWatch = new MutationObserver(look);
+    w.__rwtNoticeWatch.observe(document.querySelector("footer") ?? document.body, { childList: true, subtree: true, characterData: true });
+  });
   const bin = page.locator("[data-asset-bin]");
   await bin.dispatchEvent("dragover", { dataTransfer: dt });
   await bin.dispatchEvent("drop", { dataTransfer: dt });
@@ -439,8 +451,15 @@ async function dropOnBin(list) {
     .waitForFunction((list) => list.every((nm) => [...document.querySelectorAll("[data-asset-bin] [data-asset]")].some((r) => r.getAttribute("data-asset").endsWith(nm))), names, { timeout: REAL ? 240000 : 10000 })
     .catch(async () => {
       const listed = await page.locator("[data-asset-bin] [data-asset]").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-asset")));
-      const err = await page.locator("[data-asset-error]").first().textContent().catch(() => null);
-      throw new Error(`the bin lists ${listed.join(", ") || "nothing"}, not all of ${names.join(", ")}${err ? `: ${err.trim()}` : ""}`);
+      const err = await page.locator("[data-asset-error]").first().textContent({ timeout: 1000 }).catch(() => null);
+      const kept = await page.locator("[data-asset-not-added]").first().textContent({ timeout: 1000 }).catch(() => null);
+      const adding = await page.locator("[data-asset-adding]").first().textContent({ timeout: 1000 }).catch(() => null);
+      const said = await page.evaluate(() => window.__rwtNotices ?? []).catch(() => []);
+      throw new Error(
+        `the bin lists ${listed.join(", ") || "nothing"}, not all of ${names.join(", ")}${err ? `: ${err.trim()}` : ""}` +
+          `${kept ? `; the bin says "${kept.trim()}"` : ""}${adding ? `; the bin still says "${adding.trim()}"` : ""}` +
+          `; ${said.length ? `the latest notice: "${said.at(-1)}"${said.length > 1 ? ` (${said.length} since the drop)` : ""}` : "no notice showed since the drop"}`,
+      );
     });
 }
 

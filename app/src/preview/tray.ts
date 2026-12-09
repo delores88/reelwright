@@ -22,6 +22,20 @@ import { hex64 } from "./slice5";
 const indexes: Record<string, Asset[]> = {};
 /** Adds refused so far under ?assetbusy=N. */
 const busyLeft = { n: 0 };
+/**
+ * The film engine's lock (rw_core::project, try_lock), as the checks set it (window.__rwPreview.assetLock): an index read
+ * holds the film for `holdReadMs` (a scan that probes clips and listens for speech), and any asset call that finds the
+ * film held is refused as busy at once. `refuseAdds` adds are refused as if a make or the writer held the film.
+ */
+const lock = { holdReadMs: 0, refuseAdds: 0, held: new Set<string>(), refused: 0 };
+export function assetLock(o: { holdReadMs?: number; refuseAdds?: number }) {
+  if (o.holdReadMs != null) lock.holdReadMs = o.holdReadMs;
+  if (o.refuseAdds != null) lock.refuseAdds = o.refuseAdds;
+}
+const busyError = () => {
+  lock.refused++;
+  return { kind: "busy", title: "This film is busy", detail: "Another run is already using this film's folder.", fix: "Wait for it to finish, or stop it in the Jobs dock." };
+};
 const sends: string[] = [];
 const calls: { cmd: string; args: Record<string, unknown> }[] = [];
 const waiting = new Map<string, (answer: string) => void>();
@@ -204,8 +218,13 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
   if (!["assets_index", "assets_add_staged", "assets_add_pick", "assets_remove", "assets_original", "tray_preferences"].includes(cmd)) return undefined;
   calls.push({ cmd, args: structuredClone(args) });
   const path = String(args.path ?? "");
+  if (cmd !== "tray_preferences" && lock.held.has(path)) throw busyError();
   switch (cmd) {
     case "assets_index":
+      if (lock.holdReadMs > 0) {
+        lock.held.add(path);
+        return new Promise((done) => setTimeout(() => (lock.held.delete(path), done(index(path))), lock.holdReadMs));
+      }
       return index(path);
     case "assets_add_pick":
       // The Windows picker is the app's; the preview picks this file.
@@ -215,8 +234,8 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
       if (!/\\inbox\\/.test(staged)) refuse("That is not in the Library", "Only a file dropped in this window can be added that way. Use Add to pick one.", "Pick a film from the Library and try again.");
       // ?assetbusy=N: the film's lock is held for the next N adds (another run on the film, 0.3.2); ?assetbusy=all: always.
       const busy = new URLSearchParams(location.search).get("assetbusy");
-      if (busy && (busy === "all" || busyLeft.n++ < Number(busy)))
-        throw { kind: "busy", title: "This film is busy", detail: "Another run is already using this film's folder.", fix: "Wait for it to finish, or stop it in the Jobs dock." };
+      if (busy && (busy === "all" || busyLeft.n++ < Number(busy))) throw busyError();
+      if (lock.refuseAdds > 0 && lock.refuseAdds--) throw busyError();
       return add(path, staged.split("\\").pop() ?? "file", 1000 + staged.length);
     }
     case "assets_remove": {
@@ -249,4 +268,4 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
 }
 
 /** For the checks: every Director text sent, and every tray and asset call. */
-export const previewTray = () => ({ sends: [...sends], calls: structuredClone(calls) });
+export const previewTray = () => ({ sends: [...sends], calls: structuredClone(calls), refusedBusy: lock.refused });

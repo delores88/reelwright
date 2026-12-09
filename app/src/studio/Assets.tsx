@@ -8,7 +8,7 @@
 // outside the app is listed under the bin to put back, or let go to free its space.
 import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { mediaUrl, type HarnessArtifact } from "../engine";
-import { addDropped, addPicked, ASSET_ICON, askAbout, bins, heard, letGo, loadAssets, loadMade, made, metaOf, nameOf, putBack, removeAsset } from "../state/assets";
+import { addDropped, addPicked, ASSET_ICON, askAbout, bins, heard, letGo, loadAssets, loadMade, made, metaOf, nameOf, notAddedText, putBack, removeAsset } from "../state/assets";
 import { sizeText } from "../state/chat";
 import { film } from "../state/film";
 import { setConfirm } from "../shell/actions";
@@ -55,6 +55,19 @@ export function AssetsDock(props: { width: number }) {
             <div class="snote" data-asset-error>
               <I n="alert" s="s" />
               {bin()!.error}
+            </div>
+          </Show>
+          {/* A drop waits for the bin's other calls on the film (0.8.0); until it lands, the bin says so. */}
+          <Show when={bin()?.adding.length}>
+            <div class="snote" data-asset-adding>
+              <I n="plus" s="s" />
+              {`Adding ${bin()!.adding.join(", ")}…`}
+            </div>
+          </Show>
+          <Show when={bin()?.notAdded.length}>
+            <div class="snote" data-asset-not-added>
+              <I n="alert" s="s" />
+              {notAddedText(bin()!.notAdded)}
             </div>
           </Show>
           <Show when={kept().length}>

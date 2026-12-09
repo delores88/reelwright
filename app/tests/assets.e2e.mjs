@@ -262,6 +262,77 @@ await check("in a short Assets dock (the app's first window, 1200x660, with Edit
   return `a ${bin.h} px bin: Put back clickable, the kept block first, the work files below`;
 });
 
+// 0.8.0: the bin's calls on a film take turns. Each `rw assets` call holds the film's lock and a call that finds it held
+// is refused at once, so the bin's own read of the folder (the dock opening, a chat turn ending) used to keep out a
+// file dropped at that moment: it was tried for about 3 s, then named in a 6 s notice only. The preview's engine holds
+// the film the same way (window.__rwPreview.assetLock).
+const THEME = process.env.RW_THEME ?? "dark";
+const lockOf = () => page.evaluate(() => window.__rwPreview.tray());
+const binShot = (name) => page.locator(".dock:has([data-asset-bin])").first().screenshot({ path: join(SHOTS, `${name}-${THEME}.png`) });
+const listed = (name, timeout) =>
+  page.waitForFunction((nm) => [...document.querySelectorAll("[data-asset-bin] .arow[data-asset] b")].some((b) => b.textContent === nm), name, { timeout });
+const notices = () => page.evaluate(() => (window.__notices ?? []).slice());
+await page.evaluate(() => {
+  window.__notices = [];
+  new MutationObserver(() => {
+    const t = document.querySelector("footer .notice")?.textContent?.trim();
+    if (t && window.__notices.at(-1) !== t) window.__notices.push(t);
+  }).observe(document.querySelector("footer"), { childList: true, subtree: true, characterData: true });
+});
+
+await check("a file dropped while the bin reads the film's assets waits for that read, then lands", async () => {
+  const hold = 4500;
+  const before = await lockOf();
+  const reads0 = before.calls.filter((c) => c.cmd === "assets_index").length;
+  await page.evaluate((ms) => window.__rwPreview.assetLock({ holdReadMs: ms }), hold);
+  try {
+    await page.locator('button:is([data-tip="Look at the assets folder again"], [title="Look at the assets folder again"])').first().click();
+    await page.waitForFunction((n) => window.__rwPreview.tray().calls.filter((c) => c.cmd === "assets_index").length > n, reads0, { timeout: 3000 });
+    const t0 = Date.now();
+    await drop([{ name: "held.png", type: "image/png", bytes: 300 }]);
+    // While the read holds the film, the bin names the file it is adding.
+    const adding = await page.locator("[data-asset-adding]").first().textContent({ timeout: 1500 }).catch(() => null);
+    if (adding) await binShot("assets-adding");
+    await listed("held.png", hold + 8000).catch(async () => {
+      throw new Error(`held.png is not in the bin ${((Date.now() - t0) / 1000).toFixed(1)} s after the drop; the latest notice: ${(await notices()).at(-1) ?? "none"}`);
+    });
+    const took = (Date.now() - t0) / 1000;
+    const after = await lockOf();
+    assert(adding && /Adding held.png/.test(adding), `while the read held the film, the bin said ${JSON.stringify(adding)}`);
+    assert(after.refusedBusy === before.refusedBusy, `${after.refusedBusy - before.refusedBusy} call(s) found the film held`);
+    const order = after.calls.slice(before.calls.length).filter((c) => c.cmd.startsWith("assets_")).map((c) => c.cmd);
+    assert(order[0] === "assets_index" && order.includes("assets_add_staged"), `the calls: ${order.join(", ")}`);
+    await page.locator("[data-asset-adding]").waitFor({ state: "detached", timeout: 2000 });
+    assert(!(await page.locator("[data-asset-not-added]").count()), "the bin says a file wasn't added");
+    return `listed ${took.toFixed(1)} s after the drop (the read held the film ${hold / 1000} s); calls ${order.join(" > ")}; none refused`;
+  } finally {
+    await page.evaluate(() => window.__rwPreview.assetLock({ holdReadMs: 0 }));
+  }
+});
+
+await check("a drop something else on the film keeps out is named in the bin until an add works", async () => {
+  await page.evaluate(() => window.__rwPreview.assetLock({ refuseAdds: 5 }));
+  await drop([{ name: "kept.png", type: "image/png", bytes: 310 }]);
+  const note = page.locator("[data-asset-not-added]");
+  await note.waitFor({ timeout: 10000 });
+  const text = (await note.innerText()).trim();
+  assert(/^Not added yet: kept.png. Something else is working on this film right now/.test(text), `the bin says: ${text}`);
+  assert(!(await binNames()).includes("kept.png"), "kept.png is listed though every add was refused");
+  // The status bar's notice goes after 6 s; the bin keeps saying so.
+  await page.waitForFunction(() => !/Not added yet/.test(document.querySelector("footer .notice")?.textContent ?? ""), null, { timeout: 9000 });
+  assert(await note.count(), "the bin's note went with the 6 s notice");
+  await binShot("assets-not-added");
+  const look = await note.evaluate((el) => {
+    const c = getComputedStyle(el);
+    return { bg: c.backgroundColor, fg: c.color };
+  });
+  // A drop that lands takes the note away.
+  await drop([{ name: "kept.png", type: "image/png", bytes: 310 }]);
+  await listed("kept.png", 8000);
+  await note.waitFor({ state: "detached", timeout: 3000 });
+  return `"${text.slice(0, 48)}…" stayed after the notice went (${look.fg} on ${look.bg}); the next drop landed and took it away`;
+});
+
 await check("screenshot", async () => {
   await page.screenshot({ path: join(SHOTS, "assets-drop.png") });
   return join(SHOTS, "assets-drop.png");
