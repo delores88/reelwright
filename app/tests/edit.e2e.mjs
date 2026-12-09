@@ -17,6 +17,7 @@ import { createRequire } from "node:module";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serveVideo } from "./serve-video.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pw = process.env.RW_PLAYWRIGHT ? createRequire(join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
@@ -55,7 +56,7 @@ async function open(query = "", theme = process.env.RW_THEME || "light") {
   page.on("pageerror", (e) => errors.push(String(e)));
   // The preview's engine mock shows every shot as /preview-clip.mp4, which app/public doesn't carry
   // (it is git-ignored): the test serves its own synthetic copy, so a fresh checkout runs as is.
-  await page.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }));
+  await page.route("**/preview-clip.mp4", serveVideo(CLIP));
   await page.addInitScript((theme) => {
     localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme, view: "studio", mode: "auto", open: { auto: ["director", "edit"], manual: ["director", "edit"] }, onboarded: true }));
   }, theme);
@@ -708,7 +709,7 @@ await check("Finish's Use the graphics card and the Render menu are one choice",
   const f = await browser.newPage({ viewport: { width: 1700, height: 1100 } });
   const e6 = [];
   f.on("pageerror", (e) => e6.push(String(e)));
-  await f.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }));
+  await f.route("**/preview-clip.mp4", serveVideo(CLIP));
   await f.addInitScript(() => {
     localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: "light", view: "studio", mode: "manual", onboarded: true, open: { auto: ["director", "edit"], manual: ["edit", "mixer"] } }));
     if (!sessionStorage.getItem("ticked")) {

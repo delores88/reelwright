@@ -28,6 +28,7 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serveVideo } from "./serve-video.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pw = process.env.RW_PLAYWRIGHT ? createRequire(join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
@@ -66,8 +67,8 @@ async function open(theme, size, busy = "1") {
   page.on("pageerror", (e) => errors.push(String(e)));
   // The preview plays every render as /preview-clip.mp4 and the film from its out\film.mp4; app/public carries
   // neither, so both get the 12 s test clip.
-  await page.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }));
-  await page.route("**/film.mp4*", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }));
+  await page.route("**/preview-clip.mp4", serveVideo(CLIP));
+  await page.route("**/film.mp4*", serveVideo(CLIP));
   await page.goto(`${URL0}?publish=1&stagebusy=${busy}`);
   await page.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
   const dark = await page.evaluate(() => document.documentElement.classList.contains("dark"));

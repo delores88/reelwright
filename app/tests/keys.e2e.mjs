@@ -4,6 +4,9 @@
 //     second) put the playhead N frames on, and the clock reads N frames: 126 presses read
 //     00:00:02:06. Each press used to add 1/60 s, which drifts under the frame (126 of them make
 //     2.0999999999999974 s), and the clock rounded that down to 00:00:02:05;
+//   - and the picture goes there too: after the same steps the stage's video is at the frame's own
+//     time (69/60 s, 126/60 s, 5 s), not only the clocks. Before tests/serve-video.mjs the test clip
+//     was served whole, with no byte ranges, so the video could only seek to 0 and this failed;
 //   - Blur box > From here and To here (Start / End at the playhead) after those steps take the
 //     frames' own times: Save sends exactly 69/60 and 126/60, not a time a hair off;
 //   - on the edit, its preview playing in the player: Right, Left, Shift+Right and Home in the Edit
@@ -19,6 +22,7 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serveVideo } from "./serve-video.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pw = process.env.RW_PLAYWRIGHT ? createRequire(join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
@@ -56,8 +60,8 @@ async function open(theme) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   // The preview's engine plays every clip and edit render as /preview-clip.mp4, which app/public
-  // doesn't carry (it's git-ignored): serve the 12 s test clip in its place, as tests/edit.e2e.mjs does.
-  await page.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }));
+  // doesn't carry (it's git-ignored): serve the 12 s test clip in its place, with byte ranges so it seeks.
+  await page.route("**/preview-clip.mp4", serveVideo(CLIP));
   await page.goto(`${URL0}?clip=1&chats=1`);
   await page.waitForFunction(() => {
     const v = document.querySelector(".stage video");
@@ -96,6 +100,25 @@ const picture = (page) => page.evaluate(() => {
   const v = document.querySelector(".stage video");
   return { t: v?.currentTime ?? -1, playing: !!v && !v.paused };
 });
+/**
+ * The stage's video is at `want` seconds, done seeking (within a millisecond), in 3 s at most; else it
+ * says where the picture is and how far the video can seek.
+ */
+async function pictureAt(page, want, what) {
+  const ok = await page
+    .waitForFunction((w) => {
+      const v = document.querySelector(".stage video");
+      return !!v && !v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - w) < 0.001;
+    }, want, { timeout: 3000 })
+    .then(() => true, () => false);
+  const at = await page.evaluate(() => {
+    const v = document.querySelector(".stage video");
+    const r = v ? [...Array(v.seekable.length).keys()].map((i) => `${v.seekable.start(i).toFixed(2)}-${v.seekable.end(i).toFixed(2)}`) : [];
+    return { t: v?.currentTime ?? -1, seekable: r.join(", ") || "nothing" };
+  });
+  assert(ok, `${what}: the clock is at ${want.toFixed(3)} s, the picture at ${at.t.toFixed(3)} s (the video can seek to ${at.seekable} s)`);
+  return at.t;
+}
 /** Nothing focused that keeps the arrows (the page takes the keys). */
 const keysToPage = (page) => page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
 async function press(page, key, times = 1) {
@@ -151,6 +174,31 @@ for (const theme of ["light", "dark"]) {
         seen.push(`${said} ${c}`);
       }
       await page.screenshot({ path: join(SHOTS, `keys-steps-${theme}.png`) });
+      assert(!errors.length, errors.join(" | "));
+      return seen.join("; ");
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await check(`${theme}: off the edit, the picture goes where the steps go (the video's own time, not only the clocks)`, async () => {
+    const { page, ctx, errors } = await open(theme);
+    try {
+      await keysToPage(page);
+      const seen = [];
+      for (const [keys, want] of [
+        [[["Right", 69]], 69 / 60],
+        [[["Right", 126]], 126 / 60],
+        [[["Shift+ArrowRight", 5]], 5],
+        [[["Shift+ArrowRight", 5], ["Left", 1]], 5 - 1 / 60],
+        [[], 0],
+      ]) {
+        await press(page, "Home");
+        for (const [k, n] of keys) await press(page, k === "Right" ? "ArrowRight" : k === "Left" ? "ArrowLeft" : k, n);
+        const said = ["Home", ...keys.map(([k, n]) => `${k} x${n}`)].join(", ");
+        const t = await pictureAt(page, want, said);
+        seen.push(`${said}: picture at ${t.toFixed(3)} s, the clock ${await clock(page)}`);
+      }
       assert(!errors.length, errors.join(" | "));
       return seen.join("; ");
     } finally {

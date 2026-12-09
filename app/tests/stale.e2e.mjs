@@ -27,6 +27,7 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serveVideo } from "./serve-video.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pw = process.env.RW_PLAYWRIGHT ? createRequire(join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
@@ -65,7 +66,7 @@ async function open(theme, size = { width: 1600, height: 1000 }) {
   page.on("pageerror", (e) => errors.push(String(e)));
   // The preview's engine plays every render as /preview-clip.mp4, which app/public doesn't carry
   // (it's git-ignored): serve the 12 s test clip in its place, as tests/edit.e2e.mjs does.
-  await page.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }));
+  await page.route("**/preview-clip.mp4", serveVideo(CLIP));
   await page.goto(URL0);
   await page.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
   const dark = await page.evaluate(() => document.documentElement.classList.contains("dark"));

@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serveVideo } from "./serve-video.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pw = process.env.RW_PLAYWRIGHT ? createRequire(join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
@@ -39,7 +40,7 @@ const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "m
 const page = await browser.newPage({ viewport: { width: 1700, height: 1100 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
-await page.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }));
+await page.route("**/preview-clip.mp4", serveVideo(CLIP));
 await page.addInitScript(() => {
   localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: "light", view: "studio", mode: "manual", onboarded: true, open: { auto: ["director", "edit"], manual: ["edit", "mixer"] } }));
 });
