@@ -345,9 +345,11 @@ await check("a drop something else on the film keeps out is named in the bin unt
   const text = (await note.innerText()).trim();
   assert(/^Not added yet: kept\.png\. /.test(text), `the bin says: ${text}`);
   assert(!(await binNames()).includes("kept.png"), "kept.png is listed though every add was refused");
-  // The status bar's notice goes after 6 s; the bin keeps saying so.
-  await page.waitForFunction(() => !/Not added yet/.test(document.querySelector("footer.sb .notice")?.textContent ?? ""), null, { timeout: 9000 });
-  assert(await note.count(), "the bin's note went with the 6 s notice");
+  // The status bar's notice goes on its timer (6 s, or 1 s for each 15 characters of a longer one); the bin keeps saying so.
+  const foot = (await page.locator("footer.sb .notice").first().textContent({ timeout: 2000 }).catch(() => "")) ?? "";
+  const shownFor = Math.max(6000, (foot.trim().length / 15) * 1000);
+  await page.waitForFunction(() => !/Not added yet/.test(document.querySelector("footer.sb .notice")?.textContent ?? ""), null, { timeout: shownFor + 3000 });
+  assert(await note.count(), "the bin's note went with the status bar's notice");
   await binShot("assets-not-added");
   const look = await note.evaluate((el) => {
     const c = getComputedStyle(el);
@@ -585,11 +587,11 @@ await check("an add the engine goes quiet on is stopped, and the bin keeps sayin
     const err = page.locator("[data-asset-error]").first();
     await err.waitFor({ timeout: 5000 });
     const said = (await err.textContent())?.trim() ?? "";
-    // The notice in the foot goes after a few seconds; the bin keeps saying it.
+    // The notice in the foot goes on its timer (6 s, or 1 s for each 15 characters of a longer one); the bin keeps saying it.
     const t0 = Date.now();
-    await page
-      .waitForFunction(() => !(document.querySelector("footer.sb .notice")?.textContent ?? "").includes("quiet.wav"), null, { timeout: 12000 })
-      .catch(() => {});
+    const foot = (await page.locator("footer.sb .notice").first().textContent({ timeout: 2000 }).catch(() => "")) ?? "";
+    const footFor = Math.max(6000, (foot.trim().length / 15) * 1000);
+    await page.waitForFunction(() => !(document.querySelector("footer.sb .notice")?.textContent ?? "").includes("quiet.wav"), null, { timeout: footFor + 3000 });
     const noticeGone = (Date.now() - t0) / 1000;
     const kept = (await errorText())?.trim() ?? "";
     const names = await binNames();
