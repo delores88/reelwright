@@ -14,7 +14,7 @@
 //   RW_BROWSER     a Playwright channel (default msedge)
 //   RW_THEME       light or dark for the checks that don't pick one (default light)
 import { createRequire } from "node:module";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -632,6 +632,109 @@ await check("with the edit's preview in the player, the transport counts the edi
   const ruler = await box(page, ".edruler");
   await page.mouse.click(ruler.x + 97, ruler.y + 14);
   await same("ruler click");
+  return seen.join("; ");
+});
+
+/**
+ * One playhead (0.9.0; the newcomer test of 0.8.1): the player shows the edit's preview, and the film is left and opened
+ * again (0.8.1 forgot the preview then, so the two playheads came apart: the player at 6 s, the Edit dock at 0, Split
+ * greyed). Whichever is moved, the other follows, the picture too; Split works at the player's time; the player says its
+ * preview is older once the edit changes; and the Edit dock's playhead can be put past the end of a shorter preview, the
+ * player holding its last frame (0.8.1 pulled it back to the preview's end).
+ */
+await check("one playhead: after the film is left and opened again, the player's Edit preview and the Edit dock move together, and Split works at the player's time", async () => {
+  const { page: p, errors: pe } = await open();
+  await p.waitForSelector('[data-item="clip-1"]');
+  // The preview served with byte ranges, as the app serves media, so the player can seek in it (the plain route above
+  // can't: its video's seekable range is 0..0) and the picture's own time can be checked.
+  const bytes = readFileSync(CLIP);
+  await p.unroute("**/preview-clip.mp4");
+  await p.route("**/preview-clip.mp4", (route) => {
+    const m = /bytes=(\d+)-(\d*)/.exec(route.request().headers()["range"] ?? "");
+    // The browser drops a range request it no longer wants (a seek moved on); serving it then fails, and isn't this check's fault.
+    if (!m) return route.fulfill({ status: 200, body: bytes, contentType: "video/mp4", headers: { "accept-ranges": "bytes" } }).catch(() => {});
+    const [from, to] = [Number(m[1]), m[2] ? Number(m[2]) : bytes.length - 1];
+    return route.fulfill({ status: 206, body: bytes.subarray(from, to + 1), contentType: "video/mp4", headers: { "accept-ranges": "bytes", "content-range": `bytes ${from}-${to}/${bytes.length}` } }).catch(() => {});
+  });
+  const sec = (s) => {
+    const [h, m, x, f] = s.split(":").map(Number);
+    return h * 3600 + m * 60 + x + f / 30;
+  };
+  const transport = async () => (await p.locator(".pbar .tc").innerText()).split("/").map((s) => s.trim());
+  const both = async (what) => {
+    await p.waitForTimeout(200);
+    const [a, [b, of]] = [await corner(p), await transport()];
+    assert(a === b, `${what}: the Edit dock's playhead is at ${a}, the player's at ${b} (of ${of})`);
+    return sec(a);
+  };
+  const previewVideo = () => [...document.querySelectorAll("video")].find((v) => v.src.includes("preview-clip.mp4") && v.readyState >= 1);
+  await p.locator(".edhb button", { hasText: "Preview" }).click();
+  await p.waitForFunction(previewVideo, null, { timeout: 10000 });
+  await p.waitForTimeout(700);
+  await focusLanes(p);
+  await p.keyboard.press("k");
+  // Away to another film and back: the player shows this edit's preview again.
+  await p.locator(".nv2-f", { hasText: "Budget Walkthrough" }).first().click();
+  await p.waitForFunction(() => !document.querySelector('[data-item="clip-1"]') || !document.querySelector(".edcorner"), null, { timeout: 8000 }).catch(() => {});
+  await p.waitForTimeout(800);
+  await p.locator(".nv2-f", { hasText: "Shelf Reset Basics" }).first().click();
+  await p.waitForSelector('[data-item="clip-1"]', { timeout: 10000 });
+  await p.waitForFunction(previewVideo, null, { timeout: 10000 });
+  const seen = [];
+  // The player plays the preview (12 s), not the film (10 min): its transport counts the preview's length.
+  const length = await p.evaluate(() => [...document.querySelectorAll("video")].find((v) => v.src.includes("preview-clip.mp4"))?.duration ?? 0);
+  await p.waitForTimeout(300);
+  const [now, of] = await transport();
+  near(sec(of), length, FRAME, "the transport's length after coming back");
+  assert(sec(now) <= sec(of) + 1e-6, `the player's playhead ${now} is past its own end ${of}`);
+  seen.push(`back: both at ${(await both("back in the film")).toFixed(2)} s`);
+  // The player leads: a click on its time strip, 40% in (inside clip-1).
+  const trk = await box(p, ".scrub .trk");
+  await p.mouse.click(trk.x + trk.width * 0.4, trk.y + trk.height / 2);
+  const t1 = await both("the player's time strip clicked");
+  assert(t1 > 1 && t1 < 6.4, `the strip click put the playhead at ${t1} s, not inside clip-1`);
+  seen.push(`strip → ${t1.toFixed(2)} s`);
+  // Split is offered at the player's time, and splits there.
+  await p.locator('[data-item="clip-1"]').click({ button: "right" });
+  const split = p.locator(".pop button, .pop [role=menuitem]", { hasText: "Split at the playhead" }).first();
+  await split.waitFor({ timeout: 3000 });
+  assert(!(await split.isDisabled()), `Split at the playhead is greyed with the player at ${t1.toFixed(2)} s`);
+  await p.keyboard.press("Escape");
+  const before = await rev(p);
+  await focusLanes(p);
+  await p.keyboard.press("s");
+  await saved(p, before);
+  const v1 = (await disk(p)).tracks.find((t) => t.id === "V1").items;
+  const cut = v1.find((i) => Math.abs(i.at - t1) <= FRAME + 1e-6);
+  assert(cut, `no V1 item starts at the player's ${t1.toFixed(3)} s after S: ${v1.map((i) => `${i.id}@${i.at}`).join(" ")}`);
+  seen.push(`S split V1 at ${cut.at.toFixed(3)} s`);
+  // The edit changed since the preview: the player says so.
+  await p.locator("[data-old-preview]").waitFor({ timeout: 3000 });
+  // The Edit dock leads: a click on its ruler moves the player, picture too.
+  const ruler = await box(p, ".edruler");
+  await p.mouse.click(ruler.x + ruler.width * 0.05, ruler.y + 14);
+  const t2 = await both("the Edit dock's ruler clicked");
+  const vt = await p.evaluate(() => [...document.querySelectorAll("video")].find((v) => v.src.includes("preview-clip.mp4"))?.currentTime ?? -1);
+  near(vt, t2, FRAME, "the preview video's time after the ruler click");
+  seen.push(`ruler → ${t2.toFixed(2)} s, video at ${vt.toFixed(2)} s`);
+  // The player plays: the Edit dock's playhead follows it.
+  await p.locator(".pbar .playb").click();
+  await p.waitForTimeout(1200);
+  await p.locator(".pbar .playb").click();
+  const t3 = await both("played in the player and paused");
+  assert(t3 > t2 + 0.5, `after a second of play the playheads are at ${t3} s, from ${t2} s`);
+  seen.push(`played → ${t3.toFixed(2)} s`);
+  // Past the end of the (12 s) preview: the Edit dock's playhead stays where it was put, the player at its last frame.
+  await p.mouse.click(ruler.x + ruler.width * 0.6, ruler.y + 14);
+  await p.waitForTimeout(400);
+  const t4 = sec(await corner(p));
+  const [pt, pof] = await transport();
+  assert(t4 > sec(pof) + 1, `a ruler click past the preview's end put the Edit dock's playhead at ${t4} s (the preview is ${pof} long)`);
+  assert(Math.abs(sec(pt) - sec(pof)) <= FRAME + 1e-6, `the player is at ${pt}, not its end ${pof}`);
+  seen.push(`ruler past the preview's ${pof} → ${t4.toFixed(2)} s, player held at its end`);
+  await p.screenshot({ path: join(SHOTS, `one-playhead-${process.env.RW_THEME || "light"}.png`) });
+  await p.close();
+  assert(pe.length === 0, pe.join(" | "));
   return seen.join("; ");
 });
 
