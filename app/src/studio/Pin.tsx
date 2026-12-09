@@ -31,17 +31,22 @@ export const DockPin = (props: { path: string }) => <Pin on={handNow().has(props
 /** On an Edit inspector field of an item. */
 export const ItemPin = (props: { item: TlItem; path: string }) => <Pin on={itemHand(props.item).has(props.path)} path={props.path} release={() => letAIOn(props.item.id, props.path)} />;
 
-/** What the app kept when the chat changed a value set by hand: one quiet line, no card. */
+/** What the app kept when the chat changed a value set by hand: one quiet line each, no card, in
+ *  one block so a dock's lines stay together at its top. */
 export function KeptNote(props: { part: Kept["part"] | Kept["part"][] }) {
   const mine = () => keptNotes().filter((k) => ([] as Kept["part"][]).concat(props.part).includes(k.part));
   return (
-    <For each={mine()}>
-      {(k) => (
-        <div class="faint kept" data-kept={k.part} role="status">
-          <I n="pin" s="xs" />
-          <span>{k.text}</span>
-        </div>
-      )}
-    </For>
+    <Show when={mine().length}>
+      <div class="kepts">
+        <For each={mine()}>
+          {(k) => (
+            <div class="faint kept" data-kept={k.part} role="status">
+              <I n="pin" s="xs" />
+              <span>{k.text}</span>
+            </div>
+          )}
+        </For>
+      </div>
+    </Show>
   );
 }

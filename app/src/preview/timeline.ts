@@ -358,4 +358,7 @@ export const hooks = {
   keptByHand: (kept: { item: string; field: string; value: unknown }[], path = lastPath) => emit("rw-kept-by-hand", { path, kept }),
   /** The chat's write took away items with values set by hand (the same event's `replaced`). */
   goneByHand: (replaced: { item: string; kind: string; fields: string[] }[], path = lastPath) => emit("rw-kept-by-hand", { path, kept: [], replaced }),
+  /** The whole event as the app sends it: kept, not_kept (with why), released and replaced. */
+  byHand: (e: { kept?: unknown[]; not_kept?: unknown[]; released?: unknown[]; replaced?: unknown[] }, path = lastPath) =>
+    emit("rw-kept-by-hand", { path, kept: [], ...e }),
 };
