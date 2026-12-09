@@ -30,6 +30,16 @@ import { draftReview, isDraftGate } from "./draft";
 import { e2eChat, e2eFilm, e2eJob, e2eMedia, e2eNotes, e2eOpen, e2eReview, isE2E, loadReceipt } from "./e2e";
 import { previewScopes } from "./scopes";
 
+/**
+ * ?stagebusy=1 (tests/stage.e2e.mjs): everything the player's stage can show at once, at its longest. Every scene of
+ * the sample film gets a long name, and a long note the Director is acting on sits at 0:03, where the edit's preview
+ * plays (the sample's own acted note is at 1:48).
+ */
+const busy = () => new URLSearchParams(location.search).has("stagebusy");
+const stageBusy = <T extends { name: string }>(scenes: T[]): T[] =>
+  busy() ? scenes.map((sc) => ({ ...sc, name: `${sc.name}, as the bakery opens and the first orders come in` })) : scenes;
+const busyNotes = (): Note[] => (busy() ? [{ n: 5, t: 3, text: "Hold the opening shot a beat longer before the title and the music come in", state: "act" }] : []);
+
 /** Questions waiting in simulated makes, by question id. */
 const asked = new Map<string, () => void>();
 // The sample conversation's writer questions wait for one answer each, as a running make's writer does.
@@ -801,7 +811,7 @@ export function installPreview() {
           if (isE2E(path)) return await e2eOpen();
           if (isE3(path)) return e3Open();
           const name = path.split("\\").pop() ?? "";
-          if (name === "Shelf Reset Basics") return { path, name, title: name, scenes: s5.retime(s5.applyScenes(path, sampleScenes(), s5.newSceneView)), seconds: 612 };
+          if (name === "Shelf Reset Basics") return { path, name, title: name, scenes: s5.retime(s5.applyScenes(path, stageBusy(sampleScenes()), s5.newSceneView)), seconds: 612 };
           if (name === "Parts counter intro") return { path, name, title: name, scenes: shortScenes(), seconds: 58 };
           // A film made in the preview has no script yet, as in the app.
           if (made.has(path)) return { path, name, title: null, scenes: [], seconds: null };
@@ -962,7 +972,7 @@ export function installPreview() {
         }
         case "film_notes": {
           const path = String(args.path);
-          return structuredClone((notes[path] ??= isE2E(path) ? [...e2eNotes()] : path.endsWith("Shelf Reset Basics") ? [...NOTES] : []));
+          return structuredClone((notes[path] ??= isE2E(path) ? [...e2eNotes()] : path.endsWith("Shelf Reset Basics") ? [...NOTES, ...busyNotes()] : []));
         }
         case "note_add": {
           const path = String(args.path);

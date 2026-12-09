@@ -91,10 +91,10 @@ export function Stage() {
             <LayerPreview />
             <Show when={nearNote()}>
               {(n) => (
-                <div class="onpin">
+                <div class="onpin" title={n().text}>
                   <span class="p">{n().n}</span>
                   <span class="c">
-                    {n().text}
+                    <span class="t">{n().text}</span>
                     <small>
                       Note {n().n} · {mmss(n().t)}
                     </small>
@@ -105,23 +105,26 @@ export function Stage() {
           </div>
         )}
       </Show>
-      <Show when={scene()}>
-        <div class="ov">
-          Scene {pad(sceneAt(film.playhead) + 1, film.scenes.length)} · {scene()!.name}
-        </div>
-      </Show>
-      <JobChip />
-      <OldPreview />
-      <Show when={source() && !jobFor(film.path)}>
-        {(_) => (
-          <div class="ov srcov" title={source()!.kind === "film" ? "The finished film, out\\film.mp4" : "This scene's render; the film is not joined yet, so there is no sound"}>
-            {source()!.kind === "film" ? "Film · 60 fps" : source()!.kind === "session" ? `Made in this film · ${sessionClip()?.title ?? ""}` : `Scene render · no sound`}
-            <Show when={playing() && speed() !== 1}>
-              <b> · {speed() > 0 ? `${speed()}×` : `◀ ${-speed()}×`}</b>
-            </Show>
+      {/* The top row: the scene's name, and the running job or what plays. Nothing else on the stage comes under it. */}
+      <div class="stagetop">
+        <Show when={scene()}>
+          <div class="ov scn" title={`Scene ${pad(sceneAt(film.playhead) + 1, film.scenes.length)} · ${scene()!.name}`}>
+            Scene {pad(sceneAt(film.playhead) + 1, film.scenes.length)} · {scene()!.name}
           </div>
-        )}
-      </Show>
+        </Show>
+        <JobChip />
+        <Show when={source() && !jobFor(film.path)}>
+          {(_) => (
+            <div class="ov srcov" title={source()!.kind === "film" ? "The finished film, out\\film.mp4" : "This scene's render; the film is not joined yet, so there is no sound"}>
+              {source()!.kind === "film" ? "Film · 60 fps" : source()!.kind === "session" ? `Made in this film · ${sessionClip()?.title ?? ""}` : `Scene render · no sound`}
+              <Show when={playing() && speed() !== 1}>
+                <b> · {speed() > 0 ? `${speed()}×` : `◀ ${-speed()}×`}</b>
+              </Show>
+            </div>
+          )}
+        </Show>
+      </div>
+      <OldPreview />
     </div>
   );
 }

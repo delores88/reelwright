@@ -85,9 +85,12 @@ b{font-weight:var(--fw-strong)}
 .stage .sc .ib{color:#a3b3dc}
 .stage .sc .nt{display:flex;align-items:center;gap:var(--sp-2);height:var(--ctl-h);padding:0 var(--sp-2);border-radius:var(--r-ctl);font-size:var(--fs-caption);color:#fff4d2;margin-right:var(--sp-1)}
 .stage .sc .nt .kbd{color:#a3b3dc;border-color:rgba(163,179,220,.35)}
-.onpin{position:absolute;left:63.5%;top:25%;display:flex;align-items:flex-start}
+/* A pinned note on the picture: at 63.5% across and 25% down where it fits, else further left; never under the stage's top
+   row (--stagetop, its height: one row, or two in a narrow stage), whose bottom is turned into the frame's own terms. */
+.onpin{position:absolute;left:max(var(--sp-2),min(63.5%,100% - 268px));top:max(25%,2*var(--sp-2) + var(--stagetop,var(--ctl-h-compact)) - (100cqh - min(100cqw - 28px,(100cqh - 28px)*16/9)*9/16)/2);max-width:calc(100% - 2*var(--sp-2));display:flex;align-items:flex-start}
 .onpin .p{width:24px;height:24px;border-radius:12px 12px 12px 2px;background:var(--rw-highlight-gradient);border:1.5px solid #8a5f00;color:#3d2900;font-weight:700;font-size:var(--fs-caption);display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 4px rgba(255,207,94,.2)}
-.onpin .c{margin:-2px 0 0 var(--sp-2);background:rgba(14,14,16,.86);color:#fff4d2;font-size:var(--fs-caption);padding:var(--sp-1) var(--sp-2);border-radius:var(--r-ctl);white-space:nowrap}
+.onpin .c{margin:-2px 0 0 var(--sp-2);background:rgba(14,14,16,.86);color:#fff4d2;font-size:var(--fs-caption);padding:var(--sp-1) var(--sp-2);border-radius:var(--r-ctl);min-width:0;max-width:236px}
+.onpin .c .t{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .onpin .c small{display:block;color:#b5b7bd;font-size:var(--fs-caption)}
 .pbar{flex:none;padding:var(--sp-3) var(--sp-4) var(--sp-2)}
 .scrub{position:relative}
