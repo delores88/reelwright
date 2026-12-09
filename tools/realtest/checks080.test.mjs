@@ -160,3 +160,99 @@ test("the sound only made quieter, or cleaned at the lightest setting, is not Cl
 test("a fx clip whose red and blue are alike can't show a swap", { skip }, () => {
   assert.throws(() => c.checkLutMeans(FFMPEG, lookClip(), lookClip()), /too alike|LUT changed nothing|not applied/);
 });
+
+/* ------------------------------------------------------------ values set by hand (no ffmpeg needed) */
+
+/** An edit as the app saves it after the user set Exposure (and the LUT, Stabilize) and Clean up by hand. */
+function handEdit() {
+  const cut = { kind: "clip", source: "assets/rt080-fx.mp4", in: 0, out: 4, at: 0, speed: 1 };
+  return {
+    version: 1, fps: 30, width: 1280, height: 720, markers: [],
+    tracks: [
+      { id: "V1", kind: "video", name: "V1", muted: false, locked: false, items: [
+        { id: "fx-v", ...cut, link: "fx-a", effects: { exposure: 0.4, contrast: 0, color: { lut: "assets/rt080-swap-rb.cube", gain: { r: 0, g: 0, b: 0.2, y: 0 } }, motion: { stabilize: 1 }, set_by_hand: ["color.lut", "exposure", "motion.stabilize"] } },
+      ] },
+      { id: "V2", kind: "video", name: "V2", muted: false, locked: false, items: [
+        { id: "title-1", kind: "title", text: "Hello", at: 0, duration: 2, effects: { set_by_hand: ["item.text"] } },
+      ] },
+      { id: "A1", kind: "audio", name: "A1", muted: false, locked: false, items: [
+        { id: "fx-a", ...cut, link: "fx-v", effects: { audio: { cleanup: 0.5, deess: 0.3 }, set_by_hand: ["audio.cleanup"] } },
+      ] },
+    ],
+  };
+}
+const fx = (tl, id) => tl.tracks.flatMap((t) => t.items).find((i) => i.id === id);
+const edited = (f) => {
+  const tl = handEdit();
+  f(tl);
+  return tl;
+};
+
+test("set by hand: the saved edit listing Exposure and Clean up passes; a missing, unsorted, doubled or non-list one fails", () => {
+  assert.deepEqual(c.checkSetByHand(handEdit(), "fx-v", ["exposure"]), ["color.lut", "exposure", "motion.stabilize"]);
+  assert.doesNotThrow(() => c.checkSetByHand(handEdit(), "fx-a", ["audio.cleanup"]));
+  assert.throws(() => c.checkSetByHand(edited((t) => (fx(t, "fx-v").effects.set_by_hand = ["color.lut", "motion.stabilize"])), "fx-v", ["exposure"]), /without exposure/);
+  assert.throws(() => c.checkSetByHand(edited((t) => delete fx(t, "fx-a").effects.set_by_hand), "fx-a", ["audio.cleanup"]), /without audio\.cleanup/);
+  assert.throws(() => c.checkSetByHand(edited((t) => (fx(t, "fx-v").effects.set_by_hand = ["exposure", "color.lut"])), "fx-v", ["exposure"]), /not a sorted list/);
+  assert.throws(() => c.checkSetByHand(edited((t) => (fx(t, "fx-v").effects.set_by_hand = ["exposure", "exposure"])), "fx-v", ["exposure"]), /not a sorted list/);
+  assert.throws(() => c.checkSetByHand(edited((t) => (fx(t, "fx-v").effects.set_by_hand = "exposure")), "fx-v", ["exposure"]), /not a list/);
+  assert.throws(() => c.checkSetByHand(handEdit(), "fx-x", ["exposure"]), /has no item fx-x/);
+});
+
+test("kept: the chat's Contrast taken and the hand-set Exposure put back passes; the chat's Exposure left, or the path dropped, fails", () => {
+  // The chat wrote Exposure -0.5 (set by hand at 0.4) and Contrast 0.3 (the AI's): the app keeps 0.4.
+  const good = edited((t) => (fx(t, "fx-v").effects.contrast = 0.3));
+  assert.doesNotThrow(() => c.checkKept(good, "fx-v", { kept: { exposure: 0.4 }, taken: { contrast: 0.3 } }));
+  const chatWon = edited((t) => Object.assign(fx(t, "fx-v").effects, { contrast: 0.3, exposure: -0.5 }));
+  assert.throws(() => c.checkKept(chatWon, "fx-v", { kept: { exposure: 0.4 }, taken: { contrast: 0.3 } }), /exposure is -0\.5: the chat's write over the value set by hand was not put back to 0\.4/);
+  const pathLost = edited((t) => Object.assign(fx(t, "fx-v").effects, { contrast: 0.3, set_by_hand: ["color.lut", "motion.stabilize"] }));
+  assert.throws(() => c.checkKept(pathLost, "fx-v", { kept: { exposure: 0.4 }, taken: { contrast: 0.3 } }), /exposure is no longer listed as set by hand/);
+  assert.throws(() => c.checkKept(handEdit(), "fx-v", { kept: { exposure: 0.4 }, taken: { contrast: 0.3 } }), /contrast is 0, not the chat's 0\.3/);
+  const pinnedChat = edited((t) => Object.assign(fx(t, "fx-v").effects, { contrast: 0.3, set_by_hand: ["color.lut", "contrast", "exposure", "motion.stabilize"] }));
+  assert.throws(() => c.checkKept(pinnedChat, "fx-v", { kept: { exposure: 0.4 }, taken: { contrast: 0.3 } }), /contrast is listed as set by hand though the chat set it/);
+  // A path in the sound clip's nested effects, and an item's own field, read the same way.
+  assert.doesNotThrow(() => c.checkKept(handEdit(), "fx-a", { kept: { "audio.cleanup": 0.5 } }));
+  assert.doesNotThrow(() => c.checkKept(handEdit(), "title-1", { kept: { "item.text": "Hello" } }));
+});
+
+test("Let the AI set this: the path off and the value kept passes; still listed or a changed value fails", () => {
+  const good = edited((t) => (fx(t, "fx-v").effects.set_by_hand = ["color.lut", "motion.stabilize"]));
+  assert.doesNotThrow(() => c.checkReleased(good, "fx-v", "exposure", 0.4));
+  assert.throws(() => c.checkReleased(handEdit(), "fx-v", "exposure", 0.4), /still lists exposure as set by hand/);
+  const moved = edited((t) => Object.assign(fx(t, "fx-v").effects, { exposure: 0, set_by_hand: ["color.lut", "motion.stabilize"] }));
+  assert.throws(() => c.checkReleased(moved, "fx-v", "exposure", 0.4), /exposure is 0, not 0\.4: letting the AI set it changed the value/);
+});
+
+test("Let Auto choose: every list gone and every value kept passes; a list left, a value changed or an item lost fails", () => {
+  const before = handEdit();
+  const good = edited((t) => {
+    for (const it of t.tracks.flatMap((tr) => tr.items)) delete it.effects.set_by_hand;
+    delete fx(t, "title-1").effects; // a title keeps no empty effects
+  });
+  assert.equal(c.checkAllReleased(before, good), 5);
+  const left = edited((t) => delete fx(t, "fx-v").effects.set_by_hand);
+  assert.throws(() => c.checkAllReleased(before, left), /still listed as set by hand: title-1 \["item\.text"\], fx-a \["audio\.cleanup"\]/);
+  const changed = edited((t) => {
+    for (const it of t.tracks.flatMap((tr) => tr.items)) delete it.effects.set_by_hand;
+    fx(t, "fx-a").effects.audio.cleanup = 0;
+  });
+  assert.throws(() => c.checkAllReleased(before, changed), /letting Auto choose changed values: fx-a/);
+  const lost = edited((t) => {
+    for (const it of t.tracks.flatMap((tr) => tr.items)) delete it.effects.set_by_hand;
+    t.tracks[1].items = [];
+  });
+  assert.throws(() => c.checkAllReleased(before, lost), /title-1 is gone/);
+});
+
+test("the keeper's outcome: put back and said is kept; the chat's value and silence is none; anything between fails", () => {
+  const ask = { hand: 0.4, chat: -0.5, label: "Exposure" };
+  const back = handEdit();
+  const chatWon = edited((t) => (fx(t, "fx-v").effects.exposure = -0.5));
+  assert.equal(c.keeperOutcome(back, "fx-v", "exposure", ask, "Kept your Exposure at +0.40 EV"), "kept");
+  assert.equal(c.keeperOutcome(back, "fx-v", "exposure", ask, "Kept your Clean up at 50% and Exposure at +0.40 EV"), "kept");
+  assert.equal(c.keeperOutcome(chatWon, "fx-v", "exposure", ask, ""), "none");
+  assert.throws(() => c.keeperOutcome(back, "fx-v", "exposure", ask, ""), /back to 0\.4 in the file, but the dock says nothing about keeping it/);
+  assert.throws(() => c.keeperOutcome(back, "fx-v", "exposure", ask, "Kept your Clean up at 50%"), /says "Kept your Clean up at 50%", not that it kept your Exposure/);
+  assert.throws(() => c.keeperOutcome(chatWon, "fx-v", "exposure", ask, "Kept your Exposure at +0.40 EV"), /still the chat's -0\.5 in the file/);
+  assert.throws(() => c.keeperOutcome(edited((t) => (fx(t, "fx-v").effects.exposure = 0)), "fx-v", "exposure", ask, ""), /exposure is 0: neither the value set by hand \(0\.4\) nor the chat's \(-0\.5\)/);
+});
