@@ -12,12 +12,13 @@
 //   edits the film with its typed tools on the same journal as the user (S10);
 //   when the film engine wants the user's word first (Manual mode, a pinned
 //   take, any scene removal), its question is a confirmation card.
-import { batch, createComputed, createRoot, createSignal } from "solid-js";
+import { batch, createComputed, createEffect, createRoot, createSignal, on } from "solid-js";
 import { createStore, produce, unwrap } from "solid-js/store";
 import { inTauri, isPreview, studio, type ChatPart, type DirectorEdit, type DirectorEditResult, type DirectorTurn, type DirectorUsage, type EditTarget, type FilmChat, type HarnessState, type HarnessTurn, type KeptFile, type Model, type Provider, type SentMessage, type Staged, type Writer } from "../engine";
 import { NO_PREFS, parseStanding, prefChips, prefs, savePrefs, stripPreamble, withPreamble } from "./prefs";
 import { ui } from "./ui";
 import { film } from "./film";
+import { lib } from "./library";
 
 /** A Director question that asks before it changes the film (S10): its change, the tool call and why it asks. */
 function confirmOf(text: string, source: string | undefined, target: EditTarget | null | undefined, result?: DirectorEditResult): ChatPart["confirm"] {
@@ -119,9 +120,9 @@ export function attach(list: FileList | File[]) {
     setChat("files", (files) => [...files, { id, name: f.name, bytes: f.size, kind: kindOf(f.name), supported: READABLE.test(f.name), staging: true }]);
     studio
       .attachmentStage(f)
-      .then((s) => setChat("files", (x) => x.id === id, { path: s.path, staging: false, supported: s.supported, note: s.note ?? undefined }))
+      .then((s) => patchFile(id, { path: s.path, staging: false, supported: s.supported, note: s.note ?? undefined }))
       .catch((e: { title?: string; detail?: string }) => {
-        setChat("files", (files) => files.filter((x) => x.id !== id));
+        patchFile(id, null);
         warn(`${f.name}: ${e.title ?? "it could not be attached"}. ${e.detail ?? ""}`);
       });
   }
@@ -356,13 +357,62 @@ export function writerChoices(files: Attachment[]): Writer {
 }
 
 /** Take the composer's files for a send: the ready ones go; the rest stay with a word why. */
-export function takeFiles(): Attachment[] {
-  const ready = chat.files.filter((f) => f.path && f.supported && !f.staging);
-  const left = chat.files.filter((f) => !ready.includes(f));
+export function takeFiles(key = showing): Attachment[] {
+  const parkedHere = key !== showing ? parked[key] : undefined;
+  const all = parkedHere ? parkedHere.files : chat.files;
+  const ready = all.filter((f) => f.path && f.supported && !f.staging);
+  const left = all.filter((f) => !ready.includes(f));
   if (left.some((f) => !f.supported)) warn(`Not sent: ${left.filter((f) => !f.supported).map((f) => f.name).join(", ")} (the session cannot read that kind of file).`);
   // Files still being attached, and files the session cannot read, stay in the composer.
-  setChat("files", left);
+  if (parkedHere) parkedHere.files = left;
+  else if (key === showing) setChat("files", left);
   return ready;
+}
+
+/* ------------------------------------------------------------ one composer per conversation (0.9.0) */
+
+/** The conversation the composer shows: the Library's, or the open film's (as the Director dock picks it). */
+const composerKey = () => (ui.view === "library" ? "library" : (film.path ?? "none"));
+let showing = composerKey();
+/**
+ * Each conversation's unsent message while another is on screen: its words, its files and the draft it
+ * is about. A message typed for one film never shows in another film's composer, and it is there
+ * again when its film is.
+ */
+const parked: Record<string, { draft: string; files: Attachment[]; ask: DraftTarget | null }> = {};
+createRoot(() =>
+  createEffect(
+    on(composerKey, (next) => {
+      if (next === showing) return;
+      if (chat.draft || chat.files.length || chat.ask) parked[showing] = { draft: chat.draft, files: structuredClone(unwrap(chat.files)), ask: chat.ask ? { ...chat.ask } : null };
+      const back = parked[next];
+      delete parked[next];
+      showing = next;
+      setChat({ draft: back?.draft ?? "", files: back?.files ?? [], ask: back?.ask ?? null });
+    }),
+  ),
+);
+/** Files taken for a message that did not go: back to that conversation's composer. */
+function returnFiles(key: string, files: Attachment[]) {
+  if (key === showing) setChat("files", (f) => [...files, ...f]);
+  else (parked[key] ??= { draft: "", files: [], ask: null }).files.unshift(...files);
+}
+/** Why a message waits: this film's Director is answering, or another film's chat is (one message runs at a time). */
+function busyWords(key: string) {
+  const other = chat.request?.film;
+  if (!other || other === key) return BUSY;
+  const name = lib.data?.films.find((f) => f.path === other)?.name ?? "Another film";
+  return `${name}'s chat is still answering. One message runs at a time: send this one when it finishes. Your message stays here.`;
+}
+/** A file finished (or failed) being attached, wherever its message is now; null removes it. */
+function patchFile(id: number, patch: Partial<Attachment> | null) {
+  if (patch) setChat("files", (x) => x.id === id, patch);
+  else setChat("files", (files) => files.filter((x) => x.id !== id));
+  for (const p of Object.values(parked)) {
+    const f = p.files.find((x) => x.id === id);
+    if (f && patch) Object.assign(f, patch);
+    else if (f) p.files = p.files.filter((x) => x.id !== id);
+  }
 }
 
 /* ------------------------------------------------------------ the conversation */
@@ -759,8 +809,9 @@ export function writerSaid(key: string, r: Record<string, unknown>, answered = "
 const newId = () => `m${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
 
 /** The composer's text was sent (or became an answer): the text goes, and the draft it was about with it. */
-function clearComposer() {
-  setChat({ draft: "", ask: null });
+function clearComposer(key = showing) {
+  if (key === showing) setChat({ draft: "", ask: null });
+  else if (parked[key]) Object.assign(parked[key], { draft: "", ask: null });
 }
 const DRAFT_CHANGED = {
   moved: "The draft changed after you clicked Ask for changes, so nothing was sent. Script review now shows the current draft. Your message is still here: click Ask for changes to send it about this draft.",
@@ -1032,14 +1083,14 @@ export async function send(key: string, text?: string) {
     // A question answered only by its options takes no typed words: rw-agents refuses them, and a
     // command card would read anything but "Allow" as Don't run. The words stay in the composer.
     if (choiceOnly(q)) return hooks.tell(`${pickHint(q)}. It takes no typed answer, so your words stay in the box.`);
-    clearComposer();
+    clearComposer(key);
     addParts(key, { kind: "user", text: body });
     return answerQuestion(key, q, body, true);
   }
   // "Always make them vertical": a message that only sets standing preferences is kept, not sent.
   const standing = body && !chat.files.length && !target ? parseStanding(body) : null;
   if (standing) {
-    clearComposer();
+    clearComposer(key);
     addParts(key, { kind: "user", text: body });
     try {
       await savePrefs(standing === "clear" ? NO_PREFS : { ...prefs, ...standing });
@@ -1055,7 +1106,7 @@ export async function send(key: string, text?: string) {
     return;
   }
   if (key === "library" || key === "none") {
-    clearComposer();
+    clearComposer(key);
     addParts(key, { kind: "user", text: body }, { kind: "acts", acts: [{ text: "**Open a film to talk to the Director** · the Director's conversations are kept with each film", off: true }] });
     return;
   }
@@ -1067,25 +1118,25 @@ export async function send(key: string, text?: string) {
     if (!body) return hooks.tell("Say what to change in the draft, then send.");
     if (!(await draftStillShown(key, target.draft))) return;
   }
-  const files = takeFiles();
+  const files = takeFiles(key);
   // A film with no script yet: the message is its brief, and the writer gets the files.
   // The standing preferences go at the top of every request to the writer and the Director.
   if (!target && !isHarness(key) && (await hooks.makeFromMessage(key, body ? withPreamble(body) : body, files))) {
-    clearComposer();
+    clearComposer(key);
     return;
   }
   if (!body) {
-    setChat("files", (f) => [...files, ...f]);
+    returnFiles(key, files);
     return hooks.tell("Say what the files are for, then send.");
   }
   // Another Director message is still running: this one waits in the composer, files and all.
   if (chat.request) {
-    setChat("files", (f) => [...files, ...f]);
-    return hooks.tell(BUSY);
+    returnFiles(key, files);
+    return hooks.tell(busyWords(key));
   }
   const provider = chosenProvider();
   const chosen = chosenModel();
-  clearComposer();
+  clearComposer(key);
   await runTurn(
     key,
     {
@@ -1134,7 +1185,7 @@ export type Resent = "sent" | "busy" | "draft" | "files" | "refused";
  */
 export async function resend(key: string, kept: SentMessage, via: "claude" | "codex", onAdmitted?: () => void): Promise<Resent> {
   if (chat.request) {
-    hooks.tell(BUSY);
+    hooks.tell(busyWords(key));
     return "busy";
   }
   // The card's copy lives in the chat store: send plain data, not the store's view of it.
@@ -1143,7 +1194,7 @@ export async function resend(key: string, kept: SentMessage, via: "claude" | "co
   const files = await keptFiles(key, m);
   if (!files) return "files";
   if (chat.request) {
-    hooks.tell(BUSY);
+    hooks.tell(busyWords(key));
     return "busy";
   }
   const same = via === m.provider;

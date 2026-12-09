@@ -763,6 +763,7 @@ fn main() {
         .manage(report::Reports::default())
         .manage(timeline::Timelines::default())
         .manage(finish_file::FinishWatch::default())
+        .manage(onboarding::Logins::default())
         .setup(|app| {
             update_helper::confirm_launch();
             // The window is made hidden: placed where it was left (or proportional to the monitor), then shown.
@@ -904,6 +905,7 @@ fn main() {
             studio::library_prepare_recycle,
             studio::library_recycle_confirmed,
             studio::library_recycle_cancel,
+            studio::library_recycle_closed,
             studio::library_search,
             studio::library_recents,
             studio::film_board,
@@ -979,6 +981,11 @@ fn main() {
             update_auto_check,
             onboarding::ai_programs,
             onboarding::open_install_page,
+            onboarding::ai_login_start,
+            onboarding::ai_login_state,
+            onboarding::ai_login_code,
+            onboarding::ai_login_cancel,
+            onboarding::ai_login_open_page,
             report::report_prepare,
             report::report_save,
             report::report_open_page,

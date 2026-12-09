@@ -22,6 +22,7 @@ import {
   createEdit,
   ctx,
   ed,
+  editPlace,
   edVersion,
   EXPORTS,
   exportEdit,
@@ -51,7 +52,7 @@ import { DockFrame } from "./Docks";
 import { ItemPin, KeptNote } from "./Pin";
 import { FirstPass } from "./FirstPass";
 import { playing, refreshSource, sessionClip, setSessionClip, shuttle, stop, toggle } from "./player-state";
-import { frameAt, levelsOf, paint, quant, wavePath } from "./edit/media";
+import { dpr, frameAt, levelsOf, outlinePath, paint, quant, waveAmps } from "./edit/media";
 
 /* ------------------------------------------------------------ layout and local state */
 
@@ -242,6 +243,19 @@ function zoomTo(next: number, anchorT: number, anchorX?: number) {
   queueMicrotask(() => {
     if (!scroller) return;
     scroller.scrollLeft = Math.max(0, anchorT * p - x);
+    syncView();
+  });
+}
+// Leaving a film and coming back (0.9.0): state/places.ts keeps this view with the film it shows.
+editPlace.view = () => ({ pps: pps(), scrollX: scrollX() });
+/** Put back the view a film had when the window left it: zoom, scroll, the edit's playhead and selection. */
+function putBack(p: { pps: number; scrollX: number; ph: number; sel: string[] }) {
+  setPps(Math.max(minPps(), Math.min(maxPps(), p.pps)));
+  const ids = committed() ? ops.allIds(committed()!) : new Set<string>();
+  setSel(p.sel.filter((id) => ids.has(id)));
+  setPh(Math.min(p.ph, totalT()));
+  queueMicrotask(() => {
+    if (scroller) scroller.scrollLeft = p.scrollX;
     syncView();
   });
 }
@@ -884,18 +898,24 @@ function Filmstrip(props: { it: TlClip; x: number; w: number }) {
   );
 }
 
+/**
+ * A clip's sound as a thin outline, one column a device pixel (up to 6000 columns; a wider clip's
+ * columns are wider), its centre line two thirds down the lane, under the clip's name, full scale
+ * about two thirds of the lane (0.8.2: it was bars every 3 px, near full height, in dB).
+ */
 function Wave(props: { it: TlClip; w: number }) {
   const shape = createMemo(() => {
     const lv = levelsOf(ed.path ?? film.path ?? "", props.it.source);
     if (!lv) return null;
-    const cols = Math.min(1500, Math.max(8, Math.floor(props.w / 3 / 25) * 25 || 8));
-    return wavePath(lv, props.it.in, props.it.out, cols, props.it.muted ? -60 : props.it.volume_db);
+    const cols = Math.min(6000, Math.max(8, Math.round(props.w * dpr())));
+    const wave = waveAmps(lv, props.it.in, props.it.out, cols, props.it.muted ? -60 : props.it.volume_db);
+    return { d: outlinePath(wave, 66.7, 31), n: wave.n };
   });
   return (
     <Show when={shape()}>
       {(s) => (
         <svg class="edwave" viewBox={`0 0 ${s().n} 100`} preserveAspectRatio="none" aria-hidden="true">
-          <path d={s().d} />
+          <path d={s().d} vector-effect="non-scaling-stroke" style={{ "stroke-width": `${1 / dpr()}px` }} />
         </svg>
       )}
     </Show>
@@ -1406,7 +1426,9 @@ function Body() {
       ([path, has]) => {
         if (has && path && fitted !== path) {
           fitted = path;
-          queueMicrotask(fit);
+          const back = editPlace.waiting.get(path);
+          editPlace.waiting.delete(path);
+          queueMicrotask(back ? () => putBack(back) : fit);
         }
       },
     ),

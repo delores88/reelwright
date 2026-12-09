@@ -15,7 +15,7 @@
 // ?scriptgate=draft: the sample film's script review is a pending 0.3 first draft (preview/draft.ts).
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { DirectorTurn, JobView, Note, OpinionJob, OpinionReport, PreparedReport, ReportClient, ReviewPolicies, ScopeSize, ScriptReview, StageId, Writer } from "../engine";
+import type { DirectorTurn, JobView, LoginView, Note, OpinionJob, OpinionReport, PreparedReport, ReportClient, ReviewPolicies, ScopeSize, ScriptReview, StageId, Writer } from "../engine";
 import { details, issuesChat, library, LIBRARY_CHAT, NOTES, PROVIDERS, REVIEW_CHAT, ROOT, sampleJob, sampleReview, sampleScenes, sampleSelectionId, shortScenes, START_CHAT, TYPED_QID, WRITER_QID } from "./sample";
 import * as s3 from "./slice3";
 import * as s4p from "./slice4";
@@ -52,6 +52,41 @@ const busyNotes = (): Note[] => (busy() ? [{ n: 5, t: 3, text: "Use https://exam
 const harnessSends: { path: string; text: string; at: number }[] = [];
 /** The film last opened (film_open), for the checks. */
 let filmOpened = "";
+/**
+ * Sign in to Claude or Codex in the app (0.8.3, onboarding.rs ai_login_*): the preview's stand-in for the provider's
+ * own sign-in program. It shows its page 300 ms after it starts; the headless checks approve it in the "browser" with
+ * window.__signin.approve(), run out its time with .timeout(), and read what was asked (starts, pages opened, cancels,
+ * codes passed on). A provider signed in here stays signed in for the page's life. .elsewhere() signs the provider in
+ * without the sign-in hearing of it (approved at the moment it was cancelled, say). As in the app, the page's address
+ * (with its state) stays with the "program": the window is only told that there is one.
+ */
+const signedInNow = new Set<string>();
+let previewLogin: LoginView | null = null;
+let previewPage: string | null = null;
+const loginWaits = (v: LoginView | null) => !!v && (v.phase === "starting" || v.phase === "waiting" || v.phase === "checking");
+const signinHooks = {
+  starts: [] as string[],
+  pages: [] as string[],
+  cancels: 0,
+  codes: 0,
+  approve() {
+    if (!previewLogin || !loginWaits(previewLogin)) return false;
+    previewLogin = { ...previewLogin, phase: "signed_in" };
+    signedInNow.add(previewLogin.provider);
+    return true;
+  },
+  timeout() {
+    if (!previewLogin || !loginWaits(previewLogin)) return false;
+    previewLogin = { ...previewLogin, phase: "timed_out" };
+    return true;
+  },
+  elsewhere(id: string) {
+    signedInNow.add(id);
+  },
+};
+(window as { __signin?: unknown }).__signin = signinHooks;
+const PREVIEW_CODE = "preview-code#preview-state";
+
 /** Questions waiting in simulated makes, by question id. */
 const asked = new Map<string, () => void>();
 // The sample conversation's writer questions wait for one answer each, as a running make's writer does.
@@ -620,6 +655,8 @@ export function installPreview() {
     recycled: () => libOps.recycled(),
     /** Each film of a delete takes this long to reach the Recycle Bin (0.8.1 checks: Keep the rest mid-batch). */
     recycleHold: (ms: number) => libOps.recycleHold(ms),
+    /** The app isn't asked to close its open film when a delete reaches it, and the delete waits `ms` for it (0: as the host). */
+    recycleUnanswered: (ms: number) => libOps.recycleUnanswered(ms),
     /** Every second-opinion Apply: the line, the review's revision and who suggested and applied it. */
     opinionApplies: () => structuredClone(opinionApplies),
     /** Every second opinion started: its film and whether it was asked with enabled true. */
@@ -738,6 +775,8 @@ export function installPreview() {
           return libOps.recycleConfirmed(args);
         case "library_recycle_cancel":
           return libOps.recycleCancel(args);
+        case "library_recycle_closed":
+          return libOps.recycleClosed(args);
         case "library_search":
           return libOps.search(args);
         case "library_recents":
@@ -867,11 +906,60 @@ export function installPreview() {
         case "providers_list": {
           // ?providers=one: only Claude is signed in (one subscription is always enough; no second opinion is offered).
           // ?claude=signedout|expired|missing: Claude Code is not signed in, has an expired sign-in, or is not installed (Codex stays signed in).
-          const claude = q.get("claude");
+          // A provider signed in with Sign in (ai_login_*) reads as signed in from then on.
+          const claude = signedInNow.has("claude") ? null : q.get("claude");
           const out = (p: (typeof PROVIDERS)[number]) => ({ ...p, signed_in: false, models: [], source: claude === "expired" ? "Sign-in expired" : claude === "missing" ? "Model catalog unavailable" : "Sign-in required" });
-          if (claude && claude !== "ok") return PROVIDERS.map((p) => (p.id === "claude" ? out(p) : p));
-          return q.get("providers") === "one" ? PROVIDERS.map((p) => (p.id === "codex" ? { ...p, signed_in: false } : p)) : PROVIDERS;
+          // With both, neither is signed in (Auto then names Claude, the default).
+          let list = claude && claude !== "ok" ? PROVIDERS.map((p) => (p.id === "claude" ? out(p) : p)) : PROVIDERS;
+          if (q.get("providers") === "one" && !signedInNow.has("codex")) list = list.map((p) => (p.id === "codex" ? { ...p, signed_in: false, models: [], source: "Sign-in required" } : p));
+          return list;
         }
+        case "ai_login_start": {
+          const id = args.id === "codex" ? "codex" : "claude";
+          const name = (p: string) => (p === "codex" ? "Codex" : "Claude Code");
+          if (previewLogin && loginWaits(previewLogin)) {
+            if (previewLogin.provider === id) return { ...previewLogin };
+            throw { kind: "busy", title: `The ${name(previewLogin.provider)} sign-in is still open`, detail: "Reelwright signs in to one program at a time.", fix: `Finish or cancel the ${name(previewLogin.provider)} sign-in, then try again.` };
+          }
+          signinHooks.starts.push(id);
+          const view: LoginView = { provider: id, phase: "starting", why: null, page: false, can_paste: false, refused: 0, said: null, limit_seconds: 600 };
+          previewLogin = view;
+          previewPage = null;
+          setTimeout(() => {
+            if (previewLogin !== view) return;
+            previewPage = id === "claude" ? "https://claude.ai/oauth/authorize?state=preview-page-state" : "https://auth.openai.com/oauth/authorize?state=preview-page-state";
+            previewLogin = { ...view, phase: "waiting", page: true, can_paste: id === "claude" };
+          }, 300);
+          return { ...view };
+        }
+        case "ai_login_state":
+          return previewLogin ? { ...previewLogin } : null;
+        case "ai_login_code": {
+          const v = previewLogin;
+          if (!v || !loginWaits(v) || !v.can_paste) throw { kind: "ended", title: "This sign-in has ended", detail: "It is not waiting for a code any more.", fix: "Start the sign-in again." };
+          signinHooks.codes++;
+          const right = String(args.code).trim() === PREVIEW_CODE;
+          const checking: LoginView = { ...v, phase: "checking", said: null };
+          previewLogin = checking;
+          setTimeout(() => {
+            if (previewLogin !== checking) return;
+            if (right) {
+              previewLogin = { ...checking, phase: "signed_in" };
+              signedInNow.add(checking.provider);
+            } else previewLogin = { ...checking, phase: "waiting", refused: checking.refused + 1, said: "That doesn't look like the full code. Copy all of it, including the # in the middle." };
+          }, 400);
+          return { ...checking };
+        }
+        case "ai_login_cancel":
+          if (previewLogin && loginWaits(previewLogin)) {
+            signinHooks.cancels++;
+            previewLogin = { ...previewLogin, phase: "cancelled" };
+          }
+          return previewLogin ? { ...previewLogin } : null;
+        case "ai_login_open_page":
+          if (!previewPage || !previewLogin || !loginWaits(previewLogin)) throw { kind: "ended", title: "The sign-in page is not open", detail: "This sign-in has ended.", fix: "Start the sign-in again." };
+          signinHooks.pages.push(previewPage);
+          return null;
         case "ai_programs":
           return [
             { id: "claude", name: "Claude Code", found: q.get("claude") !== "missing", version: q.get("claude") === "missing" ? null : "2.1.330", install_page: "https://code.claude.com/docs/en/setup" },
@@ -935,7 +1023,7 @@ export function installPreview() {
           throw { title: "Not in the preview" };
         }
         case "harness_levels":
-          return Array.from({ length: 600 }, (_, i) => Math.round(55 + 30 * Math.abs(Math.sin(i / 9)) * (0.6 + 0.4 * Math.sin(i / 53))));
+          return tlp.givenLevels((args as { file: string }).file) ?? Array.from({ length: 600 }, (_, i) => Math.round(55 + 30 * Math.abs(Math.sin(i / 9)) * (0.6 + 0.4 * Math.sin(i / 53))));
         // Preview only (?clip=1): the 0.8.0 pro post tools. Scopes are drawn from the player's frame
         // (preview/scopes.ts); the graphics card is there unless ?gpu=0; the stems come from the
         // pretend edit as the engine reads them (preview/timeline.ts), on any film; the clip's LUT

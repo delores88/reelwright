@@ -15,11 +15,13 @@ import { captionsFor } from "../state/film02";
 import { film02, type AspectRatio } from "../engine/film02";
 import { addParts, chat, chosenProvider, hooks, onAttachWarning, setChat, startInComposer, setFocusTick, syncMode, writerChoices, type Attachment } from "../state/chat";
 import { applyJob, jobFor, jobHooks, lastJobFor, STAGE_WORDS, watchJobs } from "../state/jobs";
-import { closeReview, forgetGates, loadAudio, loadBoard, loadGate, loadReview, openReview, review, setReview } from "../state/review";
+import { closeReview, forgetGates, loadAudio, loadBoard, loadGate, loadReview, openAudio, openBoard, openReview, openStageArea, review, setReview, type Area } from "../state/review";
 import { recorder, startRecording, stopRecording } from "../studio/recorder-state";
 import { frameFrom, play, playing as playerPlays, shuttle, stop as stopPlayer, toggle as togglePlay } from "../studio/player-state";
 import { act } from "../state/updates";
 import { lineLabel, loadOpinion, nameOf, opinion, otherOf, secondOpinionOn, setOpinion } from "../state/opinion";
+import { editHooks } from "../state/edit";
+import { placeArea } from "../state/places";
 
 /* ------------------------------------------------------------ status line */
 
@@ -116,22 +118,37 @@ export async function openLibFilm(f: LibFilm) {
     forgetGates();
     await openFilm(f.path, f.name, f.review ?? "");
     setUi("view", "studio");
-    // A film waiting on its script review opens on it.
     await loadReview(f.path);
     void refreshUndo();
-    if (review.data?.gate.state === "review" || review.data?.gate.state === "draft") setReview({ open: true, area: "script" });
+    // A film left earlier this run comes back with the review area it had open (state/places.ts);
+    // otherwise a film waiting on its script review opens on it.
+    const area = placeArea(f.path);
+    if (area !== undefined) {
+      if (area) void openArea(area);
+    } else if (review.data?.gate.state === "review" || review.data?.gate.state === "draft") setReview({ open: true, area: "script" });
   } catch (e) {
     tell(why(e, "That film could not be opened."));
   }
 }
+/** Open a review area by its name. */
+function openArea(area: Area) {
+  if (area === "script") return openReview();
+  if (area === "board") return openBoard();
+  if (area === "audio") return openAudio();
+  return openStageArea(area);
+}
 export function closeCurrentFilm() {
+  letFilmGo();
+  show("library");
+}
+/** Close the open film where you are: its player, review and gates. */
+function letFilmGo() {
   stopPlayer();
   closeReview();
   forgetGates();
   closeFilm();
   // Closed on purpose: the next start opens the Library, not this film.
   setUi("lastFilm", null);
-  show("library");
 }
 
 /* ------------------------------------------------------------ Auto and Manual */
@@ -701,6 +718,7 @@ export async function pickTake(line: AudioLine, take: Take, n: number) {
 
 /* The chat's routes into the film (state/chat.ts hooks). */
 hooks.tell = (text) => tell(text);
+editHooks.tell = (text) => tell(text);
 hooks.draftNow = async (path) => {
   // Read from the engine again; Script review shows the draft as it is now.
   await loadReview(path);
@@ -951,6 +969,8 @@ export async function recycleFilms(films: LibFilm[]) {
   }
   const shown = ask.films;
   const one = shown.length === 1;
+  /** Keep the rest was pressed: a later word to close the film open here is not acted on. */
+  let kept = false;
   const names = shown.slice(0, 4).map((f) => `"${f.name}"`).join(", ") + (shown.length > 4 ? ` and ${shown.length - 4} more` : "");
   setConfirm({
     title: one ? `Delete "${shown[0].name}"?` : `Delete ${shown.length} films?`,
@@ -969,12 +989,30 @@ export async function recycleFilms(films: LibFilm[]) {
           label: "Keep the rest",
           note: "They go one at a time. Keep the rest stops before the next film: the one being moved finishes, and the films after it stay in the Library.",
           stopping: "Stopping before the next film. The one being moved finishes first.",
-          run: () => void studio.recycleCancel(ask.token).catch(() => {}),
+          run: () => {
+            kept = true;
+            void studio.recycleCancel(ask.token).catch(() => {});
+          },
         },
     run: async () => {
+      // The film open here goes in its turn: the delete asks for it to be closed when it gets to it, and moves it once
+      // it is, so a delete stopped or failed before it leaves it open (0.8.2). You're in the Library already; it is
+      // read again when the delete ends.
+      const open = films.find((f) => f.path === film.path);
+      const off = open
+        ? await studio
+            .onRecycleClosing((e) => {
+              // Asked to close it after Keep the rest was pressed: the delete stops before this film, so it stays open.
+              if (e.token !== ask.token || kept) return;
+              letFilmGo();
+              void studio.recycleClosed(ask.token).catch(() => {});
+            })
+            .catch(() => null)
+        : null;
+      // No word can come without the listener: close it first, as before.
+      if (open && !off) closeCurrentFilm();
       try {
-        if (films.some((f) => f.path === film.path)) closeCurrentFilm();
-        const n = await studio.recycleConfirmed(ask.token);
+        const n = await studio.recycleConfirmed(ask.token, open && off ? open.selection_id : null);
         setLib("selected", []);
         await afterOp(`Moved ${n === 1 ? `"${shown[0].name}"` : `${n} films`} to the Recycle Bin.`, "click");
       } catch (e) {
@@ -983,6 +1021,8 @@ export async function recycleFilms(films: LibFilm[]) {
         const back = err?.kind === "stopped" && err.fix ? ` ${err.fix}` : "";
         tell(fail(e, "That could not be deleted.") + back, "info", "click");
         await scan();
+      } finally {
+        off?.();
       }
     },
   });

@@ -32,6 +32,77 @@ pub fn directory(path: &Path, access: u32, share: u32) -> Result<File> {
     );
     Ok(f)
 }
+/// Open a folder by name with exactly `access` (`directory` asks Windows for more). CreateFile
+/// always adds SYNCHRONIZE, which a folder with an empty ACL refuses even its owner: a film the
+/// Shell restored into 0.8.2's staging folder. Reading attributes and DELETE still come from the
+/// folder it is in, and its owner keeps READ_CONTROL and WRITE_DAC.
+#[doc(hidden)]
+pub fn entry(path: &Path, access: u32, share: u32) -> Result<File> {
+    use std::ptr::{null, null_mut};
+    use windows_sys::{
+        Wdk::{
+            Foundation::OBJECT_ATTRIBUTES,
+            Storage::FileSystem::{
+                FILE_DIRECTORY_FILE, FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT,
+                NtOpenFile,
+            },
+        },
+        Win32::{
+            Foundation::{OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING},
+            System::IO::IO_STATUS_BLOCK,
+        },
+    };
+    let wide: Vec<u16> = std::path::absolute(path)?.as_os_str().encode_wide().collect();
+    let verbatim: Vec<u16> = r"\\?\".encode_utf16().collect();
+    let body = wide.strip_prefix(verbatim.as_slice()).unwrap_or(&wide);
+    ensure!(
+        body.get(1) == Some(&u16::from(b':')),
+        "a folder on a local drive is required"
+    );
+    let mut name: Vec<u16> = r"\??\".encode_utf16().chain(body.iter().copied()).collect();
+    let bytes = u16::try_from(name.len() * 2)?;
+    let unicode = UNICODE_STRING {
+        Length: bytes,
+        MaximumLength: bytes,
+        Buffer: name.as_mut_ptr(),
+    };
+    let attributes = OBJECT_ATTRIBUTES {
+        Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+        RootDirectory: null_mut(),
+        ObjectName: &unicode,
+        Attributes: OBJ_CASE_INSENSITIVE,
+        SecurityDescriptor: null(),
+        SecurityQualityOfService: null(),
+    };
+    let mut io = IO_STATUS_BLOCK {
+        Anonymous: unsafe { std::mem::zeroed() },
+        Information: 0,
+    };
+    let mut raw = null_mut();
+    let status = unsafe {
+        NtOpenFile(
+            &mut raw,
+            access,
+            &attributes,
+            &mut io,
+            share,
+            FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_OPEN_FOR_BACKUP_INTENT,
+        )
+    };
+    if status < 0 {
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        return Err(anyhow::Error::new(std::io::Error::from_raw_os_error(code as i32))
+            .context(format!("open directory {}", path.display())));
+    }
+    let f = unsafe { File::from_raw_handle(raw) };
+    let meta = f.metadata()?;
+    ensure!(
+        meta.is_dir() && disk::cloud::accepted(&f, &meta, false)?,
+        "unsafe directory {}",
+        path.display()
+    );
+    Ok(f)
+}
 fn info(f: &File) -> Result<FILE_ID_INFO> {
     let mut id = FILE_ID_INFO::default();
     unsafe {
@@ -263,6 +334,155 @@ pub fn set_stage_sealed(stage: &File, sealed: bool) -> Result<()> {
     }
 }
 
+/// The ACEs of `dacl` that were set on the object itself (not inherited), as a new ACL. A null
+/// DACL gives an empty one.
+unsafe fn explicit_acl(dacl: *const windows_sys::Win32::Security::ACL) -> Result<Vec<u32>> {
+    use windows_sys::Win32::Security::{
+        ACE_HEADER, ACL, ACL_REVISION, ACL_SIZE_INFORMATION, AclSizeInformation, AddAce, GetAce,
+        GetAclInformation, INHERITED_ACE, InitializeAcl,
+    };
+    let mut kept = Vec::new();
+    let mut revision = ACL_REVISION;
+    unsafe {
+        if !dacl.is_null() {
+            revision = u32::from((*dacl).AclRevision);
+            let mut info = ACL_SIZE_INFORMATION { AceCount: 0, AclBytesInUse: 0, AclBytesFree: 0 };
+            ensure!(
+                GetAclInformation(
+                    dacl,
+                    (&raw mut info).cast(),
+                    size_of::<ACL_SIZE_INFORMATION>() as u32,
+                    AclSizeInformation
+                ) != 0,
+                "cannot read the folder's permissions: {}",
+                std::io::Error::last_os_error()
+            );
+            for n in 0..info.AceCount {
+                let mut ace = std::ptr::null_mut();
+                ensure!(GetAce(dacl, n, &mut ace) != 0, "cannot read a permission entry");
+                let header = &*ace.cast::<ACE_HEADER>();
+                if u32::from(header.AceFlags) & INHERITED_ACE == 0 {
+                    kept.push((ace.cast_const(), u32::from(header.AceSize)));
+                }
+            }
+        }
+        let bytes = size_of::<ACL>() + kept.iter().map(|(_, n)| *n as usize).sum::<usize>();
+        let mut acl = vec![0u32; bytes.div_ceil(4)];
+        ensure!(
+            InitializeAcl(acl.as_mut_ptr().cast(), (acl.len() * 4) as u32, revision) != 0,
+            "cannot prepare permissions: {}",
+            std::io::Error::last_os_error()
+        );
+        for (ace, size) in kept {
+            ensure!(
+                AddAce(acl.as_mut_ptr().cast(), revision, u32::MAX, ace, size) != 0,
+                "cannot copy a permission entry: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+        Ok(acl)
+    }
+}
+
+/// Hand an empty staging folder back to normal inheritance from the folder it is in, so that
+/// anything Windows later restores into it (the Shell recreates the same path, or finds this
+/// one if it outlived its removal) inherits the Library's permissions. 0.8.2 left it protected
+/// with ACEs nothing inherits, and the Shell's Restore re-inherited the film from it: an empty
+/// ACL, unreadable by anyone. Only the folder's own ACL changes: a handle's SetSecurityInfo does
+/// not propagate to children.
+#[doc(hidden)]
+pub fn stage_inherits(stage: &File) -> Result<()> {
+    use windows_sys::Win32::Security::{
+        Authorization::{SE_FILE_OBJECT, SetSecurityInfo},
+        DACL_SECURITY_INFORMATION, UNPROTECTED_DACL_SECURITY_INFORMATION,
+    };
+    unsafe {
+        let acl = explicit_acl(std::ptr::null())?;
+        let rc = SetSecurityInfo(
+            stage.as_raw_handle(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            acl.as_ptr().cast(),
+            std::ptr::null(),
+        );
+        ensure!(
+            rc == 0,
+            "cannot return the staging folder to the Library's permissions: {}",
+            std::io::Error::from_raw_os_error(rc as i32)
+        );
+    }
+    Ok(())
+}
+
+/// Give a film folder, and everything in it, the inheritable ACEs of the folder it is in again,
+/// keeping every explicit ACE. A folder whose own permissions are protected is left as it is
+/// (false). This is what undoes an ACL the Shell re-inherited from 0.8.2's staging folder; for
+/// an intact film it changes nothing. Non-elevated, the owner's implicit READ_CONTROL and
+/// WRITE_DAC are enough, even where the ACL grants nothing.
+#[doc(hidden)]
+pub fn reinherit_tree(path: &Path) -> Result<bool> {
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::{
+            Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT, SetNamedSecurityInfoW},
+            DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl, SE_DACL_PROTECTED,
+            UNPROTECTED_DACL_SECURITY_INFORMATION,
+        },
+    };
+    let name: Vec<u16> = std::path::absolute(path)?
+        .as_os_str()
+        .encode_wide()
+        .chain([0])
+        .collect();
+    unsafe {
+        let mut dacl = std::ptr::null_mut();
+        let mut sd = std::ptr::null_mut();
+        let rc = GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut sd,
+        );
+        ensure!(
+            rc == 0,
+            "cannot read the film folder's permissions: {}",
+            std::io::Error::from_raw_os_error(rc as i32)
+        );
+        let mut control = 0u16;
+        let mut revision = 0u32;
+        let read = GetSecurityDescriptorControl(sd, &mut control, &mut revision);
+        let explicit = explicit_acl(dacl);
+        LocalFree(sd);
+        ensure!(read != 0, "cannot read the film folder's permissions");
+        if control & SE_DACL_PROTECTED != 0 {
+            return Ok(false);
+        }
+        let acl = explicit?;
+        // SetNamedSecurityInfo recomputes inherited ACEs down the whole tree.
+        let rc = SetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            acl.as_ptr().cast(),
+            std::ptr::null(),
+        );
+        ensure!(
+            rc == 0,
+            "cannot restore the film's permissions: {}",
+            std::io::Error::from_raw_os_error(rc as i32)
+        );
+    }
+    Ok(true)
+}
+
 #[doc(hidden)]
 pub fn is_bin_payload(path: &Path) -> bool {
     let mut names = path
@@ -293,7 +513,10 @@ pub fn verified_bin_path(file: &File, expected_id: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-pub(crate) fn remove_empty_stage(stage: &File) -> Result<()> {
+/// Mark an empty staging folder for deletion when its last handle closes. Fails, and changes
+/// nothing, if anything is in it.
+#[doc(hidden)]
+pub fn remove_empty_stage(stage: &File) -> Result<()> {
     let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
     unsafe {
         SetFileInformationByHandle(

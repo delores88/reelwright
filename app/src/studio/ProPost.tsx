@@ -508,7 +508,8 @@ function ScopesView() {
     try {
       const z = size();
       readSize = `${z.width}x${z.height}`;
-      setS(await studio.clipScopes(c.film, c.path, film.playhead, { ...fin.edits, format: fin.format }, z));
+      const got = await studio.clipScopes(c.film, c.path, film.playhead, { ...fin.edits, format: fin.format }, z);
+      if (film.path === c.film) setS(got);
     } catch (e) {
       setNote((e as { detail?: string; title?: string }).detail ?? (e as { title?: string }).title ?? "The scopes could not be read.");
     } finally {
@@ -519,6 +520,8 @@ function ScopesView() {
       }
     }
   };
+  // Another film opened (0.9.0): the last film's scopes go, and the new film's are read when it has a clip.
+  createEffect(on(() => film.path, () => (setS(null), setNote(null)), { defer: true }));
   // Read again once the playhead or the look has stayed put for a moment.
   let timer: number | undefined;
   const soon = (ms: number) => {

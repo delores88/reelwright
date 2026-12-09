@@ -866,6 +866,12 @@ pub fn change_request(project: &Path, id: &str, next: Option<&str>) -> Result<Va
                 current.run.to_string() == id,
                 "Writer request changed. Refresh before stopping."
             );
+            // Paused for a sign-in or a plan limit, yet the stage is held: the stage that paused it
+            // is still ending, or a resume is starting. The request is still active; the film is busy.
+            ensure!(
+                !matches!(current.status.as_str(), "needs_sign_in" | "provider_limit"),
+                "script stage already running"
+            );
             ensure!(
                 matches!(
                     current.status.as_str(),

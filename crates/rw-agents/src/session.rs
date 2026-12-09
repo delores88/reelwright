@@ -45,7 +45,7 @@ fn host_session_variable(key: &str) -> bool {
 }
 
 // Adapted from CodaClauda's subscription_environment; the filter never examines values.
-fn subscription_environment() -> BTreeMap<OsString, OsString> {
+pub(crate) fn subscription_environment() -> BTreeMap<OsString, OsString> {
     let mut env: BTreeMap<_, _> = std::env::vars_os()
         .filter(|(key, _)| {
             let key = key.to_string_lossy().to_ascii_uppercase();

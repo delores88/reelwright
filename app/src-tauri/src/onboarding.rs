@@ -8,7 +8,14 @@
 //! (`rw_studio::providers::program`) and asks it for `--version` only, with
 //! no window, no input and a short time limit. Nothing signs in, and no film
 //! content goes anywhere. `open_install_page` opens one of two fixed pages.
-use rw_studio::StudioError;
+//!
+//! Sign in (0.8.3): `ai_login_start` runs the provider's own sign-in program
+//! (rw_agents::login), which opens the browser; the window asks
+//! `ai_login_state` until it is signed in, passes on a code the user pastes
+//! (`ai_login_code`), and can open the program's page again or cancel. One
+//! sign-in at a time; the app's exit stops it. Reelwright never sees a
+//! password or a token, and keeps nothing of a pasted code.
+use rw_studio::{StudioError, providers::login};
 use serde::Serialize;
 use std::{
     path::Path,
@@ -108,6 +115,83 @@ pub async fn open_install_page(id: String) -> StudioResult<()> {
     open(page).map_err(|_| StudioError::new("local", "The browser could not be opened", format!("Open {page} in your browser."), "Then choose Check again in Reelwright."))
 }
 
+/// The one sign-in the app runs at a time.
+#[derive(Default)]
+pub struct Logins(login::Slot);
+
+fn signs_in(id: &str) -> StudioResult<&'static str> {
+    match id {
+        "claude" => Ok("claude"),
+        "codex" => Ok("codex"),
+        _ => Err(StudioError::new("refused", "Only Claude Code and Codex sign in here", "Reelwright signs in to Claude Code or Codex only.", "Choose Sign in to Claude or Sign in to Codex.")),
+    }
+}
+
+fn program_name(id: &str) -> &'static str {
+    if id == "claude" { "Claude Code" } else { "Codex" }
+}
+
+/// Start `id`'s own sign-in (its program opens the browser), or show the one already open for it.
+#[tauri::command]
+pub async fn ai_login_start(app: tauri::AppHandle, id: String) -> StudioResult<login::View> {
+    use tauri::Manager;
+    let id = signs_in(&id)?;
+    let name = program_name(id);
+    crate::studio::blocking(move || {
+        app.state::<Logins>().0.start(id, || login::Cli::of(id), login::Limits::default()).map_err(|e| {
+            if let Some(busy) = e.downcast_ref::<login::Busy>() {
+                let other = program_name(busy.provider);
+                StudioError::new("busy", format!("The {other} sign-in is still open"), "Reelwright signs in to one program at a time.", format!("Finish or cancel the {other} sign-in, then try again."))
+            } else if rw_studio::providers::program(id).is_none() {
+                StudioError::new("missing", format!("{name} is not on this computer"), format!("Reelwright could not find the {name} program."), "Install it, then choose Check again.")
+            } else {
+                StudioError::new("local", format!("{name} could not start its sign-in"), "Windows did not start the program.", "Try again in a moment.")
+            }
+        })
+    })
+    .await
+}
+
+/// The open sign-in, if any: where it is, its page, and whether it takes a pasted code.
+#[tauri::command]
+pub async fn ai_login_state(app: tauri::AppHandle) -> StudioResult<Option<login::View>> {
+    use tauri::Manager;
+    crate::studio::blocking(move || Ok(app.state::<Logins>().0.view())).await
+}
+
+/// The code the user pasted from the sign-in page, to the program's input. Nothing of it is kept.
+#[tauri::command]
+pub async fn ai_login_code(app: tauri::AppHandle, code: String) -> StudioResult<login::View> {
+    use tauri::Manager;
+    crate::studio::blocking(move || {
+        let logins = app.state::<Logins>();
+        let open = logins.0.view().filter(login::View::active);
+        logins.0.paste(code).map_err(|_| match open {
+            Some(v) if v.can_paste => StudioError::new("refused", "That is not a code", "Paste the code the sign-in page shows, on one line.", "Copy the whole code from the page, then paste it here."),
+            _ => StudioError::new("ended", "This sign-in has ended", "It is not waiting for a code any more.", "Start the sign-in again."),
+        })
+    })
+    .await
+}
+
+/// Stop the open sign-in (its program; the browser stays open).
+#[tauri::command]
+pub async fn ai_login_cancel(app: tauri::AppHandle) -> StudioResult<Option<login::View>> {
+    use tauri::Manager;
+    crate::studio::blocking(move || Ok(app.state::<Logins>().0.cancel())).await
+}
+
+/// The sign-in page the program printed, in the browser again. Only the provider's own https page.
+#[tauri::command]
+pub async fn ai_login_open_page(app: tauri::AppHandle) -> StudioResult<()> {
+    use tauri::Manager;
+    crate::studio::blocking(move || {
+        let page = app.state::<Logins>().0.page().ok_or_else(|| StudioError::new("ended", "The sign-in page is not open", "This sign-in has ended.", "Start the sign-in again."))?;
+        open(&page).map_err(|_| StudioError::new("local", "The browser could not be opened", "Windows did not open the sign-in page.", "Start the sign-in again."))
+    })
+    .await
+}
+
 fn open(page: &str) -> Result<(), String> {
     #[cfg(test)]
     {
@@ -151,5 +235,14 @@ mod tests {
         let rt = tauri::async_runtime::block_on(open_install_page("https://example.com".into()));
         assert!(rt.is_err());
         assert!(tauri::async_runtime::block_on(open_install_page("claude".into())).is_ok());
+    }
+
+    #[test]
+    fn only_claude_code_and_codex_sign_in_here() {
+        assert_eq!(signs_in("claude").ok(), Some("claude"));
+        assert_eq!(signs_in("codex").ok(), Some("codex"));
+        let other = signs_in("claude.exe").unwrap_err();
+        assert_eq!(other.title, "Only Claude Code and Codex sign in here");
+        assert_eq!((program_name("claude"), program_name("codex")), ("Claude Code", "Codex"));
     }
 }

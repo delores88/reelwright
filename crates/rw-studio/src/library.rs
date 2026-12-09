@@ -19,7 +19,7 @@ pub use crate::library_ops::{
     FilmChange, library_archive, library_duplicate, library_make_short, library_move,
     library_recents, library_recycle, library_recycle_confirmed, library_prepare_recycle, RecycleConfirmation,
     library_rename, library_restore, library_search, library_move_selected, library_rename_selected,
-    library_archive_selected, library_restore_selected, library_recycle_batch_confirmed, RecycleBatchFailure, RecycleBatchPhase, recycle_kept_words, recycle_stopped_words,
+    library_archive_selected, library_restore_selected, library_recycle_batch_confirmed, library_recycle_batch_confirmed_each, RecycleBatchFailure, RecycleBatchPhase, recycle_kept_words, recycle_not_closed_words, recycle_stopped_words,
 };
 pub use studio_library::Filter as SearchFilter;
 
@@ -48,14 +48,15 @@ pub struct Library {
     pub projects: Vec<Project>,
     /// Every film, most recently edited first.
     pub films: Vec<Film>,
-    /// Films put back from the Recycle Bin whose old folder name is now
-    /// taken: each is kept beside it, under the name shown here, until the
-    /// name is free and the Library is refreshed.
+    /// Films put back from the Recycle Bin that the Library could not return
+    /// to their place: their old folder name is now taken, or the move back
+    /// failed. Each is kept beside it, under the name shown here, until a
+    /// refresh can move it.
     pub restore_conflicts: Vec<RestoreConflict>,
 }
 
-/// A film Explorer restored from the Recycle Bin while another folder has
-/// its old name (studio_library's `restore_conflicts`). Both folders are kept.
+/// A film Explorer restored from the Recycle Bin that is not back in its place
+/// yet (studio_library's `restore_conflicts`). Nothing is replaced.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct RestoreConflict {
     pub selection_id: String,
@@ -65,6 +66,9 @@ pub struct RestoreConflict {
     pub original: String,
     /// Where the restored film is kept for now.
     pub restored: String,
+    /// `original_name_occupied`: another folder has its old name.
+    /// `not_moved_back`: its old name is free, but moving it back failed.
+    pub reason: String,
 }
 
 impl From<studio_library::RestoreConflict> for RestoreConflict {
@@ -74,6 +78,7 @@ impl From<studio_library::RestoreConflict> for RestoreConflict {
             name: row.original.file_name().unwrap_or_default().to_string_lossy().into_owned(),
             original: display(&row.original),
             restored: display(&row.restored),
+            reason: row.reason.to_owned(),
         }
     }
 }
@@ -578,6 +583,7 @@ mod tests {
             name: "Shelf".into(),
             original: r"C:\Lib\Retail\Shelf".into(),
             restored: r"C:\Lib\Retail\.rw-recycle-gK7rcy\Shelf".into(),
+            reason: "original_name_occupied".into(),
         }]);
     }
 }
