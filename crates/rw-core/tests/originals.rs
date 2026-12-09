@@ -148,6 +148,41 @@ fn a_replaced_original_comes_back_and_the_other_file_stays_beside_it() -> Result
     Ok(())
 }
 
+/// Explorer's Delete renames the file into the Recycle Bin, on the same volume: a third name
+/// would be refused by the disk check, so Put back copies it in and pairs the copy.
+#[test]
+fn put_back_while_the_recycle_bin_still_holds_the_original() -> Result<()> {
+    let f = Film::new()?;
+    let added = f.add("take.wav", b"the user's take")?;
+    let id = added["index"]["assets"][0]["id"].clone();
+    let recycled = f.root.join("$R0001.wav");
+    fs::rename(f.asset("take.wav"), &recycled)?;
+    assert_eq!(f.originals()?, json!([{ "file": "assets/take.wav", "state": "deleted", "size": 15 }]));
+    let back = rw(&f.film, "restore", &["--file", "assets/take.wav"])?;
+    assert_eq!(back["index"]["assets"][0]["id"], id);
+    assert_eq!(back["originals"], json!([]));
+    let (a, k, r) = (file_id(&f.asset("take.wav")).unwrap(), file_id(&f.kept("take.wav")).unwrap(), file_id(&recycled).unwrap());
+    assert_eq!((a.1, a.2), (k.1, 2), "the put-back file and its second name are one pair");
+    assert_ne!(a.1, r.1, "not linked to the Recycle Bin's");
+    assert_eq!(r.2, 1);
+    assert!(read_only(&f.asset("take.wav")));
+    assert_eq!(fs::read(&recycled)?, b"the user's take", "the Recycle Bin's is as it was");
+    let names: Vec<_> = fs::read_dir(f.film.join("assets"))?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, ["take.wav"], "nothing left over in assets/");
+    Ok(())
+}
+
+#[test]
+fn the_same_bytes_added_again_leave_nothing_to_put_back() -> Result<()> {
+    let f = Film::new()?;
+    f.add("take.wav", b"the user's take")?;
+    fs::remove_file(f.asset("take.wav"))?;
+    let again = f.add("take.wav", b"the user's take")?;
+    assert_eq!(again["originals"], json!([]));
+    assert_eq!(file_id(&f.asset("take.wav")).unwrap().2, 2);
+    Ok(())
+}
+
 #[test]
 fn the_apps_remove_takes_the_original_and_its_second_name() -> Result<()> {
     let f = Film::new()?;

@@ -66,6 +66,14 @@ fn same(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// How many names the file has: 2 for an original and its second name; more when something
+/// outside the film holds it too, as the Recycle Bin does after Explorer's Delete.
+fn links(file: &File) -> u32 {
+    let mut i = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: file is live and i is initialized writable storage.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut i) } == 0 { 0 } else { i.nNumberOfLinks }
+}
+
 /// Set or clear a file's read-only flag through a handle opened with FILE_WRITE_ATTRIBUTES.
 /// (`File::set_permissions` would send no attributes at all, "leave them", for a file whose only
 /// one was read-only.)
@@ -137,7 +145,7 @@ fn top_level(file: &str) -> Result<&str> {
 
 /// Make a file that has just arrived in `assets/` (directly inside it, as `name`) read-only and
 /// give it its second name. Best effort: an import never fails because of it.
-pub(crate) fn keep(project: &Project, assets: &disk::ProjectDir, name: &str) {
+pub(crate) fn keep(project: &Project, assets: &disk::ProjectDir, name: &str, hash: &str) {
     let _ = (|| -> Result<()> {
         let path = assets.path().join(name);
         let file = attributes(&path, true)?;
@@ -152,17 +160,24 @@ pub(crate) fn keep(project: &Project, assets: &disk::ProjectDir, name: &str) {
             return Ok(());
         }
         // An earlier original kept under this name (its asset was deleted outside the app) stays
-        // kept, under a name of its own.
-        if fs::symlink_metadata(&link).is_ok() {
-            let aside = free_name(&[store.path(), assets.path()], name, "earlier")?;
-            fs::rename(&link, store.path().join(aside))?;
+        // kept, under a name of its own, unless it is these very bytes added again.
+        if let Ok(earlier) = fs::symlink_metadata(&link) {
+            let again = earlier.is_file()
+                && fs::metadata(&path).is_ok_and(|m| m.len() == earlier.len())
+                && crate::project::file_hash(&link).is_ok_and(|h| h == hash);
+            if again {
+                delete_name(&link)?;
+            } else {
+                let aside = free_name(&[store.path(), assets.path()], name, "earlier")?;
+                fs::rename(&link, store.path().join(aside))?;
+            }
         }
         fs::hard_link(&path, &link)?;
         Ok(())
     })();
 }
 
-/// After a Library copy of a film (Duplicate, Short), which leaves `.reelwright/originals/` out
+/// After a Library copy of a film (Duplicate, Short, or Add folder of a film's folder), which leaves `.reelwright/originals/` out
 /// so the copy doesn't hold a second full copy of every original: each original the copy has as
 /// the source keeps it gets its second name in the copy too. An original the source keeps but no
 /// longer has in `assets/` stays with the source, to put back there. Best effort, like `keep`.
@@ -189,6 +204,9 @@ pub fn relink_copy(source: &Path, copy: &Path) {
                 store = Some(disk::ProjectDir::root(copy, false)?.sub(Path::new(STORE), true)?.for_publish()?);
             }
             let held = store.as_ref().expect("store held");
+            if let Ok(f) = attributes(&asset, true) {
+                let _ = set_read_only(&f, true);
+            }
             let _ = fs::hard_link(&asset, held.path().join(name));
         }
         Ok(())
@@ -242,12 +260,46 @@ pub fn restore(project: &Project, file: &str) -> Result<()> {
             drop(now);
             let aside = free_name(&[assets.path(), store.path()], name, "changed")?;
             fs::rename(&dest, assets.path().join(aside))?;
-            fs::hard_link(&link, &dest)?;
+            put_back(&store, &link, &kept, &assets, &dest)?;
         }
-        Err(e) if e.kind() == ErrorKind::NotFound => fs::hard_link(&link, &dest)?,
+        Err(e) if e.kind() == ErrorKind::NotFound => put_back(&store, &link, &kept, &assets, &dest)?,
         Err(e) => return Err(e.into()),
     }
     set_read_only(&attributes(&dest, true)?, true)
+}
+
+/// Give the kept original its name in `assets/` again. When nothing else holds it, that is a
+/// link. When something outside the film still does (the Recycle Bin, after Explorer's Delete), a
+/// third name would leave a file the disk check refuses, so its bytes are copied in, checked, and
+/// paired anew; the Recycle Bin keeps its own.
+fn put_back(store: &disk::ProjectDir, link: &Path, kept: &File, assets: &disk::ProjectDir, dest: &Path) -> Result<()> {
+    if links(kept) <= 1 {
+        return Ok(fs::hard_link(link, dest)?);
+    }
+    let name = dest.file_name().context("name")?.to_string_lossy().into_owned();
+    let partial = assets.path().join(free_name(&[assets.path()], &name, "putting back")?);
+    let copied = (|| -> Result<()> {
+        fs::copy(link, &partial)?;
+        ensure!(crate::project::file_hash(&partial)? == crate::project::file_hash(link)?, "The copy put back does not match the original.");
+        fs::rename(&partial, dest)?;
+        Ok(())
+    })();
+    if let Err(e) = copied {
+        if let Ok(f) = attributes(&partial, true) {
+            let _ = set_read_only(&f, false);
+        }
+        let _ = fs::remove_file(&partial);
+        return Err(e);
+    }
+    // Pair the copy: the old second name steps aside, then goes once the new one is in place.
+    let old = store.path().join(free_name(&[store.path()], &name, "replaced")?);
+    fs::rename(link, &old)?;
+    if let Err(e) = fs::hard_link(dest, link) {
+        let _ = fs::rename(&old, link);
+        return Err(e.into());
+    }
+    let _ = delete_name(&old);
+    Ok(())
 }
 
 /// Let a kept original go: its second name is deleted, which frees its space unless something

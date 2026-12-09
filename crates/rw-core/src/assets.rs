@@ -369,7 +369,7 @@ fn import_file(project:&Project,name:&str,mut file:File,expected:&str,ffmpeg:Opt
         Err(e) => return Err(e),
     };
     // The user's original: read-only, with a second name to put it back from (crate::originals).
-    crate::originals::keep(project, &dir, name);
+    crate::originals::keep(project, &dir, name, expected);
     let indexed = (|| {
         let (_imported, actual) = project::pin_hashed(&dest)?;
         ensure!(

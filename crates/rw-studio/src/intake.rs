@@ -52,10 +52,13 @@ pub fn set_brief(root: &Path, film: &str, text: &str) -> Result<()> {
     fs::rename(&tmp, dir.join("brief.md")).map_err(|e| StudioError::io("Writing the brief", &e))
 }
 
-/// Files a copy leaves behind: the engine's locks and this app's logs.
+/// Files a copy leaves behind: the engine's locks, this app's logs, and a film's second names of
+/// its originals (`rw_core::originals::relink_copy` makes the copy's own).
 fn skip_in_copy(rel: &Path) -> bool {
     let name = rel.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    matches!(name.as_str(), ".rw-film.lock" | ".rw-stage.lock") || rel.starts_with(Path::new(".reelwright").join("logs"))
+    matches!(name.as_str(), ".rw-film.lock" | ".rw-stage.lock")
+        || rel.starts_with(Path::new(".reelwright").join("logs"))
+        || rel.starts_with(Path::new(".reelwright").join("originals"))
 }
 
 #[cfg(windows)]
@@ -326,7 +329,9 @@ pub fn add_folder(root: &Path, source: &Path, project: Option<&str>) -> Result<A
                 writeln!(marker,"# {base}").map_err(|e| StudioError::io("Writing the film brief", &e))?;
             }
         }
-        library::prepare_creative_folder(target.path())
+        library::prepare_creative_folder(target.path())?;
+        rw_core::originals::relink_copy(src.path(), target.path());
+        Ok(())
     });
     match copied {
         Ok(()) => Ok(Added { path: library::display(target.path()), files: copy.files, bytes: copy.bytes, skipped: copy.skipped, skipped_total: copy.skipped_total }),
@@ -368,6 +373,40 @@ mod tests {
         fs::write(outside.join("render").join("s01.mp4"), b"video").unwrap();
         fs::write(outside.join(".rw-film.lock"), b"").unwrap();
         outside
+    }
+
+    /// Add folder of a film's own folder: its originals are paired in the copy as in the source
+    /// (rw_core::originals), read-only, one file each; no second full copy, nothing reads as replaced.
+    #[test]
+    fn a_film_folder_added_to_the_library_keeps_its_originals_paired() {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+        let id = |p: &Path| {
+            let f = fs::File::open(p).unwrap();
+            let mut i = BY_HANDLE_FILE_INFORMATION::default();
+            // SAFETY: f is live and i is writable.
+            assert_ne!(unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut i) }, 0);
+            (i.nFileIndexHigh, i.nFileIndexLow, i.nNumberOfLinks)
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Library");
+        let source = temp.path().join("Shop film");
+        fs::create_dir_all(source.join("assets")).unwrap();
+        fs::create_dir_all(source.join(".reelwright/originals")).unwrap();
+        fs::write(source.join("brief.md"), "fixture").unwrap();
+        fs::write(source.join("film.json"), "{}").unwrap();
+        fs::write(source.join("assets/take.wav"), b"the user's take").unwrap();
+        fs::hard_link(source.join("assets/take.wav"), source.join(".reelwright/originals/take.wav")).unwrap();
+        fs::write(source.join(".reelwright/originals/gone.wav"), b"deleted by a chat").unwrap();
+        let added = add_folder(&root, &source, None).unwrap();
+        let copy = Path::new(&added.path);
+        let (a, k) = (id(&copy.join("assets/take.wav")), id(&copy.join(".reelwright/originals/take.wav")));
+        assert_eq!((a.0, a.1), (k.0, k.1), "the copy's second name is its own original");
+        assert_eq!(a.2, 2, "one file, two names");
+        assert!(fs::metadata(copy.join("assets/take.wav")).unwrap().permissions().readonly());
+        assert_eq!(fs::read(copy.join("assets/take.wav")).unwrap(), b"the user's take");
+        assert!(!copy.join(".reelwright/originals/gone.wav").exists());
+        assert_eq!(id(&source.join("assets/take.wav")).2, 2, "the source's pair is as it was");
     }
 
     #[test]

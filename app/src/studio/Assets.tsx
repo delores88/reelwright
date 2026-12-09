@@ -91,7 +91,7 @@ export function AssetsDock(props: { width: number }) {
                           onClick={() =>
                             setConfirm({
                               title: `Let "${name}" go?`,
-                              text: `Reelwright stops keeping this original and frees its ${sizeText(k.size)}. It can't be put back after this.`,
+                              text: `Reelwright stops keeping this original, which frees its ${sizeText(k.size)} unless the Recycle Bin still holds it. It can't be put back after this.`,
                               ok: "Let it go",
                               run: () => letGo(film.path!, k.file),
                             })
