@@ -374,6 +374,9 @@ export function installPreview() {
   };
   const baseIds = (path: string) => (path.endsWith("Shelf Reset Basics") ? sampleScenes().map((s) => s.id) : ["s01", "s02", "s03"]);
   const sampleLib = library(empty);
+  let libraryScans = 0;
+  let scanHold: Promise<void> | undefined;
+  let releaseScan: (() => void) | undefined;
   const libOps = s3.libraryOps(sampleLib);
   const made = new Set<string>();
   const e3 = q.get("e3") === "1";
@@ -552,6 +555,14 @@ export function installPreview() {
       bump(path);
     },
     approvals: () => structuredClone(approvals),
+    /** Explorer's Restore puts a deleted film back in the Library folder (the next library_scan finds it). */
+    restoreFilm: (name: string) =>
+      void sampleLib.films.unshift({ id: name, selection_id: sampleSelectionId(`restored ${name}`), name, project: null, path: `${ROOT}\\${name}`, status: "made", seconds: 64, scenes: 4, edited_ms: Date.now() }),
+    /** How many times the Library folder was scanned. */
+    libraryScans: () => libraryScans,
+    /** The next scans wait until finishScan, as a slow folder would. */
+    holdScan: () => void (scanHold = new Promise<void>((done) => (releaseScan = done))),
+    finishScan: () => { releaseScan?.(); scanHold = releaseScan = undefined; },
     archives: () => structuredClone(archiveCalls),
     replaceLegacy: (path: string) => legacyDrafts.set(path, "c".repeat(64)),
     finishArchive: () => { releaseArchive?.(); releaseArchive = undefined; },
@@ -716,6 +727,8 @@ export function installPreview() {
       if (five !== undefined) return five;
       switch (cmd) {
         case "library_scan": {
+          libraryScans++;
+          if (scanHold) await scanHold;
           for (const real of [e2e ? e2eFilm() : null, e3 ? e3Film() : null]) if (real && !sampleLib.films.some((f) => f.path === real.path)) sampleLib.films.unshift(real);
           return structuredClone(sampleLib);
         }

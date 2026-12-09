@@ -10,6 +10,10 @@
 //   and it stays open while the films before it move, then goes in its turn. Keep the rest pressed while the delete
 //   waits for it to close ends the wait at once, and the word to close it, if it comes after, leaves it open.
 // Esc and the dialog's × never stop a running delete.
+// A film put back from the Recycle Bin that the Library couldn't return (0.8.3, lead-083-bin-restore) gets a plain
+// notice saying where it is and what to do: one for a taken name, one for a move that failed. Neither is red.
+// A film put back in Explorer shows when the app window comes back (focus), without a click: the same scan as Refresh,
+// at most one every few seconds, none while another runs, and the other films keep their cards (nothing redrawn).
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/library.e2e.mjs
@@ -313,6 +317,104 @@ await check("the film open here stays open while the films before it move, and g
   for (const n of picked) assert(!now.includes(n), `${n} is still listed`);
   assert((await backTo()) === "", `the title bar still says Back to ${await backTo()}`);
   return `${picked[0]} went, then ${open}, closed in its turn`;
+});
+
+const preview = (fn, ...args) => page.evaluate(([fn, args]) => window.__rwPreview[fn](...args), [fn, args]);
+const focusBack = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+const GAP = 3000;
+
+await check("a film put back from the Recycle Bin in Explorer shows when the window comes back, without a click or a redraw", async () => {
+  await page.waitForTimeout(GAP + 300);
+  await cards.first().evaluate((el) => (el.dataset.keptCard = "1"));
+  const before = await preview("libraryScans");
+  await preview("restoreFilm", "Back From The Bin");
+  await page.waitForTimeout(400);
+  assert(!(await names()).includes("Back From The Bin"), "the film showed before the window came back");
+  await focusBack();
+  await page.waitForFunction(() => [...document.querySelectorAll(".pgrid div.pc .nm")].some((n) => n.textContent === "Back From The Bin"), null, { timeout: 5000 });
+  const scans = (await preview("libraryScans")) - before;
+  assert(scans === 1, `${scans} scans`);
+  assert((await page.locator("[data-kept-card]").count()) === 1, "the other films' cards were drawn again");
+  return "one scan; the film's card appeared and the others kept theirs";
+});
+
+await check("one return (page focus, the window's own focus, shown again) scans once, not once per sign", async () => {
+  await page.waitForTimeout(GAP + 300);
+  const start = await preview("libraryScans");
+  await focusBack();
+  await page.waitForTimeout(100);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.waitForTimeout(250);
+  await focusBack();
+  await page.waitForTimeout(GAP + 1000);
+  const scans = (await preview("libraryScans")) - start;
+  assert(scans === 1, `${scans} scans for one return`);
+  return "focus, shown again and focus within 350 ms: one scan";
+});
+
+await check("the window coming back scans at most once every few seconds, and never while a scan runs", async () => {
+  // Back again a second after a scan: it waits out the gap, and a second return meanwhile adds nothing.
+  await page.waitForTimeout(GAP + 300);
+  let start = await preview("libraryScans");
+  await focusBack();
+  await page.waitForTimeout(1200);
+  assert((await preview("libraryScans")) === start + 1, "the window coming back didn't scan");
+  await focusBack();
+  await focusBack();
+  await page.waitForTimeout(800);
+  assert((await preview("libraryScans")) === start + 1, "it scanned again within a few seconds");
+  await page.waitForTimeout(GAP);
+  assert((await preview("libraryScans")) === start + 2, `${(await preview("libraryScans")) - start - 1} scans after the wait, not 1`);
+  // A slow folder: the scan for the window holds; the window coming back again starts none until it ends.
+  await page.waitForTimeout(GAP + 300);
+  await preview("holdScan");
+  start = await preview("libraryScans");
+  await focusBack();
+  await page.waitForTimeout(300);
+  assert((await preview("libraryScans")) === start + 1, "no scan started");
+  await page.waitForTimeout(1000);
+  await focusBack();
+  await page.waitForTimeout(GAP + 1000);
+  assert((await preview("libraryScans")) === start + 1, "a second scan started while the first ran");
+  await preview("finishScan");
+  await page.waitForTimeout(GAP + 1000);
+  const after = (await preview("libraryScans")) - start;
+  assert(after === 2, `${after} scans in all, not 2 (the held one, then one after it for the later return)`);
+  return "two returns within the gap: one scan; a return during a held scan: one more only after it ended and the gap passed";
+});
+
+await check("films put back from the Recycle Bin but not in their place get a plain notice each, not red", async () => {
+  const other = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  other.on("pageerror", (e) => errors.push(String(e)));
+  await other.addInitScript((theme) => {
+    localStorage.setItem("reelwright.window.v1", JSON.stringify({ ...(theme ? { theme } : {}), view: "library", mode: "manual", onboarded: true }));
+  }, process.env.RW_THEME ?? null);
+  await other.goto(URL0 + "?conflict=2");
+  await other.waitForSelector(".libconf .lcf", { timeout: 30000 });
+  const rows = other.locator(".libconf .lcf");
+  assert((await rows.count()) === 2, `${await rows.count()} notices`);
+  const taken = (await rows.nth(0).innerText()).replace(/\s+/g, " ");
+  const held = (await rows.nth(1).innerText()).replace(/\s+/g, " ");
+  assert(taken.includes('"Front Desk Tour" is back from the Recycle Bin, but its old place is taken.'), taken);
+  assert(taken.includes("Rename or move the other folder, then refresh the Library"), taken);
+  assert(held.includes(`"Parts counter intro" is back from the Recycle Bin, but Reelwright couldn't put it back in its place.`), held);
+  assert(held.includes("It's kept at .rw-recycle-Rt4mQe\\Parts counter intro. Close anything that has the film open, then refresh the Library to try again."), held);
+  for (const n of [0, 1]) {
+    assert((await rows.nth(n).locator("button", { hasText: "Show it" }).count()) === 1, "no Show it");
+    assert((await rows.nth(n).locator("button", { hasText: "Refresh" }).count()) === 1, "no Refresh");
+  }
+  // No red: the card, its border, its icon and its heading keep away from red hues.
+  const colors = await rows.nth(1).evaluate((row) => {
+    const css = (el, prop) => getComputedStyle(el).getPropertyValue(prop);
+    return [css(row, "background-color"), css(row, "border-top-color"), css(row.querySelector(".lci"), "color"), css(row.querySelector("b"), "color")];
+  });
+  for (const c of colors) {
+    const [r, g, b] = (c.match(/[\d.]+/g) ?? []).map(Number);
+    assert(!(r > 140 && r > g * 1.6 && r > b * 1.6), `a red colour: ${c}`);
+  }
+  await other.screenshot({ path: join(SHOTS, `restore-notices-${THEME}.png`) });
+  await other.close();
+  return colors.join(" / ");
 });
 
 await check("no page errors", async () => {

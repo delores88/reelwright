@@ -4,11 +4,11 @@
 // Settings) by library_scan; selection works like a desktop list (click,
 // ctrl-click, shift-click), with a right-click menu. The file operations are
 // rw_studio's Library operations; Delete asks first, then uses the Recycle Bin.
-import { createResource, createSignal, For, Match, onMount, Show, Switch, untrack } from "solid-js";
+import { createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch, untrack } from "solid-js";
 import type { LibFilm } from "../engine";
 import { studio } from "../engine";
 import { s4 } from "../engine/slice4";
-import { ago, colorOf, gb, lib, projectOf, scan, search, select, selectedFilms, setLib, statusOf, visible, type Scope, type SortKey } from "../state/library";
+import { ago, colorOf, gb, lib, projectOf, refreshOnFocus, scan, search, select, selectedFilms, setLib, statusOf, visible, type Scope, type SortKey } from "../state/library";
 import { isCollapsed, isOpen, paneSize, setDock, setPane, setUi, toggleCollapsed, ui } from "../state/ui";
 import { mmss } from "../state/film";
 import { addExistingFolder, archiveFilms, duplicateFilms, moveFilms, newFilm, openFromLibrary, openSettings, playFilm, recycleFilms, renameFilm, revealFilm, shortRoot, tell } from "../shell/actions";
@@ -643,7 +643,7 @@ const inRoot = (path: string) => {
   return root && path.toLowerCase().startsWith(root.toLowerCase() + "\\") ? path.slice(root.length + 1) : path;
 };
 
-/** Films Explorer put back from the Recycle Bin while another folder has their old name. */
+/** Films Explorer put back from the Recycle Bin that the Library couldn't return to their place yet. */
 function RestoreConflicts() {
   return (
     <Show when={lib.data?.restore_conflicts?.length}>
@@ -655,11 +655,23 @@ function RestoreConflicts() {
                 <I n="history" s="s" />
               </span>
               <div class="grow">
-                <b>"{c.name}" is back from the Recycle Bin, but its old place is taken.</b>
-                <span>
-                  Another folder is now at {inRoot(c.original)}, so the film is kept at {inRoot(c.restored)} and nothing was replaced. Rename or move the other folder, then refresh the
-                  Library to put the film back.
-                </span>
+                <Show
+                  when={c.reason === "not_moved_back"}
+                  fallback={
+                    <>
+                      <b>"{c.name}" is back from the Recycle Bin, but its old place is taken.</b>
+                      <span>
+                        Another folder is now at {inRoot(c.original)}, so the film is kept at {inRoot(c.restored)} and nothing was replaced. Rename or move the other folder,
+                        then refresh the Library to put the film back.
+                      </span>
+                    </>
+                  }
+                >
+                  <b>"{c.name}" is back from the Recycle Bin, but Reelwright couldn't put it back in its place.</b>
+                  <span>
+                    It's kept at {inRoot(c.restored)}. Close anything that has the film open, then refresh the Library to try again.
+                  </span>
+                </Show>
               </div>
               <button type="button" class="tbn" onClick={() => revealFilm(c.restored)}>
                 Show it
@@ -684,6 +696,8 @@ function dockSplit(id: "projects" | "details") {
 
 export default function LibraryView() {
   const [ready, setReady] = createSignal(false);
+  // A film put back from the Recycle Bin in Explorer shows when the window comes back.
+  onCleanup(refreshOnFocus());
   onMount(async () => {
     if (!lib.data) await scan();
     setReady(true);

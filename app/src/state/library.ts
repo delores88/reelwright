@@ -2,8 +2,9 @@
 // library_scan, filtered by the Projects dock, sorted by any column. Search
 // asks the Library index (library_search) and Recent lists the films opened
 // most recently in the Studio (library_recents).
-import { createSignal } from "solid-js";
-import { createStore } from "solid-js/store";
+import { batch, createSignal } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { inTauri, mediaUrl, studio, type FilmDetails, type LibFilm, type Library } from "../engine";
 
 export type Scope = { kind: "all" } | { kind: "recent" } | { kind: "needs" } | { kind: "archived" } | { kind: "project"; id: string } | { kind: "none" };
@@ -42,12 +43,29 @@ async function loadPosters(films: LibFilm[]) {
   }
 }
 export const [scanning, setScanning] = createSignal(false);
+/** A scan is running, the user's or the window's. */
+let inflight = false;
+/** When the last scan started, and when it finished. */
+let lastStart = 0;
+let lastScan = 0;
 
 export async function scan() {
-  setScanning(true);
+  return read(false);
+}
+
+/** Read the Library folder (library_scan, which also brings back films put back from the Recycle Bin) and show it.
+ *  A quiet read, for the window coming back, shows nothing while it runs: films that didn't change keep their cards,
+ *  and a failure leaves the Library as shown (Refresh says what went wrong). */
+async function read(quiet: boolean) {
+  if (!quiet) setScanning(true);
+  inflight = true;
+  lastStart = Date.now();
   try {
     const data = await studio.libraryScan();
-    setLib({ data, error: null });
+    batch(() => {
+      setLib("data", quiet ? reconcile(data, { key: "id" }) : data);
+      setLib("error", null);
+    });
     void loadPosters(data.films);
     void loadRecents();
     if (lib.search.trim()) void runSearch(lib.search);
@@ -55,10 +73,52 @@ export async function scan() {
     if (!lib.selected.length && data.films.length) select(data.films[0].id, "plain");
     else void loadDetails();
   } catch (e) {
-    setLib("error", (e as { detail?: string }).detail ?? "The Library could not be read.");
+    if (!quiet) setLib("error", (e as { detail?: string }).detail ?? "The Library could not be read.");
   } finally {
-    setScanning(false);
+    if (!quiet) setScanning(false);
+    inflight = false;
+    lastScan = Date.now();
   }
+}
+
+/** At most one scan for the window coming back in this many ms. */
+export const FOCUS_GAP_MS = 3000;
+/** Signs of one return (the page's focus, the window's own focus event, the page shown again) this close to a scan's
+ *  start are that scan's. */
+const SAME_RETURN_MS = 1000;
+
+/** While the Library is showing: when the app window comes back, scan the Library folder quietly, so a film put back
+ *  from the Recycle Bin in Explorer, or a change made there, shows without a click. At most one scan every
+ *  FOCUS_GAP_MS and none while another runs: a return then waits for it, one waiting at a time. Returns the cleanup. */
+export function refreshOnFocus(): () => void {
+  let timer = 0;
+  const attempt = () => {
+    timer = 0;
+    const wait = inflight ? 500 : lastScan + FOCUS_GAP_MS - Date.now();
+    if (wait > 0) timer = window.setTimeout(attempt, wait);
+    else void read(true);
+  };
+  const back = () => {
+    if (document.visibilityState === "hidden" || timer || Date.now() - lastStart < SAME_RETURN_MS) return;
+    attempt();
+  };
+  window.addEventListener("focus", back);
+  document.addEventListener("visibilitychange", back);
+  // The window's own focus event too, in case the page isn't given focus when the window is.
+  let gone = false;
+  let unlisten: (() => void) | undefined;
+  if (inTauri())
+    getCurrentWindow()
+      .onFocusChanged(({ payload }) => payload && back())
+      .then((u) => (gone ? u() : (unlisten = u)))
+      .catch(() => {});
+  return () => {
+    gone = true;
+    unlisten?.();
+    window.removeEventListener("focus", back);
+    document.removeEventListener("visibilitychange", back);
+    clearTimeout(timer);
+  };
 }
 
 const RECENT_MS = 14 * 24 * 3600 * 1000;

@@ -115,9 +115,13 @@ export const FILMS: LibFilm[] = [
 
 export function library(empty: boolean): Library {
   // ?conflict=1: a film Explorer put back from the Recycle Bin while another folder has its old name.
-  const restore_conflicts = new URLSearchParams(location.search).get("conflict") === "1"
-    ? [{ selection_id: sampleSelectionId("restored"), name: "Front Desk Tour", original: `${ROOT}\\Retail\\Front Desk Tour`, restored: `${ROOT}\\Retail\\.rw-recycle-gK7rcy\\Front Desk Tour` }]
-    : [];
+  // ?conflict=2: that one, and a film whose name is free but which couldn't be moved back.
+  const conflict = new URLSearchParams(location.search).get("conflict");
+  const restore_conflicts: Library["restore_conflicts"] = [];
+  if (conflict === "1" || conflict === "2")
+    restore_conflicts.push({ selection_id: sampleSelectionId("restored"), name: "Front Desk Tour", original: `${ROOT}\\Retail\\Front Desk Tour`, restored: `${ROOT}\\Retail\\.rw-recycle-gK7rcy\\Front Desk Tour`, reason: "original_name_occupied" });
+  if (conflict === "2")
+    restore_conflicts.push({ selection_id: sampleSelectionId("held"), name: "Parts counter intro", original: `${ROOT}\\Parts counter intro`, restored: `${ROOT}\\.rw-recycle-Rt4mQe\\Parts counter intro`, reason: "not_moved_back" });
   return empty ? { root: ROOT, created: true, projects: [], films: [], restore_conflicts: [] } : { root: ROOT, created: false, projects: PROJECTS, films: FILMS, restore_conflicts };
 }
 
