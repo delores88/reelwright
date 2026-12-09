@@ -9,8 +9,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    GetFileInformationByHandle,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, GetFileInformationByHandle,
 };
 
 #[path = "cloud.rs"]
@@ -219,9 +219,46 @@ pub(crate) fn checked_regular(
         return Err(std::io::Error::last_os_error().into());
     }
     ensure!(
-        info.nNumberOfLinks == 1,
+        info.nNumberOfLinks == 1
+            || (project && info.nNumberOfLinks == 2 && kept_original(&info, path)),
         "hard-linked file {}",
         path.display()
     );
     Ok(file)
+}
+
+/// A film's original in `assets/` and its second name in `.reelwright/originals/` (rw-core's
+/// `originals`) are one file with two links, both in the same film, so a deleted or replaced
+/// original can be put back. That pair is the only hard link a project file may have: `path` is
+/// one of the two names and the other is checked to be this very file.
+fn kept_original(info: &BY_HANDLE_FILE_INFORMATION, path: &Path) -> bool {
+    let named = |p: &Path, n: &str| p.file_name().is_some_and(|f| f.eq_ignore_ascii_case(n));
+    let (Some(name), Some(dir)) = (path.file_name(), path.parent()) else {
+        return false;
+    };
+    let twin = if named(dir, "assets") {
+        dir.parent().map(|film| film.join(".reelwright").join("originals").join(name))
+    } else if named(dir, "originals") && dir.parent().is_some_and(|p| named(p, ".reelwright")) {
+        dir.parent().and_then(Path::parent).map(|film| film.join("assets").join(name))
+    } else {
+        None
+    };
+    let Some(twin) = twin else {
+        return false;
+    };
+    let Ok(other) = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(&twin)
+    else {
+        return false;
+    };
+    let mut o = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: other is live and o is initialized writable storage.
+    let read = unsafe { GetFileInformationByHandle(other.as_raw_handle(), &mut o) } != 0;
+    read && o.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0
+        && o.dwVolumeSerialNumber == info.dwVolumeSerialNumber
+        && o.nFileIndexHigh == info.nFileIndexHigh
+        && o.nFileIndexLow == info.nFileIndexLow
 }
