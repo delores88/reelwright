@@ -570,6 +570,32 @@ fn render_windows_hold_a_few_clips_however_long_the_edit() {
     assert!(most4k < most300 && n4k > n300, "{most4k} {most300}");
 }
 
+/// A clip decodes on threads by its source's size and the render: in a final the encoder sets the
+/// pace, 2 per 1080p of source; in a preview the decoders do, 4; 8 at most (a 4K source).
+#[test]
+fn render_decodes_a_clip_on_threads_by_its_source_and_the_render() {
+    let scratch = tempfile::tempdir().unwrap();
+    let film = Path::new("C:/films/demo");
+    let fonts = Fonts { regular: None, semibold: None, bold: None };
+    let rate = Rate::of(30.0);
+    let mut media = media();
+    media.insert("assets/uhd.mov".into(), Media { width: 3840, height: 2160, ..media["assets/A.mov"].clone() });
+    media.insert("assets/small.mov".into(), Media { width: 640, height: 360, ..media["assets/A.mov"].clone() });
+    let threads = |source: &str, quality: Quality| {
+        let mut t = Timeline::default();
+        t.tracks[0].items.push(Item::Clip(clip("c", source, 0, 60, 0, rate)));
+        let g = render::video(film, &t, quality, Format::H264, &media, &fonts, scratch.path(), (0, 60)).unwrap();
+        assert_eq!(g.inputs[0][0], "-threads");
+        g.inputs[0][1].clone()
+    };
+    assert_eq!(threads("assets/small.mov", Quality::Final), "2");
+    assert_eq!(threads("assets/A.mov", Quality::Final), "2");
+    assert_eq!(threads("assets/uhd.mov", Quality::Final), "8");
+    assert_eq!(threads("assets/small.mov", Quality::Preview), "4");
+    assert_eq!(threads("assets/A.mov", Quality::Preview), "4");
+    assert_eq!(threads("assets/uhd.mov", Quality::Preview), "8");
+}
+
 /// Every clip on every track (or the first video track) as frames: (track, source, at, in, out, dissolve).
 fn frames_of(t: &Timeline, only_v1: bool) -> Vec<(String, String, i64, i64, i64, i64)> {
     let r = t.rate();
