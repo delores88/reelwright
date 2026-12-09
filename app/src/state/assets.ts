@@ -134,6 +134,29 @@ export async function removeAsset(path: string, a: Asset) {
   }
 }
 
+/** Put back an original that was deleted or replaced outside the app (the replacement stays, renamed). */
+export async function putBack(path: string, file: string) {
+  const name = file.split("/").pop() ?? file;
+  try {
+    set(path, { index: await api.original(path, file, "restore"), error: null });
+    hooks.tell(`Put ${name} back in the film's assets.`);
+    assetsChanged(path);
+  } catch (e) {
+    hooks.tell(why(e, "It could not be put back."));
+    void loadAssets(path);
+  }
+}
+
+/** Let a deleted or replaced original go: Reelwright stops keeping it, and its space is freed. */
+export async function letGo(path: string, file: string) {
+  try {
+    set(path, { index: await api.original(path, file, "forget"), error: null });
+  } catch (e) {
+    hooks.tell(why(e, "It could not be let go."));
+    void loadAssets(path);
+  }
+}
+
 export const nameOf = (a: Asset) => a.file.split("/").pop() ?? a.file;
 export const lengthOf = (ms: number | null) => (ms == null ? "" : `${Math.floor(ms / 60000)}:${String(Math.round((ms % 60000) / 1000)).padStart(2, "0")}`);
 /** The first words heard in a clip, when the transcript has any. */

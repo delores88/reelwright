@@ -84,12 +84,30 @@ enum Assets {
         #[arg(long)]
         expected_id: String,
     },
+    /// Put an original the app keeps back in assets/ (rw_core::originals).
+    Restore {
+        #[command(flatten)]
+        project: AssetProject,
+        #[arg(long)]
+        file: String,
+    },
+    /// Let a kept original whose asset was deleted or replaced go, freeing its space.
+    Forget {
+        #[command(flatten)]
+        project: AssetProject,
+        #[arg(long)]
+        file: String,
+    },
 }
 
 impl Assets {
     fn run(self) -> Result<Value> {
         let input = match &self {
-            Self::Index(p) | Self::Add { project: p, .. } | Self::Remove { project: p, .. } => p,
+            Self::Index(p)
+            | Self::Add { project: p, .. }
+            | Self::Remove { project: p, .. }
+            | Self::Restore { project: p, .. }
+            | Self::Forget { project: p, .. } => p,
         };
         child::contain_this_run()?;
         let project = Project::open(&input.project)?;
@@ -101,6 +119,14 @@ impl Assets {
             Self::Index(_) => rw_core::assets::index(&project, exe.as_deref()),
             Self::Add { source, .. } => rw_core::assets::add(&project, &source, exe.as_deref()),
             Self::Remove { file, expected_id, .. } => rw_core::assets::remove(&project, &file, &expected_id, exe.as_deref()),
+            Self::Restore { file, .. } => {
+                rw_core::originals::restore(&project, &file)?;
+                rw_core::assets::index(&project, exe.as_deref())
+            }
+            Self::Forget { file, .. } => {
+                rw_core::originals::forget(&project, &file)?;
+                rw_core::assets::index(&project, exe.as_deref())
+            }
         }
     }
 }

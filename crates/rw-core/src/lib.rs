@@ -23,6 +23,7 @@ pub mod director;
 pub mod writer_tool;
 mod history;
 pub mod music;
+pub mod originals;
 mod scene_edits;
 mod voice_edits;
 #[doc(hidden)]

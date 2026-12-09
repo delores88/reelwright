@@ -35,6 +35,11 @@ fn import_rescan_and_remove_by_reviewed_content() -> Result<()> {
     let stored = project.join("assets/notes.txt");
     let copy = project.join("assets/second.txt");
     fs::copy(&stored, &copy)?;
+    // Windows copies the original's read-only flag (rw_core::originals); this copy is the user's.
+    let mut writable = fs::metadata(&copy)?.permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    writable.set_readonly(false);
+    fs::set_permissions(&copy, writable)?;
     let reindexed = assets(&project, "index", &[], true)?;
     assert_eq!(reindexed["index"]["assets"][1]["id"], id);
     fs::write(

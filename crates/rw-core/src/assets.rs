@@ -23,7 +23,7 @@ use windows_sys::Win32::{
     Foundation::GENERIC_READ,
     Storage::FileSystem::{
         DELETE, FILE_DISPOSITION_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-        FileDispositionInfo, SetFileInformationByHandle,
+        FILE_WRITE_ATTRIBUTES, FileDispositionInfo, SetFileInformationByHandle,
     },
 };
 
@@ -293,7 +293,8 @@ fn publish(project: &Project, entries: &[Entry]) -> Result<Value> {
     let path = project.dir.join(INDEX);
     check_file_if_present(&path)?;
     project::write(&path, &index)?;
-    Ok(json!({"ok":true,"index":index}))
+    // Not in the published index: the originals deleted or replaced outside the app, for the dock.
+    Ok(json!({"ok":true,"index":index,"originals":crate::originals::missing(project)}))
 }
 
 pub fn index(project: &Project, ffmpeg: Option<&Path>) -> Result<Value> {
@@ -367,6 +368,8 @@ fn import_file(project:&Project,name:&str,mut file:File,expected:&str,ffmpeg:Opt
         }
         Err(e) => return Err(e),
     };
+    // The user's original: read-only, with a second name to put it back from (crate::originals).
+    crate::originals::keep(project, &dir, name, expected);
     let indexed = (|| {
         let (_imported, actual) = project::pin_hashed(&dest)?;
         ensure!(
@@ -451,7 +454,7 @@ pub fn remove(
     let path = target.source.path();
     let mut options = OpenOptions::new();
     options
-        .access_mode(GENERIC_READ | DELETE)
+        .access_mode(GENERIC_READ | DELETE | FILE_WRITE_ATTRIBUTES)
         .share_mode(FILE_SHARE_READ)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     let pin = disk::checked_regular(options, &path, true, true)?;
@@ -459,6 +462,12 @@ pub fn remove(
         project::hash_reader(&pin)? == expected_id,
         "The asset changed before removal."
     );
+    // An original the app keeps is read-only (crate::originals), which Windows won't delete.
+    let id = crate::originals::identity(&pin);
+    let read_only = pin.metadata()?.permissions().readonly();
+    if read_only {
+        crate::originals::set_read_only(&pin, false)?;
+    }
     let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
     // Mark the exact opened and hashed file for deletion. A swapped pathname cannot select
     // another user's file, and an interrupted publication is repaired by the next full scan.
@@ -471,9 +480,16 @@ pub fn remove(
         )
     };
     if removed == 0 {
-        return Err(std::io::Error::last_os_error()).context("remove indexed asset");
+        let error = std::io::Error::last_os_error();
+        if read_only {
+            let _ = crate::originals::set_read_only(&pin, true);
+        }
+        return Err(error).context("remove indexed asset");
     }
     drop(pin);
+    if let Some(name) = file.strip_prefix("assets/").filter(|n| !n.contains('/')) {
+        crate::originals::removed(project, name, id);
+    }
     // The verified pathname has already been unlinked. A denied manifest
     // rename cannot turn that user-visible effect into a failed/no-op edit.
     let mut result = publish(project, &entries).unwrap_or_else(|_| json!({

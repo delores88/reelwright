@@ -4,7 +4,9 @@
 //   LUT shows in the Look dock's LUT list, without the bin's refresh button;
 // - the bin sends rw-assets-changed once per drop, and the film's files are read again on it;
 // - a dropped file is listed once in the Assets dock (in the bin, not again under "Made in this film");
-// - removing the LUT from the bin takes it out of the LUT list.
+// - removing the LUT from the bin takes it out of the LUT list;
+// - an original a chat deleted or replaced outside the app is listed under the bin, Put back returns it
+//   (the replacement stays, renamed), and Let it go asks first, then stops listing it (rw_core::originals).
 // The drop is a drop event on the bin carrying the files, as the browser sends it; the preview's mock
 // of the film engine (preview/tray.ts) adds them and lists them as harness_artifacts does.
 //
@@ -54,7 +56,7 @@ await page.goto(URL0 + "?chats=1&clip=1");
 
 // The LUT group may be folded, so the options are read by their text, not as drawn.
 const luts = () => page.locator('select[aria-label="LUT"] option').evaluateAll((els) => els.map((e) => e.textContent));
-const binNames = () => page.locator("[data-asset-bin] .arow b").allInnerTexts();
+const binNames = () => page.locator("[data-asset-bin] .arow[data-asset] b").allInnerTexts();
 const made = () => page.locator("[data-made] [data-made-file]").evaluateAll((els) => els.map((e) => e.getAttribute("data-made-file")));
 const heard = () => page.evaluate(() => window.__heard.slice());
 const reads = async (path) => (await page.evaluate(() => window.__rwPreview.tray().calls)).filter((c) => c.cmd === "harness_artifacts" && c.args.path === path).length;
@@ -146,6 +148,71 @@ await check("remove the LUT from the bin: it leaves the LUT list", async () => {
   const l = await luts();
   assert(JSON.stringify(l) === JSON.stringify(["None", "teal-and-orange.cube"]), `LUT list: ${l}`);
   return `LUT list back to ${l.join(", ")}`;
+});
+
+await check("a chat deletes one original and replaces another: the bin lists both, and Put back returns them", async () => {
+  await drop([{ name: "take.wav", type: "audio/wav", bytes: 2048 }]);
+  await page.locator('[data-asset-bin] .arow[data-asset="assets/take.wav"]').waitFor({ timeout: 5000 });
+  const tip = await page.locator('[data-asset-bin] .arow[data-asset="assets/take.wav"]').getAttribute("data-tip");
+  assert(/Read-only, so a chat can't write over it/.test(tip ?? ""), `row tooltip: ${tip}`);
+  await page.evaluate((film) => {
+    window.__rwPreview.outsideChange(film, "assets/look.mp4", "deleted");
+    window.__rwPreview.outsideChange(film, "assets/take.wav", "changed");
+  }, film);
+  // What the user does after a chat ran: look at the folder again.
+  await page.locator(`button[aria-label="Look at the assets folder again"]`).click();
+  const rows = page.locator("[data-kept] [data-kept-file]");
+  await page.waitForFunction(() => document.querySelectorAll("[data-kept] [data-kept-file]").length === 2, null, { timeout: 5000 });
+  const listed = await rows.evaluateAll((els) => els.map((e) => `${e.getAttribute("data-kept-file")}=${e.getAttribute("data-state")}: ${e.querySelector("small").textContent}`));
+  assert(/look\.mp4=deleted: Deleted/.test(listed.join("|")) && /take\.wav=changed: Replaced by another file/.test(listed.join("|")), `listed: ${listed}`);
+  assert(!(await binNames()).includes("look.mp4"), "the deleted clip is still in the bin");
+  // No red: the block's text and buttons use the app's ordinary colours.
+  const reds = await page.evaluate(() => [...document.querySelectorAll("[data-kept], [data-kept] *")].flatMap((e) => {
+    const cs = getComputedStyle(e);
+    return [cs.color, cs.backgroundColor, cs.borderTopColor].filter((c) => {
+      const m = c.match(/\d+(\.\d+)?/g)?.map(Number) ?? [];
+      return m.length >= 3 && (m[3] ?? 1) > 0.1 && m[0] > 140 && m[0] > 2 * m[1] && m[0] > 2 * m[2];
+    });
+  }));
+  assert(reds.length === 0, `red in the block: ${reds}`);
+  // Above the bin's list, where it is seen without scrolling.
+  const above = await page.evaluate(() => document.querySelector("[data-kept]").getBoundingClientRect().top < document.querySelector("[data-asset-bin] .alist").getBoundingClientRect().top);
+  assert(above, "the block is below the bin's list");
+  await page.locator("[data-kept]").scrollIntoViewIfNeeded();
+  await page.locator("[data-asset-bin]").screenshot({ path: join(SHOTS, "assets-originals.png") });
+
+  const n0 = (await heard()).length;
+  await page.locator('[data-kept-file="assets/look.mp4"] [data-put-back]').click();
+  await page.waitForFunction(() => !document.querySelector('[data-kept-file="assets/look.mp4"]'), null, { timeout: 5000 });
+  assert((await binNames()).includes("look.mp4"), `bin after Put back: ${await binNames()}`);
+  assert((await heard()).length === n0 + 1, "no rw-assets-changed for Put back");
+  await page.locator('[data-kept-file="assets/take.wav"] [data-put-back]').click();
+  await page.waitForFunction(() => !document.querySelector("[data-kept]"), null, { timeout: 5000 });
+  const names = await binNames();
+  assert(names.includes("take.wav") && names.includes("take (changed).wav"), `bin after Put back: ${names}`);
+  const sent = (await page.evaluate(() => window.__rwPreview.tray().calls)).filter((c) => c.cmd === "assets_original").map((c) => `${c.args.action} ${c.args.file}`);
+  assert(JSON.stringify(sent) === JSON.stringify(["restore assets/look.mp4", "restore assets/take.wav"]), `sent: ${sent}`);
+  return `listed ${listed.length}; bin now ${names.join(", ")}`;
+});
+
+await check("Let it go asks first; Keep it keeps the original listed, Let it go stops listing it", async () => {
+  await page.evaluate((film) => window.__rwPreview.outsideChange(film, "assets/take (changed).wav", "deleted"), film);
+  await page.locator(`button[aria-label="Look at the assets folder again"]`).click();
+  const row = page.locator('[data-kept-file="assets/take (changed).wav"]');
+  await row.waitFor({ timeout: 5000 });
+  await row.locator("[data-let-go]").click();
+  const dialog = page.getByText('Let "take (changed).wav" go?');
+  await dialog.waitFor({ timeout: 5000 });
+  const body = await page.getByText("It can't be put back after this.").innerText();
+  await page.getByRole("button", { name: "Keep it", exact: true }).click();
+  await page.waitForTimeout(200);
+  assert((await row.count()) === 1, "Keep it let it go");
+  assert(!(await page.evaluate(() => window.__rwPreview.tray().calls)).some((c) => c.cmd === "assets_original" && c.args.action === "forget"), "forget sent before the confirmation");
+  await row.locator("[data-let-go]").click();
+  await page.getByRole("button", { name: "Let it go", exact: true }).last().click();
+  await page.waitForFunction(() => !document.querySelector("[data-kept]"), null, { timeout: 5000 });
+  assert(!(await binNames()).includes("take (changed).wav"), "the let-go file is in the bin");
+  return body.trim();
 });
 
 await check("screenshot", async () => {

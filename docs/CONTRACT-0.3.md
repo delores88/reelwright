@@ -35,11 +35,13 @@ A v2 scene whose id equals `timeline-v2` case-insensitively uses `render/<scene-
 rw assets index PROJECT [--ffmpeg EXE]
 rw assets add PROJECT SOURCE [--ffmpeg EXE]
 rw assets remove PROJECT --file assets/relative/name.ext --expected-id SHA256 [--ffmpeg EXE]
+rw assets restore PROJECT --file assets/name.ext [--ffmpeg EXE]
+rw assets forget PROJECT --file assets/name.ext [--ffmpeg EXE]
 ```
 
 `index` creates the asset directory on first use and recursively scans regular files. `add` copies one host-selected local file to `assets/<basename>` then scans. An identical existing destination is a successful retry. A different file at that name gives an error and preserves both inputs. `remove` selects exactly one indexed pathname and verifies its current bytes against the reviewed hash. Other copies with the same hash stay available. Refuse removal of the last copy used by the current composition. A retry after removal returns the current index. If a filesystem change succeeds and index publication fails, report the failure and rescan on retry. Recheck the requested pathname even when an older index reports it missing. An external rename, edit or deletion is reconciled by the next scan. A missing referenced asset is a scene validation error.
 
-All three commands return one JSON object on stdout. Success is `{"ok":true,"index":Index}`. Persist only the inner Index. Usage errors exit 2. Operational errors exit 1 with `{"ok":false,"code":"film_error","message":"..."}`. A successful scan can include item-level diagnostics. The following complete record illustrates a spoken clip.
+Every command returns one JSON object on stdout. Success is `{"ok":true,"index":Index,"originals":[Kept]}`. Persist only the inner Index. Usage errors exit 2. Operational errors exit 1 with `{"ok":false,"code":"film_error","message":"..."}`. A successful scan can include item-level diagnostics. The following complete record illustrates a spoken clip.
 
 ```json
 {
@@ -65,6 +67,19 @@ All three commands return one JSON object on stdout. Success is `{"ok":true,"ind
   }]
 }
 ```
+
+### Kept originals (0.8.0)
+
+A film chat has the user's own tools, so the guide's "never overwrite, replace or delete an original" can be ignored. Each file `add` copies in is therefore kept two ways, without taking any tool away from the chat:
+
+* **Read-only.** The copy in `assets/` gets the read-only attribute. On Windows that refuses an in-place write and an ordinary delete: `ffmpeg -y` over it, PowerShell `Set-Content` and `Remove-Item`, `cmd del`, Python and Node writes, Git Bash `>` and `cp`. Measured, not assumed. It does not stop a tool that clears the flag first: Git Bash `rm`/`rm -f`/`cp -f`/`mv -f`, Node `unlinkSync`/`rmSync`, Rust `remove_file`, `del /f`, `rmdir /s /q` and the `-Force` forms of PowerShell's cmdlets all delete or replace it.
+* **A second name.** The same file is also hard-linked at `.reelwright/originals/<name>`. A delete or replace through `assets/` removes only that name, so the bytes stay. `index` lists each kept original whose name in `assets/` no longer holds it as `Kept = {"file":"assets/<name>","state":"deleted"|"changed","size":BYTES}`. `restore` links it back. When something outside the film still holds it, as the Recycle Bin does after Explorer's Delete, `restore` copies it in, checks the copy's hash, and pairs the copy instead, because a third name would fail the disk check. Another file at that name is first renamed to `<stem> (changed)<ext>`, so both stay. The original is then made read-only again. `forget` drops the second name, and is refused while the original is still in `assets/`. `remove` clears the flag, deletes the file, and deletes its second name when that is still the same file.
+
+The user can still delete one from Explorer. The shell's move to the Recycle Bin takes a read-only file: measured in a desktop session, though Explorer's own confirmation wording was not checked by eye. The Assets dock then lists it as deleted, with **Put back** and **Let it go**. Files added before 0.8.0, and files a chat writes in `assets/` itself, are neither read-only nor kept.
+
+What it costs on disk: nothing while an original is intact. Both names are one file and the store adds a directory entry. When an original is deleted or replaced outside the app, its bytes stay held until the user puts it back or lets it go. A Put back while the Recycle Bin holds it costs one copy until the bin is emptied. Adding the same bytes under the same name again drops the old second name rather than keeping both. A Library Duplicate or Short, and Add folder of a film's folder, skip `.reelwright/originals/` and link the copies' own second names, so a copy doesn't hold every original twice. An original the source no longer has in `assets/` stays with the source.
+
+Limits: no second name in a film under a OneDrive folder (OneDrive treats hard links badly), and none on a volume without hard links (FAT, exFAT). There the flag alone applies. A tool that clears the flag and then writes into the same file in place changes both names; nothing here can bring that back. Only top-level `assets/<name>` files are kept, which are the files `add` makes. The disk-safety layer still refuses every hard-linked project file except this one pair: a file in `assets/` and its twin in `.reelwright/originals/` of the same film, checked to be the same file, with `assets`, `.reelwright` and `.reelwright/originals` real folders (a junction there could lead a name outside the film).
 
 * `id` is lowercase SHA-256 of the original bytes. Return one row per file, sorted by film-relative path. References by id resolve to the first surviving matching row of the required kind. Size is bytes. Width and height are coded pixels before orientation, fps is average frames per second, rotation is display degrees clockwise normalized to [0,360). Unknown or inapplicable measurements, audio presence and poster are JSON null. A probed silent clip has `has_audio:false`. Documents can have all media fields null.
 * Kinds are `video|photo|audio|music|logo|document|font|lut|other`. Classify the media streams and ordinary local file formats. Audio under `assets/music/` is music. An SVG anywhere, or a raster image under `assets/logos/`, is a logo. Fonts accept TTF/OTF and LUTs accept CUBE. Preserve originals of unknown types. Photos and decodable video receive an aspect-preserving JPEG poster, at most 640 px on the long side. Preview generation for SVG uses the restricted SVG renderer described below. Provide a human-readable warning when a decoder cannot produce a poster.

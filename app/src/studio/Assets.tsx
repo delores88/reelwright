@@ -3,10 +3,12 @@
 // poster and the first words heard), adds files from the Windows picker or a
 // drop, removes one after asking, and puts a reference to an asset in the
 // composer. The writer and the Director read the assets themselves; this is
-// only a view and a way in.
+// only a view and a way in. The files added here are read-only, and Reelwright
+// keeps a second name for each (rw_core::originals): one deleted or replaced
+// outside the app is listed under the bin to put back, or let go to free its space.
 import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { mediaUrl, type HarnessArtifact } from "../engine";
-import { addDropped, addPicked, ASSET_ICON, askAbout, bins, heard, loadAssets, loadMade, made, metaOf, nameOf, removeAsset } from "../state/assets";
+import { addDropped, addPicked, ASSET_ICON, askAbout, bins, heard, letGo, loadAssets, loadMade, made, metaOf, nameOf, putBack, removeAsset } from "../state/assets";
 import { sizeText } from "../state/chat";
 import { film } from "../state/film";
 import { setConfirm } from "../shell/actions";
@@ -22,6 +24,7 @@ export function AssetsDock(props: { width: number }) {
   const open = (a: HarnessArtifact) => void previewFile(a.path, a.title || a.path, a.kind === "video" || a.kind === "image" || a.kind === "audio" ? a.kind : "text");
   const bin = () => (film.path ? bins[film.path] : undefined);
   const list = () => bin()?.index?.assets ?? [];
+  const kept = () => bin()?.index?.originals ?? [];
   // A file dropped in the bin is also new in the film's folder: list it once, in the bin.
   const madeList = () => {
     const inBin = new Set(list().map((a) => a.file));
@@ -54,11 +57,60 @@ export function AssetsDock(props: { width: number }) {
               {bin()!.error}
             </div>
           </Show>
+          <Show when={kept().length}>
+            <div class="akept" data-kept>
+              <div class="akhead">
+                <I n="refresh" s="s" />
+                <span>Changed outside Reelwright. {kept().length === 1 ? "Your original was kept, so it can go back in." : "Your originals were kept, so they can go back in."}</span>
+              </div>
+              <For each={kept()}>
+                {(k) => {
+                  const name = k.file.split("/").pop() ?? k.file;
+                  return (
+                    <div class="arow" data-kept-file={k.file} data-state={k.state} title={k.file}>
+                      <span class="athumb">
+                        <I n="file" s="s" />
+                      </span>
+                      <span class="atext">
+                        <b class="ell">{name}</b>
+                        <small>{k.state === "deleted" ? `Deleted · ${sizeText(k.size)}` : `Replaced by another file · ${sizeText(k.size)}`}</small>
+                      </span>
+                      <span class="akbtns">
+                        <button
+                          class="tbn sm"
+                          data-put-back
+                          title={k.state === "changed" ? "The file there now stays too, with (changed) after its name." : "Puts the original back in the film's assets."}
+                          onClick={() => void putBack(film.path!, k.file)}
+                        >
+                          Put back
+                        </button>
+                        <button
+                          class="tbn sm"
+                          data-let-go
+                          title="Stop keeping it and free its space."
+                          onClick={() =>
+                            setConfirm({
+                              title: `Let "${name}" go?`,
+                              text: `Reelwright stops keeping this original, which frees its ${sizeText(k.size)} unless the Recycle Bin still holds it. It can't be put back after this.`,
+                              ok: "Let it go",
+                              run: () => letGo(film.path!, k.file),
+                            })
+                          }
+                        >
+                          Let it go
+                        </button>
+                      </span>
+                    </div>
+                  );
+                }}
+              </For>
+            </div>
+          </Show>
           <Show when={list().length} fallback={<div class="aempty faint">{bin()?.busy ? "Reading the film's assets…" : "Drop photos, clips, audio, music, logos or fonts here, or use Add. The writer and the Director look at them when you ask."}</div>}>
             <div class="alist">
               <For each={list()}>
                 {(a) => (
-                  <div class="arow" data-asset={a.file} data-kind={a.kind} title={a.warnings.length ? a.warnings.join(" ") : a.file}>
+                  <div class="arow" data-asset={a.file} data-kind={a.kind} title={`${a.warnings.length ? a.warnings.join(" ") : a.file} · Read-only, so a chat can't write over it. Remove takes it out of the film.`}>
                     <span class="athumb">
                       <Show when={a.poster_media} fallback={<I n={ASSET_ICON[a.kind]} s="s" />}>
                         <img src={mediaUrl(a.poster_media!)} alt="" loading="lazy" />
@@ -80,7 +132,7 @@ export function AssetsDock(props: { width: number }) {
                       onClick={() =>
                         setConfirm({
                           title: `Remove "${nameOf(a)}"?`,
-                          text: `It comes out of this film's assets folder (${a.file}). Your original file, wherever you added it from, is not touched.`,
+                          text: `It comes out of this film's assets folder (${a.file}), with the copy Reelwright keeps to put it back. Your original file, wherever you added it from, is not touched.`,
                           detail: "A file a scene still uses is kept; the Director can take it out of the film first.",
                           ok: "Remove",
                           run: () => removeAsset(film.path!, a),
