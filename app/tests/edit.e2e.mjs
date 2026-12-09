@@ -57,7 +57,10 @@ async function open(query = "", theme = process.env.RW_THEME || "light", prep = 
   page.on("pageerror", (e) => errors.push(String(e)));
   // The preview's engine mock shows every shot as /preview-clip.mp4, which app/public doesn't carry
   // (it is git-ignored): the test serves its own synthetic copy, so a fresh checkout runs as is.
-  await page.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }));
+  // A check that swaps this route for its own (one playhead) can catch a request this one is still
+  // serving; Playwright then hands it to the new route and this fulfill fails with "Route is already
+  // handled!", an uncaught error that ends the run. That request was served, so the failure is dropped.
+  await page.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }).catch(() => {}));
   await page.addInitScript((theme) => {
     localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme, view: "studio", mode: "auto", open: { auto: ["director", "edit"], manual: ["director", "edit"] }, onboarded: true }));
   }, theme);
