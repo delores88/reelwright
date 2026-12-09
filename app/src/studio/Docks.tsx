@@ -7,7 +7,7 @@ import { SessionLayers, SessionLook, SessionMixer } from "./Finish";
 import { exportBlocked, ExportForm, startExport } from "./ExportSheet";
 import { onEdit } from "../state/clipfx";
 import { TimelineDock } from "./Timeline";
-import { createEffect, createSignal, For, type JSX, on, Show } from "solid-js";
+import { createEffect, createRoot, createSignal, For, type JSX, on, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { chat, isHarness, waitsForAnswer } from "../state/chat";
 import { film, mmss, sceneAt, seek, selected, setSelected } from "../state/film";
@@ -306,6 +306,34 @@ export function MixerDock(props: { width: number }) {
 }
 
 /* ------------------------------------------------------------ Look and Export */
+
+/** On screen for the user: shown, with a size, and not under another panel or clipped by a folded one. */
+function onScreen(el: Element | null) {
+  if (!el?.checkVisibility()) return false;
+  const r = el.getBoundingClientRect();
+  if (r.width < 1 || r.height < 1) return false;
+  const hit = document.elementFromPoint(r.left + Math.min(8, r.width / 2), r.top + r.height / 2);
+  return !!hit && el.contains(hit);
+}
+// A look note (a value the chat put back because the user set it by hand, or one that could not be saved)
+// is said under its field in the Look panel. When that isn't on screen (the panel closed or folded, or the
+// row of panels under the player folded to its headers), or the value has no field in a panel (the shape),
+// the status line says it too. The AI switch's goes on the Edit timeline's note line (FirstPass.tsx).
+createRoot(() =>
+  createEffect(
+    on(
+      lookNote,
+      (note) => {
+        if (!note || note.id === "ai") return;
+        requestAnimationFrame(() => {
+          if (lookNote() !== note || onScreen(document.querySelector("[data-look-note]"))) return;
+          tell(note.text.replace(/, or change (it|them) here\.$/, (_m, it) => (note.id === "captions" ? `, or change ${it} in the Look panel.` : ".")));
+        });
+      },
+      { defer: true },
+    ),
+  ),
+);
 
 export function LookDock(props: { width: number }) {
   return (

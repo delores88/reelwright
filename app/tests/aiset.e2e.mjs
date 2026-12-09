@@ -95,7 +95,7 @@ async function newEditTurn(page) {
   await page.locator(".pop .pr", { hasText: "From the film's clips" }).first().click();
 }
 
-await check("2. the chat changes a listed film value during its turn, with the list or leaving it out: it goes back after the turn, said under the field", async () => {
+await check("2. the chat changes a listed film value during its turn, with the list or leaving it out: it goes back after the turn, said under the field or, when that is off screen, on the status line", async () => {
   const page = await open("?chats=1&turnms=2500");
   // The sample chat's writer question waits for an answer; a turn can't start before it.
   const card = page.locator(".qcard", { hasText: "cost total" }).first();
@@ -122,12 +122,24 @@ await check("2. the chat changes a listed film value during its turn, with the l
     const text = (await note.innerText()).trim();
     assert(/Kept your Captions at Subtitle files \(SRT and VTT\): you set it by hand/.test(text), text);
     assert((await captionsRow(page).locator("button.fs").innerText()).includes("Subtitle files"), `turn ${n}: the field shows the chat's value`);
-    if (n === 1) await note.locator("xpath=..").screenshot({ path: join(SHOTS, `aiset-captions-kept-${THEME}.png`) });
+    // The user sees it: under the field when that is on screen, else on the status line (at this window's
+    // height the row of panels under the player starts folded to its headers, the Look panel's field too).
+    const seen = await page.evaluate(async (n) => {
+      const el = document.querySelector("[data-look-note]");
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + 8, r.top + r.height / 2);
+      const told = async () => (await import("/src/shell/actions.ts")).recentNotices.filter((x) => /^Kept your Captions at Subtitle files/.test(x.text));
+      for (let t = 0; t < 20 && (await told()).length < n; t++) await new Promise((go) => setTimeout(go, 100));
+      return { under: !!hit && el.contains(hit), told: (await told()).length, last: (await told()).at(-1)?.text ?? null };
+    }, n);
+    assert(seen.under || seen.told >= n, `turn ${n}: nothing the user can see says it (the note under the field is off screen; the status line said it ${seen.told} times)`);
+    if (n === 1) await page.screenshot({ path: join(SHOTS, `aiset-captions-kept-${THEME}.png`) });
+    if (n === 1 && !seen.under) said.push(`status line: ${seen.last}`);
     said.push(text);
     await page.waitForTimeout(800);
   }
   await page.close();
-  return said[0];
+  return said.join(" | ");
 });
 
 await check("2b. the user turns “AI sets each clip” off; the chat turns it on during its turn: it goes back off, said on the Edit dock's note line in a narrow window", async () => {

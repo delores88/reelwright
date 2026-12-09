@@ -1301,9 +1301,19 @@ await check(`a short player shows an empty film's whole first steps: the heading
       const line = document.querySelector(".frame.empty .ph-in > span:not(.ph-acts)");
       return { stage: Math.round(st.height), out: parts.filter((el) => !inside(el)).map((el) => el.textContent.trim()), parts: parts.length, line: !!line?.checkVisibility() && inside(line) };
     });
-  // The Edit timeline and the Assets panel under the player leave it about 160 px at 1000 px high.
+  // The least window the app allows (960 x 600, tauri.conf.json), the picture's bar dragged up as far as
+  // it goes (30% of the window's height).
   const short = await open({ query: "?chats=1&edit=none", theme: THEME, docks: ["director", "edit", "assets"] });
+  await short.page.setViewportSize({ width: 960, height: 600 });
   await emptyFilm(short.page, "Short player film");
+  const bar = await short.page.locator('[data-bar="picture"]').boundingBox();
+  if (bar) {
+    await short.page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2);
+    await short.page.mouse.down();
+    await short.page.mouse.move(bar.x + bar.width / 2, bar.y - 400, { steps: 8 });
+    await short.page.mouse.up();
+    await short.page.waitForTimeout(400);
+  }
   const a = await look(short.page);
   await short.page.locator(".stage").screenshot({ path: join(SHOTS, `nav-first-steps-short-${THEME}.png`) });
   await short.ctx.close();
@@ -1311,7 +1321,7 @@ await check(`a short player shows an empty film's whole first steps: the heading
   await emptyFilm(tall.page, "Tall player film");
   const b = await look(tall.page);
   await tall.ctx.close();
-  assert(a.stage < 260, `the short player is ${a.stage} px high, not short`);
+  assert(bar && a.stage < 260, `the short player is ${a.stage} px high, not short (the picture's bar ${bar ? "dragged" : "not found"})`);
   assert(a.parts === 3 && !a.out.length, `a ${a.stage} px player cuts off ${JSON.stringify(a.out)} (of ${a.parts})`);
   assert(b.parts === 3 && !b.out.length && b.line, `a ${b.stage} px player: cut ${JSON.stringify(b.out)}, the line under the heading ${b.line ? "shows" : "is gone"}`);
   assert(short.errors.length + tall.errors.length === 0, [...short.errors, ...tall.errors].join(" | "));
@@ -1438,6 +1448,9 @@ await check(`the Edit header fits from 1024 px up, beside the Director and alone
       for (let w = 1024; w <= 1904; w += 40) {
         await p.setViewportSize({ width: w, height: 1000 });
         await p.waitForTimeout(120);
+        // The header folds in the frame at the new width, before it is painted: measure once that frame
+        // is done (two animation frames), not before it, which a busy machine can reach after 120 ms.
+        await p.evaluate(() => new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(go))));
         const m = await p.evaluate(() => {
           const dock = document.querySelector('[data-dock="edit"]');
           const head = dock.querySelector(".dh");
