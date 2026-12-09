@@ -376,6 +376,18 @@ pub fn version_path(input: &Path, ext: &str) -> PathBuf {
     (1..).map(|n| dir.join(format!("{base}-edit-{n}.{ext}"))).find(|p| !p.exists()).unwrap()
 }
 
+/// Why a save with nothing to do is refused. An In the user moved but left inside the first
+/// frame went back to that frame's start, 0: "trim it" would tell them to do what they did.
+fn nothing_changed(e: &Edits) -> String {
+    match e.ready.in_on_first_frame {
+        Some(at) => format!(
+            "Nothing has changed yet: In is already on the first frame ({} s is still inside it). Move In past it or Out earlier, add a layer, change its look, sound or speed, or pick another format.",
+            crate::effects::num(at)
+        ),
+        None => "Nothing has changed yet: trim it, add a layer, change its look, sound or speed, or pick another format.".into(),
+    }
+}
+
 /// The ffmpeg arguments for a new version (separate so they can be checked without ffmpeg).
 pub fn arguments(input: &Path, output: &Path, e: &Edits, p: &Probe, layers: &[PathBuf]) -> Result<Vec<String>> {
     let start = e.start.unwrap_or(0.0).clamp(0.0, p.seconds);
@@ -399,7 +411,8 @@ pub fn arguments(input: &Path, output: &Path, e: &Edits, p: &Probe, layers: &[Pa
     let converting = !e.format.can_copy(p.vcodec.as_deref());
     ensure!(
         trimmed || vf.is_some() || af.is_some() || (e.mute && p.audio) || !e.layers.is_empty() || converting,
-        "Nothing has changed yet: trim it, add a layer, change its look, sound or speed, or pick another format."
+        "{}",
+        nothing_changed(e)
     );
     ensure!(layers.len() == e.layers.len(), "A layer's picture is missing.");
     let mut a: Vec<String> = vec!["-hide_banner".into(), "-y".into(), "-nostats".into(), "-progress".into(), "pipe:1".into()];
@@ -591,6 +604,10 @@ pub fn prepare_frames(ffmpeg: &Path, film: &Path, input: &Path, p: &Probe, e: &m
         && let Some(t) = motion::frame_start(ffmpeg, input, at)
     {
         e.start = Some(t.max(0.0));
+        // Inside the first frame, In is back on the clip's start: nothing is trimmed.
+        if t <= 0.0 {
+            e.ready.in_on_first_frame = Some(at);
+        }
     }
     e.ready.look_lut = match &e.color.lut {
         Some(rel) => Some(crate::effects::color::find_lut(film, rel)?),
@@ -776,7 +793,17 @@ At least one output file must be specified
         let s = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &Edits { gain_db: 2.0, ..Default::default() }, &p, &[]).unwrap().join(" ");
         assert!(s.contains("-c:v copy") && s.contains("volume=2.00dB"), "{s}");
         // Nothing changed: refused.
-        assert!(arguments(Path::new("in.mp4"), Path::new("o.mp4"), &Edits::default(), &p, &[]).is_err());
+        let none = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &Edits::default(), &p, &[]).unwrap_err().to_string();
+        assert!(none.starts_with("Nothing has changed yet: trim it,"), "{none}");
+        // In moved, but inside the first frame: prepare put it back on 0, so still nothing to do,
+        // and the refusal says In is on the first frame (not "trim it", which the user did).
+        let mut first = Edits { start: Some(0.0), ..Default::default() };
+        first.ready.in_on_first_frame = Some(0.02);
+        let said = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &first, &p, &[]).unwrap_err().to_string();
+        assert_eq!(said, "Nothing has changed yet: In is already on the first frame (0.02 s is still inside it). Move In past it or Out earlier, add a layer, change its look, sound or speed, or pick another format.");
+        // With Out earlier too, it's trimmed: saved.
+        first.end = Some(30.0);
+        assert!(arguments(Path::new("in.mp4"), Path::new("o.mp4"), &first, &p, &[]).is_ok());
         // A lower third from 1 s to 5 s, sliding in: a graph with the overlay timed on the clip.
         let lower = Edits { layers: vec![Layer { png: Some("iVBORw0KGgo=".into()), start: 1.0, end: 5.0, anim: "slide".into(), ..Default::default() }], ..Default::default() };
         let g = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &lower, &p, &[PathBuf::from("l0.png")]).unwrap().join(" ");
