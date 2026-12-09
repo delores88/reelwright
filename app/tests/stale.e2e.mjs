@@ -13,9 +13,11 @@
 //     of the rest, and the button takes a real click.
 // Before this, the player's corner said "Made in this film · Edit preview" whatever the edit had
 // become, so the old cut played on with no word that it was old, past the dock's stopped clock.
-// The preview's store counts revisions (Undo makes a new number); the engine's revision is a hash of
-// the file (rw-studio timeline::revision_of), so in the app an Undo back to the previewed edit is the
-// preview's own revision again and shows no note. That half is the engine's rule and isn't exercised here.
+//   - Undo back to the previewed edit (a change by hand, or the chat's) takes the note away, Redo of the change
+//     brings it back; and Redo back to the previewed edit (the preview made after a change, that change undone
+//     and redone) takes it away too: the same edit has the same revision, whichever way it comes back.
+// The engine's revision is the SHA-256 of the file (rw-studio timeline::revision_of), so the same edit always
+// has the same revision; the preview's store keys revisions on the edit's content to match (preview/timeline.ts).
 // Screenshots of each state go to RW_SHOTS.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -293,6 +295,39 @@ for (const theme of ["light", "dark"]) {
       await noteWithin(page, true, 1000, "Redo of the delete");
       assert(errors.length === 0, errors.join(" | "));
       return `note gone within 1 s of Undo (revision ${r0} again) while the preview played at ${v.t.toFixed(2)} s; back on Redo`;
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await check(`${theme}: Redo back to the edit the preview was made from: the same edit has its revision again, and the note goes within 1 s`, async () => {
+    const { page, ctx, errors } = await open(theme);
+    try {
+      const r0 = await page.evaluate(() => window.__rwPreview.timelineRevision());
+      await page.locator('[data-item="clip-2"]').click();
+      await page.keyboard.press("Delete");
+      await page.waitForFunction((b) => window.__rwPreview.timelineRevision() !== b, r0, { timeout: 5000 });
+      await page.waitForTimeout(150);
+      const r1 = await page.evaluate(() => window.__rwPreview.timelineRevision());
+      const previewed = await page.evaluate(() => JSON.stringify(window.__rwPreview.timeline()));
+      // The preview is made of the edit with clip-2 deleted.
+      await preview(page, 1);
+      assert((await note(page)) === null, "the player says its preview is old while it is the current one");
+      await page.locator(".edtl").focus();
+      await page.keyboard.press("Control+z");
+      await noteWithin(page, true, 1000, "Undo of the delete the preview was made after");
+      const back = await page.evaluate(() => window.__rwPreview.timelineRevision());
+      assert(back === r0, `after Undo the edit is at revision ${back}, not ${r0}`);
+      // Redo saves the same edit again: as the engine's hash of the same file, the previewed revision.
+      await page.keyboard.press("Control+y");
+      await noteWithin(page, false, 1000, "Redo back to the edit the preview was made from");
+      const r2 = await page.evaluate(() => window.__rwPreview.timelineRevision());
+      assert(r2 === r1, `after Redo the edit is at revision ${r2}, not the previewed ${r1}`);
+      assert((await page.evaluate(() => JSON.stringify(window.__rwPreview.timeline()))) === previewed, "Redo did not bring back the previewed edit");
+      const v = await video(page);
+      assert(v.playing, "the preview stopped on Redo");
+      assert(errors.length === 0, errors.join(" | "));
+      return `preview made at revision ${r1}; Undo to ${r0} showed the note; Redo to ${r1} again took it away within 1 s while the preview played at ${v.t.toFixed(2)} s`;
     } finally {
       await ctx.close();
     }

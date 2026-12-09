@@ -77,6 +77,8 @@ export type Revision = string | number;
 export interface TimelineDoc {
   timeline: Timeline | null;
   revision: Revision;
+  /** Undo has an earlier edit to put back now, as the engine says (a kept version it can read). */
+  can_undo: boolean;
 }
 export type NewFrom = "clips" | "assets" | "empty";
 export type Interchange = "otio" | "fcpxml" | "xml" | "edl";
@@ -92,7 +94,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 export const timeline = {
   get: (path: string) => call<TimelineDoc>("timeline_get", { path }),
   /** Refused with "The edit changed since you opened it" when `base` is no longer the file's revision. */
-  save: (path: string, timeline: Timeline, base: Revision) => call<{ revision: Revision }>("timeline_save", { path, timeline, base }),
+  save: (path: string, timeline: Timeline, base: Revision) => call<{ revision: Revision; can_undo: boolean }>("timeline_save", { path, timeline, base }),
   create: (path: string, from: NewFrom) => call<TimelineDoc>("timeline_new", { path, from }),
   /** The output path, film-relative; progress arrives as `timeline-progress`. */
   /** `gpu`: save a final on the graphics card where it keeps the picture (Use the graphics card). Previews use the card on their own. */

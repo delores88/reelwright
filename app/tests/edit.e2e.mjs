@@ -577,7 +577,8 @@ await check("the Transcript panel hears every save and undo (rw-timeline-saved),
   t1.text = "Cut by the transcript";
   const gets = (await calls(page)).filter((c) => c.cmd === "timeline_get").length;
   const revision = await page.evaluate((tl) => window.__rwPreview.putTimeline(tl), cut);
-  await page.evaluate((d) => window.dispatchEvent(new CustomEvent("rw-timeline-saved", { detail: d })), { path, timeline: cut, revision });
+  const canUndo = await page.evaluate(() => window.__rwPreview.timelineCanUndo());
+  await page.evaluate((d) => window.dispatchEvent(new CustomEvent("rw-timeline-saved", { detail: d })), { path, timeline: cut, revision, canUndo });
   await page.waitForFunction(() => [...document.querySelectorAll(".edit.k-ttl")].some((e) => e.textContent.includes("Cut by the transcript")), null, { timeout: 5000 });
   assert((await calls(page)).filter((c) => c.cmd === "timeline_get").length === gets, "the dock read the file again instead of taking the event's timeline");
   r0 = await rev(page);

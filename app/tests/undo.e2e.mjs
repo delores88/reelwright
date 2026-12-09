@@ -1,0 +1,268 @@
+// Headless checks that the Edit dock's Undo and Redo buttons offer exactly what Ctrl+Z and Ctrl+Y do, in the light
+// and the dark theme, driven through the browser preview. Undo is on when the engine's last answer said Undo can go
+// back (can_undo, in every answer about the edit); Redo is on while Redo has a step to save:
+//   - a film opened with an earlier edit kept from before (?edit=kept): Undo is on before any change, and its click
+//     puts that edit back; then Undo is off, and Ctrl+Z says Nothing to undo and changes nothing; Redo is on, and
+//     Ctrl+Y brings the edit back, after which Redo is off;
+//   - the chat writes a film's first edit (?edit=none): Undo stays off, and Ctrl+Z says Nothing to undo and
+//     changes nothing; a change by hand turns Undo on, and its Undo turns it off again;
+//   - Undo is on but the film's kept edits went behind the app's back: Ctrl+Z says Nothing to undo, and Undo
+//     turns off (the dock reads the edit again and takes the engine's answer);
+//   - Redo is taken away by a new change and by the chat's change, and Ctrl+Y then changes nothing;
+//   - the chat writes the edit as it already is (its fields in another order too): no new revision, no Undo step,
+//     and no "The chat changed the edit".
+// Before this, the Undo button stayed off on opening a film with kept edits (Ctrl+Z went back), stayed on after
+// Nothing to undo, and came on after the chat wrote a film's first edit.
+// Screenshots go to RW_SHOTS.
+//
+// Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
+// then:                                node tests/undo.e2e.mjs
+// Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER as in tests/edit.e2e.mjs.
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const pw = process.env.RW_PLAYWRIGHT ? createRequire(join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
+const URL0 = process.env.RW_PREVIEW_URL ?? "http://localhost:1479/";
+const SHOTS = process.env.RW_SHOTS ?? join(here, "out");
+mkdirSync(SHOTS, { recursive: true });
+
+const results = [];
+let failed = 0;
+async function check(name, fn) {
+  try {
+    const note = await fn();
+    results.push({ name, ok: true });
+    console.log(`PASS ${name}${note ? ` — ${note}` : ""}`);
+  } catch (e) {
+    failed++;
+    results.push({ name, ok: false });
+    console.log(`FAIL ${name} — ${e?.stack ?? e}`);
+  }
+}
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
+
+/** The studio in `theme` with the Director and the Edit timeline open, the preview's film at `query`. */
+async function open(theme, query = "") {
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+  await ctx.addInitScript((t) => {
+    localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: t, view: "studio", mode: "auto", open: { auto: ["director", "edit"], manual: ["director", "edit"] }, onboarded: true }));
+  }, theme);
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(`${URL0}${query}`);
+  await page.waitForFunction(() => window.__rwPreview?.timelineCalls().some((c) => c.cmd === "timeline_get"), null, { timeout: 30000 });
+  const dark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
+  assert(dark === (theme === "dark"), `the ${theme} theme did not apply`);
+  return { page, ctx, errors };
+}
+
+const UNDO = '[data-dock="edit"] button[aria-label^="Undo (Ctrl+Z)"]';
+const REDO = '[data-dock="edit"] button[aria-label^="Redo (Ctrl+Y)"]';
+/** Whether the dock's Undo and Redo can be pressed. */
+const buttons = (page) =>
+  page.evaluate(([u, r]) => ({ undo: !document.querySelector(u)?.disabled, redo: !document.querySelector(r)?.disabled }), [UNDO, REDO]);
+/** Waits until Undo and Redo are as `want` says (either left out: not checked). */
+async function buttonsAre(page, want, what) {
+  try {
+    await page.waitForFunction(
+      ([u, r, w]) => (w.undo === undefined || !document.querySelector(u)?.disabled === w.undo) && (w.redo === undefined || !document.querySelector(r)?.disabled === w.redo),
+      [UNDO, REDO, want],
+      { timeout: 2000 },
+    );
+  } catch {
+    const b = await buttons(page);
+    throw new Error(`${what}: Undo is ${b.undo ? "on" : "off"} and Redo ${b.redo ? "on" : "off"}; want ${want.undo === undefined ? "" : `Undo ${want.undo ? "on" : "off"}`}${want.undo !== undefined && want.redo !== undefined ? " and " : ""}${want.redo === undefined ? "" : `Redo ${want.redo ? "on" : "off"}`}`);
+  }
+}
+/** The edit as the pretend disk holds it, as text; its revision. */
+const disk = (page) => page.evaluate(() => JSON.stringify(window.__rwPreview.timeline()));
+const rev = (page) => page.evaluate(() => window.__rwPreview.timelineRevision());
+/** What the dock says under its toolbar. */
+const said = (page) => page.evaluate(() => document.querySelector('[data-dock="edit"] .ednote')?.textContent?.trim() ?? "");
+/** A key in the dock's timeline (where Ctrl+Z and Ctrl+Y act). */
+async function key(page, combo) {
+  await page.locator(".edtl").focus();
+  await page.keyboard.press(combo);
+}
+/** Waits until the revision is no longer `r`, then a moment for the dock to settle. */
+async function changed(page, r) {
+  await page.waitForFunction((b) => window.__rwPreview.timelineRevision() !== b, r, { timeout: 5000 });
+  await page.waitForTimeout(200);
+}
+/** Ctrl+Z with nothing to undo: the dock says so and the edit stays as it was. */
+async function nothingToUndo(page, what) {
+  const before = await disk(page);
+  const r = await rev(page);
+  await key(page, "Control+z");
+  await page.waitForFunction(() => /^Nothing to undo/.test(document.querySelector('[data-dock="edit"] .ednote')?.textContent?.trim() ?? ""), null, { timeout: 2000 }).catch(() => {});
+  const s = await said(page);
+  assert(/^Nothing to undo/.test(s), `${what}: after Ctrl+Z the dock says ${JSON.stringify(s)}`);
+  assert((await disk(page)) === before && (await rev(page)) === r, `${what}: Ctrl+Z changed the edit`);
+}
+/** Delete `id` by hand and wait for the save. */
+async function deleteItem(page, id) {
+  const r = await rev(page);
+  await page.locator(`[data-item="${id}"]`).click();
+  await page.keyboard.press("Delete");
+  await changed(page, r);
+}
+const titleText = (page) => page.evaluate(() => window.__rwPreview.timeline()?.tracks.flatMap((t) => t.items).find((i) => i.id === "title-1")?.text ?? null);
+
+for (const theme of ["light", "dark"]) {
+  await check(`${theme}: a film opened with an earlier edit kept: Undo is on before any change and puts it back; then Undo is off and Ctrl+Z says Nothing to undo; Redo brings the edit back and goes off`, async () => {
+    const { page, ctx, errors } = await open(theme, "?edit=kept");
+    try {
+      await page.waitForSelector('[data-item="clip-1"]', { timeout: 10000 });
+      await buttonsAre(page, { undo: true, redo: false }, "opened with an earlier edit kept");
+      // Redo is off, and Ctrl+Y does nothing.
+      const now = await disk(page);
+      await key(page, "Control+y");
+      await page.waitForTimeout(400);
+      assert((await disk(page)) === now, "Ctrl+Y changed the edit while Redo was off");
+      await page.locator(UNDO).click({ timeout: 3000 });
+      await page.waitForFunction(() => window.__rwPreview.timeline()?.tracks.flatMap((t) => t.items).find((i) => i.id === "title-1")?.text === "Shelf Reset, first cut", null, { timeout: 3000 });
+      await buttonsAre(page, { undo: false, redo: true }, "after Undo back to the kept edit");
+      await page.screenshot({ path: join(SHOTS, `undo-kept-${theme}.png`) });
+      await nothingToUndo(page, "with the kept edit put back");
+      await buttonsAre(page, { undo: false, redo: true }, "after Nothing to undo");
+      const r = await rev(page);
+      await key(page, "Control+y");
+      await changed(page, r);
+      assert((await titleText(page)) === "Shelf Reset Basics", `Ctrl+Y left title-1 reading ${JSON.stringify(await titleText(page))}`);
+      assert((await disk(page)) === now, "Ctrl+Y did not bring back the edit as it was");
+      await buttonsAre(page, { undo: true, redo: false }, "after Redo");
+      assert(errors.length === 0, errors.join(" | "));
+      return "Undo on at open, its click put back \"Shelf Reset, first cut\"; then Undo off with Nothing to undo; Redo brought the edit back and went off, Undo on again";
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await check(`${theme}: the chat writes a film's first edit: Undo stays off and Ctrl+Z says Nothing to undo; a change by hand turns it on, and its Undo off again`, async () => {
+    const { page, ctx, errors } = await open(theme, "?edit=none");
+    try {
+      await page.waitForSelector('[data-dock="edit"] .edempty', { timeout: 10000 });
+      const first = {
+        version: 1, fps: 30, width: 1920, height: 1080, sample_rate: 48000, markers: [],
+        tracks: [
+          { id: "V1", kind: "video", name: "V1", muted: false, locked: false, items: [0, 1].map((k) => ({ id: `c-${k + 1}`, kind: "clip", source: "out/clips/01-doors-open.mp4", in: 0, out: 4, at: k * 4, speed: 1, volume_db: 0, muted: false, link: null, transition_in: null, effects: {} })) },
+          { id: "A1", kind: "audio", name: "A1", muted: false, locked: false, items: [] },
+        ],
+      };
+      await page.evaluate((tl) => window.__rwPreview.chatWritesTimeline(tl), first);
+      await page.waitForSelector('[data-item="c-2"]', { timeout: 5000 });
+      await page.waitForFunction(() => /The chat changed the edit/.test(document.querySelector('[data-dock="edit"] .ednote')?.textContent ?? ""), null, { timeout: 3000 });
+      await buttonsAre(page, { undo: false, redo: false }, "after the chat wrote the film's first edit");
+      await page.screenshot({ path: join(SHOTS, `undo-first-by-chat-${theme}.png`) });
+      await nothingToUndo(page, "after the chat's first edit");
+      await buttonsAre(page, { undo: false }, "after Nothing to undo");
+      await deleteItem(page, "c-2");
+      await buttonsAre(page, { undo: true, redo: false }, "after a change by hand");
+      await key(page, "Control+z");
+      await page.waitForSelector('[data-item="c-2"]', { timeout: 3000 });
+      await buttonsAre(page, { undo: false, redo: true }, "after Undo back to the chat's first edit");
+      assert(errors.length === 0, errors.join(" | "));
+      return "Undo off after the chat's first edit and Ctrl+Z said Nothing to undo; on after a delete; off again once that was undone";
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await check(`${theme}: Undo is on but the kept edits went behind the app's back: pressing it says Nothing to undo and Undo turns off`, async () => {
+    const { page, ctx, errors } = await open(theme);
+    try {
+      await page.waitForSelector('[data-item="clip-2"]', { timeout: 10000 });
+      await buttonsAre(page, { undo: false, redo: false }, "opened with no kept edit");
+      await deleteItem(page, "clip-2");
+      await buttonsAre(page, { undo: true }, "after a delete");
+      const before = await disk(page);
+      await page.evaluate(() => window.__rwPreview.versionsLost());
+      await page.locator(UNDO).click({ timeout: 3000 });
+      await page.waitForFunction(() => /^Nothing to undo/.test(document.querySelector('[data-dock="edit"] .ednote')?.textContent?.trim() ?? ""), null, { timeout: 2000 });
+      await buttonsAre(page, { undo: false }, "after Nothing to undo");
+      assert((await disk(page)) === before, "the refused Undo changed the edit");
+      assert(!(await page.locator('[data-item="clip-2"]').count()), "clip-2 came back though Undo was refused");
+      assert(errors.length === 0, errors.join(" | "));
+      return "Undo said Nothing to undo and turned off; the edit stayed as it was";
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await check(`${theme}: Redo goes with a new change and with the chat's change, and Ctrl+Y then changes nothing`, async () => {
+    const { page, ctx, errors } = await open(theme);
+    try {
+      await page.waitForSelector('[data-item="clip-2"]', { timeout: 10000 });
+      await deleteItem(page, "clip-2");
+      let r = await rev(page);
+      await key(page, "Control+z");
+      await changed(page, r);
+      await buttonsAre(page, { undo: false, redo: true }, "after Undo");
+      // A new change: Redo goes.
+      await deleteItem(page, "clip-3");
+      await buttonsAre(page, { undo: true, redo: false }, "after a new change");
+      let now = await disk(page);
+      await key(page, "Control+y");
+      await page.waitForTimeout(400);
+      assert((await disk(page)) === now, "Ctrl+Y changed the edit after a new change took Redo away");
+      // Undo that change, then the chat changes the edit: Redo goes again.
+      r = await rev(page);
+      await key(page, "Control+z");
+      await changed(page, r);
+      await buttonsAre(page, { redo: true }, "after Undo of the new change");
+      r = await rev(page);
+      await page.evaluate(() => window.__rwPreview.chatEditsTimeline());
+      await changed(page, r);
+      await page.waitForSelector('[data-item="title-chat"]', { timeout: 3000 });
+      await buttonsAre(page, { undo: true, redo: false }, "after the chat's change");
+      now = await disk(page);
+      await key(page, "Control+y");
+      await page.waitForTimeout(400);
+      assert((await disk(page)) === now, "Ctrl+Y changed the edit after the chat's change took Redo away");
+      assert(errors.length === 0, errors.join(" | "));
+      return "Redo off after a new change and after the chat's change; Ctrl+Y changed nothing either time";
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await check(`${theme}: the chat writes the edit as it already is: no new revision, no Undo step, no "The chat changed the edit"`, async () => {
+    const { page, ctx, errors } = await open(theme);
+    try {
+      await page.waitForSelector('[data-item="clip-2"]', { timeout: 10000 });
+      await buttonsAre(page, { undo: false }, "opened with no kept edit");
+      const r = await rev(page);
+      const calls = await page.evaluate(() => window.__rwPreview.timelineCalls().length);
+      // The same edit, and the same edit with every object's fields in reverse order (as the engine writes fields
+      // in one order whatever order they came in).
+      const back = await page.evaluate(() => {
+        const p = window.__rwPreview;
+        const flip = (x) => (Array.isArray(x) ? x.map(flip) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).reverse().map(([k, v]) => [k, flip(v)])) : x);
+        return [p.chatWritesTimeline(p.timeline()), p.chatWritesTimeline(flip(p.timeline()))];
+      });
+      assert(back[0] === r && back[1] === r, `the same edit written again got revisions ${back.join(", ")}, not ${r}`);
+      await page.waitForTimeout(600);
+      assert((await rev(page)) === r, "the edit's revision changed");
+      assert(!(await page.evaluate(() => window.__rwPreview.timelineCanUndo())), "the same edit written again made an Undo step");
+      assert(!/The chat changed the edit/.test(await said(page)), `the dock says ${JSON.stringify(await said(page))}`);
+      assert((await page.evaluate(() => window.__rwPreview.timelineCalls().length)) === calls, "the dock read the edit again");
+      await buttonsAre(page, { undo: false }, "after the chat wrote the same edit");
+      assert(errors.length === 0, errors.join(" | "));
+      return `revision ${r} kept, no Undo step, nothing said, no read`;
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+await browser.close();
+console.log(`${results.length - failed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

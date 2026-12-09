@@ -314,7 +314,7 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
         const next = structuredClone(now.timeline) as unknown as Timeline;
         const r = cutTimeline(next, String(args.item), (args.remove as [number, number][]) ?? []);
         const revision = editStore.put(path, next as never);
-        return { timeline: structuredClone(next), revision, ...r };
+        return { timeline: structuredClone(next), revision, can_undo: editStore.canUndo(path), ...r };
       }, 180);
   }
   return undefined;

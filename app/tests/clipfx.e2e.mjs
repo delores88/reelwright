@@ -183,7 +183,7 @@ await check("selecting another clip shows its own effects; a chat change reloads
     const tl = p.timeline();
     tl.tracks.find((t) => t.id === "V1").items.find((i) => i.id === "clip-3").effects = { exposure: 0.5 };
     p.putTimeline(tl);
-    window.dispatchEvent(new CustomEvent("rw-timeline-saved", { detail: { path: p.timelinePath(), timeline: tl, revision: p.timelineRevision() } }));
+    window.dispatchEvent(new CustomEvent("rw-timeline-saved", { detail: { path: p.timelinePath(), timeline: tl, revision: p.timelineRevision(), canUndo: p.timelineCanUndo() } }));
   });
   await page.waitForFunction(() => [...document.querySelectorAll("[data-session-look] .fsl")].some((l) => l.textContent.includes("Exposure") && l.textContent.includes("+0.50")), null, { timeout: 3000 });
   await look.screenshot({ path: join(SHOTS, `clipfx-look-${THEME}.png`) });

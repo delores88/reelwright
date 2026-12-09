@@ -62,10 +62,14 @@ export interface TimelineAt {
   timeline: Timeline | null;
   /** SHA-256 of the file's bytes; "" when the film has no edit yet. */
   revision: string;
+  /** Undo has an earlier edit to put back now, as the engine says. */
+  can_undo: boolean;
 }
 export interface CutResult {
   timeline: Timeline;
   revision: string;
+  /** As TimelineAt's, after the cut. */
+  can_undo: boolean;
   /** Seconds taken out of the timeline. */
   removed: number;
   /** Pieces the clip became. */

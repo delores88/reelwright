@@ -159,8 +159,9 @@ export function findWords(words: ShownWord[], query: string): [number, number][]
 
 /* ------------------------------------------------------------ loading */
 
-const announce = (path: string, timeline: Timeline, revision: string) =>
-  window.dispatchEvent(new CustomEvent("rw-timeline-saved", { detail: { path, timeline, revision } }));
+/** As the Edit dock's announce: the file is now this timeline at this revision; `canUndo` is the engine's after the write. */
+const announce = (path: string, timeline: Timeline, revision: string, canUndo: boolean) =>
+  window.dispatchEvent(new CustomEvent("rw-timeline-saved", { detail: { path, timeline, revision, canUndo } }));
 
 export async function loadTimeline(path: string | null) {
   if (path !== tx.path) setTx(blank(path));
@@ -213,7 +214,7 @@ export async function cutRanges(item: string, ranges: [number, number][], what: 
     const done = await transcript.cut(path, item, ranges, tx.revision);
     if (tx.path !== path) return false;
     setTx({ timeline: done.timeline, revision: done.revision, busy: false, canUndo: true, review: null, notice: `Cut ${what}: ${secs(done.removed)} shorter.` });
-    announce(path, done.timeline, done.revision);
+    announce(path, done.timeline, done.revision, done.can_undo);
     return true;
   } catch (e) {
     const err = e as BridgeError;
@@ -232,7 +233,7 @@ export async function undoCut() {
     const got = await transcript.undo(path);
     if (tx.path !== path) return;
     setTx({ timeline: got.timeline, revision: got.revision, busy: false, canUndo: false, notice: "Undone." });
-    if (got.timeline && got.revision) announce(path, got.timeline, got.revision);
+    if (got.timeline && got.revision) announce(path, got.timeline, got.revision, got.can_undo);
   } catch (e) {
     setTx({ busy: false, cutError: e as BridgeError });
   }
