@@ -23,6 +23,7 @@ import {
   revealFilm,
   setMode,
   setReviewSettingsOpen,
+  showPanel,
   stopJob,
   tell,
   toggleRecording,
@@ -171,7 +172,7 @@ export const COMMANDS: Record<string, Command> = {
   },
   "film.play": { label: "Play the film from the start", accel: "Ctrl+Shift+Space", icon: "play", run: playFilm, enabled: () => !!film.media?.film || !!film.media?.scenes.some((s) => s.video) },
   // Review cuts and a final render (pending.render) are not built yet; their commands come back with them.
-  "film.publish": { label: "Publish...", accel: "Ctrl+Shift+P", icon: "publish", run: () => toggleDock("accounts"), enabled: hasFilm },
+  "film.publish": { label: "Publish...", accel: "Ctrl+Shift+P", icon: "publish", run: () => showPanel("accounts"), enabled: hasFilm },
   "film.reviews": { label: "Review settings...", icon: "shield", run: () => setReviewSettingsOpen(true) },
   // Player
   "play.toggle": { label: "Play or pause", accel: "Space", icon: "play", run: () => transport("play"), enabled: hasFilm },

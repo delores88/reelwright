@@ -8,7 +8,7 @@ import type { RecycleAsk } from "../engine";
 import { closeFilm, film, openFilm, reloadFilm, sceneAt, seek, selected as selectedScenes, setFilm, setSelected as setSelectedScenes } from "../state/film";
 import { lib, scan, selectedFilms, setLib } from "../state/library";
 import { loadPrefs, stripPreamble } from "../state/prefs";
-import { isOpen, MANUAL_DOCKS, setDock, setUi, ui, type DockId, type View } from "../state/ui";
+import { isOpen, MANUAL_DOCKS, setDock, setUi, toggleCollapsed, ui, type DockId, type View } from "../state/ui";
 import { pinnedIds, release } from "../state/settings";
 import { handCount, releaseAllHand } from "../state/pins";
 import { captionsFor } from "../state/film02";
@@ -170,6 +170,22 @@ export function releaseAll() {
 export function manualFor(dock: DockId) {
   setMode("manual");
   setDock(dock, true);
+}
+/**
+ * Open a panel and show it: unfolded, scrolled into view and marked for a moment (0.9.0). Publish...
+ * toggled its panel, so on a window where it was already open it closed it, and where it opened out of
+ * sight nothing seemed to happen.
+ */
+export function showPanel(d: DockId) {
+  setDock(d, true);
+  if (ui.collapsed.includes(d)) toggleCollapsed(d);
+  setTimeout(() => {
+    const el = document.querySelector<HTMLElement>(`[data-dock="${d}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    el.classList.add("fnd-hit");
+    setTimeout(() => el.classList.remove("fnd-hit"), 1600);
+  }, 120);
 }
 export function openManualDocks() {
   for (const d of MANUAL_DOCKS) setDock(d, true);

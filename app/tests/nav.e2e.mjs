@@ -1137,6 +1137,33 @@ await check(`Export video with the Edit timeline closed exports the film's edit,
   return `${what.text}; Start rendered the edit (${call.format})`;
 });
 
+await check(`Film > Publish... opens the Publish panel and shows it, and leaves it open when it already is (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour", theme: THEME, width: 1280, docks: ["director", "edit", "scenes", "mixer", "look"] });
+  await p.waitForSelector('[data-item="clip-1"]');
+  const seen = async () =>
+    p.evaluate(() => {
+      const d = document.querySelector('[data-dock="accounts"]');
+      if (!d) return "closed";
+      const r = d.getBoundingClientRect();
+      const row = d.closest(".dockrow")?.getBoundingClientRect() ?? { left: 0, right: innerWidth, top: 0, bottom: innerHeight };
+      // In sight: some of it inside both the window and the row it scrolls in.
+      const x = Math.min(r.right, row.right, innerWidth) - Math.max(r.left, row.left, 0);
+      const y = Math.min(r.bottom, row.bottom, innerHeight) - Math.max(r.top, row.top, 0);
+      return x > 120 && y > 60 ? "shown" : `out of sight (${Math.round(x)}x${Math.round(y)} px in view)`;
+    });
+  const states = [];
+  for (let i = 0; i < 2; i++) {
+    await menu(p, "Film", "Publish");
+    await p.waitForTimeout(600);
+    states.push(await seen());
+  }
+  await p.screenshot({ path: join(SHOTS, `nav-publish-${THEME}.png`) });
+  await c.close();
+  assert(states.join(",") === "shown,shown", `Publish... once, then again: ${states.join(", ")}`);
+  assert(e.length === 0, e.join(" | "));
+  return states.join(", ");
+});
+
 await check(`every button says what it does: a word, or a tooltip (icon-only ones); the title bar's Find and the Assets panel's Add media have words (${THEME})`, async () => {
   const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour", theme: THEME, docks: ["director", "edit", "scenes", "mixer", "look", "assets", "export"] });
   await p.waitForSelector('[data-item="clip-1"]');
