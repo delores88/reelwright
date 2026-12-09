@@ -34,7 +34,7 @@ Updates. Reelwright checks deloresai.com for a newer approved release when it st
 
 Reports. Help > Send a report gathers a small diagnostics file (the app and Windows versions, whether Claude Code and Codex are found and signed in, and the state of recent film jobs) and shows you every line of it first. It never contains your films, briefs, sign-ins or account names. Reelwright does not upload it: you attach it yourself on Reelwright's private report page on deloresai.com.
 
-Editable Blender scenes need a separately installed copy of Blender. Screen recording and translated captions are not included. Tags and subtitle files are not uploaded with a post; Reelwright tells you to add them on the platform's own page.
+Editable Blender scenes need a separately installed copy of Blender. Translated captions are not included. Tags and subtitle files are not uploaded with a post; Reelwright tells you to add them on the platform's own page.
 
 ## 3. How a reviewer can try the AI feature
 
@@ -107,6 +107,8 @@ Manifest `permissions.filesystem`:
 - Reads the SSH key file you point to for render helpers (not copied) and runs the system OpenSSH client.
 
 Also true, and not a manifest field: the **microphone** is opened by the Recorder only while its timer runs (Record clip in the composer, the Recorder dock, or "Record how it should sound" in Voice review) and closed at Stop, Cancel or the time limit (`crates/rw-studio/src/recorder.rs`, `crates/rw-record`). Clips are 48 kHz mono WAV files in the film's `recordings` folder and leave the PC only if you attach one to a message. Windows asks for microphone permission the first time.
+
+Also true, and not a manifest field (0.9.0): the **camera** and the **screen** are opened only by the Recorder dock's "Camera and screen" tab (or Tools > Record the camera or screen, or the film's chat through the film's `edit/recorder.json`): the camera and microphone while that tab shows their live preview or records, the screen only from Record, after you pick a screen or window in Windows' own picker, and all of them closed at Stop, Cancel, or when the tab or the film is closed (`app/src/studio/capture-state.ts`). Reelwright's own page gets the camera and microphone without a browser prompt (`app/src-tauri/src/window.rs`); Windows' privacy settings still decide, and when they block the camera or microphone the Recorder says where to allow it and never changes the setting. Takes are H.264 and AAC MP4 files in the film's `assets/recordings` folder, made on this PC with the app's FFmpeg, and leave the PC only if you attach, render or publish them.
 
 Also true, and not in the manifest for lack of room. Reelwright looks for its engine programs in its install folder and, if present, in fixed developer folders on the author's machine (`crates/rw-studio/src/tools.rs`, rule 5). It holds the engine programs open read-only while a film uses them. Attached files are copied into the film's attachment store, and the writer session can read only the files you attached (at most 32 files, 256 MiB, 64 KiB per read). It does not browse your disk.
 
