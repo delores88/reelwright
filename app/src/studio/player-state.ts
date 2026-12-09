@@ -122,8 +122,49 @@ function tick() {
   raf = requestAnimationFrame(tick);
 }
 
+/*
+ * A clip picked in the Scenes dock starts a moment after it's in the player (0.8.3). That start is
+ * play, never a toggle, so a Play the user pressed meanwhile isn't undone; and the user's own Play,
+ * Pause, J/K/L or seek, or another pick, cancels it, so a Pause they pressed meanwhile holds.
+ */
+let startGen = 0;
+let startTimer: ReturnType<typeof setTimeout> | undefined;
+let pickSeeking = false;
+/** Forget a start still pending from a pick. */
+function cancelStart() {
+  startGen++;
+  clearTimeout(startTimer);
+  startTimer = undefined;
+}
+/** A clip is picked: a start pending from an earlier pick is forgotten, and this pick's own start is armed once its clip is in the player. */
+export function pickStart() {
+  cancelStart();
+  const mine = startGen;
+  return {
+    /** The pick's own seek (to the clip's start), which doesn't cancel its start. */
+    seek(t: number) {
+      pickSeeking = true;
+      try {
+        seek(t);
+      } finally {
+        pickSeeking = false;
+      }
+    },
+    /** Play in `ms`, unless the user played, paused, shuttled or sought, or picked again, before then. */
+    after(ms: number) {
+      if (mine !== startGen) return;
+      clearTimeout(startTimer);
+      startTimer = setTimeout(() => {
+        startTimer = undefined;
+        if (mine === startGen) play(1);
+      }, ms);
+    },
+  };
+}
+
 export function play(rate = 1) {
   if (!film.path || !film.total) return;
+  cancelStart();
   if (film.playhead >= film.total - 0.02) seek(0);
   pickSource(film.playhead);
   setSpeed(rate);
@@ -140,6 +181,7 @@ export function play(rate = 1) {
   raf = requestAnimationFrame(tick);
 }
 export function stop() {
+  cancelStart();
   setPlaying(false);
   setSpeed(1);
   cancelAnimationFrame(raf);
@@ -159,6 +201,7 @@ export function shuttle(key: "J" | "K" | "L") {
 export { seek };
 // Every seek (time strip, Scenes dock, notes, keys) moves the picture too.
 onSeek((to) => {
+  if (!pickSeeking) cancelStart();
   pickSource(to);
   const s = source();
   if (video && s && Number.isFinite(to - s.offset)) {
