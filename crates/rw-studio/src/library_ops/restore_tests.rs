@@ -298,6 +298,53 @@ fn batch_delete_then_shell_restore_returns_the_film() -> Result<()> {
     Ok(())
 }
 
+/// (a2) The same, with the Library opened afresh, as every app command opens it. The delete
+/// leaves its Library holding the Library's folder for updates (write sharing on); a fresh
+/// Library holds it without write sharing, which refuses the rename back into it (error 32).
+/// The installed 0.8.3 failed this way on a film 0.8.2 left: the tests above reuse the
+/// deleting Library, so they passed. Covers a 0.8.3 delete and a film 0.8.2 locked.
+#[test]
+fn a_fresh_library_brings_the_restored_film_back() -> Result<()> {
+    for locked in [false, true] {
+        let kind = if locked { "locked by 0.8.2" } else { "deleted by this version" };
+        let scratch = Scratch::new()?;
+        let root = scratch.path().join("films");
+        let state = scratch.path().join("state");
+        let original = root.join("Reelwright native fresh-Library fixture");
+        film(&original)?;
+        let mut index = Library::open(&root, &state)?;
+        index.rebuild()?;
+        let id = windows_mutations::folder_id(&original)?;
+        let staged = if locked {
+            locked_082(&root, &state, &mut index, &original, false)?
+        } else {
+            ensure!(delete(&mut index, &root, &[&original])?.remove(0) == id);
+            let (_, staged) = staging(&state, &id, &original)?;
+            let bin = windows_mutations::moved_path(&original, &id)?
+                .context("the film is not in the Recycle Bin")?;
+            shell_restore(&bin)?;
+            wait_restored(&original, &staged)?
+        };
+        drop(index);
+        // The app's next command: a fresh Library, which recovers as it opens, then a Refresh.
+        let mut index = Library::open(&root, &state)?;
+        let library = crate::library::scan_index(&root, false, &mut index)?;
+        ensure!(
+            windows_mutations::folder_id(&original).ok().as_deref() == Some(id.as_str()),
+            "{kind}: a fresh Library left the film at {} (recovery.log: {})",
+            shown(&root, &staged),
+            fs::read_to_string(state.join("recovery.log")).unwrap_or_default().trim_end()
+        );
+        ensure!(readable(&original), "{kind}: the film is back but can't be read ({})", sddl(&original));
+        ensure!(library.films.iter().any(|f| f.selection_id == id), "{kind}: the film isn't in the Library");
+        ensure!(library.restore_conflicts.is_empty(), "{kind}: a restore notice is shown");
+        ensure!(stages(&root)?.is_empty(), "{kind}: the staging folder was left behind");
+        ensure!(recycles(&state)?.get(&id).is_none(), "{kind}: the recycle record outlived the restore");
+        println!("{kind}: a fresh Library brought the film back, readable");
+    }
+    Ok(())
+}
+
 /// What 0.8.x left on disk, made the way it happened: a real batch delete, a private staging
 /// folder at the recorded path (0.8.x kept it, with an ACL that offers nothing to inherit), and
 /// the Shell's Restore into it, which re-inherits the film, and everything in it, from that
