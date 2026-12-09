@@ -288,21 +288,31 @@ await check("6b. items set by hand that a chat write took away get one quiet lin
 });
 
 await check("6c. a value the app couldn't put back says why in its dock; values the chat took over say so in theirs, quietly", async () => {
-  const why = "On track V1, clip-3 overlaps clip-2 by 2.00 s; items on a track only overlap inside a transition.";
-  await page.evaluate((why) =>
+  // The engine's reasons name clips as the docks do; a speed and the end it trimmed share one.
+  const why = "On track V1, B.mov at 00:00:04:00 overlaps A.mov at 00:00:00:00 by 2.00 s; items on a track only overlap inside a transition.";
+  const why2 = "On track V1, C.mov at 00:00:09:00 overlaps B.mov at 00:00:04:00 by 1.00 s; items on a track only overlap inside a transition.";
+  await page.evaluate(([why, why2]) =>
     window.__rwPreview.byHand({
       kept: [{ item: "clip-2", field: "warmth", value: 0.1 }],
-      not_kept: [{ item: "clip-2", field: "item.speed", value: 0.5, why }],
+      not_kept: [
+        { item: "clip-2", field: "item.speed", value: 0.5, why },
+        { item: "clip-2", field: "item.out", value: 2, why },
+        { item: "clip-3", field: "item.speed", value: 2, why: why2 },
+      ],
       released: [
         { item: "sound-2", field: "audio.cleanup", value: 1, changed: true },
+        { item: "sound-2", field: "audio.compress", value: 0.5, changed: false },
         { item: "clip-2", field: "exposure", value: 0.2, changed: true },
       ],
-    }), why);
+    }), [why, why2]);
   await page.waitForFunction(() => document.querySelector(".edins .kept")?.textContent?.includes("Couldn't put back"), null, { timeout: 3000 });
   const texts = async (dock) => (await dock.locator(".kept").allInnerTexts()).map((t) => t.trim());
   const [insT, mixT, lookT] = [await texts(ins), await texts(mixer), await texts(look)];
-  assert(JSON.stringify(insT) === JSON.stringify([`Couldn't put back your Speed at 50%: ${why} Edit > Undo takes back the chat's change.`]), `the inspector says ${JSON.stringify(insT)}`);
-  assert(JSON.stringify(mixT) === JSON.stringify(["The chat took over your Clean up (was 100%). Edit > Undo takes back its change."]), `the Mixer says ${JSON.stringify(mixT)}`);
+  // Every reason, each with its values.
+  const insWant = `Couldn't put back your Speed at 50% and End in the source at 2 s: ${why} Couldn't put back your Speed at 200%: ${why2} Edit > Undo takes back the chat's change.`;
+  assert(JSON.stringify(insT) === JSON.stringify([insWant]), `the inspector says ${JSON.stringify(insT)}`);
+  // "(was …)" only for a value the write changed.
+  assert(JSON.stringify(mixT) === JSON.stringify(["The chat took over your Clean up (was 100%) and Compress. Edit > Undo takes back its change."]), `the Mixer says ${JSON.stringify(mixT)}`);
   assert(lookT.length === 2 && lookT[0] === "Kept your Warmth at +10" && lookT[1] === "The chat took over your Exposure (was +0.20 EV). Edit > Undo takes back its change.", `the Look dock says ${JSON.stringify(lookT)}`);
   // Each the same quiet line as a kept value: the faint text colour, no box, no red.
   const styles = await page.locator(".kept").evaluateAll((els) => {

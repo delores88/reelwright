@@ -6,7 +6,9 @@
 //! own request through the chat, so it stays, and the app says that too: it can't tell that from a
 //! chat that rewrote the edit without the list, or wrote from what it read before the user's change.
 //! A value that can't go back without breaking the edit (a speed that would overlap the next clip)
-//! stays the chat's, and the app says so; Undo takes back the chat's whole write.
+//! stays the chat's, and the app says so; Undo takes back the chat's whole write. A clip's speed and
+//! the end it trimmed are one change in the dock, on the clip and on its linked half, so they go back
+//! together or not at all: the app never leaves a clip at one party's speed with the other's end.
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -158,8 +160,10 @@ fn find_mut<'a>(t: &'a mut Value, id: &str) -> Option<&'a mut Value> {
     t.get_mut("tracks")?.as_array_mut()?.iter_mut().filter_map(|tr| tr.get_mut("items").and_then(Value::as_array_mut)).flatten().find(|i| i.get("id").and_then(Value::as_str) == Some(id))
 }
 
-/// One value to put back: where, the user's, and the chat's (to restore if it can't go back).
+/// One value to put back: on which item, where, the user's, and the chat's (to restore if it
+/// can't go back).
 struct Back {
+    item: String,
     path: String,
     theirs: Option<Value>,
     chat: Option<Value>,
@@ -168,10 +172,12 @@ struct Back {
 /// Put back in `after` (an edit as the chat wrote it) each hand-set value of `before` that it
 /// changed while the path is still listed, and report those, the paths it took off the list, and
 /// the items with hand-set values that it no longer has. Both are edits as JSON (docs/TIMELINE.md
-/// section 2). `fits` says whether an edit is valid (or why not): an item's values go back together
-/// when the edit stays valid, else one at a time, and a value that would break it stays the chat's.
+/// section 2). `fits` says whether an edit is valid (or why not): a clip's values (with its linked
+/// half's) go back together when the edit stays valid, else one at a time, and a value that would
+/// break it stays the chat's. Its speed and end go as one ([`TIMING`]), both or neither.
 pub fn keep(before: &Value, after: &mut Value, fits: impl Fn(&Value) -> Result<(), String>) -> ByHand {
     let mut out = ByHand::default();
+    // By clip: an item's values with its linked half's, under the pair's first id.
     let mut back: Vec<(String, Vec<Back>)> = Vec::new();
     for was in items(before) {
         let hand = hand_of(was);
@@ -199,43 +205,65 @@ pub fn keep(before: &Value, after: &mut Value, fits: impl Fn(&Value) -> Result<(
             if !still.contains(path) {
                 out.released.push(Released { item: id.to_owned(), field: path.clone(), value: theirs.cloned().unwrap_or(Value::Null), changed: !same(theirs, chat) });
             } else if !same(theirs, chat) {
-                item_back.push(Back { path: path.clone(), theirs: theirs.cloned(), chat: chat.cloned() });
+                item_back.push(Back { item: id.to_owned(), path: path.clone(), theirs: theirs.cloned(), chat: chat.cloned() });
             }
         }
         if !item_back.is_empty() {
-            back.push((id.to_owned(), item_back));
+            let key = was.get("link").and_then(Value::as_str).filter(|l| *l < id).unwrap_or(id);
+            match back.iter_mut().find(|(k, _)| k == key) {
+                Some((_, values)) => values.extend(item_back),
+                None => back.push((key.to_owned(), item_back)),
+            }
         }
     }
-    let apply = |after: &mut Value, id: &str, b: &Back, theirs: bool| {
-        if let Some(now) = find_mut(after, id) {
+    let apply = |after: &mut Value, b: &Back, theirs: bool| {
+        if let Some(now) = find_mut(after, &b.item) {
             put(now, &b.path, if theirs { b.theirs.as_ref() } else { b.chat.as_ref() });
         }
     };
-    let kept = |id: &str, b: &Back| Kept { item: id.to_owned(), field: b.path.clone(), value: b.theirs.clone().unwrap_or(Value::Null) };
-    for (id, values) in back {
+    let kept = |b: &Back| Kept { item: b.item.clone(), field: b.path.clone(), value: b.theirs.clone().unwrap_or(Value::Null) };
+    let timing = |b: &Back| TIMING.contains(&b.path.as_str());
+    for (_, values) in back {
         for b in &values {
-            apply(after, &id, b, true);
+            apply(after, b, true);
         }
         if fits(after).is_ok() {
-            out.kept.extend(values.iter().map(|b| kept(&id, b)));
+            out.kept.extend(values.iter().map(kept));
             continue;
         }
         for b in &values {
-            apply(after, &id, b, false);
+            apply(after, b, false);
         }
+        // One at a time, the clip's timing (both halves') as one.
+        let mut units: Vec<Vec<&Back>> = Vec::new();
         for b in &values {
-            apply(after, &id, b, true);
+            if !timing(b) {
+                units.push(vec![b]);
+            } else if !units.iter().any(|u| u.iter().any(|x| timing(x))) {
+                units.push(values.iter().filter(|x| timing(x)).collect());
+            }
+        }
+        for unit in units {
+            for b in &unit {
+                apply(after, b, true);
+            }
             match fits(after) {
-                Ok(()) => out.kept.push(kept(&id, b)),
+                Ok(()) => out.kept.extend(unit.iter().map(|b| kept(b))),
                 Err(why) => {
-                    apply(after, &id, b, false);
-                    out.not_kept.push(NotKept { item: id.clone(), field: b.path.clone(), value: b.theirs.clone().unwrap_or(Value::Null), why });
+                    for b in &unit {
+                        apply(after, b, false);
+                    }
+                    out.not_kept.extend(unit.iter().map(|b| NotKept { item: b.item.clone(), field: b.path.clone(), value: b.theirs.clone().unwrap_or(Value::Null), why: why.clone() }));
                 }
             }
         }
     }
     out
 }
+
+/// The paths a dock sets as one change: Edit's Speed sets a clip's speed and, when the clip would
+/// run into the next one, trims its end; on the clip and on its linked half. They go back together.
+pub const TIMING: [&str; 2] = ["item.speed", "item.out"];
 
 #[cfg(test)]
 mod tests {

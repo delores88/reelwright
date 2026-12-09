@@ -337,7 +337,8 @@ fn the_watcher_keeps_hand_set_values_the_chat_changed_unasked() {
     });
     let o = outside_change(film).expect("the chat's write is seen");
     let kept: Vec<(&str, &str, Value)> = o.by_hand.kept.iter().map(|k| (k.item.as_str(), k.field.as_str(), k.value.clone())).collect();
-    assert_eq!(kept, vec![("c1", "item.speed", json!(1.0)), ("t1", "item.text", json!("Opening day")), ("c1a", "audio.cleanup", json!(1))]);
+    // A clip and its linked sound are one clip: their values are reported together.
+    assert_eq!(kept, vec![("c1", "item.speed", json!(1.0)), ("c1a", "audio.cleanup", json!(1)), ("t1", "item.text", json!("Opening day"))]);
     assert!(o.by_hand.replaced.is_empty());
     let now = on_disk();
     assert_eq!(now["tracks"][0]["items"][0]["speed"], json!(1.0));
@@ -528,12 +529,12 @@ mod by_hand_cases {
         assert_eq!(item(&now, 1)["effects"]["audio"]["cleanup"], json!(1), "put back into the newer write");
     }
 
-    /// Review (te-byhand-fixes): the user's speed and the `out` it trimmed are one change (both
-    /// listed). The chat sets 1x with its end at 3 s and moves c2 up to 3 s. Both can't come back
-    /// (4 s at 0.5x would overlap c2); the clip must not end up half the user's and half the chat's
-    /// (1x to 2 s, a second's gap before c2 that neither made).
+    /// The user's speed and the `out` it trimmed are one change (both listed). The chat sets 1x with
+    /// its end at 3 s and moves c2 up to 3 s. Both can't come back (4 s at 0.5x would overlap c2),
+    /// so neither does, with one reason: the clip is never half the user's and half the chat's (1x
+    /// to 2 s, a second's gap before c2 that neither made).
     #[test]
-    fn te_review_a_speed_and_its_trimmed_out_are_not_split() {
+    fn a_speed_and_its_trimmed_out_are_not_split() {
         let mut b = base();
         b["tracks"][0]["items"][0]["effects"]["set_by_hand"] = json!(["item.out", "item.speed"]);
         let f = Film::new(&b);
@@ -545,7 +546,58 @@ mod by_hand_cases {
         let o = outside_change(f.dir()).expect("seen");
         let now = f.disk();
         let c1 = (item(&now, 0)["speed"].as_f64(), item(&now, 0)["out"].as_f64());
-        assert!(c1 == (Some(1.0), Some(3.0)) || c1 == (Some(0.5), Some(2.0)), "c1 is {c1:?}, neither the chat's nor the user's: {:?}", o.by_hand);
+        assert_eq!(c1, (Some(1.0), Some(3.0)), "c1 is neither the chat's nor the user's: {:?}", o.by_hand);
+        let mut fields: Vec<_> = o.by_hand.not_kept.iter().map(|k| (k.item.as_str(), k.field.as_str(), k.value.as_f64())).collect();
+        fields.sort_by(|a, b| a.1.cmp(b.1));
+        assert_eq!(fields, [("c1", "item.out", Some(2.0)), ("c1", "item.speed", Some(0.5))], "{:?}", o.by_hand);
+        assert_eq!(o.by_hand.not_kept[0].why, o.by_hand.not_kept[1].why, "one reason");
+        assert!(o.by_hand.kept.is_empty(), "{:?}", o.by_hand);
+    }
+
+    /// A clip and its linked sound are one clip, and Edit's Speed sets both. The user's speed (and
+    /// the end it trimmed) could go back on the sound's track, where nothing follows, but not on the
+    /// picture's: neither half goes back, so the picture and its sound keep one speed.
+    #[test]
+    fn a_linked_clip_s_speed_goes_back_on_both_halves_or_neither() {
+        let hand = json!({ "set_by_hand": ["item.out", "item.speed"] });
+        let b = json!({ "version": 1, "fps": 30, "tracks": [
+            { "id": "V1", "kind": "video", "items": [
+                { "id": "c1", "kind": "clip", "source": "assets/A.mov", "in": 0, "out": 2, "at": 0, "speed": 0.5, "link": "s1", "effects": hand },
+                { "id": "c2", "kind": "clip", "source": "assets/B.mov", "in": 0, "out": 3, "at": 4 } ] },
+            { "id": "A1", "kind": "audio", "items": [
+                { "id": "s1", "kind": "clip", "source": "assets/A.mov", "in": 0, "out": 2, "at": 0, "speed": 0.5, "link": "c1", "effects": hand } ] } ] });
+        let f = Film::new(&b);
+        f.chat_edits(None, |v| {
+            for t in [0, 1] {
+                v["tracks"][t]["items"][0]["speed"] = json!(1.0);
+                v["tracks"][t]["items"][0]["out"] = json!(3.0);
+            }
+            v["tracks"][0]["items"][1]["at"] = json!(3.0);
+        });
+        let o = outside_change(f.dir()).expect("seen");
+        let now = f.disk();
+        let half = |t: usize| (now["tracks"][t]["items"][0]["speed"].as_f64(), now["tracks"][t]["items"][0]["out"].as_f64());
+        assert_eq!((half(0), half(1)), ((Some(1.0), Some(3.0)), (Some(1.0), Some(3.0))), "picture, then sound: {:?}", o.by_hand);
+        assert_eq!(o.by_hand.not_kept.len(), 4, "{:?}", o.by_hand);
+        assert!(o.by_hand.kept.is_empty(), "{:?}", o.by_hand);
+    }
+
+    /// The reason a value couldn't go back names clips the way the docks do, by file and where they
+    /// start on the edit, not by the ids the docks never show; the chat's own reason keeps the ids.
+    #[test]
+    fn a_reason_names_clips_as_the_docks_do() {
+        let f = Film::new(&base());
+        f.chat_edits(None, |v| {
+            v["tracks"][0]["items"][0]["speed"] = json!(1.0);
+            v["tracks"][0]["items"][1]["at"] = json!(3.0);
+        });
+        let o = outside_change(f.dir()).expect("seen");
+        let [nk] = o.by_hand.not_kept.as_slice() else { panic!("{:?}", o.by_hand) };
+        assert_eq!(nk.why, "On track V1, B.mov at 00:00:03:00 overlaps A.mov at 00:00:00:00 by 1.00 s; items on a track only overlap inside a transition.");
+        let mut edit = f.disk();
+        edit["tracks"][0]["items"][0]["speed"] = json!(0.5);
+        let e = validate(&serde_json::from_value(edit).unwrap()).unwrap_err();
+        assert!(e.detail.contains("c2 overlaps c1"), "{}", e.detail);
     }
 
     /// Control: the user's speed and the `out` it trimmed are listed together (the inspector lists

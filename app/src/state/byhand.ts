@@ -166,13 +166,18 @@ export function keptWords(kept: { field: string; value: unknown }[]): string {
   return `Kept your ${list}`;
 }
 
-/** "Speed at 50% and Clean up at 100%": the values named, each with how it shows in the docks. */
-function listed(ks: { field: string; value: unknown }[], with_: "at" | "was"): string {
+/**
+ * "Speed at 50% and Clean up at 100%": the values named, each with how it shows in the docks. With
+ * "was", a value the write changed says what it was ("Clean up (was 100%)"); one it left as it was
+ * is named alone.
+ */
+function listed(ks: { field: string; value: unknown; changed?: boolean }[], with_: "at" | "was"): string {
   const parts = [
     ...new Set(
       ks.map((k) => {
         const d = describe(k.field, k.value);
-        return d.shown ? (with_ === "at" ? `${d.label} at ${d.shown}` : `${d.label} (was ${d.shown})`) : d.label;
+        if (!d.shown || (with_ === "was" && k.changed === false)) return d.label;
+        return with_ === "at" ? `${d.label} at ${d.shown}` : `${d.label} (was ${d.shown})`;
       }),
     ),
   ];
@@ -181,21 +186,25 @@ function listed(ks: { field: string; value: unknown }[], with_: "at" | "was"): s
 
 /**
  * Values set by hand that the chat changed and the app couldn't put back, because the edit wouldn't
- * work with them (the engine's reason): "Couldn't put back your Speed at 50%: On track V1, c2
- * overlaps c1 by 2.00 s; … Edit > Undo takes back the chat's change."
+ * work with them (the engine's reason, naming clips as the docks do), one sentence per reason:
+ * "Couldn't put back your Speed at 50%: On track V1, B.mov at 00:00:03:00 overlaps A.mov at
+ * 00:00:00:00 by 1.00 s; … Edit > Undo takes back the chat's change."
  */
 export function notKeptWords(ks: { field: string; value: unknown; why: string }[]): string {
   if (!ks.length) return "";
-  const why = ks[0].why.trim();
-  return `Couldn't put back your ${listed(ks, "at")}: ${why}${/[.!?]$/.test(why) ? "" : "."} Edit > Undo takes back the chat's change.`;
+  const byWhy = new Map<string, typeof ks>();
+  for (const k of ks) byWhy.set(k.why.trim(), [...(byWhy.get(k.why.trim()) ?? []), k]);
+  const said = [...byWhy].map(([why, l]) => `Couldn't put back your ${listed(l, "at")}: ${why}${/[.!?]$/.test(why) ? "" : "."}`);
+  return `${said.join(" ")} Edit > Undo takes back the chat's change.`;
 }
 
 /**
  * Paths set by hand that the chat's write took off the list: from now on the chat sets them. The
  * user may have asked for that; or the chat rewrote the edit without the list, or wrote from what it
- * read before the user's change, which look the same. "The chat took over your Clean up (was 100%)."
+ * read before the user's change, which look the same. "The chat took over your Clean up (was 100%)", or
+ * "your Clean up" when the write left the value as it was.
  */
-export function releasedWords(rs: { field: string; value: unknown }[]): string {
+export function releasedWords(rs: { field: string; value: unknown; changed?: boolean }[]): string {
   if (!rs.length) return "";
   return `The chat took over your ${listed(rs, "was")}. Edit > Undo takes back its change.`;
 }

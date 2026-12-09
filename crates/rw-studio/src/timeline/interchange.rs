@@ -1388,7 +1388,7 @@ pub fn read_xmeml(film: &Path, text: &str) -> Result<Timeline> {
 // ---------------------------------------------------------------- CMX 3600 EDL
 
 /// Non-drop timecode for a frame count at the rate's whole-number base.
-fn timecode(frames: i64, rate: Rate) -> String {
+pub(super) fn timecode(frames: i64, rate: Rate) -> String {
     let base = rate.timebase().max(1) as i64;
     let f = frames.max(0);
     format!("{:02}:{:02}:{:02}:{:02}", f / (base * 3600), (f / (base * 60)) % 60, (f / base) % 60, f % base)

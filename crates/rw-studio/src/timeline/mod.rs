@@ -423,6 +423,30 @@ pub fn source_ok(source: &str) -> bool {
 /// Check what an editor can't make sense of: numbers, ids, sources, and items that overlap on a
 /// track outside a transition.
 pub fn validate(t: &Timeline) -> Result<()> {
+    check(t, false)
+}
+
+/// [`validate`], its reasons naming items and tracks as the docks show them, for a note in a dock:
+/// a clip or picture by its file's name and a title by its text, each with where it starts on the
+/// edit in the Edit dock's timecode; a track by its name. validate's own name them by id, for the chat.
+pub fn validate_in_dock_words(t: &Timeline) -> Result<()> {
+    check(t, true)
+}
+
+/// An item as the Edit dock shows it: "B.mov at 00:00:03:00", "“Welcome” at 00:00:01:00".
+fn dock_name(item: &Item, rate: Rate) -> String {
+    let file = |source: &str| Path::new(source).file_name().map_or_else(|| source.to_owned(), |n| n.to_string_lossy().into_owned());
+    let name = match item {
+        Item::Clip(c) => file(&c.source),
+        Item::Image(x) => file(&x.source),
+        Item::Title(x) if !x.text.trim().is_empty() => format!("“{}”", x.text.trim()),
+        Item::Title(_) => "a title".to_owned(),
+        Item::Other(_) => return item.id().to_owned(),
+    };
+    format!("{name} at {}", interchange::timecode(rate.frames(item.at()), rate))
+}
+
+fn check(t: &Timeline, docks: bool) -> Result<()> {
     if t.version != 1 {
         return Err(StudioError::new(
             "timeline",
@@ -442,6 +466,7 @@ pub fn validate(t: &Timeline) -> Result<()> {
     }
     let rate = t.rate();
     let frame = rate.seconds(1);
+    let called = |item: &Item| if docks { dock_name(item, rate) } else { item.id().to_owned() };
     let mut tracks = std::collections::HashSet::new();
     let mut items = std::collections::HashSet::new();
     for track in &t.tracks {
@@ -454,37 +479,38 @@ pub fn validate(t: &Timeline) -> Result<()> {
                 return Err(invalid(format!("Two items are called \"{id}\"; each needs its own id.")));
             }
             let finite = |v: f64| v.is_finite();
+            let name = || called(item);
             match item {
                 Item::Clip(c) => {
                     if ![c.src_in, c.out, c.at, c.speed, c.volume_db].into_iter().all(finite) || c.src_in < 0.0 || c.at < 0.0 {
-                        return Err(invalid(format!("Clip {id} has a time that isn't a number of seconds from 0.")));
+                        return Err(invalid(format!("Clip {} has a time that isn't a number of seconds from 0.", name())));
                     }
                     if c.out - c.src_in < frame * 0.5 {
-                        return Err(invalid(format!("Clip {id} ends before it starts: its out must be after its in.")));
+                        return Err(invalid(format!("Clip {} ends before it starts: its out must be after its in.", name())));
                     }
                     if !(0.05..=20.0).contains(&c.speed) {
-                        return Err(invalid(format!("Clip {id} plays at {}x; speed runs from 0.05 to 20.", c.speed)));
+                        return Err(invalid(format!("Clip {} plays at {}x; speed runs from 0.05 to 20.", name(), c.speed)));
                     }
                     if !source_ok(&c.source) {
-                        return Err(invalid(format!("Clip {id}'s source \"{}\" must be a file in the film.", c.source)));
+                        return Err(invalid(format!("Clip {}'s source \"{}\" must be a file in the film.", name(), c.source)));
                     }
                     if let Some(tr) = &c.transition_in
                         && !(tr.duration.is_finite() && tr.duration >= 0.0)
                     {
-                        return Err(invalid(format!("Clip {id}'s transition has no length.")));
+                        return Err(invalid(format!("Clip {}'s transition has no length.", name())));
                     }
                 }
                 Item::Title(x) => {
                     if !(x.at.is_finite() && x.at >= 0.0 && x.duration.is_finite() && x.duration > 0.0) {
-                        return Err(invalid(format!("Title {id} needs a start from 0 and a length.")));
+                        return Err(invalid(format!("Title {} needs a start from 0 and a length.", name())));
                     }
                 }
                 Item::Image(x) => {
                     if !(x.at.is_finite() && x.at >= 0.0 && x.duration.is_finite() && x.duration > 0.0) {
-                        return Err(invalid(format!("Image {id} needs a start from 0 and a length.")));
+                        return Err(invalid(format!("Image {} needs a start from 0 and a length.", name())));
                     }
                     if !source_ok(&x.source) {
-                        return Err(invalid(format!("Image {id}'s source \"{}\" must be a file in the film.", x.source)));
+                        return Err(invalid(format!("Image {}'s source \"{}\" must be a file in the film.", name(), x.source)));
                     }
                 }
                 Item::Other(_) => {}
@@ -505,11 +531,12 @@ pub fn validate(t: &Timeline) -> Result<()> {
                 _ => 0.0,
             };
             if overlap > allowed + frame * 0.5 {
+                let track_name = if docks && !track.name.trim().is_empty() { &track.name } else { &track.id };
                 return Err(invalid(format!(
                     "On track {}, {} overlaps {} by {:.2} s; items on a track only overlap inside a transition.",
-                    track.id,
-                    b.id(),
-                    a.id(),
+                    track_name,
+                    called(b),
+                    called(a),
                     overlap
                 )));
             }
@@ -833,7 +860,7 @@ fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Optio
         return Some((as_written, byhand::ByHand::default()));
     };
     let fits = |v: &Value| match serde_json::from_value::<Timeline>(v.clone()) {
-        Ok(t) => validate(&t).map_err(|e| e.detail),
+        Ok(t) => validate_in_dock_words(&t).map_err(|e| e.detail),
         Err(e) => Err(e.to_string()),
     };
     let kept = byhand::keep(&old, &mut new, fits);
