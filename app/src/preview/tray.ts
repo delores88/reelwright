@@ -24,12 +24,14 @@ const indexes: Record<string, Asset[]> = {};
 const busyLeft = { n: 0 };
 /**
  * The film engine's lock (rw_core::project, try_lock), as the checks set it (window.__rwPreview.assetLock): an index read
- * holds the film for `holdReadMs` (a scan that probes clips and listens for speech), and any asset call that finds the
- * film held is refused as busy at once. `refuseAdds` adds are refused as if a make or the writer held the film.
+ * holds the film for `holdReadMs` (a scan that probes clips and listens for speech) and an add for `holdAddMs`, and any
+ * asset call that finds the film held is refused as busy at once. `refuseAdds` adds are refused as if a make or the
+ * writer held the film.
  */
-const lock = { holdReadMs: 0, refuseAdds: 0, held: new Set<string>(), refused: 0 };
-export function assetLock(o: { holdReadMs?: number; refuseAdds?: number }) {
+const lock = { holdReadMs: 0, holdAddMs: 0, refuseAdds: 0, held: new Set<string>(), refused: 0 };
+export function assetLock(o: { holdReadMs?: number; holdAddMs?: number; refuseAdds?: number }) {
   if (o.holdReadMs != null) lock.holdReadMs = o.holdReadMs;
+  if (o.holdAddMs != null) lock.holdAddMs = o.holdAddMs;
   if (o.refuseAdds != null) lock.refuseAdds = o.refuseAdds;
 }
 const busyError = () => {
@@ -236,6 +238,10 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
       const busy = new URLSearchParams(location.search).get("assetbusy");
       if (busy && (busy === "all" || busyLeft.n++ < Number(busy))) throw busyError();
       if (lock.refuseAdds > 0 && lock.refuseAdds--) throw busyError();
+      if (lock.holdAddMs > 0) {
+        lock.held.add(path);
+        return new Promise((done) => setTimeout(() => (lock.held.delete(path), done(add(path, staged.split("\\").pop() ?? "file", 1000 + staged.length))), lock.holdAddMs));
+      }
       return add(path, staged.split("\\").pop() ?? "file", 1000 + staged.length);
     }
     case "assets_remove": {

@@ -436,11 +436,11 @@ async function dropOnBin(list) {
     w.__rwtNotices = [];
     w.__rwtNoticeWatch?.disconnect();
     const look = () => {
-      const t = document.querySelector("footer .notice")?.textContent?.trim();
+      const t = document.querySelector("footer.sb .notice")?.textContent?.trim();
       if (t && w.__rwtNotices.at(-1) !== t) w.__rwtNotices.push(t);
     };
     w.__rwtNoticeWatch = new MutationObserver(look);
-    w.__rwtNoticeWatch.observe(document.querySelector("footer") ?? document.body, { childList: true, subtree: true, characterData: true });
+    w.__rwtNoticeWatch.observe(document.querySelector("footer.sb") ?? document.body, { childList: true, subtree: true, characterData: true });
   });
   const bin = page.locator("[data-asset-bin]");
   await bin.dispatchEvent("dragover", { dataTransfer: dt });
