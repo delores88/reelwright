@@ -260,9 +260,9 @@ pub fn restore(project: &Project, file: &str) -> Result<()> {
             drop(now);
             let aside = free_name(&[assets.path(), store.path()], name, "changed")?;
             fs::rename(&dest, assets.path().join(aside))?;
-            put_back(&store, &link, &kept, &assets, &dest)?;
+            put_back(&project.dir, &store, &link, &kept, &dest)?;
         }
-        Err(e) if e.kind() == ErrorKind::NotFound => put_back(&store, &link, &kept, &assets, &dest)?,
+        Err(e) if e.kind() == ErrorKind::NotFound => put_back(&project.dir, &store, &link, &kept, &dest)?,
         Err(e) => return Err(e.into()),
     }
     set_read_only(&attributes(&dest, true)?, true)
@@ -271,37 +271,31 @@ pub fn restore(project: &Project, file: &str) -> Result<()> {
 /// Give the kept original its name in `assets/` again. When nothing else holds it, that is a
 /// link. When something outside the film still does (the Recycle Bin, after Explorer's Delete), a
 /// third name would leave a file the disk check refuses, so its bytes are copied in, checked, and
-/// paired anew; the Recycle Bin keeps its own.
-fn put_back(store: &disk::ProjectDir, link: &Path, kept: &File, assets: &disk::ProjectDir, dest: &Path) -> Result<()> {
+/// paired anew; the Recycle Bin keeps its own. The copy is staged in the film's folder, as an add's
+/// is (crate::assets::STAGED), and named in `assets/` only once it is checked: a put-back that is
+/// stopped part way (the Studio stops an engine that goes quiet) leaves nothing in `assets/`, and the
+/// next read of the folder clears the staged copy.
+fn put_back(film: &Path, store: &disk::ProjectDir, link: &Path, kept: &File, dest: &Path) -> Result<()> {
     if links(kept) <= 1 {
         return Ok(fs::hard_link(link, dest)?);
     }
     let name = dest.file_name().context("name")?.to_string_lossy().into_owned();
-    let partial = assets.path().join(free_name(&[assets.path()], &name, "putting back")?);
-    let copied = (|| -> Result<()> {
-        // A large original on a slow disk keeps saying how far it has got (crate::assets::saying), so the Studio
-        // doesn't take the copy for a stalled engine.
-        let shown = format!("assets/{name}");
-        crate::assets::step(json!({"step": "restore", "file": shown}));
-        let mut from = File::open(link)?;
-        let bytes = from.metadata()?.len();
-        std::io::copy(&mut crate::assets::saying(&mut from, "restore", &shown, bytes), &mut File::create_new(&partial)?)?;
-        let hash = |p: &Path| -> Result<String> {
-            let f = File::open(p)?;
-            let bytes = f.metadata()?.len();
-            crate::project::hash_reader(crate::assets::saying(f, "restore", &shown, bytes))
-        };
-        ensure!(hash(&partial)? == hash(link)?, "The copy put back does not match the original.");
-        fs::rename(&partial, dest)?;
-        Ok(())
-    })();
-    if let Err(e) = copied {
-        if let Ok(f) = attributes(&partial, true) {
-            let _ = set_read_only(&f, false);
-        }
-        let _ = fs::remove_file(&partial);
-        return Err(e);
-    }
+    // A large original on a slow disk keeps saying how far it has got (crate::assets::saying), so the Studio
+    // doesn't take the copy for a stalled engine.
+    let shown = format!("assets/{name}");
+    crate::assets::step(json!({"step": "restore", "file": shown}));
+    let hash = |f: File| -> Result<String> {
+        let bytes = f.metadata()?.len();
+        crate::project::hash_reader(crate::assets::saying(f, "restore", &shown, bytes))
+    };
+    // Dropped on any error before it's named in assets/, the staged copy is deleted.
+    let mut staged = tempfile::Builder::new().prefix(crate::assets::STAGED).tempfile_in(film)?;
+    let mut from = File::open(link)?;
+    let bytes = from.metadata()?.len();
+    std::io::copy(&mut crate::assets::saying(&mut from, "restore", &shown, bytes), &mut staged)?;
+    staged.as_file().sync_all()?;
+    ensure!(hash(staged.reopen()?)? == hash(File::open(link)?)?, "The copy put back does not match the original.");
+    staged.persist_noclobber(dest).map_err(|e| e.error).context("Something else is now in its place in assets/.")?;
     // Pair the copy: the old second name steps aside, then goes once the new one is in place.
     let old = store.path().join(free_name(&[store.path()], &name, "replaced")?);
     fs::rename(link, &old)?;

@@ -101,10 +101,10 @@ fn pin_hashed_saying(path: &Path, step_name: &str, file: &str) -> Result<(File, 
 /// What a stopped `rw assets` call can leave behind, cleared by the next read of the folder (timeline-core's review
 /// L2, L3). Every `rw assets` call holds the film's lock, and only these calls make these names, so whatever is
 /// found under them now was left by a call that was stopped:
-/// - `STAGED`: a copy being added, staged in the film's folder (import_file);
+/// - `STAGED`: a copy being added (import_file) or put back (crate::originals), staged in the film's folder;
 /// - `.tmp` and six letters (tempfile's names) in a file's `asset-cache` folder: the scratch folder a read works in
 ///   (the sound it decodes for speech recognition, the poster before it's published) and receipts being written.
-const STAGED: &str = ".rw-asset-copy-";
+pub(crate) const STAGED: &str = ".rw-asset-copy-";
 
 fn sweep_stopped(project: &Project) {
     let swept = |dir: &Path, left: &dyn Fn(&str) -> bool| {
