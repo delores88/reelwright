@@ -330,7 +330,8 @@ fn a_large_files_hash_and_copy_say_how_far_they_have_got() -> Result<()> {
     let gib = (Some(1u64 << 30), Some(bytes));
     assert_eq!(said(&lines, "copy"), [(None, None), gib, gib, gib], "{lines:?}");
     assert_eq!(said(&lines, "file"), [(None, None), gib], "{lines:?}");
-    assert!(lines.iter().all(|l| l["event"] != "asset_step" || l["file"] == "assets/long-take.mov"), "{lines:?}");
+    // Every step that names a file names this one (speech setup names none).
+    assert!(lines.iter().all(|l| l["file"].is_null() || l["file"] == "assets/long-take.mov"), "{lines:?}");
     Ok(())
 }
 
