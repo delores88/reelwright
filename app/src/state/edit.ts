@@ -47,6 +47,9 @@ export const committed = () => current;
 const [version, setVersion] = createSignal(0);
 /** Changes whenever the committed timeline does. */
 export const edVersion = version;
+/** Counts the times the user replaced the edit whole (a new edit, an import): every clip on it is new then (state/firstpass.ts). */
+let replacedCount = 0;
+export const edReplaced = () => replacedCount;
 
 export const [sel, setSel] = createSignal<string[]>([]);
 /** The edit's playhead, in timeline seconds. */
@@ -205,6 +208,7 @@ export async function createEdit(from: NewFrom) {
     const doc = await api.create(path, from);
     if (film.path !== path) return;
     gen++;
+    replacedCount++;
     setRedo([]);
     setEd({ path, revision: doc.revision, loaded: true, canUndo: doc.can_undo, note: null });
     setCurrent(doc.timeline);
@@ -286,6 +290,7 @@ export async function importEdit(file: string) {
   try {
     const doc = await api.import(path, file);
     gen++;
+    replacedCount++;
     setRedo([]);
     setEd({ path, revision: doc.revision, loaded: true, canUndo: doc.can_undo });
     setCurrent(doc.timeline);

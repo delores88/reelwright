@@ -15,6 +15,7 @@ import { inClip, liveLook, onEdit, renderedLook, target } from "../state/clipfx"
 import { previewStale } from "../state/edit";
 import { sessionClip } from "./player-state";
 import { finishKept, finishTrouble, type FinishPart } from "../state/finishfile";
+import { FirstPassFinish } from "./FirstPass";
 import { finishFileOf } from "../engine/finishfile";
 import { I } from "../ui/icons";
 
@@ -119,6 +120,7 @@ export function FinishBar() {
         <DockPin path="format" />
       </label>
       <GpuOption />
+      <FirstPassFinish />
       <button type="button" class="pbn fsave" disabled={!anyChange() || fin.busy} onClick={() => void saveVersion()}>
         <I n={fin.busy ? "spin" : "check"} s="s" />
         {fin.busy ? `Saving… ${fin.pct}%` : "Save as a new version"}

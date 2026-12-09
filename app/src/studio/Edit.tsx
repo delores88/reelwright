@@ -49,6 +49,7 @@ import { revealFilm } from "../shell/actions";
 import { I } from "../ui/icons";
 import { DockFrame } from "./Docks";
 import { ItemPin, KeptNote } from "./Pin";
+import { FirstPass } from "./FirstPass";
 import { playing, refreshSource, sessionClip, setSessionClip, shuttle, stop, toggle } from "./player-state";
 import { frameAt, levelsOf, paint, quant, wavePath } from "./edit/media";
 
@@ -590,7 +591,7 @@ function itemMenu(e: MouseEvent, id: string) {
         ? [{ label: `Remove the dissolve (${secs(it.transition_in.duration)})`, run: () => commit(ops.dissolve(base, id, 0, ctx)) }]
         : [{ label: "Add a dissolve at its start", accel: "Ctrl+D", run: () => addDissolve(id, DEFAULT_DISSOLVE) }]
       : []),
-    ...(it.kind === "clip" && f.track.kind === "audio" ? [{ label: it.muted ? "Unmute this clip" : "Mute this clip", icon: it.muted ? "vol" : "mute", run: () => commit(ops.setItem(base, id, { muted: !it.muted })) }] : []),
+    ...(it.kind === "clip" && f.track.kind === "audio" ? [{ label: it.muted ? "Unmute this clip" : "Mute this clip", icon: it.muted ? "vol" : "mute", run: () => commit(markHand(ops.setItem(base, id, { muted: !it.muted }), id, ["item.muted"])) }] : []),
     ...(mate ? [{ label: "Unlink picture and sound", run: () => commit(ops.setItem(ops.setItem(base, id, { link: null }), mate.id, { link: null })) }] : []),
     ...(canLink ? [{ label: "Link picture and sound", run: () => commit(ops.setItem(ops.setItem(base, two[0].id, { link: two[1].id }), two[1].id, { link: two[0].id })) }] : []),
   ]);
@@ -1365,6 +1366,7 @@ function HeadButtons() {
         <span>More</span>
         <I n="cd" s="xs" />
       </button>
+      <FirstPass />
     </div>
   );
 }

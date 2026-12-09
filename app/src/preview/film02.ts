@@ -17,14 +17,21 @@ interface Film {
   captions: CaptionsChoice;
   /** Subtitle files written by the last captioned make. */
   files: boolean;
+  /** film.json's set_by_hand (0.9.0); null for a film from before the list. */
+  hand: string[] | null;
+  /** film.json's ai_sets_new_clips. */
+  ai: boolean;
 }
+const FILM_KEYS = ["aspect_ratio", "ai_sets_new_clips", "captions"];
+/** rw_studio::film02::hand_of: the list, or (no list) the choices that aren't the default. */
+const handOf = (f: Film) => [...new Set(f.hand ?? [...(f.ratio !== "16:9" ? ["aspect_ratio"] : []), ...(f.captions !== "off" ? ["captions"] : [])])].sort();
 const films = new Map<string, Film>();
 function of(path: string): Film {
   let f = films.get(path);
   if (!f) {
     const sample = path.endsWith("Shelf Reset Basics");
     const made = sample && (q().get("captions") === "export" || q().get("captions") === "stale");
-    f = { ratio: "16:9", captions: made ? "export" : "off", files: made };
+    f = { ratio: "16:9", captions: made ? "export" : "off", files: made, hand: null, ai: q().get("aiclips") !== "off" };
     films.set(path, f);
   }
   return f;
@@ -33,8 +40,23 @@ function look(path: string): FilmLook {
   const f = of(path);
   const [width, height] = SIZES[f.ratio];
   const out = `${path}\\out\\captions`;
-  return { aspect_ratio: f.ratio, width, height, captions: f.captions, subtitles: f.files ? [{ kind: "srt", path: `${out}.srt`, bytes: 4182 }, { kind: "vtt", path: `${out}.vtt`, bytes: 4207 }] : [] };
+  return { aspect_ratio: f.ratio, width, height, captions: f.captions, subtitles: f.files ? [{ kind: "srt", path: `${out}.srt`, bytes: 4182 }, { kind: "vtt", path: `${out}.vtt`, bytes: 4207 }] : [], set_by_hand: handOf(f) as FilmLook["set_by_hand"], hand_listed: f.hand !== null, ai_sets_new_clips: f.ai };
 }
+
+/** For the headless checks (via window.__rwPreview): film.json as the chat would change it, and as it is. */
+export const hooks = {
+  /** The film's chat writes film.json: `values` by their names there (`set_by_hand` too, if given). */
+  chatWritesFilm: (path: string, values: { aspect_ratio?: AspectRatio; captions?: CaptionsChoice; ai_sets_new_clips?: boolean; set_by_hand?: string[] | null }) => {
+    const f = of(path);
+    if (values.aspect_ratio) f.ratio = values.aspect_ratio;
+    if (values.captions) f.captions = values.captions;
+    if (typeof values.ai_sets_new_clips === "boolean") f.ai = values.ai_sets_new_clips;
+    // null: the chat's write left the list out.
+    if (values.set_by_hand !== undefined) f.hand = values.set_by_hand && [...values.set_by_hand];
+    return look(path);
+  },
+  filmJson: (path: string) => look(path),
+};
 const refuse = (title: string, detail: string, fix: string) => ({ kind: "refused", title, detail, fix });
 
 /** What the checks read back: every make's captions choice, as the app sent it. */
@@ -80,6 +102,22 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
       const ratio = String(args.aspectRatio) as AspectRatio;
       if (!SIZES[ratio]) throw refuse("That choice is not offered", `"${ratio}" is not one of the film shapes (16:9, 9:16, 1:1 or 4:5).`, "Choose one of the options shown, then try again.");
       of(String(args.path)).ratio = ratio;
+      return look(String(args.path));
+    }
+    case "film_settings_set": {
+      const f = of(String(args.path));
+      const changes = (args.changes ?? {}) as Record<string, unknown>;
+      for (const [k, v] of Object.entries(changes)) {
+        if (k === "captions" && ["off", "export", "burn-in", "both"].includes(String(v))) continue;
+        if (k === "ai_sets_new_clips" && typeof v === "boolean") continue;
+        throw refuse("That choice is not offered", `"${k}" isn't one of the film's settings.`, "Choose one of the options shown, then try again.");
+      }
+      const add = (args.add as string[]) ?? [];
+      const drop = (args.drop as string[]) ?? [];
+      if ([...add, ...drop].some((k) => !FILM_KEYS.includes(k))) throw refuse("That choice is not offered", "That isn't one of the film's settings.", "Choose one of the options shown, then try again.");
+      if (typeof changes.captions === "string") f.captions = changes.captions as CaptionsChoice;
+      if (typeof changes.ai_sets_new_clips === "boolean") f.ai = changes.ai_sets_new_clips;
+      f.hand = [...new Set([...handOf(f), ...add])].filter((k) => !drop.includes(k)).sort();
       return look(String(args.path));
     }
     case "film_captions_set": {

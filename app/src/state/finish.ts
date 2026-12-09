@@ -250,6 +250,8 @@ export async function saveVersion(): Promise<string | null> {
       } else layers.push({ png: layerPng(l, W, H), start: l.start, end: l.end, anim: l.anim, opacity: 1 });
     }
     const rel = await studio.finishClip(film.path, c.path, { ...fin.edits, gpu: useCard(), layers, format: fin.format });
+    // The new version has the user's look baked in: the AI isn't asked to set it again.
+    (await import("./firstpass")).markAsked(film.path, [`finish:${rel}`]);
     await loadMade(film.path);
     const m = await import("../studio/SessionClips");
     await m.playClip({ path: rel, title: rel.split("/").pop() ?? rel, kind: "video", bytes: 0, modified_ms: Date.now(), pinned: false, final_artifact: false, changed: true, order: null });

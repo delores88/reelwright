@@ -922,6 +922,7 @@ fn main() {
             film02::film_look,
             film02::film_format_set,
             film02::film_captions_set,
+            film02::film_settings_set,
             film02::film_post_text,
             jobs::film_stop,
             jobs::jobs_list,

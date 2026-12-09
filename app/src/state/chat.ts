@@ -1103,6 +1103,25 @@ export async function send(key: string, text?: string) {
   );
 }
 
+/**
+ * A request the app prepares and sends for the user (0.9.0: the AI sets the look and sound of new
+ * clips): to the film's chat, as its own message, without the composer's words or files, and never
+ * as the answer to an open question. Nothing is sent (false) while another message is running or a
+ * question waits, or when the film has no film chat.
+ */
+export function sendPrepared(key: string, text: string): boolean {
+  if (chat.request || !isHarness(key) || openQuestion(key)) return false;
+  const provider = chosenProvider();
+  const chosen = chosenModel();
+  void runTurn(
+    key,
+    { text: withPreamble(text), attach: [], draft: null, provider, model: chosen?.model.id ?? null, effort: chosen ? chat.effort : null, behavior: chat.behavior },
+    provider,
+    chosen ? ` · ${chosen.model.label}, ${chat.effort}` : "",
+  );
+  return true;
+}
+
 /** What became of a usage-limit card's Try again or other provider. */
 export type Resent = "sent" | "busy" | "draft" | "files" | "refused";
 /**

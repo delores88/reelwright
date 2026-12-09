@@ -1,0 +1,41 @@
+/* "AI sets the look and sound of new clips" in the Edit dock's bar (studio/FirstPass.tsx). The
+   switch reads on by its check, like the other toggles; nothing here is red or yellow. */
+.fpass { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.fpass-sw[aria-pressed="true"] .i { color: var(--accent); }
+.fpass-sw[aria-pressed="false"] { color: var(--muted); }
+.fpass-st { flex: 0 1 auto; min-width: 0; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-caption); }
+.fpass-ask .i { color: var(--accent); }
+.fpass-short { display: none; }
+/* In Finish's bar, like the bar's other checks (not .pp-check, which tests and styles take for the
+   graphics card's). */
+.fpass-check { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.fpass-check input { accent-color: var(--accent-fill); margin: 0; }
+.fpass-check:has(input:disabled) { opacity: .55; }
+
+/* A narrower Edit dock (edit.css's edband container, which folds Render, Export, Import and New into
+   More at 568 px and Preview at 360). The header row has no room to spare, so the switch gives way
+   first: the waiting line goes below 860 px; below 760 the switch reads "AI", with its check when on
+   (no cross when off, beside the dock's Close); during a render below 612 it steps aside for
+   "Rendering 100%". When the one-click ask shows, the other actions fold into More sooner, and below
+   480 the ask keeps its mark and the number of clips. Each keeps its whole name for screen readers. */
+@container edband (max-width: 860px) {
+  .fpass-st { display: none; }
+}
+@container edband (max-width: 820px) {
+  .edhb:has([data-firstpass-ask]) .edfold { display: none; }
+  .edhb:has([data-firstpass-ask]) .edmore { display: inline-flex; }
+}
+@container edband (max-width: 760px) {
+  .fpass-sw { padding: 0 6px; gap: 4px; }
+  .fpass-sw .fpass-long { display: none; }
+  .fpass-sw .fpass-short { display: inline; }
+  .fpass-sw[aria-pressed="false"] .i { display: none; }
+}
+@container edband (max-width: 612px) {
+  .fpass.rendering .fpass-sw { display: none; }
+}
+@container edband (max-width: 480px) {
+  .fpass-ask { padding: 0 6px; gap: 4px; }
+  .fpass-ask .fpass-long { display: none; }
+  .fpass-ask .fpass-short { display: inline; }
+}

@@ -48,6 +48,8 @@ const stageBusy = <T extends { name: string }>(scenes: T[]): T[] =>
     : scenes;
 const busyNotes = (): Note[] => (busy() ? [{ n: 5, t: 3, text: "Use https://example.com/footage/OpeningShotTakeThreeTheLongVersion.mp4 for the opening, and hold it a beat longer before the title and the music come in", state: "act" }] : []);
 
+/** The film chats' turns the preview was sent (harness_send). */
+const harnessSends: { path: string; text: string; at: number }[] = [];
 /** Questions waiting in simulated makes, by question id. */
 const asked = new Map<string, () => void>();
 // The sample conversation's writer questions wait for one answer each, as a running make's writer does.
@@ -541,6 +543,8 @@ export function installPreview() {
     ...tlp.hooks,
     /** Finish's settings files and the chat's writes to them (preview/finishfile.ts). */
     ...ffp.hooks,
+    /** film.json's own values and the chat's writes to them (preview/film02.ts). */
+    ...f02.hooks,
     /** Another editor changes a line of the script on disk; the review on screen still shows the old one. */
     editScriptElsewhere: async (text: string, path = lastReviewed) => {
       const r = await reviewOf(path);
@@ -576,6 +580,11 @@ export function installPreview() {
     },
     /** Every music and mix call (preview/sound.ts). */
     soundCalls: () => snd.previewSoundCalls(),
+    /** The film chats' turns sent (harness_send), oldest first: the text and when. */
+    harnessSends: () => structuredClone(harnessSends),
+    /** The chat sets the film mix's narration level (preview/sound.ts), as `rw film mix` would. */
+    chatSetsNarration: (path: string, gain: number) => snd.chatChangesMix(path, (m) => void (m.narration = { ...m.narration, gain })),
+    mixNow: (path: string) => snd.mixNow(path),
     /** Every Director text sent (with its preamble) and every tray and asset call (preview/tray.ts). */
     tray: () => trayp.previewTray(),
     /** The running job says how far it has got (its next frame, or `text`), as the engine's film-job does. */
@@ -1320,6 +1329,13 @@ export function installPreview() {
         }
         case "update_auto_check":
           return args.enabled ?? true;
+        case "harness_send": {
+          // A film chat's turn: kept for the checks (firstPassSends), answered after ?turnms= (default 400).
+          const a = args as { path: string; chat: string; provider: string; text: string; requestId: string };
+          harnessSends.push({ path: a.path, text: a.text, at: Date.now() });
+          await new Promise((go) => setTimeout(go, Number(q.get("turnms") ?? 400)));
+          return { request_id: a.requestId, chat: a.chat, provider: a.provider, text: a.text, reply: "Set the look and sound.", status: "completed", detail: "", started_ms: Date.now(), version: null, artifacts: [] };
+        }
         default:
           // Window buttons, events and the commands that are stubs: nothing to answer.
           return null;

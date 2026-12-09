@@ -119,18 +119,41 @@ export async function saveMix(next: MixSettings): Promise<boolean> {
 
 const copy = (): MixSettings => normal(JSON.parse(JSON.stringify(snd.settings)));
 
-export const setMode = (mode: "auto" | "manual") => (snd.settings.mode === mode ? Promise.resolve(true) : saveMix({ ...copy(), mode }));
+/**
+ * One change to the mix, on the mix as the film has it now (0.9.0): it's read again first, so what
+ * the film's chat changed since the mixer read it stays, and only this change is the user's. A mix
+ * that can't be read takes the change on the mixer's copy, as before.
+ */
+async function changeMix(edit: (m: MixSettings) => void): Promise<boolean> {
+  const path = film.path;
+  if (!path) return false;
+  if (busyFilm()) return saveMix(copy());
+  let now: MixSettings;
+  try {
+    now = normal((await sound.mix(path)).settings);
+  } catch {
+    now = copy();
+  }
+  if (film.path !== path) return false;
+  edit(now);
+  return saveMix(now);
+}
+
+export const setMode = (mode: "auto" | "manual") => (snd.settings.mode === mode ? Promise.resolve(true) : changeMix((m) => void (m.mode = mode)));
 /** Change the narration bus: level, mute, solo, pan or its level changes. */
 export function setNarration(change: Partial<MixBus>) {
-  const next = copy();
-  Object.assign(next.narration, change);
-  next.narration.keyframes = [...next.narration.keyframes].sort((a, b) => a.seconds - b.seconds);
-  return saveMix(next);
+  return changeMix((m) => {
+    Object.assign(m.narration, change);
+    m.narration.keyframes = [...m.narration.keyframes].sort((a, b) => a.seconds - b.seconds);
+  });
 }
+/** Change the track the mixer shows at `i`, found again by its sound (the chat may have added or removed tracks). */
 export function setTrack(i: number, change: Partial<MixTrack>) {
-  const next = copy();
-  Object.assign(next.tracks[i], change);
-  return saveMix(next);
+  const id = snd.settings.tracks[i]?.asset_id;
+  return changeMix((m) => {
+    const t = m.tracks.find((x) => x.asset_id === id);
+    if (t) Object.assign(t, change);
+  });
 }
 export function setKeyframes(i: number, keyframes: MixKeyframe[]) {
   return setTrack(i, { keyframes: [...keyframes].sort((a, b) => a.seconds - b.seconds) });
@@ -140,9 +163,9 @@ const START_GAIN: Record<SoundKind, number> = { music: 0.25, ambience: 0.2, effe
 /** Put a film audio asset in the mix as `kind`, from the start. */
 export function addToMix(asset: MusicAsset, kind: SoundKind = "music") {
   if (snd.settings.tracks.some((t) => t.asset_id === asset.id)) return Promise.resolve(true);
-  const next = copy();
-  next.tracks.push({ asset_id: asset.id, kind, gain: START_GAIN[kind], mute: false, solo: false, pan: 0, start_seconds: 0, trim_seconds: 0, duration_seconds: null, keyframes: [] });
-  return saveMix(next);
+  return changeMix((m) => {
+    if (!m.tracks.some((t) => t.asset_id === asset.id)) m.tracks.push({ asset_id: asset.id, kind, gain: START_GAIN[kind], mute: false, solo: false, pan: 0, start_seconds: 0, trim_seconds: 0, duration_seconds: null, keyframes: [] });
+  });
 }
 
 function kept(asset: MusicAsset) {
