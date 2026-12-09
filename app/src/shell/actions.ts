@@ -15,11 +15,13 @@ import { captionsFor } from "../state/film02";
 import { film02, type AspectRatio } from "../engine/film02";
 import { addParts, chat, chosenProvider, hooks, onAttachWarning, setChat, startInComposer, setFocusTick, syncMode, writerChoices, type Attachment } from "../state/chat";
 import { applyJob, jobFor, jobHooks, lastJobFor, STAGE_WORDS, watchJobs } from "../state/jobs";
-import { closeReview, forgetGates, loadAudio, loadBoard, loadGate, loadReview, openReview, review, setReview } from "../state/review";
+import { closeReview, forgetGates, loadAudio, loadBoard, loadGate, loadReview, openAudio, openBoard, openReview, openStageArea, review, setReview, type Area } from "../state/review";
 import { recorder, startRecording, stopRecording } from "../studio/recorder-state";
 import { frameFrom, play, playing as playerPlays, shuttle, stop as stopPlayer, toggle as togglePlay } from "../studio/player-state";
 import { act } from "../state/updates";
 import { lineLabel, loadOpinion, nameOf, opinion, otherOf, secondOpinionOn, setOpinion } from "../state/opinion";
+import { editHooks } from "../state/edit";
+import { placeArea } from "../state/places";
 
 /* ------------------------------------------------------------ status line */
 
@@ -116,13 +118,24 @@ export async function openLibFilm(f: LibFilm) {
     forgetGates();
     await openFilm(f.path, f.name, f.review ?? "");
     setUi("view", "studio");
-    // A film waiting on its script review opens on it.
     await loadReview(f.path);
     void refreshUndo();
-    if (review.data?.gate.state === "review" || review.data?.gate.state === "draft") setReview({ open: true, area: "script" });
+    // A film left earlier this run comes back with the review area it had open (state/places.ts);
+    // otherwise a film waiting on its script review opens on it.
+    const area = placeArea(f.path);
+    if (area !== undefined) {
+      if (area) void openArea(area);
+    } else if (review.data?.gate.state === "review" || review.data?.gate.state === "draft") setReview({ open: true, area: "script" });
   } catch (e) {
     tell(why(e, "That film could not be opened."));
   }
+}
+/** Open a review area by its name. */
+function openArea(area: Area) {
+  if (area === "script") return openReview();
+  if (area === "board") return openBoard();
+  if (area === "audio") return openAudio();
+  return openStageArea(area);
 }
 export function closeCurrentFilm() {
   stopPlayer();
@@ -701,6 +714,7 @@ export async function pickTake(line: AudioLine, take: Take, n: number) {
 
 /* The chat's routes into the film (state/chat.ts hooks). */
 hooks.tell = (text) => tell(text);
+editHooks.tell = (text) => tell(text);
 hooks.draftNow = async (path) => {
   // Read from the engine again; Script review shows the draft as it is now.
   await loadReview(path);
