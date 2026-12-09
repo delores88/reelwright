@@ -10,7 +10,10 @@
 //     turns off (the dock reads the edit again and takes the engine's answer);
 //   - Redo is taken away by a new change and by the chat's change, and Ctrl+Y then changes nothing;
 //   - the chat writes the edit as it already is (its fields in another order too): no new revision, no Undo step,
-//     and no "The chat changed the edit".
+//     and no "The chat changed the edit";
+//   - the Transcript panel cuts a word from a talk edit with no kept version (?edit=talk): the dock's Undo turns
+//     on; the panel's own Undo puts the edit back, and the dock's Undo turns off, and Ctrl+Z says Nothing to undo
+//     (the dock takes the engine's answer from the panel's saves, not "another writer saved, so Undo").
 // Before this, the Undo button stayed off on opening a film with kept edits (Ctrl+Z went back), stayed on after
 // Nothing to undo, and came on after the chat wrote a film's first edit.
 // Screenshots go to RW_SHOTS.
@@ -49,11 +52,11 @@ function assert(cond, msg) {
 const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
 
 /** The studio in `theme` with the Director and the Edit timeline open, the preview's film at `query`. */
-async function open(theme, query = "") {
+async function open(theme, query = "", docks = ["director", "edit"]) {
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
-  await ctx.addInitScript((t) => {
-    localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: t, view: "studio", mode: "auto", open: { auto: ["director", "edit"], manual: ["director", "edit"] }, onboarded: true }));
-  }, theme);
+  await ctx.addInitScript(([t, docks]) => {
+    localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: t, view: "studio", mode: "auto", open: { auto: docks, manual: docks }, onboarded: true }));
+  }, [theme, docks]);
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -257,6 +260,42 @@ for (const theme of ["light", "dark"]) {
       await buttonsAre(page, { undo: false }, "after the chat wrote the same edit");
       assert(errors.length === 0, errors.join(" | "));
       return `revision ${r} kept, no Undo step, nothing said, no read`;
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+// The Transcript panel and the Edit dock open on the same edit: the panel's saves reach the dock with the engine's
+// can_undo, and the dock's Undo follows it.
+for (const theme of ["light", "dark"]) {
+  await check(`${theme}: the Transcript panel's cut turns the dock's Undo on; the panel's Undo puts the edit back, the dock's Undo goes off, and Ctrl+Z says Nothing to undo`, async () => {
+    const { page, ctx, errors } = await open(theme, "?edit=talk", ["edit", "transcript"]);
+    try {
+      await page.waitForSelector("[data-transcript]", { timeout: 20000 });
+      // The sample film opens at 1:48, past the talk edit: go to its start, where the take is.
+      await page.waitForTimeout(800);
+      await page.keyboard.press("Home");
+      await page.waitForSelector("[data-transcript] .tw", { timeout: 20000 });
+      await buttonsAre(page, { undo: false, redo: false }, "the talk edit opened with no kept version");
+      const before = await disk(page);
+      const r0 = await rev(page);
+      // A word cut in the panel, as a user does: click it, Delete.
+      await page.locator("[data-transcript] .tw").nth(3).click();
+      await page.keyboard.press("Delete");
+      await changed(page, r0);
+      await page.waitForSelector("[data-cut-notice] button", { timeout: 3000 });
+      await buttonsAre(page, { undo: true, redo: false }, "after the panel's cut");
+      // The panel's own Undo.
+      await page.click("[data-cut-notice] button");
+      await page.waitForFunction(() => document.querySelector("[data-cut-notice]")?.textContent?.includes("Undone"), null, { timeout: 3000 });
+      assert((await disk(page)) === before && (await rev(page)) === r0, "the panel's Undo did not put back the edit as it was");
+      await buttonsAre(page, { undo: false }, "after the panel's Undo");
+      await page.screenshot({ path: join(SHOTS, `undo-transcript-${theme}.png`) });
+      await nothingToUndo(page, "after the panel's Undo");
+      await buttonsAre(page, { undo: false }, "after Nothing to undo");
+      assert(errors.length === 0, errors.join(" | "));
+      return "the dock's Undo on after the panel's cut, off after the panel's Undo, and Ctrl+Z said Nothing to undo";
     } finally {
       await ctx.close();
     }

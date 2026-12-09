@@ -241,6 +241,60 @@ fn every_answer_says_whether_undo_can_go_back() {
     assert!(!u.can_undo);
 }
 
+/// A kept version that is there but can't be opened (another program has it open, as Windows lets a
+/// program do) stops Undo, which says so, and counts as a step for can_undo. Undo skipping it would
+/// put back an older edit, and this one would come back after that once it could be opened.
+#[cfg(windows)]
+#[test]
+fn a_version_another_program_has_open_stops_undo_and_still_counts() {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Opened with no sharing: until it is closed, nothing else can open it.
+    let hold = |f: &Path| std::fs::OpenOptions::new().read(true).share_mode(0).open(f).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let mut t = parse(SAMPLE.as_bytes()).unwrap();
+    let first = save(film, &t, "").unwrap();
+    t.markers[0].name = "Second".into();
+    let second = save(film, &t, &first.revision).unwrap();
+    t.markers[0].name = "Third".into();
+    let third = save(film, &t, &second.revision).unwrap();
+    let newest = film.join(VERSIONS).join("timeline-2.json");
+    assert_eq!(revision_of(&std::fs::read(&newest).unwrap()), second.revision, "the newest version is the second edit");
+    let held = hold(&newest);
+    assert!(std::fs::read(&newest).is_err(), "the version can still be opened, so this shows nothing");
+    assert!(can_undo(film), "a version Undo stops at counts");
+    assert!(load(film).unwrap().can_undo);
+    let e = undo(film).unwrap_err();
+    assert_eq!(e.title, "Undo can't open the earlier edit");
+    assert!(e.detail.contains("timeline-2.json") && e.detail.contains("another program has it open"), "{}", e.detail);
+    // Nothing skipped, nothing set aside, the edit as it was.
+    assert_eq!(load(film).unwrap().revision, third.revision);
+    assert_eq!(versions(film).len(), 2);
+    assert!(!film.join(VERSIONS).join("unreadable-timeline-2.json").exists());
+    drop(held);
+    // Once it can be opened, Undo goes back a step at a time, in order.
+    let u = undo(film).unwrap();
+    assert_eq!(u.revision, second.revision);
+    assert!(u.can_undo);
+    let u = undo(film).unwrap();
+    assert_eq!(u.revision, first.revision);
+    assert!(!u.can_undo);
+
+    // The only version, held open: Undo is offered (Ctrl+Z doesn't say "Nothing to undo") and says why.
+    let only = tempfile::tempdir().unwrap();
+    let film = only.path();
+    let a = save(film, &t, "").unwrap();
+    t.markers[0].name = "Fourth".into();
+    save(film, &t, &a.revision).unwrap();
+    let held = hold(&film.join(VERSIONS).join("timeline-1.json"));
+    assert!(load(film).unwrap().can_undo, "the only version, held open");
+    assert_eq!(undo(film).unwrap_err().title, "Undo can't open the earlier edit");
+    drop(held);
+    let u = undo(film).unwrap();
+    assert_eq!(u.revision, a.revision);
+    assert!(!u.can_undo);
+}
+
 /// Undo never gets stuck on a version it can't read, the chat's broken writes are never kept as
 /// versions, and a save that can't replace the file leaves no Undo step behind.
 #[test]
