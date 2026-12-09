@@ -21,7 +21,7 @@ import Tray from "./Tray";
 import { addDropped } from "../state/assets";
 import { ClipCard } from "./Recorder";
 import { recorder, routeClip } from "./recorder-state";
-import { NotesPanel, IssuesPanel } from "./Docks";
+import { NotesPanel, IssuesPanel, openIssues } from "./Docks";
 import { onPhone, phoneItems, PhoneWatch } from "./Phone";
 
 /** What to do about a sign-in, per provider and reason (rw-agents NeedsSignIn). */
@@ -917,7 +917,7 @@ export default function DirectorDock(props: { width: number }) {
           </Show>
           <Show when={isOpen("issues")}>
             <button type="button" class="t" classList={{ on: ui.directorTab === "issues" }} onClick={() => setUi("directorTab", "issues")}>
-              Issues <em>{film.path ? 1 : 0}</em>
+              Issues <em data-issues-count>{openIssues().length}</em>
             </button>
           </Show>
         </Show>

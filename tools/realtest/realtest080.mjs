@@ -1065,7 +1065,7 @@ await step("on the edit: a clip with the dropped LUT, Stabilize 100% and Clean u
 });
 
 /* ------------------------------------------------------------ what you set by hand stays yours */
-// Ben's rule (ARCHITECTURE D17): the AI sets every setting; a value the user sets by hand stays theirs
+// The owner's rule (ARCHITECTURE D17): the AI sets every setting; a value the user sets by hand stays theirs
 // until they let the AI set it again. On the clip the last step put on the edit: Exposure in Look and
 // Clean up in the Audio mixer set by hand; the film's chat then writes edit/timeline.json over
 // Exposure and over Contrast, which nobody set by hand; "Let the AI set this"; "Let Auto choose".

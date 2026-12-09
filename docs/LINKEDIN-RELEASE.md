@@ -39,7 +39,7 @@ YouTube connect and upload; LinkedIn guided export; the whole LinkedIn API path 
 8. **One live post, only after the owner's explicit approval in your chat** of the video, the text and the visibility (suggest CONNECTIONS for the first test). Confirm the post URL opens and the video plays. Deleting the post afterwards also needs the owner's word.
 
 ### C. Release
-9. Build on AntonPC with `tools/release/package.ps1` as for 0.5.7, run `rw-release dry-run`, commit the regenerated release input and notices, tag `v0.5.8`, create the GitHub release with the six assets. **Pushing, tagging and creating the release need the owner's "ship it" in your chat.**
+9. Build on the build PC with `tools/release/package.ps1` as for 0.5.7, run `rw-release dry-run`, commit the regenerated release input and notices, tag `v0.5.8`, create the GitHub release with the six assets. **Pushing, tagging and creating the release need the owner's "ship it" in your chat.**
 10. Tell `codex-marketplace` on the board that 0.5.8 is published; it handles admission and the listing.
 
 ## How to verify the installed result

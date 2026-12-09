@@ -3,6 +3,7 @@
 // - Words cut in the Transcript panel show in the Edit dock at once, without reading the file again.
 // - A trim in the Edit dock reaches the Transcript panel, and its next cut goes through first time
 //   (it carries the trim's revision, so it is not refused as stale).
+// - The Director's Issues tab counts the film's open questions: 0 with none, n with n.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/docks.e2e.mjs
@@ -152,6 +153,43 @@ await check("a trim in the Edit dock reaches the Transcript panel, and the next 
   for (const id of ids(trimmed)) assert(ids(now).includes(id) || id.startsWith("c1"), `${id} disappeared from the edit`);
   await page.screenshot({ path: join(SHOTS, "03-after-trim-and-cut.png") });
   return `trim saved revision ${r1}; ${wordsBefore.length} -> ${wordsAfter.length} words; the cut went through on ${r1} in one call`;
+});
+
+/* ------------------------------------------------------------ the Director's Issues tab */
+
+/** A film opened with Issues stacked on the Director: the count on the tab and the panel's rows, once
+ *  the film's chat (where its questions are) has loaded. */
+async function issuesOf(name, chatText) {
+  const p = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  p.on("pageerror", (e) => errors.push(String(e)));
+  await p.addInitScript((theme) => {
+    localStorage.setItem(
+      "reelwright.window.v1",
+      JSON.stringify({ ...(theme ? { theme } : {}), view: "studio", mode: "manual", open: { auto: ["director"], manual: ["director", "issues"] }, rowHeight: 300, onboarded: true }),
+    );
+  }, process.env.RW_THEME ?? null);
+  await p.goto(`${URL0}?film=${encodeURIComponent(name)}`);
+  await p.waitForSelector("[data-issues-count]", { timeout: 30000 });
+  // The chat is the Director's tab: its text shows that the film's chat has loaded.
+  await p.waitForFunction((t) => document.querySelector(".director")?.textContent?.includes(t), chatText, { timeout: 20000 });
+  await p.locator(".director .dh .t", { hasText: "Issues" }).click();
+  await p.waitForSelector("[data-issues]", { timeout: 5000 });
+  const count = Number((await p.locator("[data-issues-count]").innerText()).trim());
+  const rows = await p.locator("[data-issues] [data-issue]").count();
+  const empty = await p.locator("[data-issues] .dempty").count();
+  await p.screenshot({ path: join(SHOTS, `issues-${name.replace(/\W+/g, "-").toLowerCase()}.png`) });
+  await p.close();
+  return { count, rows, empty };
+}
+
+await check("the Issues tab counts the film's open questions: 0 with none, n with n", async () => {
+  // Parts counter intro: its one question has no choices to make (a yes/no typed in the chat).
+  const none = await issuesOf("Parts counter intro", "Make a 60-second intro");
+  assert(none.count === 0 && none.rows === 0 && none.empty === 1, `no questions: tab ${none.count}, ${none.rows} rows, empty line ${none.empty}`);
+  // Shelf Reset Basics: the writer asks which cost figure to use.
+  const one = await issuesOf("Shelf Reset Basics", "Which one is the cost total?");
+  assert(one.rows === 1 && one.count === one.rows, `one question: tab ${one.count}, ${one.rows} rows`);
+  return `Parts counter intro: tab 0, "No issues"; Shelf Reset Basics: tab ${one.count}, ${one.rows} row`;
 });
 
 await check("no page errors", async () => {

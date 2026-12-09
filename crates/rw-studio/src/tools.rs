@@ -98,9 +98,9 @@ const CLAUDE_PKG: &str = "L:Packages/AnthropicPBC.Claude_fnn82j28hfe8t/LocalCach
 
 /// The narrator and motion builds the S9 review fixes were accepted with
 /// (spikes/s9-core/fix-evidence: rw-motion d8455b69..., which writes the
-/// receipt digest the fixed rw-core checks before joining).
-const S9_FIXED_MOTION: &str = "C:/Users/Benny/worktrees/reelwright-backend/s9-fix-evidence/tested-bin/rw-motion.exe";
-const S9_FIXED_VOICE: &str = "C:/Users/Benny/worktrees/reelwright-backend/s9-fix-evidence/tested-bin/rw-voice.exe";
+/// receipt digest the fixed rw-core checks before joining), in the developer's home folder.
+const S9_FIXED_MOTION: &str = "~:worktrees/reelwright-backend/s9-fix-evidence/tested-bin/rw-motion.exe";
+const S9_FIXED_VOICE: &str = "~:worktrees/reelwright-backend/s9-fix-evidence/tested-bin/rw-voice.exe";
 
 const PARTS: [Part; 7] = [
     Part {
@@ -209,7 +209,11 @@ fn engine_json(places: &Places) -> BTreeMap<String, String> {
     map.into_iter().filter_map(|(k, v)| Some((k, v.as_str()?.to_owned()))).collect()
 }
 
+/// A developer build's path: `L:` is under `%LOCALAPPDATA%`, `~:` under the user's home folder.
 fn developer_path(places: &Places, spec: &str) -> Option<PathBuf> {
+    if let Some(rest) = spec.strip_prefix("~:") {
+        return std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(rest));
+    }
     match spec.strip_prefix("L:") {
         Some(rest) => places.local_app_data.as_ref().map(|l| l.join(rest)),
         None => Some(PathBuf::from(spec)),
@@ -546,6 +550,15 @@ pub fn codex(places: &Places) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A developer build named from the home folder (`~:`) is looked for there, under no one's name.
+    #[test]
+    fn a_developer_build_in_the_home_folder_is_found_there() {
+        let home = PathBuf::from(std::env::var_os("USERPROFILE").expect("a home folder"));
+        assert_eq!(developer_path(&Places::default(), S9_FIXED_VOICE), Some(home.join("worktrees/reelwright-backend/s9-fix-evidence/tested-bin/rw-voice.exe")));
+        let l = PathBuf::from("C:/local");
+        assert_eq!(developer_path(&Places { local_app_data: Some(l.clone()), ..Default::default() }, "L:DeloresStudio/x.exe"), Some(l.join("DeloresStudio/x.exe")));
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();

@@ -1,6 +1,6 @@
 # Output settings, music, and looks beyond the explainer style
 
-**Ben, 2026-11-24:** "We should be able to pick frame rate, resolution and bit rate like me telling you 4:2:2 4k 60fps but let users pick those things or have ai pick for them. We should have broad options for both video and audio. We should have a way to have it pick tracks or build tracks much like I've asked for as well. We should enable photo realness, cartoons, etc. not just the current style from past videos that are more informative. We want people to be able to make all manner of videos with a prompt"
+**The owner, 2026-11-24:** "We should be able to pick frame rate, resolution and bit rate like me telling you 4:2:2 4k 60fps but let users pick those things or have ai pick for them. We should have broad options for both video and audio. We should have a way to have it pick tracks or build tracks much like I've asked for as well. We should enable photo realness, cartoons, etc. not just the current style from past videos that are more informative. We want people to be able to make all manner of videos with a prompt"
 
 Labels: **[built]** exists today, **[next]** is ordinary engineering on what exists, **[new]** is a new subsystem whose feasibility is being researched (`docs/GENERATORS.md`, in progress).
 
@@ -46,7 +46,7 @@ Labels: **[built]** exists today, **[next]** is ordinary engineering on what exi
 - Direction in words works: "high energy rock, deep bass on the reveals, no lulls".
 
 **Build [new]:** generate an original track for this film, to its length and its beats.
-- Ben's films used ACE-Step. It is a Python program, and the app ships no Python, so a no-Python way to run a music model has to be found or built. That is one of the research questions.
+- The owner's films used ACE-Step. It is a Python program, and the app ships no Python, so a no-Python way to run a music model has to be found or built. That is one of the research questions.
 - Until then, "build" can be offered through a music service the user already pays for, where its terms allow.
 
 ## 3. Looks: all manner of videos, not only explainers

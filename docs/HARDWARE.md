@@ -1,6 +1,6 @@
 # Reelwright hardware: the NVIDIA path and the hardware check
 
-**Ben, 2026-11-24:** "We want a latest version of cuda for Nvidia computers and a way to help users check if that's the hardware they have."
+**The owner, 2026-11-24:** "We want a latest version of cuda for Nvidia computers and a way to help users check if that's the hardware they have."
 
 ## 1. Which CUDA version
 
@@ -33,7 +33,7 @@
 | `cuda_nvrtc` 13.4.92 | 320.0 MB | runtime compilation (also shipped) |
 | `libnvjitlink` 13.4.92 | 281.0 MB | only if the build asks for it |
 
-About 0.9 GB without the last one, about 1.2 GB with it. Source: `https://developer.download.nvidia.com/compute/cuda/redist/redistrib_13.4.3.json`, which lists each archive with its SHA-256. **Downloading these needs Ben's yes.**
+About 0.9 GB without the last one, about 1.2 GB with it. Source: `https://developer.download.nvidia.com/compute/cuda/redist/redistrib_13.4.3.json`, which lists each archive with its SHA-256. **Downloading these needs the owner's yes.**
 
 The CUDA 13.4.3 narrator built for the laptop's compute 8.9. Its first real synthesis stopped at PTX loading on driver 596.21, which reports CUDA 13.2. The latest measured Rust CPU baseline was 2.7 seconds per second of audio. GPU speed remains unmeasured. [S8 results](../spikes/s8-hardware/RESULT.md)
 

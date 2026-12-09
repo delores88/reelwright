@@ -30,6 +30,9 @@ const args = Object.fromEntries(
 );
 for (const k of ["installer", "exes", "out"]) if (!args[k]) throw new Error(`missing --${k}`);
 const out = path.resolve(args.out);
+// The Marketplace checkout, for its Syft config: required, with no default (the build sets it).
+const marketDir = process.env.RW_MARKETPLACE_DIR;
+if (!marketDir) throw new Error("RW_MARKETPLACE_DIR is not set. Set it to the Marketplace checkout (the folder with services/validation/syft.yaml) and run again.");
 fs.mkdirSync(out, { recursive: true });
 
 const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
@@ -403,7 +406,6 @@ const bom = {
 // Reelwright's own code is licensed under the PolyForm Shield License 1.0.0 (the owner, for 0.1.1): the root LICENSE file,
 // Required Notice line first, is the notice for the app and every first-party program and crate.
 const FIRST_PARTY_TEXT = readFirstPartyLicense();
-const marketDir = process.env.RW_MARKETPLACE_DIR ?? "C:/Users/Benny/.codex/worktrees/publisher-release-retry/DeloresAI";
 const payloadDir = fs.mkdtempSync(path.join(process.env.RW_SCRATCH ?? process.env.TEMP ?? ".", "rw-payload-"));
 let syftComponents;
 try {
