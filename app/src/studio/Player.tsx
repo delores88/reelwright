@@ -23,6 +23,7 @@ import { frameArt } from "../ui/art";
 import { I, IB } from "../ui/icons";
 import { attachVideo, clock, playing, refreshSource, sessionClip, shuttle, source, speed, toggle } from "./player-state";
 import { autoClip } from "./SessionClips";
+import { ed, playerOnEdit, previewStale, renderEdit } from "../state/edit";
 import { bindPreview, ClipStrip, Lanes, LayerPreview, Ruler, WarmFilter } from "./Finish";
 
 const pad = (n: number, of: number) => (of >= 10 ? String(n).padStart(2, "0") : String(n));
@@ -110,6 +111,7 @@ export function Stage() {
         </div>
       </Show>
       <JobChip />
+      <OldPreview />
       <Show when={source() && !jobFor(film.path)}>
         {(_) => (
           <div class="ov srcov" title={source()!.kind === "film" ? "The finished film, out\\film.mp4" : "This scene's render; the film is not joined yet, so there is no sound"}>
@@ -227,6 +229,24 @@ function Scrub() {
 }
 
 /** The running job for this film, as a quiet chip on the stage (the time strip keeps its two rows). */
+/**
+ * The player plays this edit's preview, but the edit has changed since it was rendered (the chat wrote it, Undo, a change
+ * by hand): say so in the stage's lower corner, clear of the job and the scene's name, with Preview again. Nothing here
+ * stops the player; the old preview plays on until a new one replaces it.
+ */
+function OldPreview() {
+  return (
+    <Show when={playerOnEdit() && previewStale()}>
+      <div class="oldpv" data-old-preview role="status" title="The edit has changed since this preview was rendered, so the player still shows it as it was. Preview again renders it as it is now.">
+        <span>Preview of an older edit</span>
+        <button type="button" disabled={!!ed.rendering} onClick={() => void renderEdit("preview")}>
+          {ed.rendering === "preview" ? `Rendering ${Math.round(ed.pct)}%` : "Preview again"}
+        </button>
+      </div>
+    </Show>
+  );
+}
+
 function JobChip() {
   const job = () => jobFor(film.path);
   return (
