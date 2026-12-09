@@ -9,6 +9,7 @@
 # Run this script after updating the version in app/src-tauri/tauri.conf.json.
 # Needs RW_MARKETPLACE_DIR: the Marketplace checkout (its Syft config, and the dry run's checks).
 # Optional: RW_LINKEDIN_CLIENT_ID_FILE names the build host's public LinkedIn registration file.
+# Optional: RW_BUILD_GUARD names the machine's build guard script (tools/release/build-guard.ps1); unset, the build runs directly.
 # -SkipBuild uses the registration already embedded in and recorded for the staged host.
 # build.ps1 uses sign-windows.ps1 and the checked-in azure-signing.json metadata.
 param(
@@ -19,7 +20,6 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$guard = 'D:/PhaseForge-claude/scripts/buildlock.py'
 if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $env:LOCALAPPDATA 'DeloresStudio\release-target' }
 if (-not $Out) { $Out = Join-Path $repo ("dist-release\" + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
 $Out = [IO.Path]::GetFullPath($Out)
@@ -28,11 +28,8 @@ function Check($what) { if ($LASTEXITCODE) { throw "$what failed ($LASTEXITCODE)
 # The Marketplace checkout: gen_release.mjs reads its Syft config and -DryRun runs against it. Required, with no default.
 $market = $env:RW_MARKETPLACE_DIR
 if (-not $market) { throw 'RW_MARKETPLACE_DIR is not set. Set it to the Marketplace checkout (the folder with services/validation/syft.yaml) and run again.' }
-# The laptop's build guard waits for free memory. The build PC (256 GB) has no guard script, so commands run directly there.
-function Invoke-Guarded {
-  if (Test-Path -LiteralPath $guard) { python -I $guard -- @args }
-  else { $exe, $rest = $args; & $exe @rest }
-}
+# Invoke-Guarded: under the build guard RW_BUILD_GUARD names, or directly when it names none (the build PC).
+. "$PSScriptRootuild-guard.ps1"
 
 $portableTools = Join-Path $env:LOCALAPPDATA 'DeloresStudio/tools'
 if (Test-Path -LiteralPath $portableTools -PathType Container) {

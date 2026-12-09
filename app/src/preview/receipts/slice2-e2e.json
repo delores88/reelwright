@@ -60,7 +60,7 @@
     },
     "anchor": {
       "from": "developer build",
-      "path": "D:/tts/cache/ming_anchors/UK_Charlotte_b3b81d99e2676f6e.json",
+      "path": "C:/Users/you/tts/cache/ming_anchors/UK_Charlotte_b3b81d99e2676f6e.json",
       "sha256": "1d8046c80cc50e17764f2273022c5444b00de06e337add2e765b77f62d048165"
     },
     "codex": {
@@ -70,7 +70,7 @@
     },
     "ffmpeg": {
       "from": "developer build",
-      "path": "D:/tts/bin/ffmpeg.exe",
+      "path": "C:/Users/you/tts/bin/ffmpeg.exe",
       "sha256": "2ce797a0f88d7f067180338fb227f7b1928ea727bd9a4d7a1d022f7c52af71a3"
     },
     "motion": {
@@ -90,7 +90,7 @@
     },
     "weights": {
       "from": "developer build",
-      "path": "D:/tts/models/Ming-3.0-tts-0.5B",
+      "path": "C:/Users/you/tts/models/Ming-3.0-tts-0.5B",
       "sha256": null
     }
   },

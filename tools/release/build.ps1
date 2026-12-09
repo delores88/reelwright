@@ -1,5 +1,7 @@
-# Builds the Windows x64 NSIS installer. Run it only through the build guard (package.ps1 does):
-#   python -I D:/PhaseForge-claude/scripts/buildlock.py -- powershell -File tools/release/build.ps1 -Stage <dir>
+# Builds the Windows x64 NSIS installer. Run it through package.ps1, which runs it under the build guard when
+# RW_BUILD_GUARD names one (tools/release/build-guard.ps1) and directly when it names none (the build PC):
+#   python -I $env:RW_BUILD_GUARD -- powershell -File tools/release/build.ps1 -Stage <dir>
+#   powershell -File tools/release/build.ps1 -Stage <dir>
 # It builds rw-worker and every film-engine program listed in engine-programs.json (rw, rw-agents, rw-agent-mcp,
 # rw-voice, rw-motion, rw-pronounce, rw-components) from this checkout with
 # cargo auditable, stages them (and the bundled resources listed there) in app/stage/bin, which tauri.conf.json

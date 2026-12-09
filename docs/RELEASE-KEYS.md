@@ -18,7 +18,8 @@ Build with `RW_COMPONENT_PUBLIC_KEY_HEX` unset. `tools/release/build.ps1` builds
 
 ```powershell
 Remove-Item Env:RW_COMPONENT_PUBLIC_KEY_HEX -ErrorAction SilentlyContinue
-python -I D:/PhaseForge-claude/scripts/buildlock.py -- cargo build --locked --release --manifest-path crates/rw-components/Cargo.toml
+. tools/release/build-guard.ps1   # under the build guard RW_BUILD_GUARD names, or directly without one
+Invoke-Guarded cargo build --locked --release --manifest-path crates/rw-components/Cargo.toml
 & <target>\release\rw-components.exe --app-version 0.0.1-beta.1 list components\vendor.windows-x64.json -
 ```
 
@@ -40,7 +41,7 @@ A key is worth having only if catalogs must change without a new installer, for 
 
 ### Lessons from PhaseForge to apply first
 
-These come from the PhaseForge chat's answer of 2026-11-25 (`D:/PhaseForge-claude/reviews/026/ANSWER-reelwright-signing-2026-11-25.md`).
+These come from the PhaseForge chat's answer of 2026-11-25.
 
 - **Pin a list of keys, not one.** Embed a second public key whose private half is an offline backup, so a lost or leaked key does not strand installed apps. Today's verifier takes exactly one key, so change that before the first key ships.
 - **Bind each signature to its purpose.** Sign a fixed prefix such as `reelwright/component-catalog/v1` followed by the exact bytes, or require a fixed purpose field inside the catalog. Today's verifier signs the bare bytes, so change that before first use as well.
@@ -69,7 +70,8 @@ These come from the PhaseForge chat's answer of 2026-11-25 (`D:/PhaseForge-claud
 
    ```powershell
    $env:RW_COMPONENT_PUBLIC_KEY_HEX = (Get-Content -Raw -LiteralPath $PublisherPublicHexPath).Trim()
-   python -I D:/PhaseForge-claude/scripts/buildlock.py -- cargo build --locked --release --manifest-path crates/rw-components/Cargo.toml
+   . tools/release/build-guard.ps1   # under the build guard RW_BUILD_GUARD names, or directly without one
+   Invoke-Guarded cargo build --locked --release --manifest-path crates/rw-components/Cargo.toml
    if ($LASTEXITCODE) { throw 'Release verifier build failed' }
    ```
 

@@ -27,7 +27,7 @@
           "sha256": "a6ac6a63997761ae2997373e2ee1c47040854b4b759ea41ec48e4e42df0f4d73"
         }
       ],
-      "evidence": "D:/RestockingExplainer-tts/receipts/ming_setup.json (curl from /resolve/<revision>/, sha256 matches the Hugging Face LFS oid); model.safetensors hash re-computed 2026-11-24 and matches. config.json, tokenizer.json and the other small files are listed in that receipt.",
+      "evidence": "receipts/ming_setup.json, the model setup's receipt (curl from /resolve/<revision>/, sha256 matches the Hugging Face LFS oid); model.safetensors hash re-computed 2026-11-24 and matches. config.json, tokenizer.json and the other small files are listed in that receipt.",
       "mirrors": "TODO(lead): the DeloresAI Hugging Face org copy and the GitHub Releases mirror (docs/ARCHITECTURE.md D10) are not created yet, so there is no URL or hash to declare",
       "caveat": "These are the upstream file hashes. If the app's component catalog serves a repackaged (for example bf16) file, its hash replaces these."
     },

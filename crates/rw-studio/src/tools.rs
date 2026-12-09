@@ -12,9 +12,11 @@
 //! 2. `engine.json` in the app's settings folder (`{"voice": "D:\\...\\rw-voice.exe", ...}`);
 //! 3. signed first-launch component paths for models and FFmpeg, then the installer's `bin\` and `models\` folders beside the app's resources;
 //! 4. beside `reelwright.exe`;
-//! 5. the developer builds on the development laptop, exactly the files the S9
-//!    acceptance run used (`spikes/s9-core/acceptance.json`): the shared
-//!    `DeloresStudio\target` folder and `D:\RestockingExplainer-tts`;
+//! 5. the developer builds, exactly the programs the S9 acceptance run used
+//!    (`spikes/s9-core/acceptance.json`): the shared `DeloresStudio\target` folder
+//!    under `%LOCALAPPDATA%`, and the S9 fix builds under the home folder. Never a
+//!    drive path written into the app: FFmpeg and the Ming weights have no developer
+//!    place, so a developer names them with `RW_FFMPEG_EXE` and `RW_MING_WEIGHTS`;
 //! 6. `ffmpeg.exe` only: the `PATH`.
 //!
 //! Nothing is downloaded or installed here. A missing part is an error card
@@ -146,7 +148,7 @@ const PARTS: [Part; 7] = [
         env: "RW_FFMPEG_EXE",
         kind: Kind::Exe,
         bundled: "bin",
-        developer: &["D:/RestockingExplainer-tts/bin/ffmpeg.exe"],
+        developer: &[],
     },
     Part {
         key: "weights",
@@ -155,7 +157,7 @@ const PARTS: [Part; 7] = [
         env: "RW_MING_WEIGHTS",
         kind: Kind::Dir(&["model.safetensors", "tokenizer.json"]),
         bundled: "models",
-        developer: &["D:/RestockingExplainer-tts/models/Ming-3.0-tts-0.5B"],
+        developer: &[],
     },
     Part {
         key: "anchor",
@@ -210,14 +212,12 @@ fn engine_json(places: &Places) -> BTreeMap<String, String> {
 }
 
 /// A developer build's path: `L:` is under `%LOCALAPPDATA%`, `~:` under the user's home folder.
+/// Anything else is no place at all: the app never looks at a drive path written into it.
 fn developer_path(places: &Places, spec: &str) -> Option<PathBuf> {
     if let Some(rest) = spec.strip_prefix("~:") {
         return std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(rest));
     }
-    match spec.strip_prefix("L:") {
-        Some(rest) => places.local_app_data.as_ref().map(|l| l.join(rest)),
-        None => Some(PathBuf::from(spec)),
-    }
+    spec.strip_prefix("L:").and_then(|rest| places.local_app_data.as_ref().map(|l| l.join(rest)))
 }
 
 fn on_path(name: &str) -> Option<PathBuf> {
@@ -558,6 +558,71 @@ mod tests {
         assert_eq!(developer_path(&Places::default(), S9_FIXED_VOICE), Some(home.join("worktrees/reelwright-backend/s9-fix-evidence/tested-bin/rw-voice.exe")));
         let l = PathBuf::from("C:/local");
         assert_eq!(developer_path(&Places { local_app_data: Some(l.clone()), ..Default::default() }, "L:DeloresStudio/x.exe"), Some(l.join("DeloresStudio/x.exe")));
+    }
+
+    /// Every developer build is under `%LOCALAPPDATA%` (`L:`) or the home folder (`~:`): none is a
+    /// drive path written into the app, and a spec that is one finds nothing.
+    #[test]
+    fn developer_builds_are_never_at_a_drive_path() {
+        let l = PathBuf::from("C:/local");
+        let places = Places { local_app_data: Some(l.clone()), ..Default::default() };
+        for part in PARTS.iter().chain([&PRONOUNCE]) {
+            for spec in part.developer {
+                assert!(spec.starts_with("L:") || spec.starts_with("~:"), "{}: {spec}", part.key);
+            }
+        }
+        for key in ["ffmpeg", "weights"] {
+            assert!(PARTS.iter().find(|p| p.key == key).unwrap().developer.is_empty(), "{key} has a developer place");
+        }
+        assert_eq!(developer_path(&places, "E:/tools/bin/ffmpeg.exe"), None);
+        assert_eq!(developer_path(&places, r"C:\tools\Ming-3.0-tts-0.5B"), None);
+        assert_eq!(developer_path(&places, "L:DeloresStudio/x.exe"), Some(l.join("DeloresStudio/x.exe")));
+    }
+
+    /// A developer computer names FFmpeg and the Ming weights with `RW_FFMPEG_EXE` and
+    /// `RW_MING_WEIGHTS`: both are found from those, and without them neither is found in a
+    /// developer place. The lookup reads the process's environment, so the test runs itself again
+    /// as a child process with the variables set, then cleared, rather than changing the
+    /// environment the other tests read while they run.
+    #[test]
+    fn a_developer_names_ffmpeg_and_the_weights_with_their_variables() {
+        const NAME: &str = "tools::tests::a_developer_names_ffmpeg_and_the_weights_with_their_variables";
+        if let Some(mode) = std::env::var_os("RW_TOOLS_TEST_CHILD") {
+            let local = PathBuf::from(std::env::var_os("RW_TOOLS_TEST_LOCAL").unwrap());
+            let places = Places { local_app_data: Some(local), developer: true, ..Default::default() };
+            let rows = report(&places);
+            for (key, var) in [("ffmpeg", "RW_FFMPEG_EXE"), ("weights", "RW_MING_WEIGHTS")] {
+                let row = rows.iter().find(|r| r.key == key).unwrap();
+                if mode == "with" {
+                    let want = std::env::var(var).unwrap();
+                    assert_eq!((row.path.as_deref(), row.from), (Some(want.as_str()), Some("environment")), "{key}");
+                } else {
+                    assert_eq!((row.path.as_deref(), row.from), (None, None), "{key} found without {var}");
+                    assert!(find(&places, key).is_err(), "{key}");
+                }
+            }
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (ffmpeg, weights, local, empty) = (dir.path().join("ffmpeg.exe"), dir.path().join(MING), dir.path().join("local"), dir.path().join("empty"));
+        fs::write(&ffmpeg, b"MZ").unwrap();
+        fs::create_dir_all(&weights).unwrap();
+        fs::write(weights.join("model.safetensors"), b"w").unwrap();
+        fs::write(weights.join("tokenizer.json"), b"{}").unwrap();
+        fs::create_dir_all(&local).unwrap();
+        fs::create_dir_all(&empty).unwrap();
+        for mode in ["with", "without"] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.args([NAME, "--exact", "--test-threads=1", "--nocapture"]).env("RW_TOOLS_TEST_CHILD", mode).env("RW_TOOLS_TEST_LOCAL", &local);
+            // Without the variables, no FFmpeg on the PATH either: only a developer place could find one.
+            child.env("PATH", &empty).env_remove("RW_FFMPEG_EXE").env_remove("RW_MING_WEIGHTS").env_remove("RW_COMPONENTS_EXE");
+            if mode == "with" {
+                child.env("RW_FFMPEG_EXE", &ffmpeg).env("RW_MING_WEIGHTS", &weights);
+            }
+            let out = child.output().unwrap();
+            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(out.status.success() && said.contains("1 passed"), "{mode} the variables:\n{said}");
+        }
     }
 
     fn scratch(name: &str) -> PathBuf {
