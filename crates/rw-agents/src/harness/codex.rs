@@ -72,9 +72,11 @@ fn scope(params: &Value, thread: &str, turn: &mut Option<String>, helpers: &Help
 /// can come first. So a frame from a thread not known yet is held while Codex is asked
 /// (`thread/read`) which thread started it: one started by the film's thread or by a helper joins.
 /// Any other isn't the film's: Codex runs threads of its own in the chat's Codex (0.166 tidies its
-/// memories in one, with no parent), and another app can start one. Their work is never shown,
-/// their questions are declined, and the film's turn goes on (0.8.1 stopped it: "Codex reported
-/// work for a different film session", though the chat's Codex holds no other film's work).
+/// memories in one, with no parent, under the user's own Codex settings). The chat's Codex is
+/// started for this reply alone, so no other film's work is in it. Their work is never shown, their
+/// questions are declined, and the film's turn goes on (0.8.1 stopped it: "Codex reported work for
+/// a different film session"). They end with the reply: Codex exits as soon as its input closes,
+/// and the job ends anything it started.
 #[derive(Default)]
 struct Helpers {
     known: HashSet<String>,
