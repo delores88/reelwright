@@ -436,7 +436,8 @@ fn render_builds_a_window_graph_and_the_sound_graph() {
     assert!(one.filter.contains("atempo=2,aresample=48000"), "{}", one.filter);
     assert_eq!(one.outputs.iter().map(|(_, at)| *at).collect::<Vec<_>>(), [0, 216216, 640640, 0]);
     for (label, _) in &one.outputs {
-        assert!(one.filter.contains(&format!("aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[{label}]")), "{label}: {}", one.filter);
+        let chain = one.filter.lines().find(|l| l.trim_end_matches(';').ends_with(&format!("[{label}]"))).unwrap_or_else(|| panic!("{label}: {}", one.filter));
+        assert!(chain.contains(",aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur="), "{chain}");
     }
     let a = render::sound_arguments(Path::new("s0.txt"), &[("a1", Path::new("c0.f32")), ("a2", Path::new("c1.f32"))]).join(" ");
     assert_eq!(a, "-hide_banner -y -nostats -loglevel error -/filter_complex s0.txt -map [a1] -c:a pcm_f32le -f f32le c0.f32 -map [a2] -c:a pcm_f32le -f f32le c1.f32");
@@ -1479,5 +1480,50 @@ mod real {
         let heard = onset(&ff, &out, last as f64 / 30.0 - 0.5, 0.01);
         println!("last clip at {:.4} s, heard from {heard:.4} s", last as f64 / 30.0);
         assert!((heard - last as f64 / 30.0).abs() < 1.0 / 30.0, "heard at {heard}");
+    }
+
+    /// A clip past the end of its file's sound (a phone recording whose sound stops before its
+    /// picture) is silent there, as one `amix` has it, and the clips around it keep their sound:
+    /// its batch's output for it is silence, not empty (ffmpeg stopped the batch, and the render,
+    /// on an empty one). A file of 10 s of picture and 4 s of sound; 1-3 s of it at 0 s, 6-8 s at
+    /// 2 s, 2-3 s at 4 s.
+    #[test]
+    #[ignore]
+    fn real_render_a_clip_past_its_sources_sound_is_silent() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        let src = "assets/phone.mp4";
+        make(&ff, &film.join(src), &["-f", "lavfi", "-i", "color=c=gray:s=160x90:r=30:d=10", "-f", "lavfi", "-i", "anoisesrc=d=4:c=white:r=48000:a=0.2:s=7", "-c:v", "libx264", "-c:a", "aac"]);
+        let media = HashMap::from([(src.to_owned(), crate::timeline::probe(&ff, &film.join(src)).unwrap())]);
+        let mut t = Timeline { fps: 30.0, width: 320, height: 180, ..Timeline::default() };
+        t.tracks[1].items = vec![Item::Clip(clip("a1", src, 1.0, 3.0, 0.0)), Item::Clip(clip("a2", src, 6.0, 8.0, 2.0)), Item::Clip(clip("a3", src, 2.0, 3.0, 4.0))];
+        validate(&t).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let sc = scratch.path();
+        let one = render::sound(film, &t, &media, sc).unwrap();
+        std::fs::write(sc.join("one.txt"), &one.filter).unwrap();
+        let said = Command::new(&ff).args(render::sound_arguments(&sc.join("one.txt"), &[("aout", &sc.join("one.f32"))])).output().unwrap();
+        assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr));
+        let sound = render::sound_batches(film, &t, &media, sc).unwrap();
+        let scripts: Vec<PathBuf> = sound.batches.iter().enumerate().map(|(k, b)| {
+            let p = sc.join(format!("sound-{k}.txt"));
+            std::fs::write(&p, &b.filter).unwrap();
+            p
+        }).collect();
+        render::mix_sound(&ff, &sound, &scripts, sc, &sc.join("mix.f32")).unwrap();
+        let (want, got) = (floats(&sc.join("one.f32")), floats(&sc.join("mix.f32")));
+        assert_eq!((want.len(), got.len()), (5 * 48000 * 2, 5 * 48000 * 2));
+        let differ = want.iter().zip(&got).filter(|(a, b)| a != b).count();
+        let rms = |from: f64, to: f64| {
+            let s = &got[(from * 96000.0) as usize..(to * 96000.0) as usize];
+            (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt()
+        };
+        let (a1, a2, a3) = (rms(0.1, 1.9), rms(2.0, 4.0), rms(4.1, 4.9));
+        println!("PAST THE SOUND: {differ} samples differ from one amix; rms {a1:.3} before, {a2} in the clip past the sound, {a3:.3} after");
+        assert_eq!(differ, 0);
+        assert!(a1 > 0.05 && a3 > 0.05 && a2 == 0.0, "{a1} {a2} {a3}");
+        // And the edit renders.
+        render::render(&ff, film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
     }
 }
