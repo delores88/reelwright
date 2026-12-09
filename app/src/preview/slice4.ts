@@ -37,7 +37,7 @@ const NEEDS = [
   { id: "ming-voice", role: "weights", name: "The narrator's voice model", purpose: "Narrator model, speaker encoder, tokenizer and config for the bundled Charlotte preset", version: "e5bd8da31ecf1b9276cdbdda821fa891068f1368", files: [{ name: "model.safetensors", bytes: 2_959_055_504 }, { name: "campplus.onnx", bytes: 28_303_423 }, { name: "tokenizer.json", bytes: 11_431_389 }, { name: "config.json", bytes: 4_754 }], bytes: 2_998_795_070, source: "inclusionAI on Hugging Face", host: "huggingface.co", license: "Ming model card declares MIT" },
   { id: "ffmpeg", role: "ffmpeg", name: "FFmpeg", purpose: "Joins the narration and the pictures into the finished film", version: "9.1", files: [{ name: "ffmpeg-9.1-essentials_build.zip", bytes: 119_467_219 }], bytes: 119_467_219, source: "Gyan's FFmpeg builds on GitHub Releases", host: "github.com", license: "GPL-3.0-or-later" },
 ];
-const BIN = "C:\\Users\\Ben\\AppData\\Local\\Programs\\Reelwright\\bin";
+const BIN = "C:\\Users\\you\\AppData\\Local\\Programs\\Reelwright\\bin";
 const PINNED = q().get("catalog") === "pinned";
 const CATALOG: SetupStatus["catalog"] = {
   trust: PINNED ? "pinned" : "development",
@@ -66,7 +66,7 @@ function setupStatus(): SetupStatus {
   const needs = NEEDS.map((n) => {
     const stale = older && n.id === "ming-voice";
     const here = !(missing && !older) && !stale;
-    return { ...n, files: [...n.files], unpacked_bytes: UNPACKED[n.id], cached_bytes: 0, installed_version: stale ? "1f0c2b9e7d4a3c5b6e8f9a0b1c2d3e4f5a6b7c8d" : null, present: here, found_at: here || stale ? `C:\\Users\\Ben\\AppData\\Local\\Reelwright\\components\\installed\\${n.id}` : null, found_by: here || stale ? "component store" : null };
+    return { ...n, files: [...n.files], unpacked_bytes: UNPACKED[n.id], cached_bytes: 0, installed_version: stale ? "1f0c2b9e7d4a3c5b6e8f9a0b1c2d3e4f5a6b7c8d" : null, present: here, found_at: here || stale ? `C:\\Users\\you\\AppData\\Local\\Reelwright\\components\\installed\\${n.id}` : null, found_by: here || stale ? "component store" : null };
   });
   const absent = needs.filter((n) => !n.present);
   // ?space=6: 6.0 GB free on the drive, more than 1.6 times the downloads but less than the install needs.
@@ -78,7 +78,7 @@ function setupStatus(): SetupStatus {
     space_needed: absent.length ? absent.reduce((s, n) => s + n.bytes - n.cached_bytes + n.unpacked_bytes, 0) + HEADROOM : 0,
     installed_generation: older ? 2 : null,
     reinstall: [],
-    store: "C:\\Users\\Ben\\AppData\\Local\\Reelwright\\components",
+    store: "C:\\Users\\you\\AppData\\Local\\Reelwright\\components",
     free_bytes: free,
     source: "catalog",
     catalog: { ...CATALOG },
@@ -203,7 +203,7 @@ function trim(args: Record<string, unknown>): ClipView {
 const YOUTUBE_WAITS = "Direct posting opens once Google approves Reelwright. Until then, Reelwright prepares the video and text and opens YouTube's upload page.";
 /**
  * The rows as the host gives them (slice4.rs publish_platforms): LinkedIn has no client in this release, so it is a guided
- * export. YouTube is Ben's private build by default (registration present: Connect), and ?youtube=public is the public
+ * export. YouTube is the owner's private build by default (registration present: Connect), and ?youtube=public is the public
  * installer, where direct posting waits for Google's approval and YouTube is a guided export.
  */
 const PLATFORMS: PlatformRow[] = [
@@ -255,7 +255,7 @@ const openUploads = (): Pending[] =>
             phase: "resumable",
             approved_at: "2026-11-24T21:14:00Z",
             title: "Front Desk Tour, the short",
-            film: "C:\\Users\\Ben\\Videos\\Reelwright\\Retail\\Front Desk Tour",
+            film: "C:\\Users\\you\\Videos\\Reelwright\\Retail\\Front Desk Tour",
             film_name: "Front Desk Tour",
             said: "The upload to YouTube stopped part way. Try to finish it, or look at YouTube and say what you see; nothing more is sent until you do.",
           },
@@ -287,14 +287,14 @@ const KEPT_AT = "%LOCALAPPDATA%\\Reelwright\\kept-3f9a0c1d2e4b5a6978f0e1d2c3b4a5
 /** What Remove worker left alone (?remove=leftover): a backup of the owner's whose name only looks like a moved worker. */
 const LEFT_ALONE = "%LOCALAPPDATA%\\Reelwright\\worker.removing-backup";
 
-/** ?render=fast|fastfail|poll: the test render this preview started on AntonPC, and when. */
+/** ?render=fast|fastfail|poll: the test render this preview started on RenderPC, and when. */
 let started: { id: string; at: number } | null = null;
 function renderDone(id: string, failed: boolean) {
   return {
-    helper_id: "antonpc", request_id: id, passed: null, frames: [], thumbnails_skipped: 0, cancel: "not_requested", reconciled: null,
+    helper_id: "renderpc", request_id: id, passed: null, frames: [], thumbnails_skipped: 0, cancel: "not_requested", reconciled: null,
     frames_verified: failed ? 0 : 10,
-    folder: failed ? null : `C:\\Users\\Ben\\AppData\\Local\\Reelwright\\bridge\\data\\renders\\${id}`,
-    error: failed ? { kind: "job_failed", title: "The test render failed on AntonPC", detail: "Blender stopped with exit code 1 before the first frame.", fix: "Check the Blender path, then try again." } : null,
+    folder: failed ? null : `C:\\Users\\you\\AppData\\Local\\Reelwright\\bridge\\data\\renders\\${id}`,
+    error: failed ? { kind: "job_failed", title: "The test render failed on RenderPC", detail: "Blender stopped with exit code 1 before the first frame.", fix: "Check the Blender path, then try again." } : null,
   };
 }
 /** The native record for those modes (undefined for any other): running for the first 2.5 s of ?render=poll, then finished. */
@@ -307,12 +307,12 @@ export function renderSnapshot(): unknown {
   if (mode === "poll" && elapsed < 2500) {
     const frame = Math.min(9, Math.floor(elapsed / 250));
     return {
-      active: [{ helper_id: "antonpc", request_id: started.id, started_at: 1764050600, phase: "running", frame, total: 10, message: "", frame_seconds: Array(frame).fill(0.25), cancel: "not_requested", revision: 1 + frame }],
+      active: [{ helper_id: "renderpc", request_id: started.id, started_at: 1764050600, phase: "running", frame, total: 10, message: "", frame_seconds: Array(frame).fill(0.25), cancel: "not_requested", revision: 1 + frame }],
       finished: [],
       revision: 1 + frame,
     };
   }
-  const done = { helper_id: "antonpc", request_id: started.id, finished_at: 1764050610, revision: 50, result: renderDone(started.id, mode === "fastfail") };
+  const done = { helper_id: "renderpc", request_id: started.id, finished_at: 1764050610, revision: 50, result: renderDone(started.id, mode === "fastfail") };
   return { active: [], finished: dismissed.includes(started.id) ? [] : [done], revision: 50 };
 }
 export async function answer(cmd: string, args: Record<string, unknown>): Promise<unknown> {
@@ -388,7 +388,7 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
     case "helper_forget":
       // What the host was asked, exactly, for the checks. ?forget=repair: the refused removal could not put things back.
       (window as unknown as { __forget?: unknown }).__forget = { id: args.id, enrollment: args.enrollment, removeWorker: args.removeWorker };
-      if (q().get("forget") === "repair" && !repaired) throw { kind: "worker_failed", title: "The worker on AntonPC needs repair", detail: "A change to the worker on AntonPC was refused part way, and Reelwright couldn't put back everything it had moved: the worker program, or an earlier version's install lock. Nothing was deleted; what was moved is still in Reelwright's worker folder on AntonPC.", fix: "Choose Repair worker on AntonPC. If the worker should go, choose Remove again." };
+      if (q().get("forget") === "repair" && !repaired) throw { kind: "worker_failed", title: "The worker on RenderPC needs repair", detail: "A change to the worker on RenderPC was refused part way, and Reelwright couldn't put back everything it had moved: the worker program, or an earlier version's install lock. Nothing was deleted; what was moved is still in Reelwright's worker folder on RenderPC.", fix: "Choose Repair worker on RenderPC. If the worker should go, choose Remove again." };
       return { worker: { leftover: false, kept: [] }, retired_jobs: 0 };
     case "helper_set_blender":
       if (q().get("blender") === "replaced") {
@@ -418,7 +418,7 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
         if (mode === "fail") {
           await emit("blender-done", {
             helper_id: args.id, request_id: id, found: null, blender: null, version: null, helper: null,
-            error: { kind: "job_failed", title: "Blender wasn't set up on AntonPC", detail: "Blender's installer couldn't be downloaded from any of Blender's mirrors. Check that the helper is online. Couldn't download Blender's installer from any mirror.", fix: "Try again, or install Blender on AntonPC yourself and point Reelwright at its python.exe.", exit_code: 4 },
+            error: { kind: "job_failed", title: "Blender wasn't set up on RenderPC", detail: "Blender's installer couldn't be downloaded from any of Blender's mirrors. Check that the helper is online. Couldn't download Blender's installer from any mirror.", fix: "Try again, or install Blender on RenderPC yourself and point Reelwright at its python.exe.", exit_code: 4 },
           });
           return;
         }
@@ -426,7 +426,7 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
         const helper = { ...(helpers()[0] as Record<string, unknown>) };
         await emit("blender-done", {
           helper_id: args.id, request_id: id, found: "installed", version: "4.5",
-          blender: "C:\\Users\\anton\\AppData\\Local\\Programs\\Blender Foundation\\Blender 4.5\\blender.exe", helper, error: null,
+          blender: "C:\\Users\\alex\\AppData\\Local\\Programs\\Blender Foundation\\Blender 4.5\\blender.exe", helper, error: null,
         });
       })();
       return id;
@@ -454,10 +454,10 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
       if (!live) return undefined;
       const at = Math.floor(Date.now() / 1000);
       if (live === "offline")
-        return { helper_id: args.id, reachable: false, gpus: [], worker: null, checked_at: at, error: { kind: "unreachable", title: "AntonPC isn't answering", detail: "Reelwright couldn't reach AntonPC on this network. It may be asleep, off, or on another network.", fix: "Wake AntonPC or check its network, then choose Check again." } };
-      const status = { worker: "0.1.0+worker.1", hostname: "ANTONPC", disk_free_bytes: 812e9, disk_total_bytes: 1.9e12, gpus: [], gpu_query_ok: true, jobs: [], admission_gate: true, protocol: 3, capabilities: ["retires_cleaned_ids", "retiring_requests"] };
+        return { helper_id: args.id, reachable: false, gpus: [], worker: null, checked_at: at, error: { kind: "unreachable", title: "RenderPC isn't answering", detail: "Reelwright couldn't reach RenderPC on this network. It may be asleep, off, or on another network.", fix: "Wake RenderPC or check its network, then choose Check again." } };
+      const status = { worker: "0.1.0+worker.1", hostname: "RENDERPC", disk_free_bytes: 812e9, disk_total_bytes: 1.9e12, gpus: [], gpu_query_ok: true, jobs: [], admission_gate: true, protocol: 3, capabilities: ["retires_cleaned_ids", "retiring_requests"] };
       if (live === "incompatible" && !repaired)
-        return { helper_id: args.id, reachable: true, gpus: [], worker: null, checked_at: at, error: { kind: "worker_failed", title: "The worker on AntonPC needs repair", detail: "The installed worker on AntonPC is incompatible with this version of Reelwright.", fix: "Choose Repair worker on AntonPC, then try again." } };
+        return { helper_id: args.id, reachable: true, gpus: [], worker: null, checked_at: at, error: { kind: "worker_failed", title: "The worker on RenderPC needs repair", detail: "The installed worker on RenderPC is incompatible with this version of Reelwright.", fix: "Choose Repair worker on RenderPC, then try again." } };
       return { helper_id: args.id, reachable: true, gpus: [], worker: status, checked_at: at, error: null };
     }
     case "helper_install_worker": {
@@ -467,33 +467,33 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
       w.__installs = (w.__installs ?? 0) + 1;
       // ?install=busy: the first repair finds a job running on the helper; nothing changes, and it can be tried again.
       if (q().get("install") === "busy" && w.__installs === 1)
-        throw { kind: "worker_failed", title: "The worker on AntonPC is busy", detail: "The worker is running a job on AntonPC, or another install is under way there, so nothing was changed.", fix: "Wait for it to finish, then try again." };
+        throw { kind: "worker_failed", title: "The worker on RenderPC is busy", detail: "The worker is running a job on RenderPC, or another install is under way there, so nothing was changed.", fix: "Wait for it to finish, then try again." };
       if (q().get("install") === "replaced")
-        throw { kind: "invalid_input", title: "AntonPC was replaced before the worker could be installed", detail: "The helper you chose was removed and another computer was added as AntonPC meanwhile, so nothing was installed or changed on either.", fix: "Check the list, then install the worker on AntonPC again if that is what you want." };
+        throw { kind: "invalid_input", title: "RenderPC was replaced before the worker could be installed", detail: "The helper you chose was removed and another computer was added as RenderPC meanwhile, so nothing was installed or changed on either.", fix: "Check the list, then install the worker on RenderPC again if that is what you want." };
       if (q().get("install") === "repairlost" && !unconfirmed) {
         unconfirmed = true;
         throw {
           kind: "worker_failed",
-          title: "The install on AntonPC wasn't confirmed",
-          detail: "The connection to AntonPC closed before it answered Reelwright's last check, so Reelwright can't tell whether the worker it installed is still the one in place. It didn't record this install and deleted nothing.",
-          fix: "Choose Repair worker on AntonPC.",
+          title: "The install on RenderPC wasn't confirmed",
+          detail: "The connection to RenderPC closed before it answered Reelwright's last check, so Reelwright can't tell whether the worker it installed is still the one in place. It didn't record this install and deleted nothing.",
+          fix: "Choose Repair worker on RenderPC.",
         };
       }
       if (q().get("install") === "unconfirmed" && !unconfirmed) {
         unconfirmed = true;
         throw {
           kind: "worker_failed",
-          title: "The install on AntonPC wasn't confirmed",
-          detail: "The connection to AntonPC closed before it answered Reelwright's last check, so Reelwright can't tell whether the worker it installed is still the one in place. It didn't record this install and deleted nothing.",
-          fix: "Choose Repair worker on AntonPC.",
+          title: "The install on RenderPC wasn't confirmed",
+          detail: "The connection to RenderPC closed before it answered Reelwright's last check, so Reelwright can't tell whether the worker it installed is still the one in place. It didn't record this install and deleted nothing.",
+          fix: "Choose Repair worker on RenderPC.",
         };
       }
       if (q().get("install") === "fenced" && !workerRemoved)
         throw {
           kind: "worker_failed",
-          title: "The worker on AntonPC needs to be removed and installed again",
-          detail: "Where the worker program belongs on AntonPC (the folder named rw-worker.exe in %LOCALAPPDATA%\\Reelwright\\worker) there is a folder with files in it that Reelwright didn't leave there; an older Reelwright's install may have put them there. Reelwright won't delete it to make room, so nothing was installed or deleted. Removing the worker keeps those files: they are moved, whole, to a folder named kept-… in %LOCALAPPDATA%\\Reelwright on AntonPC, and nothing in them is deleted.",
-          fix: "Choose Remove worker on AntonPC, then Install worker. Afterwards, look through the kept folder on AntonPC and delete it yourself if you don't need it.",
+          title: "The worker on RenderPC needs to be removed and installed again",
+          detail: "Where the worker program belongs on RenderPC (the folder named rw-worker.exe in %LOCALAPPDATA%\\Reelwright\\worker) there is a folder with files in it that Reelwright didn't leave there; an older Reelwright's install may have put them there. Reelwright won't delete it to make room, so nothing was installed or deleted. Removing the worker keeps those files: they are moved, whole, to a folder named kept-… in %LOCALAPPDATA%\\Reelwright on RenderPC, and nothing in them is deleted.",
+          fix: "Choose Remove worker on RenderPC, then Install worker. Afterwards, look through the kept folder on RenderPC and delete it yourself if you don't need it.",
         };
       repaired = true;
       workerRemoved = false;
@@ -506,7 +506,7 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
       // belongs are kept on it and named. What the host was asked, exactly, for the checks.
       (window as unknown as { __removeWorker?: unknown }).__removeWorker = { id: args.id, enrollment: args.enrollment };
       if (q().get("remove") === "replaced")
-        throw { kind: "invalid_input", title: "AntonPC was replaced before it could be removed", detail: "The helper you asked to remove was removed and another computer was added as AntonPC meanwhile, so nothing was removed or changed.", fix: "Check the list, then remove AntonPC again if that is what you want." };
+        throw { kind: "invalid_input", title: "RenderPC was replaced before it could be removed", detail: "The helper you asked to remove was removed and another computer was added as RenderPC meanwhile, so nothing was removed or changed.", fix: "Check the list, then remove RenderPC again if that is what you want." };
       workerRemoved = true;
       unconfirmed = false;
       const fenced = q().get("install") === "fenced" || q().get("remove") === "leftover";
@@ -520,14 +520,14 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
         ? {
             settled: 0,
             unresolved: [
-              { pending: "conflict", folder: "C:\\Users\\Ben\\AppData\\Local\\Reelwright\\bridge\\data\\renders\\test-render-1764051200-004", earlier: null },
-              { pending: "cleanup_pending", folder: "C:\\Users\\Ben\\AppData\\Local\\Reelwright\\bridge\\data\\renders\\test-render-1764049900-002", earlier: "C:\\Users\\Ben\\AppData\\Local\\Reelwright\\bridge\\data\\renders\\.test-render-1764049900-002.aside" },
+              { pending: "conflict", folder: "C:\\Users\\you\\AppData\\Local\\Reelwright\\bridge\\data\\renders\\test-render-1764051200-004", earlier: null },
+              { pending: "cleanup_pending", folder: "C:\\Users\\you\\AppData\\Local\\Reelwright\\bridge\\data\\renders\\test-render-1764049900-002", earlier: "C:\\Users\\you\\AppData\\Local\\Reelwright\\bridge\\data\\renders\\.test-render-1764049900-002.aside" },
             ],
           }
         : null;
     case "results_recover":
       if (["2", "3", "4"].includes(q().get("recovery") ?? "")) return undefined;
-      return { settled: 1, unresolved: [{ pending: "conflict", folder: "C:\\Users\\Ben\\AppData\\Local\\Reelwright\\bridge\\data\\renders\\test-render-1764051200-004", earlier: null }] };
+      return { settled: 1, unresolved: [{ pending: "conflict", folder: "C:\\Users\\you\\AppData\\Local\\Reelwright\\bridge\\data\\renders\\test-render-1764051200-004", earlier: null }] };
     case "results_open":
       return null;
     default:
@@ -543,15 +543,15 @@ export function helpers(): unknown[] {
   if (mode !== "removing" && mode !== "preenroll" && !q().has("live")) return [];
   return [
     {
-      id: "antonpc", name: "AntonPC", target: "antonpc", lan_address: "192.168.1.40", user: "anton", port: 22, identity_file: null,
+      id: "renderpc", name: "RenderPC", target: "renderpc", lan_address: "192.168.1.40", user: "alex", port: 22, identity_file: null,
       host_key: { key_type: "ssh-ed25519", fingerprint: "SHA256:7k3XQm1pXz5o0d2s9u4w6b8n1c3v5x7z9a2s4d6f8g0", pinned_at: 1764000000 },
-      signed_in_at: 1764000100, os: { family: "windows", label: "Windows 11 Pro", hostname: "ANTONPC", shell: "cmd" },
+      signed_in_at: 1764000100, os: { family: "windows", label: "Windows 11 Pro", hostname: "RENDERPC", shell: "cmd" },
       gpus: [{ index: 0, vendor: "nvidia", name: "NVIDIA GeForce RTX 4090", vram_total_mb: 24564, vram_used_mb: 1200, driver: "596.21", utilization_pct: 2, temperature_c: 41 }],
       // ?install=unconfirmed starts from an empty profile: no worker until a repair confirms one.
       worker: workerRemoved || (q().get("install") === "unconfirmed" && !repaired) ? null : { version: "0.0.1", sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", installed_at: 1764000200 },
       worker_unconfirmed: unconfirmed ? 1764000250 : null,
       // The test-render modes have Blender set, so Test render starts at once.
-      blender_python: ["fast", "fastfail", "poll"].includes(q().get("render") ?? "") ? "C:\\Blender\\python.exe" : blenderSet ? "C:\\Users\\anton\\AppData\\Local\\Programs\\Blender Foundation\\Blender 4.5\\4.5\\python\\bin\\python.exe" : null, vram_reserve_mb: 1024, max_slots_per_gpu: 1, added_at: 1764000000, enrollment: mode === "preenroll" ? "pinned-9f2c41d07a3b5e68" : "enr-7f3a", removing_since: mode === "removing" ? 1764052000 : null,
+      blender_python: ["fast", "fastfail", "poll"].includes(q().get("render") ?? "") ? "C:\\Blender\\python.exe" : blenderSet ? "C:\\Users\\alex\\AppData\\Local\\Programs\\Blender Foundation\\Blender 4.5\\4.5\\python\\bin\\python.exe" : null, vram_reserve_mb: 1024, max_slots_per_gpu: 1, added_at: 1764000000, enrollment: mode === "preenroll" ? "pinned-9f2c41d07a3b5e68" : "enr-7f3a", removing_since: mode === "removing" ? 1764052000 : null,
     },
   ];
 }

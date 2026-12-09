@@ -5,7 +5,8 @@
 .editwrap:has(> .editband.folded) { height: auto !important; }
 .editband { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
 .editband > .dock { flex: 1 1 auto; min-width: 0; min-height: 0; }
-.ed { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: var(--sp-1); }
+/* the tracks keep their least height; past it (a note, the inspector on several lines) the dock scrolls */
+.ed { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: var(--sp-1); overflow-y: auto; }
 
 /* toolbar */
 .edbar { flex: none; display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 var(--sp-2) var(--sp-1); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
@@ -20,6 +21,18 @@
 .edhb { display: flex; align-items: center; gap: var(--sp-1); margin-right: var(--sp-2); font-weight: 400; }
 .edrb { flex: none; height: 28px; padding: 0 10px; gap: 6px; font-size: var(--fs-caption); }
 .edrb:disabled { opacity: .45; }
+/* A narrow dock (the smallest window, beside the Director): Render, Export, Import and New fold into
+   More (the full row needs 524 px, 568 with "Rendering 100%": 1280 px windows keep it), then Preview
+   too (about 340 px). */
+.editband > .dock { container: edband / inline-size; }
+.edhb .edmore { display: none; }
+@container edband (max-width: 568px) {
+  .edhb .edfold { display: none; }
+  .edhb .edmore { display: inline-flex; }
+}
+@container edband (max-width: 360px) {
+  .edhb .edprev { display: none; }
+}
 .ed .tbn.sm { height: 26px; padding: 0 var(--sp-2); gap: var(--sp-1); font-size: var(--fs-caption); }
 
 /* what just happened, and render progress */
@@ -30,9 +43,11 @@
 .edx:hover { background: var(--fill-hover); }
 
 /* the tracks */
-.edtl { flex: 1 1 auto; min-height: 0; display: flex; margin: 0 var(--sp-2); border-radius: var(--r-card); background: var(--step); box-shadow: inset 0 0 0 1px var(--hair); overflow: hidden; outline: none; }
+/* at least the ruler (36) over one whole video track (56), with the scrollbar (12) under it */
+.edtl { flex: 1 1 auto; min-height: 104px; display: flex; margin: 0 var(--sp-2); border-radius: var(--r-card); background: var(--step); box-shadow: inset 0 0 0 1px var(--hair); overflow: hidden; outline: none; }
 .edtl:focus-visible { box-shadow: inset 0 0 0 1px var(--hair), 0 0 0 2px var(--focus-ring); }
-.edscroll { flex: 1; min-width: 0; overflow: auto; position: relative; touch-action: none; overscroll-behavior: contain; }
+/* brought into view, an item clears the sticky ruler and track heads */
+.edscroll { flex: 1; min-width: 0; overflow: auto; position: relative; touch-action: none; overscroll-behavior: contain; scroll-padding: 36px 0 0 128px; }
 .edcontent { position: relative; }
 .edrrow { position: sticky; top: 0; z-index: 6; display: flex; height: 36px; background: var(--surf); box-shadow: 0 1px 0 var(--hair); }
 .edcorner { position: sticky; left: 0; z-index: 7; flex: none; width: 128px; display: flex; align-items: center; padding: 0 10px; background: var(--surf); box-shadow: 1px 0 0 var(--hair); font-family: var(--font-mono); font-size: 11px; color: var(--accent); }
@@ -49,7 +64,7 @@
 .edrow { display: flex; box-shadow: 0 1px 0 var(--hair); }
 .edrow.first { border-top: 3px solid var(--step2); }
 .edhead { position: sticky; left: 0; z-index: 5; flex: none; width: 128px; display: flex; align-items: center; gap: 1px; padding: 0 4px 0 10px; background: var(--surf); box-shadow: 1px 0 0 var(--hair); font-size: var(--fs-caption); }
-.edhead b { font-weight: var(--fw-strong); }
+.edhead b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-strong); cursor: text; }
 .edtg { flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--r-ctl); color: var(--faint); }
 .edtg:hover { background: var(--fill-hover); color: var(--text); }
 .edtg.off, .edtg.on { color: var(--accent); background: var(--accent-soft); }
@@ -70,6 +85,7 @@
 .edit.k-ttl .edlbl, .edit.k-img .edlbl { top: 50%; transform: translateY(-50%); background: none; }
 .edlbl .i { color: color-mix(in srgb, var(--k) 55%, var(--text)); }
 .edlbl em { flex: none; font-style: normal; color: var(--muted); }
+.dark .edlbl em { color: color-mix(in srgb, var(--muted) 40%, var(--text)); } /* the clip's colour sits under it: grey alone is too dim */
 .edit.narrow .edlbl { display: none; }
 .edstrip { position: absolute; left: 0; right: 0; top: 16px; bottom: 0; overflow: hidden; }
 .edth { position: absolute; top: 0; height: 100%; background: color-mix(in srgb, var(--k) 14%, var(--stage2)); box-shadow: inset -1px 0 0 rgba(0, 0, 0, .35); }
@@ -117,13 +133,16 @@
 .edf i { font-style: normal; color: var(--faint); }
 .edsrc { flex: none; display: flex; align-items: center; gap: 6px; max-width: 240px; font-weight: var(--fw-strong); color: var(--text); }
 .edro { flex: none; display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.edmade { flex: 0 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 600px; color: var(--muted); }
 
 /* no edit yet */
-.edempty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-3); padding: var(--sp-4); color: var(--muted); text-align: center; }
+/* centred while it fits; in a short, narrow band it scrolls from the top rather than cutting off its buttons */
+.edempty { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: var(--sp-3); padding: var(--sp-4); color: var(--muted); text-align: center; }
 .edempty b { color: var(--text); }
 .edemptyb { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); }
 
 /* renaming a marker */
 .edname { display: flex; flex-direction: column; gap: 6px; padding: var(--sp-3); }
 .edname label { font-size: var(--fs-caption); color: var(--muted); }
+.edname small { font-size: var(--fs-caption); color: var(--muted); line-height: 1.4; }
 .edname input { height: var(--ctl-h); padding: 0 var(--sp-2); border-radius: var(--r-ctl); border: 1px solid var(--stroke-ctl); background: var(--raise); color: var(--text); font: inherit; }

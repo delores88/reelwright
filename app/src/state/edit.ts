@@ -8,6 +8,7 @@ import { createStore, reconcile } from "solid-js/store";
 import { inTauri, isPreview, mediaUrl, studio } from "../engine";
 import { timeline as api, isStale, type Interchange, type NewFrom, type Revision, type Timeline } from "../engine/timeline";
 import type { Format } from "./finish";
+import { useCard } from "./card";
 import { film, seek as seekPlayer } from "./film";
 import { isOpen } from "./ui";
 import * as ops from "./editops";
@@ -229,7 +230,7 @@ export async function renderEdit(quality: "preview" | "final", format: Format = 
   setEd({ rendering: quality, pct: 0 });
   say(null);
   try {
-    const rel = await api.render(path, quality, format);
+    const rel = await api.render(path, quality, format, quality === "final" && useCard());
     if (ed.path !== path) return;
     if (quality === "preview") {
       setEd({ preview: rel, previewRev: rev });

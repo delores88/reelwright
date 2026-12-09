@@ -6,11 +6,15 @@
 // - tray_preferences: kept per Library in local storage, so a reload keeps them
 //   (?fresh=1 clears them with everything else);
 // - director_send: every text is recorded, and a guided "Ask me 2 to 4 quick
-//   questions" request asks two questions on the usual cards before it answers.
+//   questions" request asks two questions on the usual cards before it answers;
+// - harness_artifacts: as the app lists the files changed in a film since it first
+//   looked, the files added to the film in this page (and with ?clip=1 the LUT its
+//   chat made, as state/finish.ts shows it); harness_media plays an added video as
+//   the preview's sample clip.
 // ?assets=none starts the sample film with no assets.
 import { emit } from "@tauri-apps/api/event";
 import type { Asset, AssetIndex, AssetKind, TrayPrefs } from "../engine/assets";
-import type { DirectorTurn } from "../engine";
+import type { DirectorTurn, HarnessArtifact } from "../engine";
 import { hex64 } from "./slice5";
 
 const indexes: Record<string, Asset[]> = {};
@@ -65,13 +69,31 @@ function listOf(path: string): Asset[] {
 }
 const index = (path: string): AssetIndex => ({ version: 1, assets: structuredClone(listOf(path)).sort((a, b) => (a.file < b.file ? -1 : 1)) });
 
+/** When each file was added to a film in this page: what harness_artifacts lists as changed. */
+const addedAt: Record<string, Map<string, number>> = {};
+const opened = Date.now();
+function artifact(file: string, bytes: number, ms: number): HarnessArtifact {
+  const k = kindOf(file);
+  const kind = k === "photo" || k === "logo" ? "image" : k === "video" ? "video" : k === "audio" || k === "music" ? "audio" : "file";
+  return { path: file, title: file.split("/").pop() ?? file, kind, bytes, modified_ms: ms, pinned: false, final_artifact: false, changed: true, order: null };
+}
+function artifacts(path: string): HarnessArtifact[] {
+  const list = listOf(path);
+  const out = [...(addedAt[path] ?? [])].map(([file, ms]) => artifact(file, list.find((a) => a.file === file)?.size ?? 0, ms));
+  if (new URLSearchParams(location.search).get("clip") === "1") out.push({ ...artifact("assets/teal-and-orange.cube", 1_062_000, opened), changed: false });
+  return out.sort((a, b) => b.modified_ms - a.modified_ms);
+}
+
 function add(path: string, name: string, size: number): AssetIndex {
   const file = `assets/${name}`;
   const list = listOf(path);
   const had = list.find((a) => a.file === file);
   // An identical file is a successful retry; a different one with the name is refused, both kept.
   if (had && had.size !== size) refuse("A different file already has that name", "The film keeps one file per name, and both are kept as they were.", "Rename your file, then add it again.");
-  if (!had) list.push(row(file, size));
+  if (!had) {
+    list.push(row(file, size));
+    (addedAt[path] ??= new Map()).set(file, Date.now());
+  }
   return index(path);
 }
 
@@ -136,6 +158,16 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
     go(String(args.answer));
     return null;
   }
+  if (cmd === "harness_artifacts") {
+    calls.push({ cmd, args: structuredClone(args) });
+    return artifacts(String(args.path ?? ""));
+  }
+  if (cmd === "harness_media") {
+    const file = String(args.file ?? "");
+    const at = addedAt[String(args.path ?? "")]?.get(file);
+    if (at && kindOf(file) === "video") return { path: "/preview-clip.mp4", modified_ms: at };
+    return undefined;
+  }
   if (!["assets_index", "assets_add_staged", "assets_add_pick", "assets_remove", "tray_preferences"].includes(cmd)) return undefined;
   calls.push({ cmd, args: structuredClone(args) });
   const path = String(args.path ?? "");
@@ -160,6 +192,7 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
       if (a && a.id !== args.expectedId) refuse("The file changed on disk", "It is not the file the bin showed, so it was left alone.", "Look at the bin again, then remove it if you still want to.");
       // A retry after removal returns the current index.
       if (a) list.splice(list.indexOf(a), 1);
+      if (a) addedAt[path]?.delete(a.file);
       return index(path);
     }
     case "tray_preferences": {

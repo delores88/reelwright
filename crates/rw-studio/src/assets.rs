@@ -165,7 +165,7 @@ mod tests {
         let ff = Path::new(r"C:\RW\ffmpeg.exe");
         assert_eq!(index_args(film, Some(ff)).unwrap(), vec![arg("assets"), arg("index"), arg(film), arg(r"--ffmpeg=C:\RW\ffmpeg.exe")]);
         assert_eq!(index_args(film, None).unwrap(), vec![arg("assets"), arg("index"), arg(film)]);
-        let src = Path::new(r"C:\Users\Ben\Pictures\-shop.jpg");
+        let src = Path::new(r"C:\Users\you\Pictures\-shop.jpg");
         assert_eq!(add_args(film, src, Some(ff)).unwrap(), vec![arg("assets"), arg("add"), arg(film), arg(src), arg(r"--ffmpeg=C:\RW\ffmpeg.exe")]);
         // Relative paths could read as flags or resolve somewhere else.
         assert!(add_args(film, Path::new("-x.jpg"), None).is_err());

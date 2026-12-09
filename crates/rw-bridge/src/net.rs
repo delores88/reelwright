@@ -138,7 +138,7 @@ mod tests {
     #[test]
     fn private_ranges_are_allowed_and_public_ones_need_the_owners_word() {
         let ip = |text: &str| text.parse::<Ipv4Addr>().unwrap();
-        for private in ["10.0.0.5", "10.255.255.254", "172.16.0.1", "172.31.255.254", "192.168.1.56", "169.254.10.20"] {
+        for private in ["10.0.0.5", "10.255.255.254", "172.16.0.1", "172.31.255.254", "192.168.0.56", "169.254.10.20"] {
             assert_eq!(classify(ip(private)), AddressClass::Private, "{private}");
             assert!(check(ip(private), false).is_ok(), "{private}");
         }

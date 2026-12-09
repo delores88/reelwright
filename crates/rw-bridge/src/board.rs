@@ -237,59 +237,59 @@ mod tests {
     #[test]
     fn a_screen_that_left_and_came_back_finds_its_running_job_and_its_controls() {
         let mut board: JobBoard<&str> = JobBoard::default();
-        board.start("antonpc", "render-1", 10, 100);
-        board.progress("antonpc", "render-1", Some(3), Some("3.5 s"), Some(3.5));
+        board.start("renderpc", "render-1", 10, 100);
+        board.progress("renderpc", "render-1", Some(3), Some("3.5 s"), Some(3.5));
         // The Machines screen unmounts here and forgets everything. Later:
         let seen = board.snapshot();
         assert_eq!(seen.active.len(), 1);
         let job = &seen.active[0];
-        assert_eq!((job.helper_id.as_str(), job.request_id.as_str(), job.frame, job.total, job.phase), ("antonpc", "render-1", 3, 10, Phase::Running));
+        assert_eq!((job.helper_id.as_str(), job.request_id.as_str(), job.frame, job.total, job.phase), ("renderpc", "render-1", 3, 10, Phase::Running));
         // The id is there, so Cancel and Check result still have a target.
         assert_eq!(board.cancel_requested("render-1").unwrap().cancel, CancelState::Requested);
-        assert!(board.cancel_was_requested("antonpc", "render-1"));
+        assert!(board.cancel_was_requested("renderpc", "render-1"));
         // A job that finished while the screen was away is still reported.
-        board.finish("antonpc", "render-1", "ten frames", 200);
+        board.finish("renderpc", "render-1", "ten frames", 200);
         let seen = board.snapshot();
         assert!(seen.active.is_empty());
         assert_eq!(seen.finished[0].result, "ten frames");
-        board.dismiss("antonpc", "render-1");
+        board.dismiss("renderpc", "render-1");
         assert!(board.snapshot().finished.is_empty());
 
         // A job that finishes before the screen has even been told its id
         // (the start call had not returned yet): the result is waiting on
         // the board, by that id, when the screen asks.
-        board.start("antonpc", "render-quick", 10, 300);
-        board.finish("antonpc", "render-quick", "done before the id arrived", 301);
+        board.start("renderpc", "render-quick", 10, 300);
+        board.finish("renderpc", "render-quick", "done before the id arrived", 301);
         let seen = board.snapshot();
         assert!(seen.active.is_empty());
         assert_eq!(seen.finished.iter().find(|job| job.request_id == "render-quick").unwrap().result, "done before the id arrived");
-        board.dismiss("antonpc", "render-quick");
+        board.dismiss("renderpc", "render-quick");
 
         // A job whose outcome is unknown stays on the board through any
         // number of visits, so Check result is never lost. Only an explicit
         // dismissal removes it.
-        board.start("antonpc", "render-lost", 10, 400);
-        board.finish("antonpc", "render-lost", "result unknown", 401);
+        board.start("renderpc", "render-lost", 10, 400);
+        board.finish("renderpc", "render-lost", "result unknown", 401);
         for _visit in 0..3 {
             let seen = board.snapshot();
             assert_eq!(seen.finished.len(), 1);
             assert_eq!((seen.finished[0].request_id.as_str(), seen.finished[0].result), ("render-lost", "result unknown"));
         }
-        board.dismiss("antonpc", "render-lost");
+        board.dismiss("renderpc", "render-lost");
         assert!(board.snapshot().finished.is_empty());
     }
 
     #[test]
     fn an_older_jobs_late_completion_never_touches_a_newer_job_on_the_same_helper() {
         let mut board: JobBoard<&str> = JobBoard::default();
-        board.start("antonpc", "render-old", 10, 100);
-        board.progress("antonpc", "render-old", Some(9), None, None);
+        board.start("renderpc", "render-old", 10, 100);
+        board.progress("renderpc", "render-old", Some(9), None, None);
         // The owner starts another attempt before the old one reported back.
-        board.start("antonpc", "render-new", 10, 150);
-        board.progress("antonpc", "render-new", Some(2), None, None);
+        board.start("renderpc", "render-new", 10, 150);
+        board.progress("renderpc", "render-new", Some(2), None, None);
         // Now the old job's last progress and its completion arrive.
-        board.progress("antonpc", "render-old", Some(10), None, None);
-        board.finish("antonpc", "render-old", "old result", 160);
+        board.progress("renderpc", "render-old", Some(10), None, None);
+        board.finish("renderpc", "render-old", "old result", 160);
         let seen = board.snapshot();
         assert_eq!(seen.active.len(), 1);
         assert_eq!((seen.active[0].request_id.as_str(), seen.active[0].frame), ("render-new", 2), "the new job is untouched");
@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(seen.finished[0].request_id, "render-old");
         // Events for a request the board does not know are dropped, whatever
         // helper they name.
-        assert!(board.progress("antonpc", "render-unknown", Some(5), None, None).is_none());
+        assert!(board.progress("renderpc", "render-unknown", Some(5), None, None).is_none());
         assert!(board.progress("other-pc", "render-new", Some(5), None, None).is_none());
         assert_eq!(board.snapshot().active[0].frame, 2);
     }
@@ -305,16 +305,16 @@ mod tests {
     #[test]
     fn a_helper_cannot_inflate_the_frame_count_or_run_it_backwards() {
         let mut board: JobBoard<()> = JobBoard::default();
-        board.start("antonpc", "render-1", 10, 0);
-        let job = board.progress("antonpc", "render-1", Some(4_000_000_000), Some(&"x".repeat(5000)), Some(f32::NAN)).unwrap();
+        board.start("renderpc", "render-1", 10, 0);
+        let job = board.progress("renderpc", "render-1", Some(4_000_000_000), Some(&"x".repeat(5000)), Some(f32::NAN)).unwrap();
         assert_eq!((job.frame, job.total), (10, 10), "clamped to the job's own total");
         assert_eq!(job.message.chars().count(), 200);
         assert!(job.frame_seconds.is_empty(), "a time that is not a number is not kept");
-        let job = board.progress("antonpc", "render-1", Some(2), None, Some(1.0)).unwrap();
+        let job = board.progress("renderpc", "render-1", Some(2), None, Some(1.0)).unwrap();
         assert_eq!(job.frame, 10, "never backwards");
         // Finished results are capped, oldest dropped first.
         for n in 0..40 {
-            board.finish("antonpc", &format!("job-{n}"), (), n);
+            board.finish("renderpc", &format!("job-{n}"), (), n);
         }
         let seen = board.snapshot();
         assert_eq!(seen.finished.len(), 16);
@@ -324,11 +324,11 @@ mod tests {
     #[test]
     fn revisions_only_grow_so_a_late_snapshot_cannot_undo_a_newer_outcome() {
         let mut board: JobBoard<String> = JobBoard::default();
-        board.start("antonpc", "render-1", 10, 0);
+        board.start("renderpc", "render-1", 10, 0);
         let early = board.snapshot();
-        let running = board.progress("antonpc", "render-1", Some(3), None, None).unwrap();
+        let running = board.progress("renderpc", "render-1", Some(3), None, None).unwrap();
         assert!(running.revision > early.active[0].revision);
-        board.finish("antonpc", "render-1", "result unknown".into(), 1);
+        board.finish("renderpc", "render-1", "result unknown".into(), 1);
         let finished = board.snapshot().finished[0].clone();
         // A screen holding the early snapshot, or a "running" event that
         // arrives late, sees a lower revision than the completion: it keeps
@@ -336,15 +336,15 @@ mod tests {
         assert!(finished.revision > running.revision && finished.revision > early.revision);
         // A reconciled outcome is kept on the board, stamped newer still, so
         // returning to the screen shows it instead of "unknown" again.
-        assert!(board.amend_finished("antonpc", "render-1", |result| *result = "finished, 10 files".into()));
+        assert!(board.amend_finished("renderpc", "render-1", |result| *result = "finished, 10 files".into()));
         let amended = board.snapshot().finished[0].clone();
         assert_eq!(amended.result, "finished, 10 files");
         assert!(amended.revision > finished.revision);
-        assert!(!board.amend_finished("antonpc", "render-2", |_| {}), "no such job");
+        assert!(!board.amend_finished("renderpc", "render-2", |_| {}), "no such job");
         assert!(!board.amend_finished("other-pc", "render-1", |_| {}), "matched by helper and request together");
         // A cancel for a job that is no longer active is refused, so a caller
         // can say so instead of claiming it was sent.
         assert!(board.cancel_requested("render-1").is_none());
-        assert!(!board.is_active("antonpc", "render-1"));
+        assert!(!board.is_active("renderpc", "render-1"));
     }
 }

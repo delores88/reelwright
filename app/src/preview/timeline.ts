@@ -20,6 +20,8 @@ const films: Record<string, FilmEdit> = {};
 const calls: { cmd: string; args: Record<string, unknown> }[] = [];
 const saves: { base: unknown; revision: number; timeline: Timeline }[] = [];
 const exported = new Map<string, Timeline>();
+/** Files the film's chat made from an original, as their `.made.json` records say (timeline_made). */
+const madeFiles = new Map<string, { from: string; what: string }>();
 let lastPath = "";
 
 /** The chat-made shots the sample film's edit is cut from (each plays the preview's 12-second clip). */
@@ -230,6 +232,8 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
       f.rev++;
       return { timeline: clone(f.tl), revision: f.rev };
     }
+    case "timeline_made":
+      return madeFiles.get(String(args.source ?? "")) ?? null;
     case "harness_media": {
       const file = String(args.file ?? "");
       if (isShot(file)) return { path: "/preview-clip.mp4", modified_ms: 1 };
@@ -242,6 +246,46 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
     }
   }
   return undefined;
+}
+
+/** The stem a track's name puts it in, as effects::stems::role does. */
+function stemRole(track: string): string | null {
+  const words = track.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const any = (list: string[]) => words.some((w) => list.includes(w));
+  if (any(["dialogue", "dialog", "dia", "dx", "voice", "voices", "vo", "voiceover", "narration", "narrator", "speech", "interview"])) return "dialogue";
+  if (any(["music", "mx", "score", "song", "songs"])) return "music";
+  if (any(["effects", "effect", "fx", "sfx", "foley", "ambience", "ambient", "atmos", "atmosphere"])) return "effects";
+  return null;
+}
+
+/**
+ * The stems the film's edit gives, as film_stems_plan does (effects::stems::plan): each audio
+ * track with sound goes to the stem its name says, or is its own; none without an edit.
+ */
+export function stemsPlan(path: string): { stems: { name: string; tracks: string[] }[]; seconds: number; sample_rate: number } | null {
+  const tl = filmOf(path).tl;
+  if (!tl) return null;
+  const stems: { name: string; tracks: string[] }[] = ["dialogue", "music", "effects"].map((name) => ({ name, tracks: [] }));
+  let seconds = 0;
+  for (const t of tl.tracks) {
+    const name = t.name || t.id;
+    let sound = false;
+    for (const i of t.items) {
+      const len = i.kind === "clip" ? (i.out - i.in) / (i.speed > 0 ? i.speed : 1) : (i as { duration?: number }).duration ?? 0;
+      seconds = Math.max(seconds, i.at + Math.max(0, len));
+      if (t.kind === "audio" && !t.muted && i.kind === "clip" && !i.muted && i.out > i.in && !(i.effects as { mute?: boolean })?.mute) sound = true;
+    }
+    if (!sound) continue;
+    const role = stemRole(name);
+    if (role) stems.find((s) => s.name === role)!.tracks.push(name);
+    else {
+      let n = name.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 40) || "track";
+      while (stems.some((s) => s.name.toLowerCase() === n.toLowerCase())) n += "_";
+      stems.push({ name: n, tracks: [name] });
+    }
+  }
+  const kept = stems.filter((s) => s.tracks.length);
+  return kept.length ? { stems: kept, seconds, sample_rate: tl.sample_rate || 48000 } : null;
 }
 
 /** For the headless checks (via window.__rwPreview). */
@@ -273,4 +317,45 @@ export const hooks = {
     if (!silent) void emit("timeline-changed", { path, revision: f.rev });
     return f.rev;
   },
+  /**
+   * The film's chat writes one value on an item: a dotted path in its effects (`audio.cleanup`), or
+   * `item.` and one of its own fields. A new revision, and the watcher's timeline-changed event.
+   */
+  chatWrites: (id: string, field: string, value: unknown, path = lastPath) => {
+    const f = films[path];
+    const it = f?.tl?.tracks.flatMap((t) => t.items).find((i) => i.id === id) as unknown as Record<string, unknown> | undefined;
+    if (!f?.tl || !it) return null;
+    f.versions.push(clone(f.tl));
+    if (field.startsWith("item.")) it[field.slice(5)] = value;
+    else {
+      const keys = field.split(".");
+      let o = (it.effects ??= {}) as Record<string, unknown>;
+      for (const k of keys.slice(0, -1)) o = (o[k] ??= {}) as Record<string, unknown>;
+      o[keys[keys.length - 1]] = value;
+    }
+    f.rev++;
+    void emit("timeline-changed", { path, revision: f.rev });
+    return f.rev;
+  },
+  /**
+   * The film's chat made a new file from a clip's original, recorded it (`<file>.made.json`), and
+   * put the clip, with its linked sound on the same file, on it. A new revision, and timeline-changed.
+   */
+  chatMakes: (id: string, file: string, from: string, what: string, path = lastPath) => {
+    const f = films[path];
+    const items = f?.tl?.tracks.flatMap((t) => t.items) ?? [];
+    const it = items.find((i) => i.id === id);
+    if (!f?.tl || !it || it.kind !== "clip") return null;
+    f.versions.push(clone(f.tl));
+    const was = it.source;
+    for (const c of items) if (c.kind === "clip" && (c.id === id || c.id === it.link) && c.source === was) c.source = file;
+    madeFiles.set(file, { from, what });
+    f.rev++;
+    void emit("timeline-changed", { path, revision: f.rev });
+    return f.rev;
+  },
+  /** The app kept values set by hand that the chat changed unasked (te-ai-settings' rw-kept-by-hand). */
+  keptByHand: (kept: { item: string; field: string; value: unknown }[], path = lastPath) => emit("rw-kept-by-hand", { path, kept }),
+  /** The chat's write took away items with values set by hand (the same event's `replaced`). */
+  goneByHand: (replaced: { item: string; kind: string; fields: string[] }[], path = lastPath) => emit("rw-kept-by-hand", { path, kept: [], replaced }),
 };

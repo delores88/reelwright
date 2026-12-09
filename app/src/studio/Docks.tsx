@@ -4,6 +4,7 @@
 // the arrow) and drags to rearrange the row, unless docks are locked.
 import { clips, SessionClips } from "./SessionClips";
 import { SessionLayers, SessionLook, SessionMixer } from "./Finish";
+import { onEdit } from "../state/clipfx";
 import { TimelineDock } from "./Timeline";
 import { createEffect, createSignal, For, type JSX, on, Show } from "solid-js";
 import { createStore } from "solid-js/store";
@@ -141,6 +142,8 @@ function sceneState(i: number): "ok" | "run" | "wait" | "none" {
 
 /** A film made by its chats (a film session with no Reelwright script). */
 const sessionFilm = () => !!film.path && !film.scenes.length && isHarness(film.path);
+/** The Look and Mixer docks show the clip tools: a session film's clip, or (0.8.0) the selected timeline clip while the player shows the Edit dock's preview. */
+const clipTools = () => sessionFilm() || (!!film.path && onEdit());
 
 /** Scenes: a session film's clips (0.5), else the script's scenes. */
 export function ScenesDock(props: { width: number }) {
@@ -289,8 +292,8 @@ function ClassicContentsDock(props: { width: number }) {
 // music track with its level and credit (studio/Sound.tsx).
 export function MixerDock(props: { width: number }) {
   return (
-    <DockFrame id="mixer" sub={sessionFilm() ? "The clip in the player" : mixerSub()} width={props.width} row>
-      <Show when={!sessionFilm()} fallback={<SessionMixer />}>
+    <DockFrame id="mixer" sub={onEdit() ? "The selected clip in the edit" : sessionFilm() ? "The clip in the player" : mixerSub()} width={props.width} row>
+      <Show when={!clipTools()} fallback={<SessionMixer />}>
         <MixerBody />
       </Show>
     </DockFrame>
@@ -302,7 +305,7 @@ export function MixerDock(props: { width: number }) {
 export function LookDock(props: { width: number }) {
   return (
     <DockFrame id="look" width={props.width} row>
-      <Show when={!sessionFilm()} fallback={<SessionLook />}>
+      <Show when={!clipTools()} fallback={<SessionLook />}>
       <div class="form">
         <Field id="look" swatch="#0a1330" />
         <Field id="cuts" />

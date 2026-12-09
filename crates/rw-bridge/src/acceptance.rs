@@ -381,39 +381,39 @@ mod tests {
 
     #[test]
     fn exit_code_zero_with_a_missing_frame_is_not_a_pass() {
-        assert!(check_receipt("AntonPC", &receipt(&expected_names())).is_ok());
+        assert!(check_receipt("RenderPC", &receipt(&expected_names())).is_ok());
         // Frame 7 is missing; Blender still exited 0.
         let mut names = expected_names();
         names.retain(|n| n != "frame_0007.jpg");
-        let error = check_receipt("AntonPC", &receipt(&names)).unwrap_err();
+        let error = check_receipt("RenderPC", &receipt(&names)).unwrap_err();
         assert_eq!(error.kind, ErrorKind::JobFailed);
         assert!(error.detail.contains("9 of the 10 frames"), "{}", error.detail);
         // An empty frame file is a missing frame.
         let mut empty = receipt(&expected_names());
         empty.outputs[2].size = 0;
-        assert!(check_receipt("AntonPC", &empty).unwrap_err().detail.contains("9 of the 10"));
+        assert!(check_receipt("RenderPC", &empty).unwrap_err().detail.contains("9 of the 10"));
         // No device note, extra files, a failing exit code, a cancel, a
         // receipt that is not finished: none of them pass.
         let mut names = expected_names();
         names.retain(|n| n != REPORT_NAME);
-        assert!(check_receipt("AntonPC", &receipt(&names)).is_err());
+        assert!(check_receipt("RenderPC", &receipt(&names)).is_err());
         let mut names = expected_names();
         names.push("extra.exe".into());
-        assert!(check_receipt("AntonPC", &receipt(&names)).is_err());
+        assert!(check_receipt("RenderPC", &receipt(&names)).is_err());
         // A receipt whose files are larger than any test frame is refused
         // before a byte is fetched.
         let mut bad = receipt(&expected_names());
         bad.outputs[0].size = MAX_FRAME_BYTES + 1;
-        assert!(check_receipt("AntonPC", &bad).unwrap_err().detail.contains("none were fetched"));
+        assert!(check_receipt("RenderPC", &bad).unwrap_err().detail.contains("none were fetched"));
         let mut bad = receipt(&expected_names());
         bad.exit_code = Some(1);
-        assert_eq!(check_receipt("AntonPC", &bad).unwrap_err().exit_code, Some(1));
+        assert_eq!(check_receipt("RenderPC", &bad).unwrap_err().exit_code, Some(1));
         let mut bad = receipt(&expected_names());
         bad.cancelled = true;
-        assert_eq!(check_receipt("AntonPC", &bad).unwrap_err().kind, ErrorKind::Cancelled);
+        assert_eq!(check_receipt("RenderPC", &bad).unwrap_err().kind, ErrorKind::Cancelled);
         let mut bad = receipt(&expected_names());
         bad.state = ReceiptState::Interrupted;
-        assert!(check_receipt("AntonPC", &bad).is_err());
+        assert!(check_receipt("RenderPC", &bad).is_err());
     }
 
     #[test]
@@ -421,14 +421,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let done = receipt(&expected_names());
         write_frames(dir.path(), GPU_REPORT);
-        let evidence = check_files("AntonPC", &done, dir.path()).unwrap();
+        let evidence = check_files("RenderPC", &done, dir.path()).unwrap();
         assert_eq!(evidence.device, "OPTIX");
         assert_eq!(evidence.device_names, ["NVIDIA GeForce RTX 4090"]);
         assert_eq!((evidence.gpu_index, evidence.driver_confirmed, evidence.frames), (Some(0), Some(true), 10));
         // The driver's word is reported as it is, also when it is missing.
         let mut unasked = done.clone();
         unasked.gpu_process_seen = None;
-        assert_eq!(check_files("AntonPC", &unasked, dir.path()).unwrap().driver_confirmed, None);
+        assert_eq!(check_files("RenderPC", &unasked, dir.path()).unwrap().driver_confirmed, None);
 
         // Ten good frames and exit 0, rendered on the processor.
         for fallback in [
@@ -437,7 +437,7 @@ mod tests {
             r#"{"device":"OPTIX","cycles_device":"GPU","devices":[],"frames":10}"#,
         ] {
             write_frames(dir.path(), fallback);
-            let error = check_files("AntonPC", &done, dir.path()).unwrap_err();
+            let error = check_files("RenderPC", &done, dir.path()).unwrap_err();
             assert_eq!(error.kind, ErrorKind::GpuNotUsed, "{fallback}");
             assert!(error.title.contains("processor"));
         }
@@ -448,29 +448,29 @@ mod tests {
         for keep in [FRAME.len() - 2, FRAME.len() / 2, 700, 20, 3] {
             write_frames(dir.path(), GPU_REPORT);
             std::fs::write(dir.path().join(frame_name(7)), &FRAME[..keep]).unwrap();
-            let error = check_files("AntonPC", &done, dir.path()).unwrap_err();
+            let error = check_files("RenderPC", &done, dir.path()).unwrap_err();
             assert!(error.detail.contains("Frame 7") && error.detail.contains("complete image"), "{keep}: {}", error.detail);
         }
         // A JPEG prefix with nothing behind it, a frame of the wrong size,
         // and a file too large to be a test frame (refused before it is read).
         write_frames(dir.path(), GPU_REPORT);
         std::fs::write(dir.path().join(frame_name(4)), [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 0xFF, 0xD9]).unwrap();
-        assert!(check_files("AntonPC", &done, dir.path()).unwrap_err().detail.contains("Frame 4"));
+        assert!(check_files("RenderPC", &done, dir.path()).unwrap_err().detail.contains("Frame 4"));
         write_frames(dir.path(), GPU_REPORT);
         std::fs::write(dir.path().join(frame_name(2)), SMALL_FRAME).unwrap();
-        assert!(check_files("AntonPC", &done, dir.path()).unwrap_err().detail.contains("Frame 2"));
+        assert!(check_files("RenderPC", &done, dir.path()).unwrap_err().detail.contains("Frame 2"));
         write_frames(dir.path(), GPU_REPORT);
         let huge = std::fs::File::create(dir.path().join(frame_name(9))).unwrap();
         huge.set_len(MAX_FRAME_BYTES + 1).unwrap();
         drop(huge);
-        assert!(check_files("AntonPC", &done, dir.path()).unwrap_err().detail.contains("Frame 9"));
+        assert!(check_files("RenderPC", &done, dir.path()).unwrap_err().detail.contains("Frame 9"));
         write_frames(dir.path(), GPU_REPORT);
         std::fs::write(dir.path().join(REPORT_NAME), vec![b' '; MAX_REPORT_BYTES as usize + 1]).unwrap();
-        assert_eq!(check_files("AntonPC", &done, dir.path()).unwrap_err().kind, ErrorKind::JobFailed);
+        assert_eq!(check_files("RenderPC", &done, dir.path()).unwrap_err().kind, ErrorKind::JobFailed);
         write_frames(dir.path(), r#"{"device":"OPTIX","cycles_device":"GPU","devices":["x"],"frames":6}"#);
-        assert!(check_files("AntonPC", &done, dir.path()).unwrap_err().detail.contains("6 of the 10"));
+        assert!(check_files("RenderPC", &done, dir.path()).unwrap_err().detail.contains("6 of the 10"));
         write_frames(dir.path(), "not json");
-        assert_eq!(check_files("AntonPC", &done, dir.path()).unwrap_err().kind, ErrorKind::JobFailed);
+        assert_eq!(check_files("RenderPC", &done, dir.path()).unwrap_err().kind, ErrorKind::JobFailed);
     }
 
     #[test]

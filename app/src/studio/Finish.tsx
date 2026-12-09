@@ -8,22 +8,45 @@ import { menuAt } from "../shell/overlay";
 import { animAt, anchor, layerPng } from "./layerDraw";
 import { film } from "../state/film";
 import type { LogProfile } from "../engine";
-import { addLayer, anyChange, clearTrim, fin, FORMATS, levelAt, LOGS, lookChanged, lookFilter, previewVolume, removeLayer, resetLook, resetSound, saveVersion, selLayer, setFin, setIn, setOut, soundChanged, trimmed, updateLayer, warmScale, type Format, type UiLayer } from "../state/finish";
+import { addLayer, anyChange, clearTrim, fin, FORMATS, levelAt, LOGS, lookChanged, lookFilter, previewRate, previewVolume, removeLayer, resetLook, resetSound, saveVersion, selLayer, setFin, setIn, setOut, soundChanged, trimmed, updateLayer, warmScale, type Format, type UiLayer } from "../state/finish";
+import { BlurOverlay, EditHead, EditNote, GpuOption, GradeSvg, LookTools, SoundTools } from "./ProPost";
+import { DockPin } from "./Pin";
+import { inClip, liveLook, onEdit, renderedLook, target } from "../state/clipfx";
+import { previewStale } from "../state/edit";
 import { sessionClip } from "./player-state";
 import { I } from "../ui/icons";
 
 const mmss = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 
-/** Live preview on the player's video: the look as a filter, the sound settings as its volume. */
+/** Live preview on the player's video: the look as a filter, the sound settings as its volume,
+ *  the Fix group's speed as its rate (on top of the player's own: L twice at 2x is 4x). While the
+ *  player shows the Edit dock's preview, only the selected clip's look, and only on that clip. */
 export function bindPreview(el: HTMLVideoElement) {
   el.addEventListener("loadedmetadata", () => {
     if (el.videoWidth && el.videoHeight) setFin("size", { w: el.videoWidth, h: el.videoHeight });
   });
   createEffect(() => {
     const on = !!sessionClip();
-    el.style.filter = on ? lookFilter() : "";
-    el.volume = on ? previewVolume() : 1;
+    el.style.filter = on && liveLook() ? lookFilter() : "";
+    el.volume = on && !onEdit() ? previewVolume() : 1;
   });
+  // The player sets its rate on play; a rate this didn't set is the player's, and the clip's
+  // speed goes on top of it. The sound keeps its pitch, as it does when saved.
+  el.preservesPitch = true;
+  let base = el.playbackRate;
+  let set = el.playbackRate;
+  const apply = () => {
+    const k = sessionClip() && !onEdit() ? previewRate() : 1;
+    set = Math.min(16, Math.max(0.0625, base * k));
+    if (Math.abs(el.playbackRate - set) > 1e-6) el.playbackRate = set;
+  };
+  el.addEventListener("ratechange", () => {
+    if (Math.abs(el.playbackRate - set) > 1e-6) {
+      base = el.playbackRate;
+      apply();
+    }
+  });
+  createEffect(apply);
 }
 
 /** The warmth matrix the look's filter points at (red up, blue down). */
@@ -33,20 +56,34 @@ export function WarmFilter() {
       <filter id="rw-warm" color-interpolation-filters="sRGB">
         <feColorMatrix type="matrix" values={`${warmScale().r.toFixed(3)} 0 0 0 0  0 1 0 0 0  0 0 ${warmScale().b.toFixed(3)} 0 0  0 0 0 1 0`} />
       </filter>
+      <GradeSvg />
     </svg>
   );
 }
 
-function Slider(props: { label: string; value: number; min: number; max: number; step: number; show: (v: number) => string; onInput: (v: number) => void }) {
+/** A slider; `path` (state/byhand.ts) shows a pin while the user's value is kept. */
+function Slider(props: { label: string; value: number; min: number; max: number; step: number; show: (v: number) => string; onInput: (v: number) => void; path?: string }) {
   return (
     <label class="fsl">
       <span class="fsl-l">{props.label}</span>
       <input type="range" min={props.min} max={props.max} step={props.step} value={props.value} onInput={(e) => props.onInput(Number(e.currentTarget.value))} onDblClick={() => props.onInput(0)} />
-      <span class="fsl-v">{props.show(props.value)}</span>
+      <span class="fsl-v">
+        <Show when={props.path}>{(p) => <DockPin path={p()} />}</Show>
+        {props.show(props.value)}
+      </span>
     </label>
   );
 }
 const signed = (v: number) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}`;
+
+/** What the Look dock says about the player's picture. */
+function lookNote(): string {
+  if (!lookChanged()) return "The original look";
+  if (!onEdit()) return "Previewing in the player";
+  const c = target().pic;
+  if (c && renderedLook(c)) return previewStale() ? "Preview the edit again to see it" : "As the edit's preview shows it";
+  return c && inClip(c) ? "Previewing in the player" : "Shown in the player on this clip";
+}
 
 /** Trim (In and Out at the playhead), then Save as a new version. Shared by Look and Mixer. */
 export function FinishBar() {
@@ -76,6 +113,7 @@ export function FinishBar() {
           <For each={FORMATS}>{(f) => <option value={f.id}>{f.label}</option>}</For>
         </select>
       </label>
+      <GpuOption />
       <button type="button" class="pbn fsave" disabled={!anyChange() || fin.busy} onClick={() => void saveVersion()}>
         <I n={fin.busy ? "spin" : "check"} s="s" />
         {fin.busy ? `Saving… ${fin.pct}%` : "Save as a new version"}
@@ -93,24 +131,33 @@ export function SessionLook() {
   return (
     <div class="fdock" data-session-look>
       <Show when={sessionClip()} fallback={<div class="faint fempty">Play one of the film's clips to adjust its look.</div>}>
-        <label class="flog" title="Log footage looks flat and grey until it's converted to normal color. Reelwright recognises Sony S-Log3 from the camera's XML file beside the clip; pick it here if the XML wasn't copied. The player already shows recognised log clips in normal color; the conversion is applied when you save.">
-          <span>Log footage</span>
-          <select value={fin.edits.log ?? ""} onChange={(e) => setFin("edits", "log", (e.currentTarget.value || null) as LogProfile | null)} aria-label="Log footage">
-            <For each={LOGS}>{(l) => <option value={l.id ?? ""}>{l.label}</option>}</For>
-          </select>
-        </label>
-        <Slider label="Exposure" value={fin.edits.exposure} min={-1} max={1} step={0.01} show={(v) => `${v > 0 ? "+" : ""}${v.toFixed(2)} EV`} onInput={(v) => setFin("edits", "exposure", v)} />
-        <Slider label="Contrast" value={fin.edits.contrast} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setFin("edits", "contrast", v)} />
-        <Slider label="Saturation" value={fin.edits.saturation} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setFin("edits", "saturation", v)} />
-        <Slider label="Warmth" value={fin.edits.warmth} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setFin("edits", "warmth", v)} />
-        <div class="frow">
-          <span class="faint">{lookChanged() ? "Previewing in the player" : "The original look"}</span>
-          <span class="grow" />
-          <button type="button" class="tbn sm" disabled={!lookChanged()} onClick={resetLook}>
-            Reset look
-          </button>
-        </div>
-        <FinishBar />
+        <Show when={onEdit()}>
+          <EditHead part="pic" />
+        </Show>
+        <fieldset class="pp-fs" disabled={onEdit() && !!target().picWhy}>
+          <label class="flog" title="Log footage looks flat and grey until it's converted to normal color. Reelwright recognises Sony S-Log3 from the camera's XML file beside the clip; pick it here if the XML wasn't copied. The player already shows recognised log clips in normal color; the conversion is applied when you save.">
+            <span>Log footage</span>
+            <select value={fin.edits.log ?? ""} onChange={(e) => setFin("edits", "log", (e.currentTarget.value || null) as LogProfile | null)} aria-label="Log footage">
+              <For each={LOGS}>{(l) => <option value={l.id ?? ""}>{l.label}</option>}</For>
+            </select>
+            <DockPin path="log" />
+          </label>
+          <Slider label="Exposure" path="exposure" value={fin.edits.exposure} min={-1} max={1} step={0.01} show={(v) => `${v > 0 ? "+" : ""}${v.toFixed(2)} EV`} onInput={(v) => setFin("edits", "exposure", v)} />
+          <Slider label="Contrast" path="contrast" value={fin.edits.contrast} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setFin("edits", "contrast", v)} />
+          <Slider label="Saturation" path="saturation" value={fin.edits.saturation} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setFin("edits", "saturation", v)} />
+          <Slider label="Warmth" path="warmth" value={fin.edits.warmth} min={-1} max={1} step={0.01} show={signed} onInput={(v) => setFin("edits", "warmth", v)} />
+          <div class="frow">
+            <span class="faint">{lookNote()}</span>
+            <span class="grow" />
+            <button type="button" class="tbn sm" disabled={!lookChanged()} onClick={resetLook}>
+              Reset look
+            </button>
+          </div>
+          <LookTools />
+        </fieldset>
+        <Show when={!onEdit()} fallback={<EditNote />}>
+          <FinishBar />
+        </Show>
       </Show>
     </div>
   );
@@ -122,54 +169,67 @@ export function SessionMixer() {
   return (
     <div class="fdock" data-session-mixer>
       <Show when={sessionClip()} fallback={<div class="faint fempty">Play one of the film's clips to adjust its sound.</div>}>
-        <div class="fch">
-          <div class="fch-h">
-            <b class="ell">Film audio</b>
-            <span class="faint">{fin.edits.mute ? "Muted" : `${fin.edits.gain_db > 0 ? "+" : ""}${fin.edits.gain_db.toFixed(1)} dB`}</span>
+        <Show when={onEdit()}>
+          <EditHead part="snd" />
+        </Show>
+        <fieldset class="pp-fs" disabled={onEdit() && !!target().sndWhy}>
+          <div class="fch">
+            <div class="fch-h">
+              <b class="ell">{onEdit() ? "Clip sound" : "Film audio"}</b>
+              <span class="faint">{fin.edits.mute ? "Muted" : `${fin.edits.gain_db > 0 ? "+" : ""}${fin.edits.gain_db.toFixed(1)} dB`}</span>
+              <DockPin path="gain_db" />
+              <span class="grow" />
+              <DockPin path="item.muted" />
+              <button type="button" class="tgb" classList={{ off: fin.edits.mute }} title={fin.edits.mute ? "Unmute" : "Mute"} onClick={() => setFin("edits", "mute", !fin.edits.mute)}>
+                <I n={fin.edits.mute ? "mute" : "vol"} s="s" />
+              </button>
+            </div>
+            <div class="fmeter" title="Level at the playhead (dBFS)">
+              <For each={Array.from({ length: 30 }, (_, i) => i)}>
+                {(i) => <i classList={{ lit: level() > (i / 30) * 100, hot: i >= 24, top: i >= 28 }} />}
+              </For>
+            </div>
+            <div class="fscale">
+              <For each={[-60, -48, -36, -24, -12, -6, 0]}>{(db) => <span style={{ left: `${((db + 60) / 60) * 100}%` }}>{db}</span>}</For>
+            </div>
+            <input class="ffader" type="range" min={-30} max={12} step={0.5} value={fin.edits.gain_db} onInput={(e) => setFin("edits", "gain_db", Number(e.currentTarget.value))} onDblClick={() => setFin("edits", "gain_db", 0)} aria-label="Volume" />
+            <Show when={onEdit() ? soundChanged() : fin.edits.gain_db > 0}>
+              <div class="faint fask">{onEdit() ? "The clip's sound changes are heard once the edit is rendered." : "A boost above 0 dB is heard once it's saved."}</div>
+            </Show>
+          </div>
+          <div class="fgrid">
+            <label>
+              Fade in
+              <input type="number" min={0} max={10} step={0.25} value={fin.edits.fade_in} onInput={(e) => setFin("edits", "fade_in", Math.max(0, Number(e.currentTarget.value) || 0))} />s
+              <DockPin path="fade_in" />
+            </label>
+            <label>
+              Fade out
+              <input type="number" min={0} max={10} step={0.25} value={fin.edits.fade_out} onInput={(e) => setFin("edits", "fade_out", Math.max(0, Number(e.currentTarget.value) || 0))} />s
+              <DockPin path="fade_out" />
+            </label>
+            <label class="wide">
+              Loudness
+              <select value={fin.edits.loudness === null ? "" : String(fin.edits.loudness)} onChange={(e) => setFin("edits", "loudness", e.currentTarget.value ? Number(e.currentTarget.value) : null)}>
+                <option value="">Keep as made</option>
+                <option value="-14">-14 LUFS (YouTube, Shorts)</option>
+                <option value="-16">-16 LUFS (LinkedIn, podcasts)</option>
+                <option value="-23">-23 LUFS (broadcast)</option>
+              </select>
+              <DockPin path="loudness" />
+            </label>
+          </div>
+          <div class="frow">
             <span class="grow" />
-            <button type="button" class="tgb" classList={{ off: fin.edits.mute }} title={fin.edits.mute ? "Unmute" : "Mute"} onClick={() => setFin("edits", "mute", !fin.edits.mute)}>
-              <I n={fin.edits.mute ? "mute" : "vol"} s="s" />
+            <button type="button" class="tbn sm" disabled={!soundChanged()} onClick={resetSound}>
+              Reset sound
             </button>
           </div>
-          <div class="fmeter" title="Level at the playhead (dBFS)">
-            <For each={Array.from({ length: 30 }, (_, i) => i)}>
-              {(i) => <i classList={{ lit: level() > (i / 30) * 100, hot: i >= 24, top: i >= 28 }} />}
-            </For>
-          </div>
-          <div class="fscale">
-            <For each={[-60, -48, -36, -24, -12, -6, 0]}>{(db) => <span style={{ left: `${((db + 60) / 60) * 100}%` }}>{db}</span>}</For>
-          </div>
-          <input class="ffader" type="range" min={-30} max={12} step={0.5} value={fin.edits.gain_db} onInput={(e) => setFin("edits", "gain_db", Number(e.currentTarget.value))} onDblClick={() => setFin("edits", "gain_db", 0)} aria-label="Volume" />
-          <Show when={fin.edits.gain_db > 0}>
-            <div class="faint fask">A boost above 0 dB is heard once it's saved.</div>
-          </Show>
-        </div>
-        <div class="fgrid">
-          <label>
-            Fade in
-            <input type="number" min={0} max={10} step={0.25} value={fin.edits.fade_in} onInput={(e) => setFin("edits", "fade_in", Math.max(0, Number(e.currentTarget.value) || 0))} />s
-          </label>
-          <label>
-            Fade out
-            <input type="number" min={0} max={10} step={0.25} value={fin.edits.fade_out} onInput={(e) => setFin("edits", "fade_out", Math.max(0, Number(e.currentTarget.value) || 0))} />s
-          </label>
-          <label class="wide">
-            Loudness
-            <select value={fin.edits.loudness === null ? "" : String(fin.edits.loudness)} onChange={(e) => setFin("edits", "loudness", e.currentTarget.value ? Number(e.currentTarget.value) : null)}>
-              <option value="">Keep as made</option>
-              <option value="-14">-14 LUFS (YouTube, Shorts)</option>
-              <option value="-16">-16 LUFS (LinkedIn, podcasts)</option>
-              <option value="-23">-23 LUFS (broadcast)</option>
-            </select>
-          </label>
-        </div>
-        <div class="frow">
-          <span class="grow" />
-          <button type="button" class="tbn sm" disabled={!soundChanged()} onClick={resetSound}>
-            Reset sound
-          </button>
-        </div>
-        <FinishBar />
+        </fieldset>
+        <SoundTools />
+        <Show when={!onEdit()} fallback={<EditNote />}>
+          <FinishBar />
+        </Show>
       </Show>
     </div>
   );
@@ -274,6 +334,8 @@ export function LayerPreview() {
     return logos.get(file) ?? "";
   };
   return (
+    <>
+    <BlurOverlay />
     <Show when={sessionClip() && fin.layers.length}>
       <div class="lyrs" aria-hidden="true">
         <div class="lyrs-box" style={{ "aspect-ratio": `${fin.size.w} / ${fin.size.h}`, "--ar": String(fin.size.w / Math.max(1, fin.size.h)) }}>
@@ -291,6 +353,7 @@ export function LayerPreview() {
         </div>
       </div>
     </Show>
+    </>
   );
 }
 
@@ -356,7 +419,10 @@ export function SessionLayers() {
     );
   return (
     <div class="fdock" data-session-layers>
-      <Show when={sessionClip()} fallback={<div class="faint fempty">Play one of the film's clips to add titles, text or a logo over it.</div>}>
+      <Show
+        when={sessionClip() && !onEdit()}
+        fallback={<div class="faint fempty">{onEdit() ? "The player shows the edit: put titles and logos on the Edit timeline." : "Play one of the film's clips to add titles, text or a logo over it."}</div>}
+      >
         <div class="frow">
           <span class="faint">{fin.layers.length ? `${fin.layers.length} layer${fin.layers.length === 1 ? "" : "s"} over the clip` : "Nothing over the clip yet"}</span>
           <span class="grow" />

@@ -11,6 +11,7 @@
 //   RW_PREVIEW_URL the preview's address (default http://localhost:1479/)
 //   RW_SHOTS       where screenshots go (default tests/out/transcript next to this file)
 //   RW_BROWSER     a Playwright channel (default msedge)
+//   RW_THEME       light or dark for the checks that don't pick one (default light)
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import { dirname, join } from "node:path";
@@ -31,7 +32,7 @@ const check = (name, ok, detail = "") => {
 const close = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
 
 const browser = await chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
-async function open(theme = "light", width = 1600, height = 1000, query = TALK) {
+async function open(theme = process.env.RW_THEME || "light", width = 1600, height = 1000, query = TALK) {
   const page = await browser.newPage({ viewport: { width, height } });
   const errors = [];
   // The sample film's own missing media (404s) is the preview's, not this dock's.

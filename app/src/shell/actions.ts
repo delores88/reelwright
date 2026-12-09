@@ -10,13 +10,14 @@ import { lib, scan, selectedFilms, setLib } from "../state/library";
 import { loadPrefs, stripPreamble } from "../state/prefs";
 import { isOpen, MANUAL_DOCKS, setDock, setUi, ui, type DockId, type View } from "../state/ui";
 import { pinnedIds, release } from "../state/settings";
+import { handCount, releaseAllHand } from "../state/pins";
 import { captionsFor } from "../state/film02";
 import { film02, type AspectRatio } from "../engine/film02";
 import { addParts, chat, chosenProvider, hooks, onAttachWarning, setChat, startInComposer, setFocusTick, syncMode, writerChoices, type Attachment } from "../state/chat";
 import { applyJob, jobFor, jobHooks, lastJobFor, STAGE_WORDS, watchJobs } from "../state/jobs";
 import { closeReview, forgetGates, loadAudio, loadBoard, loadGate, loadReview, openReview, review, setReview } from "../state/review";
 import { recorder, startRecording, stopRecording } from "../studio/recorder-state";
-import { play, shuttle, stop as stopPlayer, toggle as togglePlay } from "../studio/player-state";
+import { frameFrom, play, shuttle, stop as stopPlayer, toggle as togglePlay } from "../studio/player-state";
 import { act } from "../state/updates";
 import { lineLabel, loadOpinion, nameOf, opinion, otherOf, secondOpinionOn, setOpinion } from "../state/opinion";
 
@@ -97,15 +98,19 @@ export function closeCurrentFilm() {
 /* ------------------------------------------------------------ Auto and Manual */
 
 export const [askRelease, setAskRelease] = createSignal(false);
+/** What the user set by hand: the film's settings, and the values on the edit's clips and in Finish. */
+export const byHandCount = () => pinnedIds().length + handCount();
 export function setMode(mode: "auto" | "manual") {
   if (mode === ui.mode) return;
-  if (mode === "auto" && pinnedIds().length) setAskRelease(true);
+  if (mode === "auto" && byHandCount()) setAskRelease(true);
   setUi("mode", mode);
   // A Director message running now follows the switch from its next edit (S10 review).
   void syncMode();
 }
 export function releaseAll() {
   for (const id of pinnedIds()) release(id);
+  // The values stay; the film's chat may set them again.
+  releaseAllHand();
   setAskRelease(false);
 }
 /** "Switch to Manual" from a readout value: Manual, with that setting's dock open. */
@@ -135,8 +140,8 @@ export function transport(op: "play" | "first" | "last" | "prev" | "next" | "pre
   if (op === "J" || op === "K" || op === "L") shuttle(op);
   if (op === "first") seek(0);
   if (op === "last") seek(film.total);
-  if (op === "prev") seek(film.playhead - 1 / 60);
-  if (op === "next") seek(film.playhead + 1 / 60);
+  if (op === "prev") seek(frameFrom(film.playhead, -1));
+  if (op === "next") seek(frameFrom(film.playhead, 1));
   if (op === "back") seek(film.playhead - 1);
   if (op === "fwd") seek(film.playhead + 1);
   if (op === "prevScene") seek(film.playhead - film.scenes[i].start > 0.5 ? film.scenes[i].start : film.scenes[Math.max(0, i - 1)]?.start ?? 0);

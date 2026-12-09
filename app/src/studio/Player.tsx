@@ -9,8 +9,9 @@
 // rwmedia protocol (studio/player-state.ts owns it). Nothing outside the
 // stage touches the element.
 import { createEffect, createRoot, createSignal, For, on, Show } from "solid-js";
-import { film, mmss, sceneAt, seek, timecode } from "../state/film";
+import { film, mmss, sceneAt, seek } from "../state/film";
 import { pinnedWords, readout, settings } from "../state/settings";
+import { handCount, handWords } from "../state/pins";
 import { ui } from "../state/ui";
 import { addNote, makeFilm, manualFor, setMode, stopJob } from "../shell/actions";
 import { COMMANDS } from "../shell/commands";
@@ -20,7 +21,7 @@ import { finishText, jobFor, lastJobFor } from "../state/jobs";
 import { isPreview, pending } from "../engine";
 import { frameArt } from "../ui/art";
 import { I, IB } from "../ui/icons";
-import { attachVideo, playing, refreshSource, sessionClip, shuttle, source, speed, toggle } from "./player-state";
+import { attachVideo, clock, playing, refreshSource, sessionClip, shuttle, source, speed, toggle } from "./player-state";
 import { autoClip } from "./SessionClips";
 import { bindPreview, ClipStrip, Lanes, LayerPreview, Ruler, WarmFilter } from "./Finish";
 
@@ -339,12 +340,12 @@ function Readout(props: { narrow: boolean }) {
       }
     >
       <div class="ro">
-        <Show when={pinnedWords().length} fallback={<span class="faint">Nothing set by hand yet: change a control in a dock and it is locked</span>}>
+        <Show when={pinnedWords().length + handCount()} fallback={<span class="faint">Nothing set by hand yet: change a control in a dock and it is locked</span>}>
           <span class="lk">
             <I n="lock" s="xs" />
-            {pinnedWords().length} set by you
+            {pinnedWords().length + handCount()} set by you
           </span>
-          <For each={pinnedWords()}>
+          <For each={[...pinnedWords(), ...handWords()]}>
             {(w) => (
               <>
                 <i>·</i>
@@ -380,7 +381,7 @@ export function PlayerBar(props: { narrow: boolean }) {
       <Scrub />
       <div class="trow">
         <span class="tc num">
-          {timecode(film.playhead)} <small>/ {timecode(film.total)}</small>
+          {clock(film.playhead)} <small>/ {clock(film.total)}</small>
         </span>
         <span class="snav">
           <IB n="list" title="Scenes (Ctrl+Alt+S)" onClick={() => COMMANDS["dock.scenes"].run()} />
@@ -402,9 +403,9 @@ export function PlayerBar(props: { narrow: boolean }) {
           <IB n="last" title="Go to end (End)" onClick={() => COMMANDS["play.last"].run()} />
         </div>
         <span class="grow" />
-        <button type="button" class="tbn pl" title="Add a note at the playhead (N)" onClick={addNote}>
+        <button type="button" class="tbn pl" title="Add a note at the playhead (N)" aria-label="Add note" aria-keyshortcuts="N" onClick={addNote}>
           <I n="noteadd" s="s" />
-          Add note <span class="kbd">N</span>
+          <span class="tbn-t">Add note</span> <span class="kbd">N</span>
         </button>
         <IB n="loop" title="Loop the scene (with the native player)" onClick={() => void pending.transport("loop")} />
         <IB n="vol" title="Volume (with the native player)" onClick={() => void pending.transport("volume")} />

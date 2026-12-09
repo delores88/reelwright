@@ -69,10 +69,16 @@ pub fn watch(app: tauri::AppHandle) {
 }
 
 /// Emit `timeline-changed` when the film's edit changed outside the app since it was last seen
-/// (the edit before that change is kept as a version, so Undo takes it back).
+/// (the edit before that change is kept as a version, so Undo takes it back), and
+/// `rw-kept-by-hand` when that change touched values the user set by hand: those it changed
+/// unasked are put back, and items holding some that it took away are named (docs/TIMELINE.md
+/// section 2).
 fn notice(app: &tauri::AppHandle, path: &str, film: &Path) {
-    if let Some(revision) = timeline::changed_outside(film) {
-        let _ = app.emit("timeline-changed", serde_json::json!({ "path": path, "revision": revision }));
+    if let Some(o) = timeline::outside_change(film) {
+        let _ = app.emit("timeline-changed", serde_json::json!({ "path": path, "revision": o.revision }));
+        if !o.by_hand.is_empty() {
+            let _ = app.emit("rw-kept-by-hand", serde_json::json!({ "path": path, "kept": o.by_hand.kept, "replaced": o.by_hand.replaced }));
+        }
     }
 }
 
@@ -109,6 +115,14 @@ pub async fn timeline_save(app: tauri::AppHandle, path: String, timeline: Timeli
     admitted(work::EDIT, move || timeline::save(&film, &timeline, &base)).await
 }
 
+/// What the film's chat recorded about a file it made from an original (`<file>.made.json`), so the
+/// inspector can name the original and put the clip back on it; null for any other file.
+#[tauri::command]
+pub async fn timeline_made(app: tauri::AppHandle, path: String, source: String) -> Result<Option<timeline::made::Made>, StudioError> {
+    let film = intake::film_dir(&library_root(&app)?, &path)?;
+    blocking(move || Ok(timeline::made::made(&film, &source))).await
+}
+
 /// Start the edit from the chat's clips, the assets, or nothing (the edit before is kept as a version).
 #[tauri::command]
 pub async fn timeline_new(app: tauri::AppHandle, path: String, from: Start) -> Result<Opened, StudioError> {
@@ -124,7 +138,7 @@ pub async fn timeline_new(app: tauri::AppHandle, path: String, from: Start) -> R
 /// Render the saved edit: a preview for the player, or a final file in out/. Progress comes as
 /// `timeline-progress { path, quality, pct }`; returns the output, film-relative.
 #[tauri::command]
-pub async fn timeline_render(app: tauri::AppHandle, path: String, quality: Quality, format: Option<Format>) -> Result<String, StudioError> {
+pub async fn timeline_render(app: tauri::AppHandle, path: String, quality: Quality, format: Option<Format>, gpu: Option<bool>) -> Result<String, StudioError> {
     let film = opened(&app, &path)?;
     let places = places(&app);
     let emitter = app.clone();
@@ -139,7 +153,9 @@ pub async fn timeline_render(app: tauri::AppHandle, path: String, quality: Quali
             Quality::Preview => "preview",
             Quality::Final => "final",
         };
-        render::render(&ffmpeg, &film, &t, quality, format.unwrap_or_default(), |pct| {
+        // A final goes on the graphics card only when asked (Use the graphics card); a preview
+        // uses it whenever it works.
+        render::render_on(&ffmpeg, &film, &t, quality, format.unwrap_or_default(), gpu.unwrap_or(false), |pct| {
             let _ = emitter.emit("timeline-progress", serde_json::json!({ "path": path, "quality": q, "pct": pct }));
         })
     })
@@ -162,7 +178,12 @@ pub async fn timeline_export(app: tauri::AppHandle, path: String, to: Kind) -> R
 #[tauri::command]
 pub async fn timeline_import(app: tauri::AppHandle, path: String, file: String) -> Result<Opened, StudioError> {
     let film = opened(&app, &path)?;
-    admitted(work::EDIT, move || interchange::import(&film, &file)).await
+    let places = places(&app);
+    admitted(work::EDIT, move || {
+        let probe = prober(ffmpeg_in(&places, &film));
+        interchange::import(&film, &file, probe)
+    })
+    .await
 }
 
 /// Put the newest kept version of the edit back.

@@ -95,15 +95,34 @@ export const timeline = {
   save: (path: string, timeline: Timeline, base: Revision) => call<{ revision: Revision }>("timeline_save", { path, timeline, base }),
   create: (path: string, from: NewFrom) => call<TimelineDoc>("timeline_new", { path, from }),
   /** The output path, film-relative; progress arrives as `timeline-progress`. */
-  render: (path: string, quality: "preview" | "final", format: Format) => call<string>("timeline_render", { path, quality, format }),
+  /** `gpu`: save a final on the graphics card where it keeps the picture (Use the graphics card). Previews use the card on their own. */
+  render: (path: string, quality: "preview" | "final", format: Format, gpu = false) => call<string>("timeline_render", { path, quality, format, gpu }),
   /** The written file, film-relative, in out/. */
   export: (path: string, to: Interchange) => call<string>("timeline_export", { path, to }),
   /** `file` is a .otio, .fcpxml, .xml or .edl inside the film. */
   import: (path: string, file: string) => call<TimelineDoc>("timeline_import", { path, file }),
   undo: (path: string) => call<TimelineDoc>("timeline_undo", { path }),
+  /** What the film's chat recorded about a file it made from an original (`<file>.made.json`), or null. */
+  made: (path: string, source: string) => call<Made | null>("timeline_made", { path, source }),
   onChanged: (handler: (e: { path: string; revision: Revision }) => void): Promise<UnlistenFn> => listen<{ path: string; revision: Revision }>("timeline-changed", (m) => handler(m.payload)),
   onProgress: (handler: (pct: number) => void): Promise<UnlistenFn> => listen<{ pct: number }>("timeline-progress", (m) => handler(m.payload.pct)),
+  /** The app kept values the user set by hand when the film's chat changed them unasked (te-ai-settings). */
+  onKept: (handler: (e: KeptByHand) => void): Promise<UnlistenFn> => listen<KeptByHand>("rw-kept-by-hand", (m) => handler(m.payload)),
 };
+
+/** `rw-kept-by-hand`: each value the chat wrote over a path set by hand, which the app kept, and
+ * the items with values set by hand that the chat's write took away (a clip with its sound is one). */
+export interface KeptByHand {
+  path: string;
+  kept: { item: string; field: string; value: unknown }[];
+  replaced?: { item: string; kind: string; fields: string[] }[];
+}
+
+/** A file the film's chat made from an original in the film (docs/SETTINGS.md): which, and what it did. */
+export interface Made {
+  from: string;
+  what: string;
+}
 
 /** True when a refusal is the stale-revision one (the file changed since it was read). */
 export function isStale(e: unknown): boolean {

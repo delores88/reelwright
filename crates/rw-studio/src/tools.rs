@@ -12,7 +12,7 @@
 //! 2. `engine.json` in the app's settings folder (`{"voice": "D:\\...\\rw-voice.exe", ...}`);
 //! 3. signed first-launch component paths for models and FFmpeg, then the installer's `bin\` and `models\` folders beside the app's resources;
 //! 4. beside `reelwright.exe`;
-//! 5. the developer builds on Ben's laptop, exactly the files the S9
+//! 5. the developer builds on the development laptop, exactly the files the S9
 //!    acceptance run used (`spikes/s9-core/acceptance.json`): the shared
 //!    `DeloresStudio\target` folder and `D:\RestockingExplainer-tts`;
 //! 6. `ffmpeg.exe` only: the `PATH`.
@@ -46,7 +46,7 @@ pub struct Places {
     /// `%LOCALAPPDATA%`, `%APPDATA%`: for the developer builds and the Codex CLI.
     pub local_app_data: Option<PathBuf>,
     pub app_data: Option<PathBuf>,
-    /// Look in the developer builds on Ben's laptop too (rule 6).
+    /// Look in the developer builds on the development laptop too (rule 6).
     pub developer: bool,
 }
 

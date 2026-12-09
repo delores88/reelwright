@@ -6,8 +6,38 @@ import { createEffect, createRoot, on } from "solid-js";
 import { createStore } from "solid-js/store";
 import { inTauri, isPreview, mediaUrl, studio, type LogProfile } from "../engine";
 import { film } from "./film";
-import { loadMade } from "./assets";
+import { loadMade, setMade } from "./assets";
 import { sessionClip } from "../studio/player-state";
+import { gradeShown, neutralColor, tables, type ColorFx } from "./grade";
+import { useCard } from "./card";
+
+/** The 0.8.0 sound tools (rw_studio::effects::audio): heard once saved. */
+export interface AudioFx {
+  cleanup: number;
+  highpass: number;
+  low_db: number;
+  mid_db: number;
+  high_db: number;
+  compress: number;
+  deess: number;
+}
+/** A blurred box: fractions of the frame from the top left, times on the clip (end <= start is the whole clip). */
+export interface BlurBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  start: number;
+  end: number;
+  strength: number;
+}
+/** The 0.8.0 fixes (rw_studio::effects::motion). */
+export interface MotionFx {
+  stabilize: number;
+  speed: number;
+  smooth: boolean;
+  blur: BlurBox[];
+}
 
 export interface Edits {
   start: number | null;
@@ -23,6 +53,13 @@ export interface Edits {
   loudness: number | null;
   /** Convert log footage to normal Rec.709 color first (rw_studio::logfootage). */
   log: LogProfile | null;
+  color: ColorFx;
+  audio: AudioFx;
+  motion: MotionFx;
+  /** Encode on the graphics card when it can. */
+  gpu: boolean;
+  /** The paths the user set by hand (state/byhand.ts); the rest the film's chat may set. */
+  set_by_hand: string[];
 }
 /** A title, text or logo over the picture (0.5.3). Times are on the clip; size 1 is the default. */
 export interface UiLayer {
@@ -50,15 +87,34 @@ export const FORMATS: { id: Format; label: string; note: string }[] = [
 ];
 const LOOK = { exposure: 0, contrast: 0, saturation: 0, warmth: 0 };
 const SOUND = { gain_db: 0, mute: false, fade_in: 0, fade_out: 0, loudness: null as number | null };
-const NONE: Edits = { start: null, end: null, ...LOOK, ...SOUND, log: null };
+const AUDIO: AudioFx = { cleanup: 0, highpass: 0, low_db: 0, mid_db: 0, high_db: 0, compress: 0, deess: 0 };
+/** The Voice preset, the same numbers as rw_studio::effects::audio::Audio::voice, with loudness at -16 LUFS. */
+export const VOICE: AudioFx = { cleanup: 0.35, highpass: 80, low_db: -2, mid_db: 2, high_db: 3, compress: 0.5, deess: 0.3 };
+const MOTION = (): MotionFx => ({ stabilize: 0, speed: 1, smooth: false, blur: [] });
+const none = (): Edits => ({ start: null, end: null, ...LOOK, ...SOUND, log: null, color: neutralColor(), audio: { ...AUDIO }, motion: MOTION(), gpu: useCard(), set_by_hand: [] });
+/** Edits that change nothing (a clip as it was made). */
+export const noEdits = none;
+
+let byApp = false;
+/** A change the app makes itself (log footage found by its camera file): not one the user set by hand. */
+export function appSet(change: () => void) {
+  byApp = true;
+  try {
+    change();
+  } finally {
+    byApp = false;
+  }
+}
+/** The change being made now is the app's own (see appSet). */
+export const appSetting = () => byApp;
 export const LOGS: { id: LogProfile | null; label: string }[] = [
   { id: null, label: "Not log (normal color)" },
   { id: "slog3_cine", label: "S-Log3 / S-Gamut3.Cine" },
   { id: "slog3", label: "S-Log3 / S-Gamut3" },
 ];
 
-export const [fin, setFin] = createStore<{ edits: Edits; format: Format; levels: number[]; busy: boolean; pct: number; note: string | null; clip: string | null; layers: UiLayer[]; sel: string | null; size: { w: number; h: number } }>({
-  edits: { ...NONE },
+export const [fin, setFin] = createStore<{ edits: Edits; format: Format; levels: number[]; busy: boolean; pct: number; note: string | null; clip: string | null; layers: UiLayer[]; sel: string | null; size: { w: number; h: number }; blurSel: number | null; gpuOk: boolean }>({
+  edits: none(),
   format: "h264",
   levels: [],
   busy: false,
@@ -68,6 +124,8 @@ export const [fin, setFin] = createStore<{ edits: Edits; format: Format; levels:
   layers: [],
   sel: null,
   size: { w: 1920, h: 1080 },
+  blurSel: null,
+  gpuOk: false,
 });
 
 let seq = 0;
@@ -100,14 +158,40 @@ export function removeLayer(id: string) {
 export const selLayer = () => fin.layers.find((l) => l.id === fin.sel) ?? null;
 const shown = () => fin.layers.filter((l) => !l.hidden && l.end > l.start && (l.kind !== "logo" || l.file));
 
-export const lookChanged = () => fin.edits.exposure !== 0 || fin.edits.contrast !== 0 || fin.edits.saturation !== 0 || fin.edits.warmth !== 0;
-export const soundChanged = () => fin.edits.gain_db !== 0 || fin.edits.mute || fin.edits.fade_in > 0 || fin.edits.fade_out > 0 || fin.edits.loudness !== null;
+/** The 0.5.3 sliders the player previews with CSS. */
+const baseLook = () => fin.edits.exposure !== 0 || fin.edits.contrast !== 0 || fin.edits.saturation !== 0 || fin.edits.warmth !== 0;
+/** Any 0.8.0 color tool. */
+export const colorChanged = () => JSON.stringify(fin.edits.color) !== JSON.stringify(neutralColor());
+export const lookChanged = () => baseLook() || colorChanged();
+export const audioChanged = () => JSON.stringify(fin.edits.audio) !== JSON.stringify(AUDIO);
+export const soundChanged = () => fin.edits.gain_db !== 0 || fin.edits.mute || fin.edits.fade_in > 0 || fin.edits.fade_out > 0 || fin.edits.loudness !== null || audioChanged();
+export const fixChanged = () => fin.edits.motion.stabilize > 0 || fin.edits.motion.speed !== 1 || fin.edits.motion.blur.length > 0;
 export const trimmed = () => fin.edits.start !== null || fin.edits.end !== null;
 // Saving a master of an unchanged clip is a change of its own.
-export const anyChange = () => lookChanged() || soundChanged() || trimmed() || shown().length > 0 || fin.format !== "h264" || fin.edits.log !== null;
+export const anyChange = () => lookChanged() || soundChanged() || fixChanged() || trimmed() || shown().length > 0 || fin.format !== "h264" || fin.edits.log !== null;
 
-export const resetLook = () => setFin("edits", { ...LOOK });
-export const resetSound = () => setFin("edits", { ...SOUND });
+export const resetLook = () => setFin("edits", { ...LOOK, color: neutralColor() });
+export const resetSound = () => setFin("edits", { ...SOUND, audio: { ...AUDIO } });
+export const resetFix = () => setFin("edits", "motion", MOTION());
+/** The Voice preset: clean, clear speech at -16 LUFS. */
+export const applyVoice = () => setFin("edits", { audio: { ...VOICE }, loudness: -16 });
+export const voiceSet = () => JSON.stringify(fin.edits.audio) === JSON.stringify(VOICE);
+
+/**
+ * Add a blur box at the playhead, for three seconds (or to the end of the clip). `now`, `lo` and
+ * `hi` are on the clip's own clock: the player's time here, the source time on a timeline clip.
+ */
+export function addBlur(now = film.playhead, lo = 0, hi = film.total || 0) {
+  const t = Math.max(lo, hi ? Math.min(now, Math.max(lo, hi - 0.5)) : now);
+  const end = hi ? Math.min(hi, t + 3) : t + 3;
+  setFin("edits", "motion", "blur", (b) => [...b, { x: 0.38, y: 0.32, w: 0.24, h: 0.3, start: t, end, strength: 1 }]);
+  setFin("blurSel", fin.edits.motion.blur.length - 1);
+}
+export const updateBlur = (i: number, patch: Partial<BlurBox>) => setFin("edits", "motion", "blur", i, patch);
+export function removeBlur(i: number) {
+  setFin("edits", "motion", "blur", (b) => b.filter((_, j) => j !== i));
+  setFin("blurSel", null);
+}
 const inClip = (t: number) => Math.max(0, Math.min(film.total || t, t));
 export const setIn = (t: number) => {
   if (film.total && inClip(t) >= film.total - 0.1) return;
@@ -120,11 +204,18 @@ export const clearTrim = () => setFin("edits", { start: null, end: null });
 export function lookFilter(): string {
   const e = fin.edits;
   if (!lookChanged()) return "";
+  if (!baseLook()) return gradeShown(e.color) ? "url(#rw-grade)" : "";
   const k = Math.pow(2, e.exposure);
   const parts = [`brightness(${k.toFixed(3)})`, `contrast(${(1 + e.contrast / 2).toFixed(3)})`, `saturate(${(1 + e.saturation).toFixed(3)})`];
   if (e.warmth !== 0) parts.push("url(#rw-warm)");
+  // 0.8.0: wheels, curves, tone and white balance, after the sliders (state/grade.ts).
+  if (gradeShown(e.color)) parts.push("url(#rw-grade)");
   return parts.join(" ");
 }
+/** The grade's lookup tables for the player's SVG filter. */
+export const gradeTables = () => tables(fin.edits.color);
+/** The player's speed for the Fix group's speed (the sound keeps its pitch). */
+export const previewRate = () => Math.min(4, Math.max(0.25, fin.edits.motion.speed || 1));
 /** The warmth matrix's red and blue scale. */
 export const warmScale = () => ({ r: 1 + 0.12 * fin.edits.warmth, b: 1 - 0.12 * fin.edits.warmth });
 /** The player's volume for the sound settings (a boost above 0 dB is heard once saved). */
@@ -155,7 +246,7 @@ export async function saveVersion(): Promise<string | null> {
         layers.push({ file: l.file, x, y, w, h, start: l.start, end: l.end, anim: l.anim, opacity: l.opacity });
       } else layers.push({ png: layerPng(l, W, H), start: l.start, end: l.end, anim: l.anim, opacity: 1 });
     }
-    const rel = await studio.finishClip(film.path, c.path, { ...fin.edits, layers, format: fin.format });
+    const rel = await studio.finishClip(film.path, c.path, { ...fin.edits, gpu: useCard(), layers, format: fin.format });
     await loadMade(film.path);
     const m = await import("../studio/SessionClips");
     await m.playClip({ path: rel, title: rel.split("/").pop() ?? rel, kind: "video", bytes: 0, modified_ms: Date.now(), pinned: false, final_artifact: false, changed: true, order: null });
@@ -190,12 +281,17 @@ createRoot(() => {
     on(sessionClip, (c) => {
       const key = c ? `${c.film}|${c.path}` : null;
       if (key === fin.clip) return;
-      setFin({ clip: key, edits: { ...NONE }, levels: [], note: null, pct: 0, layers: [], sel: null });
+      setFin({ clip: key, edits: none(), levels: [], note: null, pct: 0, layers: [], sel: null, blurSel: null });
       if (!c || (!inTauri() && !isPreview())) return;
       // Log footage (from its camera sidecar) is converted to normal color by default.
       void studio
         .harnessMedia(c.film, c.path)
-        .then((m) => fin.clip === key && m.log && setFin("edits", "log", m.log))
+        .then(({ log }) => fin.clip === key && log && appSet(() => setFin("edits", "log", log)))
+        .catch(() => {});
+      // Whether Save can encode on the graphics card (asked once per film).
+      void studio
+        .harnessGpu(c.film)
+        .then((ok) => fin.clip === key && setFin("gpuOk", ok))
         .catch(() => {});
       void studio
         .clipLevels(c.film, c.path)
@@ -209,6 +305,8 @@ createRoot(() => {
     setTimeout(() => {
       void import("./film").then(({ setFilm }) => {
         setFilm({ scenes: [], chapters: [] });
+        // A LUT the film's chat made, for the Look dock's LUT picker.
+        if (film.path) setMade(film.path, [{ path: "assets/teal-and-orange.cube", title: "teal-and-orange.cube", kind: "file", bytes: 1_062_000, modified_ms: Date.now(), pinned: false, final_artifact: false, changed: false, order: null }]);
         void import("../studio/player-state").then((m) => {
           m.setSessionClip({ film: film.path ?? "", path: "out/reelwright-launch-16x9.mp4", title: "reelwright-launch-16x9.mp4", url: "/preview-clip.mp4" });
           m.refreshSource();

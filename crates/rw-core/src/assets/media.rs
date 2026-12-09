@@ -425,3 +425,120 @@ pub(super) fn extract(
     fields["warnings"] = json!(warnings);
     Ok(fields)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ffmpeg 7.1's and 9.0.2's own words for the same files. 9.x indents metadata and side data
+    /// one level less, spells the rotation "Display Matrix", and nests a MOV's streams under a
+    /// stream group when it has a timecode track (camera files do).
+    const ROTATED_71: &str = r#"Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'rot.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2avc1mp41
+    encoder         : Lavf63.1.102
+  Duration: 00:00:02.00, start: 0.000000, bitrate: 126 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(progressive), 96x64 [SAR 1:1 DAR 3:2], 45 kb/s, 12 fps, 12 tbr, 12288 tbn (default)
+      Metadata:
+        handler_name    : VideoHandler
+        vendor_id       : [0][0][0][0]
+        encoder         : Lavc63.1.102 libx264
+      Side data:
+        displaymatrix: rotation of 90.00 degrees
+  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, mono, fltp, 70 kb/s (default)
+      Metadata:
+        handler_name    : SoundHandler
+        vendor_id       : [0][0][0][0]
+Stream mapping:
+"#;
+    const ROTATED_902: &str = r#"Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'rot.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2avc1mp41
+    encoder         : Lavf63.1.102
+  Duration: 00:00:02.00, start: 0.000000, bitrate: 126 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(progressive), 96x64 [SAR 1:1 DAR 3:2], 45 kb/s, 12 fps, 12 tbr, 12288 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      encoder         : Lavc63.1.102 libx264
+    Side data:
+      Display Matrix: rotation of 90.00 degrees
+  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, mono, fltp, 70 kb/s (default)
+    Metadata:
+      handler_name    : SoundHandler
+Stream mapping:
+"#;
+    const TIMECODE_TRACK_902: &str = r#"Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'tc.mov':
+  Metadata:
+    major_brand     : qt  
+    minor_version   : 512
+    compatible_brands: qt  
+    encoder         : Lavf63.1.102
+  Duration: 00:00:01.00, start: 0.000000, bitrate: 82 kb/s
+  Stream group #0:0[0x2]: Track Reference:
+    Stream #0:0[0x1]: Video: h264 (High) (avc1 / 0x31637661), yuv420p(progressive), 96x64 [SAR 1:1 DAR 3:2], 68 kb/s, 29.97 fps, 29.97 tbr, 30k tbn (default)
+      Metadata:
+        handler_name    : VideoHandler
+        vendor_id       : FFMP
+        encoder         : Lavc63.1.102 libx264
+        timecode        : 01:00:00;00
+    Stream #0:1[0x2](eng): Data: none (tmcd / 0x64636D74), 0 kb/s
+      Metadata:
+        handler_name    : TimeCodeHandler
+        timecode        : 01:00:00;00
+At least one output file must be specified
+"#;
+
+    #[test]
+    fn reads_ffmpeg_7_and_9_descriptions() {
+        for log in [ROTATED_71, ROTATED_902] {
+            let p = parse_probe(log).unwrap();
+            assert_eq!(
+                (
+                    p.duration_ms,
+                    p.width,
+                    p.height,
+                    p.fps,
+                    p.rotation,
+                    p.has_video,
+                    p.has_audio,
+                    p.still
+                ),
+                (
+                    Some(2000),
+                    Some(96),
+                    Some(64),
+                    Some(12.0),
+                    Some(270.0),
+                    true,
+                    true,
+                    false
+                )
+            );
+        }
+        let p = parse_probe(TIMECODE_TRACK_902).unwrap();
+        assert_eq!(
+            (
+                p.duration_ms,
+                p.width,
+                p.height,
+                p.fps,
+                p.rotation,
+                p.has_video,
+                p.has_audio
+            ),
+            (
+                Some(1000),
+                Some(96),
+                Some(64),
+                Some(29.97),
+                Some(0.0),
+                true,
+                false
+            )
+        );
+    }
+}

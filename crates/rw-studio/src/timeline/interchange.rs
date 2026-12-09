@@ -2,14 +2,16 @@
 //! JSON (`.otio`, which DaVinci Resolve reads and writes), Final Cut Pro FCPXML 1.10, Premiere
 //! Pro's FCP7 XML (`xmeml`) and CMX 3600 EDL (one video track). Media references are absolute
 //! file URLs to the film's files. Import reads `.otio`, FCPXML and xmeml with their video and
-//! audio tracks and dissolves, and an EDL's video events.
+//! audio tracks and dissolves, and an EDL's video events. Source times in OTIO, FCPXML and EDL
+//! are in each file's own timecode when its camera wrote one (ffmpeg's `timecode` tag), as the
+//! other editors read them; Premiere's XML counts from the file's start.
 //!
 //! The other editors put a dissolve centred on a cut, with the outgoing clip running past the cut
 //! and the incoming one starting before it (handles). Reelwright keeps both clips whole and
 //! overlapping for the dissolve, so export picks the cut in the middle of the overlap (an EDL's
 //! dissolve starts at the cut) and import puts the handles back. Times are whole frames at the
 //! edit's rate; 29.97, 23.976 and 59.94 are the NTSC ratios, so they round-trip to the frame.
-use super::{Clip, Image, Item, Marker, Media, Opened, Rate, Timeline, Title, Track, TrackKind, Transition, source_name, source_path, xml::Node};
+use super::{Clip, Image, Item, Marker, Media, Opened, Rate, Timeline, Title, Track, TrackKind, Transition, plain_path, source_name, source_path, xml::Node};
 use crate::{Result, StudioError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -213,13 +215,15 @@ pub fn write_otio(film: &Path, t: &Timeline, name: &str, probed: &Probed) -> Str
                 Item::Clip(c) => {
                     let path = source_path(film, &c.source);
                     let avail = source_frames(t, &c.source, probed) as f64;
-                    let reference = json!({ "OTIO_SCHEMA": "ExternalReference.1", "name": file_name(&c.source), "metadata": {}, "target_url": file_url(&path), "available_range": range(0.0, avail, r) });
+                    // Media time is the file's own timecode, when its camera wrote one.
+                    let tc = start_of(probed, &c.source, rate) as f64;
+                    let reference = json!({ "OTIO_SCHEMA": "ExternalReference.1", "name": file_name(&c.source), "metadata": {}, "target_url": file_url(&path), "available_range": range(tc, avail, r) });
                     let fx = if (c.speed - 1.0).abs() > 1e-9 {
                         json!([{ "OTIO_SCHEMA": "LinearTimeWarp.1", "name": "", "effect_name": "LinearTimeWarp", "metadata": {}, "time_scalar": c.speed }])
                     } else {
                         json!([])
                     };
-                    (reference, s.src_lo(rate), fx)
+                    (reference, tc + s.src_lo(rate), fx)
                 }
                 Item::Image(i) => (
                     json!({ "OTIO_SCHEMA": "ExternalReference.1", "name": file_name(&i.source), "metadata": {}, "target_url": file_url(&source_path(film, &i.source)), "available_range": null }),
@@ -446,12 +450,15 @@ pub fn read_otio(film: &Path, text: &str) -> Result<Timeline> {
                     pending = Some((i, o));
                 }
                 "Clip" => {
-                    let start = otio_frames(child.pointer("/source_range/start_time"), rate);
                     let dur = otio_frames(child.pointer("/source_range/duration"), rate);
                     let reference = child.get("media_reference").or_else(|| {
                         let key = child.get("active_media_reference_key").and_then(Value::as_str).unwrap_or("DEFAULT_MEDIA");
                         child.get("media_references").and_then(|m| m.get(key))
                     });
+                    // Source times are media time: the file's own timecode, which starts at its
+                    // available range's start (Resolve writes the camera's).
+                    let media_start = otio_frames(reference.and_then(|r| r.pointer("/available_range/start_time")), rate);
+                    let start = otio_frames(child.pointer("/source_range/start_time"), rate) - media_start;
                     let speed = child
                         .get("effects")
                         .and_then(Value::as_array)
@@ -712,7 +719,9 @@ pub fn write_fcpxml(film: &Path, t: &Timeline, name: &str, probed: &Probed) -> S
         let has_video = still || m.is_none_or(|m| m.video);
         let has_audio = !still && m.is_none_or(|m| m.audio);
         let dur = if still { "0s".to_owned() } else { fcp_time(source_frames(t, source, probed), rate) };
-        let mut a = Node::new("asset").attr("id", &id).attr("name", stem(source)).attr("start", "0s").attr("duration", dur).attr("hasVideo", has_video as u8).attr("format", if still { "r2" } else { "r1" });
+        // The asset's time is its own timecode, when its camera wrote one.
+        let start = if still { 0 } else { start_of(probed, source, rate) };
+        let mut a = Node::new("asset").attr("id", &id).attr("name", stem(source)).attr("start", fcp_time(start, rate)).attr("duration", dur).attr("hasVideo", has_video as u8).attr("format", if still { "r2" } else { "r1" });
         if has_audio {
             a = a.attr("hasAudio", 1).attr("audioSources", 1).attr("audioChannels", 2).attr("audioRate", t.sample_rate);
         }
@@ -725,7 +734,7 @@ pub fn write_fcpxml(film: &Path, t: &Timeline, name: &str, probed: &Probed) -> S
         let mut n = match s.item {
             Item::Clip(c) => {
                 let mut n = Node::new("asset-clip").attr("ref", &assets[&c.source]).attr("offset", fcp_time(offset, rate)).attr("name", stem(&c.source));
-                let start = s.src_lo(rate).round() as i64;
+                let start = s.src_lo(rate).round() as i64 + start_of(probed, &c.source, rate);
                 n = n.attr("start", fcp_time(start, rate)).attr("duration", fcp_time(dur, rate)).attr("tcFormat", "NDF");
                 if !super::is_image(&c.source) {
                     n = n.attr("srcEnable", if audio { "audio" } else { "video" });
@@ -778,8 +787,12 @@ pub fn write_fcpxml(film: &Path, t: &Timeline, name: &str, probed: &Probed) -> S
                 spine.push((transition(start, end - start), -1, -1, 0));
             }
             if let Some(n) = element(&s, s.lo, None, false) {
-                let local = s.src_lo(rate).round() as i64;
-                spine.push((n, s.lo, s.hi, if matches!(s.item, Item::Clip(_)) { local } else { 0 }));
+                // The element's local time starts at its start (in its asset's timecode).
+                let local = match s.item {
+                    Item::Clip(c) => s.src_lo(rate).round() as i64 + start_of(probed, &c.source, rate),
+                    _ => 0,
+                };
+                spine.push((n, s.lo, s.hi, local));
             }
             pos = s.hi;
         }
@@ -1113,11 +1126,14 @@ fn xml_rate(rate: Rate) -> Node {
     Node::new("rate").child(Node::text("timebase", rate.timebase())).child(Node::text("ntsc", if rate.ntsc() { "TRUE" } else { "FALSE" }))
 }
 
-/// Premiere's file URL: `file://localhost/C%3a/...`.
+/// Premiere's file URL: `file://localhost/C%3a/...`, or `file://server/share/...` for a share.
 fn premiere_url(path: &Path) -> String {
-    let plain = path.to_string_lossy().replace('\\', "/");
-    let mut s = String::from("file://localhost/");
-    for c in plain.trim_start_matches('/').chars() {
+    let plain = plain_path(path).to_string_lossy().replace('\\', "/");
+    let (mut s, rest) = match plain.strip_prefix("//") {
+        Some(share) => (String::from("file://"), share),
+        None => (String::from("file://localhost/"), plain.trim_start_matches('/')),
+    };
+    for c in rest.chars() {
         match c {
             'A'..='Z' | 'a'..='z' | '0'..='9' | '/' | '-' | '_' | '.' | '~' => s.push(c),
             ':' => s.push_str("%3a"),
@@ -1393,11 +1409,78 @@ fn tc_frames(tc: &str, rate: Rate, drop: bool) -> Option<i64> {
     Some(frames)
 }
 
+/// The timecode in a line of ffmpeg's description of a file (`timecode        : 01:00:00:00`).
+pub(super) fn timecode_tag(line: &str) -> Option<String> {
+    let tc = line.trim().strip_prefix("timecode")?.trim_start().strip_prefix(':')?.trim();
+    let parts: Vec<&str> = tc.split([':', ';', '.']).collect();
+    (parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))).then(|| tc.to_owned())
+}
+
+/// Where a file's own time starts, in frames at the edit's rate, for OTIO and FCPXML (times in
+/// seconds): its camera's start timecode counted at the file's own rate. A rate within 0.01 of
+/// the edit's is the edit's (ffmpeg prints 23.976 as 23.98).
+fn media_start(m: &Media, rate: Rate) -> Option<i64> {
+    let own = m.fps.filter(|f| *f > 0.0 && (f - rate.fps()).abs() >= 0.01).map(Rate::of).unwrap_or(rate);
+    let frames = tc_frames(m.timecode.as_deref()?, own, false)?;
+    Some(rate.frames(own.seconds(frames)))
+}
+
+/// A file's start timecode as an EDL writes it: the same label (hours, minutes, seconds,
+/// frames) counted at the edit's rate, since an EDL has one rate for all its timecode.
+fn media_label(m: &Media, rate: Rate) -> Option<i64> {
+    tc_frames(m.timecode.as_deref()?, rate, false)
+}
+
+/// A source's start in frames at the edit's rate (0 when it has no timecode), for OTIO and
+/// FCPXML exports: other editors read source times in the file's own time.
+fn start_of(probed: &Probed, source: &str, rate: Rate) -> i64 {
+    probed.get(source).and_then(|m| media_start(m, rate)).unwrap_or(0)
+}
+
+/// A source's start timecode label in frames at the edit's rate (0 when it has none), for EDLs.
+fn label_of(probed: &Probed, source: &str, rate: Rate) -> i64 {
+    probed.get(source).and_then(|m| media_label(m, rate)).unwrap_or(0)
+}
+
+/// Where an EDL source's times start (frames at the edit's rate), given the source times the EDL
+/// plays from it (`used`, in and out, read as the camera's timecode is: drop-frame or not).
+/// - The camera's start timecode, when ffmpeg reports one and the times are at or after it; or
+///   a day earlier when they wrap past midnight and then fit in the file.
+/// - Else 0 when the times fit in the file counted from its start (an EDL from a tool that
+///   ignores timecode), or, with the file's length unknown, when they are under an hour.
+/// - Else the earliest time used: the file is taken to start there.
+fn edl_source_start(m: Option<&Media>, used: &[(i64, i64)], rate: Rate) -> i64 {
+    let df = m.and_then(|m| m.timecode.as_deref()).is_some_and(|tc| tc.contains(';'));
+    let hour = tc_frames("01:00:00:00", rate, df).unwrap_or(1).max(1);
+    let first = used.iter().map(|u| u.0).min().unwrap_or(0);
+    let last = used.iter().map(|u| u.1).max().unwrap_or(0);
+    let len = m.filter(|m| m.seconds > 0.0).map(|m| rate.frames(m.seconds));
+    // The used times, counted from `start`, are in the file.
+    let fits = |start: i64| {
+        first >= start
+            && match len {
+                Some(len) => last - start <= len + 1,
+                None => first - start < hour,
+            }
+    };
+    if let Some(start) = m.and_then(|m| media_label(m, rate)) {
+        if first >= start {
+            return start;
+        }
+        if fits(start - 24 * hour) {
+            return start - 24 * hour;
+        }
+    }
+    if fits(0) { 0 } else { first }
+}
+
 /// The edit's first video track as a CMX 3600 EDL. Clip names and whole file paths are in
-/// comments, as Resolve and Premiere read them.
-pub fn write_edl(film: &Path, t: &Timeline, name: &str) -> String {
+/// comments, as Resolve and Premiere read them. The exact rate (29.97 and 30 share a timecode)
+/// rides in a comment of the first event: strict readers allow only TITLE and FCM before it.
+/// Source times are in each file's own timecode, when its camera wrote one.
+pub fn write_edl(film: &Path, t: &Timeline, name: &str, probed: &Probed) -> String {
     let rate = t.rate();
-    let mut s = format!("TITLE: {name}\nFCM: NON-DROP FRAME\n* FPS: {}\n\n", rate.label());
+    let mut s = format!("TITLE: {name}\nFCM: NON-DROP FRAME\n\n");
     let Some(track) = t.tracks.iter().find(|tr| tr.kind == TrackKind::Video) else { return s };
     let mut n = 0;
     let segs = segments(track, rate);
@@ -1408,17 +1491,18 @@ pub fn write_edl(film: &Path, t: &Timeline, name: &str) -> String {
         // An EDL dissolve starts at the cut, so the clip before ends where this one starts.
         let rec_in = seg.at;
         let rec_out = segs.get(k + 1).filter(|next| next.into.is_some() && next.clip().is_some() && next.at < seg.end).map(|next| next.at).unwrap_or(seg.end);
-        let src_in = rate.frames(c.src_in);
-        let src_out = src_in + rec_out - rec_in;
+        let src_in = rate.frames(c.src_in) + label_of(probed, &c.source, rate);
+        // The source side spans the media played: at 2x, twice the record length (M2 gives the speed).
+        let src_out = src_in + ((rec_out - rec_in) as f64 * c.speed).round() as i64;
         let line = |n: i64, reel: &str, how: &str, a: i64, b: i64, c: i64, d: i64| format!("{n:03}  {reel:<8} V     {how:<8} {} {} {} {}\n", tc(a), tc(b), tc(c), tc(d));
-        let source = source_path(film, &c.source).to_string_lossy().replace('\\', "/");
+        let source = plain_path(&source_path(film, &c.source)).to_string_lossy().replace('\\', "/");
         match seg.into {
             Some((start, _, end)) => {
                 let d = end - start;
                 let from = (k > 0).then(|| &segs[k - 1]).filter(|p| p.clip().is_some() && p.end > seg.at);
                 match from.and_then(|p| p.clip().map(|pc| (p, pc))) {
                     Some((p, pc)) => {
-                        let at = rate.frames(pc.src_in) + ((seg.at - p.at) as f64 * pc.speed).round() as i64;
+                        let at = rate.frames(pc.src_in) + label_of(probed, &pc.source, rate) + ((seg.at - p.at) as f64 * pc.speed).round() as i64;
                         s.push_str(&line(n, "AX", "C", at, at, rec_in, rec_in));
                     }
                     None => s.push_str(&line(n, "BL", "C", 0, 0, rec_in, rec_in)),
@@ -1437,7 +1521,11 @@ pub fn write_edl(film: &Path, t: &Timeline, name: &str) -> String {
         if (c.speed - 1.0).abs() > 1e-9 {
             s.push_str(&format!("M2   AX       {:05.1}                {}\n", rate.timebase() as f64 * c.speed, tc(src_in)));
         }
-        s.push_str(&format!("* SOURCE FILE: {source}\n\n"));
+        s.push_str(&format!("* SOURCE FILE: {source}\n"));
+        if n == 1 {
+            s.push_str(&format!("* FPS: {}\n", rate.label()));
+        }
+        s.push('\n');
     }
     s
 }
@@ -1457,23 +1545,31 @@ fn edl_source(film: &Path, name: &str, path: Option<&str>) -> String {
     format!("assets/{name}")
 }
 
-/// Read a CMX 3600 EDL's video events. `fps` is the edit's rate when the EDL doesn't say.
-pub fn read_edl(film: &Path, text: &str, fps: f64) -> Result<Timeline> {
-    let mut fps = fps;
-    for line in text.lines() {
-        if let Some(f) = line.trim().strip_prefix("* FPS:").and_then(|f| f.trim().parse::<f64>().ok()) {
-            fps = f;
+/// Read a CMX 3600 EDL's video events. `fps` is the edit's rate when the EDL doesn't say (a
+/// "* FPS:" comment anywhere does; a drop-frame header means 29.97 or 59.94). `probe` tells each
+/// file's start timecode.
+pub fn read_edl(film: &Path, text: &str, fps: f64, probe: impl Fn(&Path) -> Option<Media>) -> Result<Timeline> {
+    let drop = text.lines().any(|l| l.trim().eq_ignore_ascii_case("FCM: DROP FRAME"));
+    let said = text.lines().filter_map(|l| l.trim().strip_prefix("* FPS:").and_then(|f| f.trim().parse::<f64>().ok())).next_back();
+    let fps = match said {
+        Some(f) => f,
+        // Drop-frame timecode exists only at 29.97 and 59.94.
+        None if drop && !Rate::of(fps).ntsc() => {
+            if fps > 45.0 { 59.94 } else { 29.97 }
         }
-    }
+        None => fps,
+    };
     let t = Timeline { fps: Rate::of(fps).label(), tracks: Vec::new(), ..Timeline::default() };
     let rate = t.rate();
-    let drop = text.lines().any(|l| l.trim().eq_ignore_ascii_case("FCM: DROP FRAME"));
     struct Event {
         reel: String,
         how: String,
         /// A dissolve or wipe's length in frames ("D    030").
         dur: Option<i64>,
-        tcs: [i64; 4],
+        /// Source in and out as written: they are read in the file's own timecode, below.
+        src: [String; 2],
+        /// Record in and out, in frames.
+        rec: [i64; 2],
         from_name: Option<String>,
         to_name: Option<String>,
         file: Option<String>,
@@ -1505,12 +1601,14 @@ pub fn read_edl(film: &Path, text: &str, fps: f64) -> Result<Timeline> {
         if words.len() < 8 || !words[0].chars().all(|c| c.is_ascii_digit()) {
             continue;
         }
-        let tcs: Vec<i64> = words[words.len() - 4..].iter().filter_map(|w| tc_frames(w, rate, drop)).collect();
-        if tcs.len() != 4 {
+        let tcs = &words[words.len() - 4..];
+        let (Some(rec_in), Some(rec_out)) = (tc_frames(tcs[2], rate, drop), tc_frames(tcs[3], rate, drop)) else { continue };
+        if tcs[..2].iter().any(|w| tc_frames(w, rate, drop).is_none()) {
             continue;
         }
         let dur = (words.len() >= 9).then(|| words[4].parse::<i64>().ok()).flatten();
-        let event = Event { reel: words[1].to_owned(), how: words[3].to_owned(), dur, tcs: [tcs[0], tcs[1], tcs[2], tcs[3]], from_name: None, to_name: None, file: None, speed: None };
+        let src = [tcs[0].to_owned(), tcs[1].to_owned()];
+        let event = Event { reel: words[1].to_owned(), how: words[3].to_owned(), dur, src, rec: [rec_in, rec_out], from_name: None, to_name: None, file: None, speed: None };
         // Only picture: the track field names V (V, B, AA/V ...).
         if !words[2].contains('V') && words[2] != "B" {
             continue;
@@ -1520,15 +1618,46 @@ pub fn read_edl(film: &Path, text: &str, fps: f64) -> Result<Timeline> {
             _ => events.push((words[0].to_owned(), vec![event])),
         }
     }
-    let mut items: Vec<Pending> = Vec::new();
-    for (_, list) in events {
-        let Some(to) = list.last() else { continue };
-        if to.reel == "BL" || to.reel.eq_ignore_ascii_case("BLACK") {
-            continue;
+    // The record side starts at the edit's start. Resolve and Premiere start theirs at
+    // 01:00:00:00, so the whole hours before the first event are taken off; or, when the first
+    // event is more than ten minutes past the hour (bars and a slate before the hour), all the
+    // time before it.
+    let hour = tc_frames("01:00:00:00", rate, drop).unwrap_or(1).max(1);
+    let ten = tc_frames("00:10:00:00", rate, drop).unwrap_or(1);
+    let first = events.iter().flat_map(|(_, list)| list.iter()).map(|e| e.rec[0]).min().unwrap_or(0);
+    let rec_start = if first - first / hour * hour > ten { first } else { first / hour * hour };
+    // The picture events, each with the file it plays.
+    let played: Vec<(Vec<Event>, String)> = events
+        .into_iter()
+        .filter_map(|(_, list)| {
+            let to = list.last()?;
+            if to.reel == "BL" || to.reel.eq_ignore_ascii_case("BLACK") {
+                return None;
+            }
+            let name = to.to_name.clone().or_else(|| to.from_name.clone()).unwrap_or_else(|| to.reel.clone());
+            let source = edl_source(film, &name, to.file.as_deref());
+            Some((list, source))
+        })
+        .collect();
+    // The source side is in each file's own timecode (a camera's, often the time of day), read
+    // as drop-frame when it says so (`;`), or when the header does and the camera's own timecode,
+    // if known, is drop-frame too. Each file's start, and whether to read its times drop-frame.
+    let mut starts: HashMap<String, (i64, bool)> = HashMap::new();
+    for (_, source) in &played {
+        if !starts.contains_key(source) {
+            let media = probe(&source_path(film, source));
+            let df = drop && media.as_ref().and_then(|m| m.timecode.as_deref()).is_none_or(|tc| tc.contains(';'));
+            let frames = |w: &str| tc_frames(w, rate, df).unwrap_or(0);
+            let used: Vec<(i64, i64)> = played.iter().filter(|(_, s)| s == source).filter_map(|(list, _)| list.last()).map(|e| (frames(&e.src[0]), frames(&e.src[1]))).collect();
+            starts.insert(source.clone(), (edl_source_start(media.as_ref(), &used, rate), df));
         }
-        let name = to.to_name.clone().or_else(|| to.from_name.clone()).unwrap_or_else(|| to.reel.clone());
-        let source = edl_source(film, &name, to.file.as_deref());
-        let [src_in, _src_out, rec_in, rec_out] = to.tcs;
+    }
+    let mut items: Vec<Pending> = Vec::new();
+    for (list, source) in played {
+        let Some(to) = list.last() else { continue };
+        let (start, df) = starts[&source];
+        let src_in = tc_frames(&to.src[0], rate, df).unwrap_or(0) - start;
+        let (rec_in, rec_out) = (to.rec[0] - rec_start, to.rec[1] - rec_start);
         let speed = to.speed.filter(|s| *s > 0.0).unwrap_or(1.0);
         let mut p = Pending { item: Item::Clip(new_clip(source)), at: rec_in as f64, end: rec_out as f64, src: src_in as f64, speed };
         if to.how.starts_with('D') && list.len() == 2 {
@@ -1577,7 +1706,7 @@ pub fn write(film: &Path, t: &Timeline, to: Kind, probed: &Probed) -> String {
         Kind::Otio => write_otio(film, t, &name, probed),
         Kind::Fcpxml => write_fcpxml(film, t, &name, probed),
         Kind::Xml => write_xmeml(film, t, &name, probed),
-        Kind::Edl => write_edl(film, t, &name),
+        Kind::Edl => write_edl(film, t, &name, probed),
     }
 }
 
@@ -1595,17 +1724,23 @@ pub fn export(film: &Path, to: Kind, probe: impl Fn(&Path) -> Option<Media>) -> 
     Ok(rel)
 }
 
-/// Read another editor's file into an edit (not saved). `fps` is used for an EDL, which has none.
-pub fn read(film: &Path, file: &Path, fps: f64) -> Result<Timeline> {
+/// Read another editor's file into an edit (not saved). `fps` is used for an EDL, which has none,
+/// and `probe` for an EDL's files' start timecode.
+pub fn read(film: &Path, file: &Path, fps: f64, probe: impl Fn(&Path) -> Option<Media>) -> Result<Timeline> {
     let bytes = std::fs::read(file).map_err(|e| StudioError::io("Reading the file to import", &e))?;
     let text = String::from_utf8_lossy(&bytes);
     let text = text.trim_start_matches('\u{feff}');
     let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let t = match ext.as_str() {
         "otio" => read_otio(film, text)?,
-        "edl" => read_edl(film, text, fps)?,
+        "edl" => read_edl(film, text, fps, probe)?,
         "fcpxml" | "xml" => {
-            let head = &text[..text.len().min(4096)];
+            // The first 4 KB, cut where a character starts (names needn't be ASCII).
+            let mut cut = text.len().min(4096);
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            let head = &text[..cut];
             if head.contains("<fcpxml") {
                 read_fcpxml(film, text)?
             } else if head.contains("<xmeml") {
@@ -1621,14 +1756,18 @@ pub fn read(film: &Path, file: &Path, fps: f64) -> Result<Timeline> {
 }
 
 /// Import `file` (film-relative) as the film's edit; the edit before is kept as a version.
-pub fn import(film: &Path, file: &str) -> Result<Opened> {
+/// `probe` tells an EDL's files' start timecode.
+pub fn import(film: &Path, file: &str, probe: impl Fn(&Path) -> Option<Media>) -> Result<Opened> {
     if !super::source_ok(file) || Path::new(file).is_absolute() {
         return Err(StudioError::refused("Import a file that is in this film."));
     }
     let fps = super::load(film).ok().and_then(|o| o.timeline).map(|t| t.fps).unwrap_or(30.0);
-    let t = read(film, &film.join(file), fps)?;
+    let t = read(film, &film.join(file), fps, probe)?;
     super::replace(film, t)
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 pub(crate) fn tests_tc(tc: &str, rate: Rate) -> Option<i64> {

@@ -7,11 +7,13 @@
 // on screen is drawn, so long edits stay quick.
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { mediaUrl, studio } from "../engine";
-import type { Timeline, TlClip, TlItem, TlTrack } from "../engine/timeline";
+import { timeline as tlApi, type Made, type Timeline, type TlClip, type TlItem, type TlTrack } from "../engine/timeline";
 import { FORMATS } from "../state/finish";
+import { cardWorks, checkCard, setUseCard, useCard } from "../state/card";
 import { film, setFilm } from "../state/film";
 import { bins, loadAssets, loadMade, made } from "../state/assets";
-import { isCollapsed } from "../state/ui";
+import { isCollapsed, isOpen } from "../state/ui";
+import { markHand } from "../state/pins";
 import {
   bindPlayer,
   canRedo,
@@ -20,6 +22,7 @@ import {
   createEdit,
   ctx,
   ed,
+  edVersion,
   EXPORTS,
   exportEdit,
   importEdit,
@@ -45,6 +48,7 @@ import { chord } from "../shell/commands";
 import { revealFilm } from "../shell/actions";
 import { I } from "../ui/icons";
 import { DockFrame } from "./Docks";
+import { ItemPin, KeptNote } from "./Pin";
 import { playing, refreshSource, sessionClip, setSessionClip, shuttle, toggle } from "./player-state";
 import { frameAt, levelsOf, paint, quant, wavePath } from "./edit/media";
 
@@ -95,7 +99,7 @@ bindPlayer(
   () => sessionClip(),
   async (path, rel, at) => {
     const url = mediaUrl(await studio.harnessMedia(path, rel));
-    setSessionClip({ film: path, path: rel, title: "Edit preview", url, edit: true });
+    setSessionClip({ film: path, path: rel, title: "Edit preview", url, edit: true, fps: view.tl?.fps ?? 30 });
     setFilm("playhead", at);
     refreshSource();
     setTimeout(() => {
@@ -213,15 +217,30 @@ function zoomBy(k: number, anchorT = ph()) {
 const minPps = () => Math.max(0.5, (viewW() - HEAD - 40) / Math.max(10, totalT() * 2));
 const maxPps = () => fpsOf() * 16;
 let scroller: HTMLDivElement | undefined;
+/** What is drawn follows the tracks area as it is: its scroll position and width. A scroll event is
+    not enough: setting scrollLeft to the value it already has fires none, so tracks made anew (the
+    dock opened again, an edit made) kept the last view's position and drew nothing at the start. */
+function syncView() {
+  if (!scroller) return;
+  setScrollX(scroller.scrollLeft);
+  if (scroller.clientWidth) setViewW(scroller.clientWidth);
+}
 function zoomTo(next: number, anchorT: number, anchorX?: number) {
   const p = Math.max(minPps(), Math.min(maxPps(), next));
   const x = anchorX ?? Math.max(0, Math.min(viewW() - HEAD, anchorT * pps() - scrollX()));
   setPps(p);
-  queueMicrotask(() => scroller && (scroller.scrollLeft = Math.max(0, anchorT * p - x)));
+  queueMicrotask(() => {
+    if (!scroller) return;
+    scroller.scrollLeft = Math.max(0, anchorT * p - x);
+    syncView();
+  });
 }
 export function fit() {
-  setPps(Math.max(0.5, Math.min(maxPps(), (viewW() - HEAD - 24) / Math.max(1, totalT()))));
-  if (scroller) scroller.scrollLeft = 0;
+  batch(() => {
+    if (scroller) scroller.scrollLeft = 0;
+    syncView();
+    setPps(Math.max(0.5, Math.min(maxPps(), (viewW() - HEAD - 24) / Math.max(1, totalT()))));
+  });
 }
 
 function onKey(e: KeyboardEvent) {
@@ -614,12 +633,47 @@ function renameMarker(index: number, x: number, y: number) {
     ),
   });
 }
+function renameTrack(id: string, x: number, y: number) {
+  const tr = tl()?.tracks.find((t) => t.id === id);
+  if (!tr) return;
+  openOverlay({
+    x,
+    y,
+    width: 260,
+    render: () => (
+      <div class="edname">
+        <label>Track name</label>
+        <input
+          value={tr.name}
+          maxLength={60}
+          aria-label={`New name for ${tr.name}`}
+          ref={(el) => queueMicrotask(() => el.select())}
+          onKeyDown={(ev) => {
+            if (ev.key === "Enter") {
+              const name = ev.currentTarget.value.trim();
+              closeOverlay();
+              const base = committed();
+              const now = base?.tracks.find((t) => t.id === id);
+              if (base && now && name && name !== now.name) commit(ops.setTrack(base, id, { name }));
+            }
+            if (ev.key === "Escape") closeOverlay();
+          }}
+        />
+        <Show when={tr.kind === "audio"}>
+          <small>Stems are made by name: Dialogue, Music and Effects tracks each export as that stem.</small>
+        </Show>
+      </div>
+    ),
+  });
+}
 function headMenu(e: MouseEvent, tr: TlTrack) {
   const base = tl();
   if (!base) return;
   e.preventDefault();
   const last = base.tracks.filter((t) => t.kind === tr.kind).length < 2;
   contextMenu(e, () => [
+    { label: `Rename ${tr.name}...`, run: () => renameTrack(tr.id, e.clientX, e.clientY) },
+    { sep: true },
     { label: "Add a video track", icon: "plus", run: () => commit(ops.addTrack(base, "video")) },
     { label: "Add an audio track", icon: "plus", run: () => commit(ops.addTrack(base, "audio")) },
     { sep: true },
@@ -658,10 +712,40 @@ function newMenu(el: HTMLElement) {
   );
 }
 function renderMenu(el: HTMLElement) {
-  menuAt(el, () => [{ head: "Render the edit to out/" }, ...FORMATS.map((f) => ({ label: f.label, detail: f.note, run: () => void renderEdit("final", f.id) }))], { width: 380 });
+  const path = ed.path ?? film.path;
+  checkCard(path);
+  menuAt(
+    el,
+    (): MenuItem[] => [
+      { head: "Render the edit to out/" },
+      ...FORMATS.map((f) => ({ label: f.label, detail: f.note, run: () => void renderEdit("final", f.id) })),
+      // The same choice as Finish's checkbox; shown once the card has encoded here.
+      ...(cardWorks(path)
+        ? [{ sep: true }, { label: "Use the graphics card", detail: "H.264 and HEVC on the NVIDIA card; masters and 10-bit H.264 stay on the processor", icon: "chip", checked: useCard(), run: () => setUseCard(!useCard()) }]
+        : []),
+    ],
+    { width: 380 },
+  );
 }
 function exportMenu(el: HTMLElement) {
   menuAt(el, () => [{ head: "Export for another editor (to out/)" }, ...EXPORTS.map((x) => ({ label: x.label, detail: x.note, run: () => void exportEdit(x.to) }))], { width: 360 });
+}
+/** A narrow dock's header keeps one More button: each row opens what its own button opens (Preview runs). */
+function moreMenu(el: HTMLElement, withPreview: boolean) {
+  const has = !!view.tl;
+  menuAt(
+    el,
+    (): MenuItem[] => [
+      ...(withPreview
+        ? [{ label: previewStale() ? "Preview again" : "Preview", detail: "A quick 960 px render, played in the player", disabled: !has || !!ed.rendering, run: () => void renderEdit("preview") }]
+        : []),
+      { label: "Render…", detail: "The finished edit, into the film's out folder", disabled: !has || !!ed.rendering, run: () => renderMenu(el) },
+      { label: "Export…", detail: "For DaVinci Resolve, Final Cut Pro or Premiere Pro", disabled: !has, run: () => exportMenu(el) },
+      { label: "Import a timeline…", detail: ".otio, .fcpxml, .xml or .edl from the film's folder", disabled: !film.path, run: () => importMenu(el) },
+      { label: "New edit…", detail: "From the film's clips or assets, or empty", disabled: !film.path, run: () => newMenu(el) },
+    ],
+    { width: 320 },
+  );
 }
 
 /* ------------------------------------------------------------ drawing */
@@ -914,8 +998,8 @@ function TrackHead(props: { track: TlTrack }) {
     if (base) commit(ops.setTrack(base, t().id, patch));
   };
   return (
-    <div class="edhead" onContextMenu={(e) => headMenu(e, t())} title={`${t().name}: right-click to add or remove tracks`}>
-      <b>{t().name}</b>
+    <div class="edhead" onContextMenu={(e) => headMenu(e, t())} title={`${t().name}: double-click the name to rename it, right-click to add or remove tracks`}>
+      <b onDblClick={(e) => renameTrack(t().id, e.clientX, e.clientY)}>{t().name}</b>
       <span class="grow" />
       <button
         type="button"
@@ -950,9 +1034,14 @@ const POS: [string, string][] = [
 ];
 const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4];
 
+/** An inspector change: the fields it changed are listed as set by hand on the item (state/byhand.ts). */
 function patch(id: string, p: Record<string, unknown>) {
   const base = committed();
-  if (base) commit(ops.setItem(base, id, p));
+  const was = base && (ops.find(base, id)?.item as unknown as Record<string, unknown> | undefined);
+  if (!base || !was) return;
+  const paths = Object.keys(p).filter((k) => JSON.stringify(was[k]) !== JSON.stringify(p[k])).map((k) => `item.${k}`);
+  const next = ops.setItem(base, id, p);
+  commit(next === base ? next : markHand(next, id, paths));
 }
 function setSpeed(id: string, s: number) {
   const base = committed();
@@ -965,15 +1054,34 @@ function setSpeed(id: string, s: number) {
     const after = tr.items[i + 1];
     let out = c.out;
     if (after && c.at + (out - c.in) / s > after.at + EPS) out = c.in + (after.at - c.at) * s;
+    const was = c.speed || 1;
     next = ops.setItem(next, c.id, { speed: s, out });
+    if (was !== s) next = markHand(next, c.id, ["item.speed"]);
   }
   commit(next);
 }
-function Field(props: { label: string; children: JSX.Element; wide?: boolean }) {
+/**
+ * "Use the original": the clip, and its linked sound or picture when it plays the same file, play
+ * the file the chat made this one from again. Set by hand, so the chat doesn't swap it back unasked.
+ */
+function useOriginal(id: string, m: Made) {
+  const base = committed();
+  const f = base && ops.find(base, id);
+  if (!base || !f || f.item.kind !== "clip") return;
+  const was = f.item.source;
+  let next = base;
+  for (const c of [f.item, ops.partner(base, f.item)].filter((x): x is TlClip => !!x && x.source === was)) {
+    next = markHand(ops.setItem(next, c.id, { source: m.from }), c.id, ["item.source"]);
+  }
+  commit(next);
+}
+/** An inspector field; with `pin`, a pin shows while the item's value is set by hand. */
+function Field(props: { label: string; children: JSX.Element; wide?: boolean; pin?: [TlItem, string] }) {
   return (
     <label class="edf" classList={{ wide: props.wide }}>
       <span>{props.label}</span>
       {props.children}
+      <Show when={props.pin}>{(p) => <ItemPin item={p()[0]} path={p()[1]} />}</Show>
     </label>
   );
 }
@@ -984,8 +1092,30 @@ function Inspector() {
     return ops.find(view.tl, ids[0])?.item ?? null;
   });
   const many = () => sel().length > 1;
+  // The selected clip's file, when the film's chat made it from an original (timeline_made).
+  const [chatMade, setChatMade] = createSignal<{ source: string; m: Made } | null>(null);
+  let asked = 0;
+  createEffect(
+    on(
+      () => [ed.path, item()?.kind === "clip" ? (item() as TlClip).source : null, edVersion()] as const,
+      ([path, source]) => {
+        const n = ++asked;
+        if (!path || !source) return setChatMade(null);
+        tlApi.made(path, source).then(
+          (m) => n === asked && setChatMade(m ? { source, m } : null),
+          () => n === asked && setChatMade(null),
+        );
+      },
+    ),
+  );
+  const madeOf = (c: TlClip) => {
+    const x = chatMade();
+    return x && x.source === c.source ? x.m : null;
+  };
   let titleField: HTMLInputElement | undefined;
   createEffect(on(focusTitle, (n) => n && queueMicrotask(() => titleField?.select())));
+  // What the app kept of the user's: the items' fields here, and the clips' look and sound while their docks are closed.
+  const keptHere = () => ["item" as const, ...(isOpen("look") ? [] : ["pic" as const]), ...(isOpen("mixer") ? [] : ["snd" as const])];
   return (
     <div class="edins">
       <Show when={item()} fallback={<span class="faint">{many() ? `${sel().length} items selected. Drag to move them together; Delete removes them.` : "Select a clip, title or picture to change it here."}</span>}>
@@ -998,23 +1128,37 @@ function Inspector() {
                     <I n={ops.trackOf(view.tl!, c().id)?.kind === "audio" ? "sound" : "video"} s="s" />
                     {baseName(c().source)}
                   </span>
+                  <ItemPin item={c()} path="item.source" />
+                  <Show when={madeOf(c())}>
+                    {(m) => (
+                      <span class="edmade" title={`${m().from}: ${m().what}`}>
+                        <span class="ell">
+                          Made by the chat from {baseName(m().from)}: {m().what}
+                        </span>
+                        <button type="button" class="tbn ol sm" onClick={() => useOriginal(c().id, m())}>
+                          Use the original
+                        </button>
+                      </span>
+                    )}
+                  </Show>
                   <span class="edro num" title="The part of the file used">
                     {secs(c().in)} to {secs(c().out)}
                   </span>
                   <span class="edro num">{secs(dur(c()))}</span>
-                  <Field label="Speed">
+                  <Field label="Speed" pin={[c(), "item.speed"]}>
                     <select value={String(c().speed || 1)} onChange={(e) => setSpeed(c().id, Number(e.currentTarget.value))}>
                       <For each={SPEEDS}>{(s) => <option value={String(s)}>{Math.round(s * 100)}%</option>}</For>
                     </select>
                   </Field>
                   <Show when={ops.trackOf(view.tl!, c().id)?.kind === "audio"}>
-                    <Field label="Volume">
+                    <Field label="Volume" pin={[c(), "item.volume_db"]}>
                       <input class="num" type="number" step="1" min="-60" max="12" value={c().volume_db} onChange={(e) => patch(c().id, { volume_db: Math.max(-60, Math.min(12, Number(e.currentTarget.value) || 0)) })} />
                       <i>dB</i>
                     </Field>
                     <button type="button" class="tbn ol sm" onClick={() => patch(c().id, { muted: !c().muted })}>
                       {c().muted ? "Unmute" : "Mute"}
                     </button>
+                    <ItemPin item={c()} path="item.muted" />
                   </Show>
                   <Show when={c().transition_in}>
                     {(tr) => (
@@ -1032,25 +1176,25 @@ function Inspector() {
             <Show when={it().kind === "title" ? (it() as Extract<TlItem, { kind: "title" }>) : null}>
               {(t) => (
                 <>
-                  <Field label="Text" wide>
+                  <Field label="Text" wide pin={[t(), "item.text"]}>
                     <input ref={titleField} value={t().text} onChange={(e) => patch(t().id, { text: e.currentTarget.value })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
                   </Field>
-                  <Field label="Second line" wide>
+                  <Field label="Second line" wide pin={[t(), "item.sub"]}>
                     <input value={t().sub} placeholder="Optional" onChange={(e) => patch(t().id, { sub: e.currentTarget.value })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
                   </Field>
-                  <Field label="Style">
+                  <Field label="Style" pin={[t(), "item.style"]}>
                     <select value={t().style} onChange={(e) => patch(t().id, { style: e.currentTarget.value })}>
                       <option value="title">Title</option>
                       <option value="lower">Lower third</option>
                       <option value="text">Text</option>
                     </select>
                   </Field>
-                  <Field label="Place">
+                  <Field label="Place" pin={[t(), "item.pos"]}>
                     <select value={t().pos} onChange={(e) => patch(t().id, { pos: e.currentTarget.value })}>
                       <For each={POS}>{([v, l]) => <option value={v}>{l}</option>}</For>
                     </select>
                   </Field>
-                  <Field label="Animation">
+                  <Field label="Animation" pin={[t(), "item.anim"]}>
                     <select value={t().anim} onChange={(e) => patch(t().id, { anim: e.currentTarget.value })}>
                       <option value="none">None</option>
                       <option value="fade">Fade</option>
@@ -1067,7 +1211,7 @@ function Inspector() {
                     <I n="image" s="s" />
                     {baseName(m().source)}
                   </span>
-                  <Field label="Opacity">
+                  <Field label="Opacity" pin={[m(), "item.opacity"]}>
                     <input class="num" type="number" min="0" max="100" step="5" value={Math.round(m().opacity * 100)} onChange={(e) => patch(m().id, { opacity: Math.max(0, Math.min(100, Number(e.currentTarget.value) || 0)) / 100 })} />
                     <i>%</i>
                   </Field>
@@ -1075,7 +1219,7 @@ function Inspector() {
               )}
             </Show>
             <Show when={it().kind !== "clip"}>
-              <Field label="Length">
+              <Field label="Length" pin={[it(), "item.duration"]}>
                 <input
                   class="num"
                   type="number"
@@ -1085,7 +1229,8 @@ function Inspector() {
                   onChange={(e) => {
                     const base = committed()!;
                     const v = Math.max(0.1, Number(e.currentTarget.value) || dur(it()));
-                    commit(ops.trim(base, it().id, "end", it().at + v, ctx));
+                    const next = ops.trim(base, it().id, "end", it().at + v, ctx);
+                    commit(next === base ? next : markHand(next, it().id, ["item.duration"]));
                   }}
                 />
                 <i>s</i>
@@ -1094,6 +1239,7 @@ function Inspector() {
           </>
         )}
       </Show>
+      <KeptNote part={keptHere()} />
     </div>
   );
 }
@@ -1158,14 +1304,19 @@ function Toolbar() {
 }
 
 
-/** The dock header's buttons: preview, render, export, import and a new edit. */
+/**
+ * The dock header's buttons: preview, render, export, import and a new edit. In a narrow dock (edit.css's
+ * container queries) Render, Export, Import and New fold into More, then Preview too.
+ */
 function HeadButtons() {
   const has = () => !!view.tl;
+  let preview: HTMLButtonElement | undefined;
   return (
     <div class="edhb" onDblClick={(e) => e.stopPropagation()}>
       <button
         type="button"
-        class="tbn ol edrb"
+        ref={preview}
+        class="tbn ol edrb edprev"
         disabled={!has() || !!ed.rendering}
         title="Render a quick 960 px preview of the edit and play it in the player"
         onClick={() => void renderEdit("preview")}
@@ -1173,20 +1324,30 @@ function HeadButtons() {
         <I n="play" s="xs" />
         <span>{ed.rendering === "preview" ? `Rendering ${Math.round(ed.pct)}%` : previewStale() ? "Preview again" : "Preview"}</span>
       </button>
-      <button type="button" class="tbn ol edrb" disabled={!has() || !!ed.rendering} title="Render the finished edit into the film's out folder" onClick={(e) => renderMenu(e.currentTarget)}>
+      <button type="button" class="tbn ol edrb edfold" disabled={!has() || !!ed.rendering} title="Render the finished edit into the film's out folder" onClick={(e) => renderMenu(e.currentTarget)}>
         <span>{ed.rendering === "final" ? `Rendering ${Math.round(ed.pct)}%` : "Render"}</span>
         <I n="cd" s="xs" />
       </button>
-      <button type="button" class="tbn ol edrb" disabled={!has()} title="Export the edit for DaVinci Resolve, Final Cut Pro or Premiere Pro" onClick={(e) => exportMenu(e.currentTarget)}>
+      <button type="button" class="tbn ol edrb edfold" disabled={!has()} title="Export the edit for DaVinci Resolve, Final Cut Pro or Premiere Pro" onClick={(e) => exportMenu(e.currentTarget)}>
         <span>Export</span>
         <I n="cd" s="xs" />
       </button>
-      <button type="button" class="tbn ol edrb" disabled={!film.path} title="Import a timeline (.otio, .fcpxml, .xml or .edl) from the film's folder" onClick={(e) => importMenu(e.currentTarget)}>
+      <button type="button" class="tbn ol edrb edfold" disabled={!film.path} title="Import a timeline (.otio, .fcpxml, .xml or .edl) from the film's folder" onClick={(e) => importMenu(e.currentTarget)}>
         <span>Import</span>
         <I n="cd" s="xs" />
       </button>
-      <button type="button" class="tbn ol edrb" disabled={!film.path} title="Start a new edit from the film's clips or assets" onClick={(e) => newMenu(e.currentTarget)}>
+      <button type="button" class="tbn ol edrb edfold" disabled={!film.path} title="Start a new edit from the film's clips or assets" onClick={(e) => newMenu(e.currentTarget)}>
         <span>New</span>
+        <I n="cd" s="xs" />
+      </button>
+      <button
+        type="button"
+        class="tbn ol edrb edmore"
+        disabled={!film.path}
+        title="Render, export, import or start a new edit"
+        onClick={(e) => moreMenu(e.currentTarget, !preview?.checkVisibility())}
+      >
+        <span>More</span>
         <I n="cd" s="xs" />
       </button>
     </div>
@@ -1196,11 +1357,16 @@ function HeadButtons() {
 function Body() {
   let root: HTMLDivElement | undefined;
   let fitted: string | null = null;
+  // New tracks start scrolled to the start, whatever the last ones showed.
+  setScrollX(0);
   onMount(() => {
+    syncView();
     const ro = new ResizeObserver(() => scroller && setViewW(scroller.clientWidth));
     if (scroller) ro.observe(scroller);
     onCleanup(() => ro.disconnect());
   });
+  // A narrower edit or a zoom out can pull the scroll position in without a scroll event: read it back.
+  createEffect(on(contentW, () => syncView(), { defer: true }));
   // A newly loaded edit fits the view once.
   createEffect(
     on(

@@ -157,6 +157,48 @@ pub async fn harness_finish(app: tauri::AppHandle, path: String, file: String, e
 }
 
 
+/// The waveform, RGB parade, vectorscope and histogram for the frame of a film file at `at`
+/// seconds, with the Look as it would be saved (0.8.0), at `size` device pixels (a default size
+/// when the app sends none).
+#[tauri::command]
+pub async fn harness_scopes(app: tauri::AppHandle, path: String, file: String, at: f64, edits: rw_studio::finish::Edits, size: Option<rw_studio::effects::scopes::Size>) -> Result<rw_studio::effects::scopes::Scopes, StudioError> {
+    let (film, input) = film_file(&app, &path, &file)?;
+    let ffmpeg = ffmpeg_for(&app, &film)?;
+    let size = size.unwrap_or_default();
+    blocking(move || rw_studio::finish::scopes(&ffmpeg, &film, &input, at, &edits, size).map_err(|e| StudioError::new("scopes", "The scopes could not be read", e.to_string(), "Move the playhead and try again."))).await
+}
+
+/// Whether Save can encode on this PC's graphics card (0.8.0): NVIDIA NVENC through the film's ffmpeg.
+#[tauri::command]
+pub async fn harness_gpu(app: tauri::AppHandle, path: String) -> Result<bool, StudioError> {
+    let film = intake::film_dir(&library_root(&app)?, &path)?;
+    let Ok(ffmpeg) = ffmpeg_for(&app, &film) else { return Ok(false) };
+    blocking(move || Ok(rw_studio::effects::gpu::works(&ffmpeg, "h264_nvenc"))).await
+}
+
+/// The stems the film's edit timeline would give (0.8.0), or none when it has no timeline.
+#[tauri::command]
+pub async fn film_stems_plan(app: tauri::AppHandle, path: String) -> Result<Option<rw_studio::effects::stems::Plan>, StudioError> {
+    let film = intake::film_dir(&library_root(&app)?, &path)?;
+    blocking(move || Ok(rw_studio::effects::stems::timeline(&film).ok().and_then(|t| rw_studio::effects::stems::plan(&t).ok()).filter(|p| !p.stems.is_empty()))).await
+}
+
+/// Write the film's stems (dialogue, music, effects) into out/stems (0.8.0); their paths in the
+/// film. Says which stem it's on as "film-stems" events.
+#[tauri::command]
+pub async fn film_stems(app: tauri::AppHandle, path: String) -> Result<Vec<String>, StudioError> {
+    use tauri::Emitter;
+    let film = intake::film_dir(&library_root(&app)?, &path)?;
+    let ffmpeg = ffmpeg_for(&app, &film)?;
+    admitted(work::EDIT, move || {
+        rw_studio::effects::stems::export(&ffmpeg, &film, |name| {
+            let _ = app.emit("film-stems", serde_json::json!({ "path": path, "stem": name }));
+        })
+        .map_err(|e| StudioError::new("stems", "The stems could not be written", e.to_string(), "Check the edit's audio tracks and try again."))
+    })
+    .await
+}
+
 /// The film's Blender, or why there is none (editable shots need it).
 fn blender_for(app: &tauri::AppHandle, film: &std::path::Path) -> Result<std::path::PathBuf, StudioError> {
     let kit = rw_studio::finishing::toolkit(&crate::studio::places(app), film);

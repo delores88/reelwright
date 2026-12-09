@@ -37,7 +37,11 @@ export const total = (tl: Timeline) => tl.tracks.reduce((m, tr) => tr.items.redu
 
 /** Timecode hh:mm:ss:ff at the timeline's rate (frames counted at the rounded rate, like a non-drop display). */
 export function tc(tl: Timeline | null, t: number): string {
-  const fe = fpsExact(tl?.fps ?? 30);
+  return tcAt(tl?.fps ?? 30, t);
+}
+/** Timecode hh:mm:ss:ff at a rate (the player counts the edit's preview with it, as the Edit dock does). */
+export function tcAt(fps: number, t: number): string {
+  const fe = fpsExact(fps);
   const n = Math.round(Math.max(0, t) * fe);
   const r = Math.round(fe);
   const f = n % r;

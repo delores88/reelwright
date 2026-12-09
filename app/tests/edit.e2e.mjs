@@ -12,6 +12,7 @@
 //   RW_PREVIEW_URL the preview's address (default http://localhost:1479/)
 //   RW_SHOTS       where screenshots go (default tests/out next to this file)
 //   RW_BROWSER     a Playwright channel (default msedge)
+//   RW_THEME       light or dark for the checks that don't pick one (default light)
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -48,7 +49,7 @@ const FRAME = 1 / 30;
 
 const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
 
-async function open(query = "", theme = "light") {
+async function open(query = "", theme = process.env.RW_THEME || "light") {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -105,6 +106,19 @@ async function focusLanes(page) {
   // The keys go to the tracks area, as after a click on it (Tab reaches it too).
   await page.locator(".edtl").focus();
 }
+/** Null when a click at the element's centre reaches it; else what is there instead (drawn over it, clipped, or off the window). */
+const covered = (page, sel) =>
+  page
+    .locator(sel)
+    .first()
+    .evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+      const hit = document.elementFromPoint(x, y);
+      if (hit && (hit === el || el.contains(hit))) return null;
+      const what = hit ? `${hit.tagName.toLowerCase()}${hit.className && typeof hit.className === "string" ? "." + hit.className.trim().split(/\s+/).join(".") : ""}` : "nothing (outside the window)";
+      return `${what} at (${Math.round(x)}, ${Math.round(y)})`;
+    });
 
 /* ------------------------------------------------------------ the checks */
 
@@ -408,6 +422,67 @@ await check("mute A2 and lock V2 from their heads; a locked track does not move"
   return "A2 muted, V2 locked (drag refused, no save), both undone";
 });
 
+await check("rename A1 to Dialogue by double-clicking its name and A2 to Music from its menu; Esc, an empty name and Undo", async () => {
+  const head = (name) => page.locator(".edhead b").filter({ hasText: new RegExp(`^${name}$`) });
+  const field = (name) => page.locator(`.edname input[aria-label="New name for ${name}"]`);
+  const nameOf = (tl, id) => tl.tracks.find((t) => t.id === id).name;
+  // Esc leaves the name alone and saves nothing; so does an emptied name.
+  let r0 = await rev(page);
+  await head("A1").dblclick();
+  await field("A1").waitFor();
+  await page.keyboard.type("Nope");
+  await page.keyboard.press("Escape");
+  await field("A1").waitFor({ state: "detached" });
+  await head("A1").dblclick();
+  await field("A1").waitFor();
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Enter");
+  await field("A1").waitFor({ state: "detached" });
+  await page.waitForTimeout(300);
+  assert((await rev(page)) === r0, "Esc or an empty name saved the edit");
+  assert(nameOf(await disk(page), "A1") === "A1", "A1 was renamed by Esc or an empty name");
+  // Double-click the name, type, Enter: timeline_save writes the new name, the id stays.
+  await head("A1").dblclick();
+  await field("A1").waitFor();
+  const hint = await page.locator(".edname small").innerText();
+  assert(/Dialogue, Music and Effects/.test(hint), `no stems hint on an audio track: ${hint}`);
+  const saves = async () => (await calls(page)).filter((c) => c.cmd === "timeline_save");
+  const s0 = (await saves()).length;
+  await page.keyboard.type("Dialogue");
+  await page.keyboard.press("Enter");
+  let tl = await saved(page, r0);
+  assert(nameOf(tl, "A1") === "Dialogue", `A1 is named ${nameOf(tl, "A1")} in the file`);
+  const sent = await saves();
+  assert(sent.length === s0 + 1 && nameOf(sent.at(-1).args.timeline, "A1") === "Dialogue", "the rename was not one timeline_save carrying the new name");
+  await head("Dialogue").waitFor();
+  // The head's menu renames A2.
+  r0 = await rev(page);
+  await page.locator(".edhead", { has: page.locator("b", { hasText: /^A2$/ }) }).click({ button: "right" });
+  await page.locator(".pop button, .pop [role=menuitem]", { hasText: "Rename A2" }).first().click();
+  await field("A2").waitFor();
+  await page.keyboard.type("Music");
+  await page.keyboard.press("Enter");
+  tl = await saved(page, r0);
+  assert(nameOf(tl, "A2") === "Music" && nameOf(tl, "A1") === "Dialogue", `names in the file: ${tl.tracks.map((t) => t.name)}`);
+  const heads = await page.locator(".edhead b").allInnerTexts();
+  assert(heads.includes("Dialogue") && heads.includes("Music"), `heads: ${heads}`);
+  // Undo takes each rename back through timeline_undo, newest first.
+  const n0 = (await calls(page)).filter((c) => c.cmd === "timeline_undo").length;
+  await focusLanes(page);
+  r0 = await rev(page);
+  await page.keyboard.press("Control+z");
+  tl = await saved(page, r0);
+  assert(nameOf(tl, "A2") === "A2" && nameOf(tl, "A1") === "Dialogue", `after one undo: ${tl.tracks.map((t) => t.name)}`);
+  await head("A2").waitFor();
+  r0 = await rev(page);
+  await page.keyboard.press("Control+z");
+  tl = await saved(page, r0);
+  assert(nameOf(tl, "A1") === "A1", `after two undos A1 is ${nameOf(tl, "A1")}`);
+  await head("A1").waitFor();
+  assert((await calls(page)).filter((c) => c.cmd === "timeline_undo").length === n0 + 2, "timeline_undo was not called twice");
+  return `A1 -> Dialogue (double-click), A2 -> Music (menu), saved; Esc and an empty name saved nothing; two undos put A1 and A2 back`;
+});
+
 await check("add a video track, then remove it from its head's menu", async () => {
   let r0 = await rev(page);
   await page.locator(".edadd button", { hasText: "Video track" }).click();
@@ -434,6 +509,27 @@ await check("the chat edits the file: the dock reloads and keeps the selection",
   const note = await page.locator(".ednote").innerText();
   assert(/chat changed the edit/i.test(note), `note: ${note}`);
   return "title-chat appeared; clip-1 still selected";
+});
+
+await check("Alt-click picks a clip without its sound and opens no menu; Alt pressed alone still opens File", async () => {
+  const b = await box(page, '[data-item="clip-2"]');
+  await page.keyboard.down("Alt");
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height - 8);
+  await page.keyboard.up("Alt");
+  await page.waitForTimeout(300);
+  const sel = await page.locator(".edit.on").evaluateAll((els) => els.map((e) => e.getAttribute("data-item")));
+  const opened = await page.locator(".pop.menu-dd").count();
+  if (opened) await page.keyboard.press("Escape");
+  assert(JSON.stringify(sel) === '["clip-2"]', `Alt-click selected ${sel.join(", ") || "nothing"} (expected clip-2 without its sound)`);
+  assert(opened === 0, "Alt-click on a clip opened the File menu");
+  // Alt on its own, the Windows way, still opens the first menu.
+  await page.keyboard.press("Alt");
+  await page.locator(".pop.menu-dd").waitFor({ timeout: 2000 });
+  const items = await page.locator(".pop.menu-dd").innerText();
+  await page.keyboard.press("Escape");
+  await page.locator(".pop.menu-dd").waitFor({ state: "detached", timeout: 2000 });
+  assert(/New film/.test(items), `Alt alone opened: ${items.slice(0, 60)}`);
+  return "clip-2 alone selected, no menu; Alt alone opened File";
 });
 
 await check("a save on a stale base is refused and the newest version shows", async () => {
@@ -501,6 +597,43 @@ await check("Preview renders and plays the edit in the player", async () => {
   return "timeline_render(preview, h264) → the player's video is the render";
 });
 
+await check("with the edit's preview in the player, the transport counts the edit's frames: the same timecode as the Edit dock", async () => {
+  const transport = async () => (await page.locator(".pbar .tc").innerText()).split("/")[0].trim();
+  const seen = [];
+  const same = async (what) => {
+    await page.waitForTimeout(150);
+    const [a, b] = [await corner(page), await transport()];
+    seen.push(`${what} ${a}`);
+    assert(a === b, `${what}: the Edit dock says ${a}, the player ${b}`);
+    return a;
+  };
+  // The preview starts playing in the player; K stops it, so the playhead stays put.
+  await page.waitForTimeout(700);
+  await focusLanes(page);
+  await page.keyboard.press("k");
+  await page.waitForFunction(() => [...document.querySelectorAll("video")].find((v) => v.src.includes("preview-clip.mp4"))?.paused, null, { timeout: 5000 });
+  // 5 s and 21 frames at the edit's 30 fps: the instant the installed 0.7.0 showed as 05:41 in the player.
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+  for (let i = 0; i < 21; i++) await page.keyboard.press("ArrowRight");
+  const at = await same("Edit dock keys to");
+  assert(at === "00:00:05:21", `the Edit dock's playhead is ${at}, not 00:00:05:21`);
+  // The transport's own frame buttons step one of the edit's frames, and the two still agree.
+  const fwd = page.locator('.pbar button[aria-label^="Forward one frame"]');
+  const back = page.locator('.pbar button[aria-label^="Back one frame"]');
+  await fwd.click();
+  assert((await same("transport +1 frame")) === "00:00:05:22", "Forward one frame did not step one edit frame");
+  await fwd.click();
+  assert((await same("transport +1 frame")) === "00:00:05:23", "Forward one frame did not step one edit frame");
+  await back.click();
+  assert((await same("transport -1 frame")) === "00:00:05:22", "Back one frame did not step one edit frame");
+  // A click on the Edit dock's ruler, between frames.
+  const ruler = await box(page, ".edruler");
+  await page.mouse.click(ruler.x + 97, ruler.y + 14);
+  await same("ruler click");
+  return seen.join("; ");
+});
+
 await check("Render final uses Finish's format list (ProRes 422 HQ)", async () => {
   await page.locator(".edhb button", { hasText: "Render" }).click();
   const labels = await page.locator(".pop").first().innerText();
@@ -510,6 +643,94 @@ await check("Render final uses Finish's format list (ProRes 422 HQ)", async () =
   const call = (await calls(page)).filter((c) => c.cmd === "timeline_render").at(-1);
   assert(call.args.quality === "final" && call.args.format === "prores_hq", JSON.stringify(call.args));
   return (await page.locator(".ednote").innerText()).trim();
+});
+
+await check("Render menu: Use the graphics card is ticked there and sent as gpu with the final", async () => {
+  const row = () => page.locator('.pop [role="menuitem"]', { hasText: "Use the graphics card" });
+  const renders = async () => (await calls(page)).filter((c) => c.cmd === "timeline_render");
+  const renderH264 = async () => {
+    const n = (await renders()).length;
+    await page.locator(".edhb button", { hasText: "Render" }).click();
+    await page.locator(".pop >> text=H.264 (MP4)").first().click();
+    await page.waitForFunction((n) => window.__rwPreview.timelineCalls().filter((c) => c.cmd === "timeline_render").length > n, n, { timeout: 5000 });
+    await page.waitForFunction(() => !document.querySelector(".edhb button[disabled]") && /Rendered to out\//.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: 5000 });
+    return (await renders()).at(-1).args;
+  };
+  const kept = () => page.evaluate(() => localStorage.getItem("rw.useCard"));
+  // A fresh profile: not ticked, and a final goes without the card.
+  await page.locator(".edhb button", { hasText: "Render" }).click();
+  await row().waitFor({ timeout: 3000 });
+  assert((await row().locator(".ck").count()) === 0, "ticked on a fresh profile");
+  await page.keyboard.press("Escape");
+  const off = await renderH264();
+  assert(off.gpu === false, `unticked final: ${JSON.stringify(off)}`);
+  // Ticked in the menu: kept between runs, shown ticked, and the next final asks for the card.
+  await page.locator(".edhb button", { hasText: "Render" }).click();
+  await row().click();
+  assert((await kept()) === "1", `rw.useCard is ${await kept()}`);
+  await page.locator(".edhb button", { hasText: "Render" }).click();
+  await row().waitFor();
+  assert((await row().locator(".ck").count()) === 1, "not shown ticked after ticking");
+  await page.screenshot({ path: join(SHOTS, "edit-render-card.png") });
+  await page.keyboard.press("Escape");
+  const on = await renderH264();
+  assert(on.gpu === true && on.quality === "final" && on.format === "h264", `ticked final: ${JSON.stringify(on)}`);
+  // A preview never sends it: the engine puts previews on the card by itself.
+  const n = (await renders()).length;
+  await page.locator(".edhb button", { hasText: "Preview" }).click();
+  await page.waitForFunction((n) => window.__rwPreview.timelineCalls().filter((c) => c.cmd === "timeline_render").length > n, n, { timeout: 5000 });
+  const pre = (await renders()).at(-1).args;
+  assert(pre.quality === "preview" && pre.gpu === false, `preview: ${JSON.stringify(pre)}`);
+  await page.waitForFunction(() => !document.querySelector(".edhb button[disabled]"), null, { timeout: 5000 });
+  // Unticked again.
+  await page.locator(".edhb button", { hasText: "Render" }).click();
+  await row().click();
+  assert((await kept()) === "0", `rw.useCard is ${await kept()} after unticking`);
+  const again = await renderH264();
+  assert(again.gpu === false, `unticked again: ${JSON.stringify(again)}`);
+  return `gpu ${off.gpu} -> ${on.gpu} -> ${again.gpu}; preview ${pre.gpu}; ${join(SHOTS, "edit-render-card.png")}`;
+});
+
+await check("Render menu: no card option where the card doesn't work (?gpu=0)", async () => {
+  const { page: g, errors: e5 } = await open("?gpu=0");
+  await g.waitForSelector('[data-item="clip-1"]');
+  await g.locator(".edhb button", { hasText: "Render" }).click();
+  await g.locator(".pop >> text=H.264 (MP4)").first().waitFor();
+  await g.waitForTimeout(600);
+  const n = await g.locator('.pop [role="menuitem"]', { hasText: "Use the graphics card" }).count();
+  await g.close();
+  assert(e5.length === 0, e5.join(" | "));
+  assert(n === 0, "the option is shown without a working card");
+});
+
+await check("Finish's Use the graphics card and the Render menu are one choice", async () => {
+  const f = await browser.newPage({ viewport: { width: 1700, height: 1100 } });
+  const e6 = [];
+  f.on("pageerror", (e) => e6.push(String(e)));
+  await f.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }));
+  await f.addInitScript(() => {
+    localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: "light", view: "studio", mode: "manual", onboarded: true, open: { auto: ["director", "edit"], manual: ["edit", "mixer"] } }));
+    if (!sessionStorage.getItem("ticked")) {
+      sessionStorage.setItem("ticked", "1");
+      localStorage.setItem("rw.useCard", "1");
+    }
+  });
+  // A chat's film with a clip in the player (?chats=1&clip=1): the Mixer shows Finish's checkbox.
+  await f.goto(URL0 + "?chats=1&clip=1");
+  const box = f.locator("[data-session-mixer] label.pp-check input[type=checkbox]");
+  await box.waitFor({ timeout: 15000 });
+  assert(await box.isChecked(), "Finish's box isn't ticked with the choice on");
+  await box.uncheck();
+  assert((await f.evaluate(() => localStorage.getItem("rw.useCard"))) === "0", "unticking in Finish wasn't kept");
+  await f.locator(".edhb button", { hasText: "Render" }).click();
+  const row = f.locator('.pop [role="menuitem"]', { hasText: "Use the graphics card" });
+  await row.waitFor({ timeout: 3000 });
+  assert((await row.locator(".ck").count()) === 0, "the Render menu still shows it ticked after Finish unticked it");
+  await row.click();
+  assert(await box.isChecked(), "ticking in the Render menu didn't tick Finish's box");
+  await f.close();
+  assert(e6.length === 0, e6.join(" | "));
+  return "Finish unticked -> menu unticked; menu ticked -> Finish ticked";
 });
 
 await check("Export OTIO, FCPXML, Premiere XML and EDL; Import the OTIO back", async () => {
@@ -574,6 +795,48 @@ await check("no edit yet: New edit from the film's clips", async () => {
   return `timeline_new(clips) → drawn; ${join(SHOTS, "edit-empty.png")}`;
 });
 
+await check("zoomed in and scrolled, then the dock folded and opened: the edit shows from 0:00 with its clips drawn", async () => {
+  const { page: z, errors: e5 } = await open();
+  await z.waitForSelector('[data-item="clip-1"]');
+  const seen = () =>
+    z.evaluate(() => ({
+      scrollLeft: Math.round(document.querySelector(".edscroll").scrollLeft),
+      ruler: document.querySelector(".edtick.mj b")?.textContent ?? "",
+      drawn: [...document.querySelectorAll("[data-item]")].map((e) => e.dataset.item).sort(),
+    }));
+  const atFit = await seen();
+  // Zoom in and scroll well to the right, the way a person works on a later cut.
+  await focusLanes(z);
+  for (let i = 0; i < 5; i++) await z.keyboard.press("=");
+  const lanes = await box(z, ".edscroll");
+  await z.mouse.move(lanes.x + lanes.width / 2, lanes.y + lanes.height / 2);
+  await z.mouse.wheel(2000, 0);
+  await z.waitForFunction(() => document.querySelector(".edscroll").scrollLeft > 1000, null, { timeout: 5000 });
+  const away = await seen();
+  assert(!away.drawn.includes("clip-1"), `clip-1 is still drawn after scrolling ${away.scrollLeft} px right, so the check below proves nothing`);
+  // Fold the dock (double-click its head) and open it again: the tracks are made anew and fit the edit.
+  await z.locator('[data-dock="edit"] .dh > span').first().dblclick();
+  await z.locator("button.dock.folded", { hasText: "Edit timeline" }).click();
+  await z.waitForSelector(".edscroll");
+  await z.waitForTimeout(250);
+  const back = await seen();
+  await z.screenshot({ path: join(SHOTS, "edit-reopened.png") });
+  const missing = atFit.drawn.filter((id) => !back.drawn.includes(id));
+  assert(back.scrollLeft === 0, `the view opened at ${back.scrollLeft} px, not at the start`);
+  assert(back.ruler === atFit.ruler, `the ruler starts at ${back.ruler || "nothing"}, not ${atFit.ruler}`);
+  assert(missing.length === 0, `the view is at the start, but ${missing.length} of the ${atFit.drawn.length} items shown at fit are not drawn: ${missing.slice(0, 6).join(", ")}${missing.length > 6 ? " …" : ""}`);
+  // Zooming in from there keeps the start in view (the playhead is at 0).
+  await focusLanes(z);
+  for (let i = 0; i < 3; i++) await z.keyboard.press("=");
+  await z.waitForTimeout(150);
+  const zoomed = await seen();
+  assert(zoomed.scrollLeft === 0 && zoomed.ruler === atFit.ruler, `after zooming in at 0:00 the view is at ${zoomed.scrollLeft} px and the ruler starts at ${zoomed.ruler || "nothing"}`);
+  assert(zoomed.drawn.includes("clip-1"), `after zooming in at 0:00, clip-1 is not drawn (${zoomed.drawn.join(", ")})`);
+  await z.close();
+  assert(e5.length === 0, e5.join(" | "));
+  return `scrolled to ${away.scrollLeft} px; reopened at ${back.scrollLeft} px with the ruler from ${back.ruler} and all ${back.drawn.length} items; zoomed in: ${zoomed.drawn.length} items from ${zoomed.ruler}`;
+});
+
 await check("240 shots stay quick: only what is on screen is drawn", async () => {
   const { page: g, errors: e4 } = await open("?edit=big");
   await g.waitForSelector('[data-item="clip-1"]');
@@ -609,6 +872,244 @@ await check("240 shots stay quick: only what is on screen is drawn", async () =>
   assert(zoomed < 120, `${zoomed} items in the DOM when zoomed in`);
   assert(worst < 120, `a scroll step took ${worst.toFixed(0)} ms`);
   return `${items} items in the edit; ${atFit} in the DOM at fit, ${zoomed} zoomed in; 6 zoom steps ${zoomMs} ms; ${frames.length} scroll steps, worst ${worst.toFixed(1)} ms; 20-step drag ${dragMs} ms`;
+});
+
+/* ------------------------------------------------------------ the smallest window, the shortest band */
+
+// 960 px is the app's least window width: beside the Director (440 px) the Edit band is about 280 px
+// wide. 190 px is the shortest band 0.7.0 kept (a saved editHeight); the band now keeps more than that.
+const THEME = process.env.RW_THEME || "light";
+const SMALL = { width: 960, height: 1064 };
+/** As open(), in a window of `size`, with the Edit band's saved height (editHeight) when it has one. */
+async function openSized(query, size) {
+  const opened = await open(query, THEME);
+  await opened.page.setViewportSize({ width: size.width, height: size.height });
+  if (size.editHeight) {
+    // After open()'s own init script, on every load: the saved window state gets the band's height.
+    await opened.page.addInitScript((h) => {
+      const key = "reelwright.window.v1";
+      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), editHeight: h }));
+    }, size.editHeight);
+  }
+  await opened.page.reload();
+  await opened.page.waitForSelector(".edtl, .edempty", { timeout: 30000 });
+  return opened;
+}
+
+await check("at 960 px every Edit header control is clickable, and Preview, Render, Export, Import and New each open with a real click", async () => {
+  const { page: p, errors: e5 } = await openSized("", SMALL);
+  await p.waitForSelector('[data-item="clip-1"]');
+  const head = '[data-dock="edit"] .dh';
+  const shown = await p.locator(`${head} button`).evaluateAll((bs) => bs.filter((b) => b.checkVisibility()).map((b) => (b.textContent.trim() || b.getAttribute("aria-label") || "").slice(0, 40)));
+  const bad = [];
+  for (let i = 0; i < shown.length; i++) {
+    const why = await covered(p, `${head} button:visible >> nth=${i}`);
+    if (why) bad.push(`${shown[i]}: under ${why}`);
+  }
+  assert(!bad.length, `header controls a click can't reach: ${bad.join("; ")}`);
+  await p.screenshot({ path: join(SHOTS, `edit-960-${THEME}.png`) });
+  // Each action: its own header button when it fits, else the More menu's row; then the menu it opens.
+  const ACTIONS = [
+    { name: "Render", row: "Render…", menu: "Render the edit to out/" },
+    { name: "Export", row: "Export…", menu: "Export for another editor" },
+    { name: "Import", row: "Import a timeline…", menu: /Import a timeline from the film|No \.otio/ },
+    { name: "New", row: "New edit…", menu: "From the film's clips" },
+  ];
+  const more = p.locator(".edhb button", { hasText: /^More/ });
+  const via = [];
+  const reach = async (name, row) => {
+    const own = p.locator(".edhb button", { hasText: new RegExp(`^${name}`) });
+    if (await own.isVisible()) {
+      await own.click({ timeout: 3000 });
+      return "its button";
+    }
+    assert(await more.isVisible(), `${name} has no button on screen and there is no More menu`);
+    await more.click({ timeout: 3000 });
+    await p.locator(".pop .pr", { hasText: row }).first().click({ timeout: 3000 });
+    return "More";
+  };
+  for (const a of ACTIONS) {
+    via.push(`${a.name} via ${await reach(a.name, a.row)}`);
+    const pop = p.locator(".pop").first();
+    await pop.waitFor({ timeout: 3000 });
+    const text = await pop.innerText();
+    assert(typeof a.menu === "string" ? text.includes(a.menu) : a.menu.test(text), `${a.name} opened ${JSON.stringify(text.slice(0, 80))}`);
+    await p.keyboard.press("Escape");
+    await p.waitForFunction(() => !document.querySelector(".pop"), null, { timeout: 2000 });
+  }
+  // Two actions all the way through: an OTIO export, and a preview render.
+  await reach("Export", "Export…");
+  await p.locator(".pop .pr", { hasText: "OpenTimelineIO" }).first().click({ timeout: 3000 });
+  await p.waitForFunction(() => window.__rwPreview.timelineCalls().some((c) => c.cmd === "timeline_export" && c.args.to === "otio"), null, { timeout: 5000 });
+  via.push(`Preview via ${await reach("Preview", "Preview")}`);
+  await p.waitForFunction(() => window.__rwPreview.timelineCalls().some((c) => c.cmd === "timeline_render" && c.args.quality === "preview"), null, { timeout: 5000 });
+  const band = await box(p, ".editwrap");
+  await p.close();
+  assert(e5.length === 0, e5.join(" | "));
+  return `the band ${Math.round(band.width)} px wide; ${shown.join(", ")} all clickable; ${via.join(", ")}`;
+});
+
+for (const size of [{ width: 1707, height: 1066 }, SMALL]) {
+  await check(`the shortest Edit band at ${size.width}x${size.height} shows a whole track under the ruler: a V1 clip's centre takes a real click`, async () => {
+    const { page: p, errors: e6 } = await openSized("", { ...size, editHeight: 190 });
+    await p.waitForSelector('[data-item="clip-1"]');
+    const band = await box(p, ".editwrap");
+    const room = await p.locator(".edscroll").evaluate((s) => s.clientHeight - document.querySelector(".edrrow").offsetHeight);
+    // As the real-app tests do: bring the clip into view, then click its centre.
+    const clip = p.locator('[data-item="clip-1"]');
+    await clip.scrollIntoViewIfNeeded();
+    const why = await covered(p, '[data-item="clip-1"]');
+    assert(!why, `clip-1's centre is under ${why} (the band ${Math.round(band.height)} px, ${room} px under the ruler)`);
+    await clip.click({ timeout: 3000 });
+    await p.waitForSelector('.edit.on[data-item="clip-1"]', { timeout: 2000 });
+    // Selected, the inspector fills with the clip's fields (several lines at 960 px): the track stays in view.
+    await clip.scrollIntoViewIfNeeded();
+    const after = await covered(p, '[data-item="clip-1"]');
+    assert(!after, `with clip-1 selected its centre is under ${after}`);
+    const roomAfter = await p.locator(".edscroll").evaluate((s) => s.clientHeight - document.querySelector(".edrrow").offsetHeight);
+    assert(roomAfter >= 56, `with a clip selected only ${roomAfter} px of track shows under the ruler`);
+    await p.screenshot({ path: join(SHOTS, `edit-short-${size.width}-${THEME}.png`) });
+    await p.close();
+    assert(e6.length === 0, e6.join(" | "));
+    return `the band ${Math.round(band.height)} px tall; ${room} px of track under the ruler (${roomAfter} with the clip selected); clip-1 picked by a click`;
+  });
+}
+
+await check("no edit yet, the shortest band at 960 px: every button of the empty Edit dock takes a real click", async () => {
+  const { page: p, errors: e7 } = await openSized("?edit=none", { ...SMALL, editHeight: 190 });
+  await p.waitForSelector(".edempty button");
+  const names = await p.locator(".edempty button").allInnerTexts();
+  const bad = [];
+  for (let i = 0; i < names.length; i++) {
+    const b = p.locator(".edempty button").nth(i);
+    await b.scrollIntoViewIfNeeded();
+    const why = await covered(p, `.edempty button >> nth=${i}`);
+    if (why) bad.push(`${names[i].trim()}: under ${why}`);
+  }
+  assert(!bad.length, `buttons a click can't reach: ${bad.join("; ")}`);
+  await p.locator(".edempty button", { hasText: "Import a timeline" }).click({ timeout: 3000 });
+  const text = await p.locator(".pop").first().innerText({ timeout: 3000 });
+  assert(/Import a timeline from the film|No \.otio/.test(text), `Import opened ${JSON.stringify(text.slice(0, 80))}`);
+  await p.keyboard.press("Escape");
+  await p.screenshot({ path: join(SHOTS, `edit-empty-short-${THEME}.png`) });
+  await p.locator(".edempty button", { hasText: "From its assets" }).click({ timeout: 3000 });
+  await p.waitForFunction(() => window.__rwPreview.timelineCalls().some((c) => c.cmd === "timeline_new" && c.args.from === "assets"), null, { timeout: 5000 });
+  await p.close();
+  assert(e7.length === 0, e7.join(" | "));
+  return `${names.map((n) => n.trim()).join(", ")}: all reachable; Import opens its menu; From its assets makes the edit`;
+});
+
+/* ------------------------------------------------------------ the player bar beside the Director */
+
+// Beside the Director the player column is 280 px wide at 960 px (about 490 at 1200). 0.7.0's bar
+// kept one row of controls: below about 1200 px, Add note and the loop, volume and full-screen
+// buttons drew past the column, over the Director's question card, and the scene button sat under
+// the transport.
+await check("from 960 to 1707 px every player bar button stays in the player column and takes a click; Add note opens the note field", async () => {
+  const { page: p, errors: e8 } = await openSized("", SMALL);
+  await p.waitForSelector(".pbar .trow");
+  const bad = [];
+  const counts = [];
+  for (const width of [960, 1024, 1100, 1200, 1366, 1707]) {
+    await p.setViewportSize({ width, height: SMALL.height });
+    await p.waitForFunction((w) => window.innerWidth === w, width);
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    // One read of the page per width (the readout re-renders as the job runs): each button's box
+    // against the bar's and the Director's, and what a click at its centre reaches.
+    const seen = await p.evaluate(() => {
+      const bar = document.querySelector(".pbar").getBoundingClientRect();
+      const dir = document.querySelector(".dock.director").getBoundingClientRect();
+      const out = { bar: [Math.round(bar.width), Math.round(bar.height)], shown: 0, bad: [] };
+      for (const el of document.querySelectorAll(".pbar button")) {
+        const r = el.getBoundingClientRect();
+        // The readout's own chips (its job, its machine) scroll inside the readout: not checked here.
+        if (!el.checkVisibility() || !r.width || el.closest(".ro")) continue;
+        out.shown++;
+        const name = (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 32);
+        const inside = r.left >= bar.left - 0.5 && r.right <= bar.right + 0.5 && r.top >= bar.top - 0.5 && r.bottom <= bar.bottom + 0.5;
+        const overDirector = r.left < dir.right && r.right > dir.left && r.top < dir.bottom && r.bottom > dir.top;
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        const what = hit ? `${hit.tagName.toLowerCase()}${typeof hit.className === "string" && hit.className.trim() ? "." + hit.className.trim().split(/\s+/).join(".") : ""}` : "nothing";
+        if (!inside) out.bad.push(`${name}: past the player column${overDirector ? ", over the Director" : ""}`);
+        else if (!hit || (hit !== el && !el.contains(hit))) out.bad.push(`${name}: under ${what}`);
+      }
+      return out;
+    });
+    bad.push(...seen.bad.map((b) => `${width} px, ${b}`));
+    counts.push(`${width}: ${seen.shown} in a ${seen.bar.join("x")} bar`);
+  }
+  assert(!bad.length, bad.join("; "));
+  await p.setViewportSize({ width: SMALL.width, height: SMALL.height });
+  await p.waitForFunction((w) => window.innerWidth === w, SMALL.width);
+  await p.screenshot({ path: join(SHOTS, `player-bar-960-${THEME}.png`) });
+  // Add note at 960 px shows its icon only, and keeps its name: a real click by that name, and the
+  // note field takes the keys.
+  await p.getByRole("button", { name: "Add note", exact: true }).click({ timeout: 3000 });
+  await p.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "New note at the playhead", null, { timeout: 3000 });
+  await p.close();
+  assert(e8.length === 0, e8.join(" | "));
+  return `${counts.join("; ")}; Add note's click opens the note field`;
+});
+
+/* ------------------------------------------------------------ the picture keeps its room */
+
+// The app opens at 1200x660. With the Assets dock open under the Edit band, 0.7.0's player column
+// gave the band and the dock row their whole heights and the stage none: the preview played with
+// no picture on screen (0 px at 1200x660, 1280x720 and 1366x768), and the row's foot drew past the
+// window's bottom edge.
+const STAGE_MIN = 160;
+await check(`at 1200x660, 1280x720 and 1366x768 with Edit and Assets open the stage keeps ${STAGE_MIN} px of picture, and the docks under it take a click`, async () => {
+  const seen = [];
+  for (const size of [{ width: 1200, height: 660 }, { width: 1280, height: 720 }, { width: 1366, height: 768 }]) {
+    const { page: p, errors: e9 } = await open("", THEME);
+    await p.addInitScript(() => {
+      const key = "reelwright.window.v1";
+      const docks = ["director", "edit", "assets"];
+      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), open: { auto: docks, manual: docks } }));
+    });
+    await p.setViewportSize(size);
+    await p.reload();
+    await p.waitForSelector('[data-dock="assets"]', { timeout: 30000 });
+    await p.waitForSelector('[data-item="clip-1"]');
+    const at = `${size.width}x${size.height}`;
+    // The picture: the stage's height, and what a click at its centre reaches.
+    const picture = () =>
+      p.evaluate(() => {
+        const st = document.querySelector(".stage").getBoundingClientRect();
+        const hit = document.elementFromPoint(st.x + st.width / 2, st.y + st.height / 2);
+        const what = hit ? `${hit.tagName.toLowerCase()}${typeof hit.className === "string" && hit.className.trim() ? "." + hit.className.trim().split(/\s+/).join(".") : ""}` : "nothing";
+        return { h: Math.round(st.height), top: Math.round(st.top), onPicture: !!hit?.closest(".stage .frame"), what };
+      });
+    const before = await picture();
+    assert(before.h >= STAGE_MIN, `at ${at} the stage is ${before.h} px tall (its centre is ${before.what})`);
+    assert(before.onPicture, `at ${at} the stage's centre is ${before.what}, not the picture`);
+    // The Edit band keeps its least height, with a whole track under the ruler: a V1 clip takes a click.
+    const band = await box(p, ".editwrap");
+    assert(band.height >= 224 - 0.5, `at ${at} the Edit band is ${Math.round(band.height)} px, under its 224 px least height`);
+    const clip = p.locator('[data-item="clip-1"]');
+    await clip.scrollIntoViewIfNeeded();
+    const clipWhy = await covered(p, '[data-item="clip-1"]');
+    assert(!clipWhy, `at ${at} clip-1's centre is under ${clipWhy}`);
+    await clip.click({ timeout: 3000 });
+    await p.waitForSelector('.edit.on[data-item="clip-1"]', { timeout: 2000 });
+    // The Assets dock: brought into view (the docks under the player scroll when they can't all fit),
+    // all of it inside the window, and its buttons take a real click. The picture doesn't move.
+    const assets = p.locator('[data-dock="assets"]');
+    await assets.scrollIntoViewIfNeeded();
+    const dock = await box(p, '[data-dock="assets"]');
+    assert(dock.y + dock.height <= size.height + 0.5, `at ${at} the Assets dock's foot is ${Math.round(dock.y + dock.height - size.height)} px past the window's bottom edge`);
+    const refresh = assets.getByRole("button", { name: "Look at the assets folder again" });
+    const refreshWhy = await covered(p, '[data-dock="assets"] button[aria-label="Look at the assets folder again"]');
+    assert(!refreshWhy, `at ${at} the Assets dock's refresh button is under ${refreshWhy}`);
+    await refresh.click({ timeout: 3000 });
+    const after = await picture();
+    assert(after.h >= STAGE_MIN && after.onPicture && after.top === before.top, `at ${at}, with the Assets dock scrolled into view, the stage is ${after.h} px at y ${after.top} (was ${before.h} at ${before.top}), its centre ${after.what}`);
+    await p.screenshot({ path: join(SHOTS, `stage-${at}-${THEME}.png`) });
+    await p.close();
+    assert(e9.length === 0, e9.join(" | "));
+    seen.push(`${at}: stage ${before.h} px, band ${Math.round(band.height)}, Assets ${Math.round(dock.height)}`);
+  }
+  return `${seen.join("; ")}; clip-1 and the Assets refresh button took real clicks`;
 });
 
 await browser.close();
