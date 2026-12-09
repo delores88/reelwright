@@ -323,3 +323,92 @@ test("Use the original: both halves back on the original, item.source listed, no
   assert.throws(() => c.checkOnOriginal(before, madeEdit(from, ["item.source"], { at: 1 }), ["fx-v", "fx-a"], from), /fx-v moved: 0 to 4 s at 0 became 0 to 4 s at 1/);
   assert.throws(() => c.checkOnOriginal(before, before, ["fx-v"], from), /fx-v plays assets\/rt080-fx-warm\.mp4/);
 });
+
+/* ------------------------------------------------------------ the privacy blur */
+
+/**
+ * A Blur box at full strength as rw_studio::effects::motion::blur draws it, on from `from` to `to`
+ * (seconds of the clip), with the frames within 2 ms of `skip` left sharp: a planted leak.
+ */
+function blurVf([from, to], skip = null) {
+  const B = c.BLUR_BOX;
+  const on = `between(t,${from.toFixed(4)},${to.toFixed(4)})${skip === null ? "" : `*not(between(t,${(skip - 0.002).toFixed(4)},${(skip + 0.002).toFixed(4)}))`}`;
+  return `split[ba][bb];[bb]crop=w='max(16,iw*${B.w})':h='max(16,ih*${B.h})':x='iw*${B.x}':y='ih*${B.y}',boxblur=lr='max(1,(min(w,h)/2-1)*1)':lp=3:cr='max(1,(min(cw,ch)/2-1)*1)':cp=3[bc];[ba][bc]overlay=x='W*${B.x}':y='H*${B.y}':enable='${on}'`;
+}
+/**
+ * When the engine's fix for dropped frames (b41d822, rw_studio::effects::motion::on_screen) has a box
+ * on: from halfway between the frame on screen at its start and the one before, to halfway between its
+ * last frame (with smooth slow motion, the frame after it) and the next.
+ */
+function onScreen(frames, { start, end }, mixed = false) {
+  const first = frames.findLastIndex((t) => t < start + 0.0005);
+  let last = Math.max(frames.findLastIndex((t) => t <= end + 0.001), first);
+  if (mixed && last + 1 < frames.length) last++;
+  return [first > 0 ? (frames[first - 1] + frames[first]) / 2 : frames[first] - 1 / 60, last + 1 < frames.length ? (frames[last] + frames[last + 1]) / 2 : end + 1];
+}
+/** As a box was on before that fix: a frame back by the rate (1/30 s, less half a millisecond), 2 ms past its end. */
+const byRate = ({ start, end }) => [start - 1 / 30 + 0.0005, end + 0.002];
+/** Finish's 0.5x with smooth slow motion (motion::retime): in-between frames, then the new timestamps, then the clip's rate. */
+const SMOOTH = ",minterpolate=fps=60:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,setpts=PTS/0.5,fps=30";
+/** A save of `clip` with a box on for `on`: as Finish saves at 1x (the frames as they are), at 0.5x smooth, or as the edit renders at 30 fps. */
+function blurred(clip, name, on, { as = "1x", skip = null } = {}) {
+  const vf = blurVf(on, skip) + (as === "0.5x" ? SMOOTH : as === "edit" ? ",fps=30" : "");
+  return via(clip.file, name, ["-an", "-vf", vf, ...(as === "1x" ? ["-fps_mode", "passthrough"] : []), ...H264]);
+}
+// The realtest's clips at a quarter of the pixels (the check reads the target as fractions of the picture).
+const blurClips = {};
+const blurClip = (name, drop = 0) => (blurClips[name] ??= { file: at(`${name}.mp4`), frames: c.makeBlurClip(FFMPEG, at(`${name}.mp4`), { seconds: 3, width: 640, height: 360, drop }) });
+const phone = () => blurClip("blur-phone", 7);
+const even = () => blurClip("blur-even");
+// realtest080's boxes in Finish (its steps are 1/60 s): from inside frame 34's gap, frame 33 still on
+// screen, to frame 63, the first after frame 62's gap; and on ordinary frames, from the second half
+// of frame 30 to the second half of frame 60.
+const PHONE_BOX = { start: 69 / 60, end: 126 / 60 };
+const EVEN_BOX = { start: 61 / 60, end: 121 / 60 };
+const blurCheck = (file, clip, box, speed = 1) => c.checkBlurFrames(FFMPEG, file, { ...box, source: clip.frames, toBox: (t) => t * speed });
+const said = (r) => `${r.on} of ${r.frames} frames on, sd ${r.sdOn.toFixed(1)} at most (sharp ${r.sdOff.toFixed(1)}+), ${r.before} extra before, ${r.after} after`;
+
+test("the blur clips: the phone-style one is 30 fps with every 7th frame dropped, the even one has every frame, and the checker reads sharp", { skip }, () => {
+  const has = (t) => phone().frames.some((x) => Math.abs(x - t) < 0.002);
+  assert.equal(even().frames.length, 90);
+  assert.equal(phone().frames.length, 78, "90 frames less the 12 dropped (6, 13, ... 83)");
+  assert.ok(has(33 / 30) && !has(34 / 30) && has(35 / 30) && !has(62 / 30) && has(63 / 30), "frames 34 and 62 dropped, 33, 35 and 63 there");
+  for (const clip of [phone(), even()]) {
+    const sd = c.frameSd(FFMPEG, clip.file).map((f) => f.sd);
+    assert.ok(Math.min(...sd) > 90, `${path.basename(clip.file)}: the checker reads sd ${Math.min(...sd).toFixed(1)} at least`);
+  }
+});
+
+test("a box from inside a dropped frame's gap, blurred on the frames' own times as the engine's fix does, passes at 1x, at 0.5x smooth and on the edit at 30 fps", { skip }, () => {
+  for (const [as, speed] of [["1x", 1], ["0.5x", 0.5], ["edit", 1]]) {
+    const r = blurCheck(blurred(phone(), `phone-good-${as}.mp4`, onScreen(phone().frames, PHONE_BOX, speed < 1), { as }), phone(), PHONE_BOX, speed);
+    console.log(`  phone ${as}: ${said(r)}`);
+    assert.equal(r.covered, 26, "frames 33 to 63, less 62's gap");
+  }
+});
+
+test("the same box reaching back a frame by the rate (the blur before the fix) leaves frame 33 sharp while it is on, and fails", { skip }, () => {
+  const file = blurred(phone(), "phone-byrate-1x.mp4", byRate(PHONE_BOX));
+  assert.throws(() => blurCheck(file, phone(), PHONE_BOX), /1 frame on screen during the box's 1\.150-2\.100 s of the clip not blurred: frame 29 at 1\.100 s/);
+});
+
+test("a box on ordinary frames passes at 1x and 0.5x smooth; at 0.5x without the frame after it blurred, its last in-between frame shows the face at half strength, and fails", { skip }, () => {
+  const r1 = blurCheck(blurred(even(), "even-good-1x.mp4", onScreen(even().frames, EVEN_BOX)), even(), EVEN_BOX);
+  const r2 = blurCheck(blurred(even(), "even-good-0.5x.mp4", onScreen(even().frames, EVEN_BOX, true), { as: "0.5x" }), even(), EVEN_BOX, 0.5);
+  console.log(`  even 1x: ${said(r1)}; 0.5x: ${said(r2)}`);
+  const half = blurred(even(), "even-byrate-0.5x.mp4", byRate(EVEN_BOX), { as: "0.5x" });
+  assert.throws(() => blurCheck(half, even(), EVEN_BOX, 0.5), /on screen during the box's 1\.017-2\.017 s of the clip not blurred: frame \d+ at 4\.033 s \(the clip's 2\.017 s\)/);
+});
+
+test("a planted sharp frame fails: the box's first frame, and one in its middle", { skip }, () => {
+  const on = onScreen(even().frames, EVEN_BOX);
+  assert.throws(() => blurCheck(blurred(even(), "even-first.mp4", on, { skip: 1 }), even(), EVEN_BOX), /1 frame on screen .* not blurred: frame 30 at 1\.000 s/);
+  assert.throws(() => blurCheck(blurred(even(), "even-mid.mp4", on, { skip: 1.5 }), even(), EVEN_BOX), /1 frame on screen .* not blurred: frame 45 at 1\.500 s/);
+});
+
+test("blurred two frames early, or over the whole clip, fails; one frame either side passes", { skip }, () => {
+  const [from, to] = onScreen(even().frames, EVEN_BOX);
+  assert.doesNotThrow(() => blurCheck(blurred(even(), "even-one-more.mp4", [from - 1 / 30, to + 1 / 30]), even(), EVEN_BOX));
+  assert.throws(() => blurCheck(blurred(even(), "even-early.mp4", [from - 2 / 30, to]), even(), EVEN_BOX), /1 frame blurred outside the box's 1\.017-2\.017 s .*: frame 28 at 0\.933 s/);
+  assert.throws(() => blurCheck(blurred(even(), "even-whole.mp4", [-1, 9]), even(), EVEN_BOX), /frames blurred outside the box's/);
+});

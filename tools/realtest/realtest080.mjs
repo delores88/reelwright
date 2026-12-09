@@ -10,8 +10,8 @@
 //   node tools/realtest/realtest080.mjs <screenshots folder> --ffmpeg <ffmpeg.exe>
 //
 // The steps: make the test media with ffmpeg (a moving test picture with a 440 Hz tone, a shaky
-// clip of a still scene, a quiet speech-like clip, a 523 Hz music WAV and a .cube LUT that swaps red
-// and blue); New film > Just make the folder ("realtest-080-<time>"); drop them all on the Assets
+// clip of a still scene, a quiet speech-like clip, a 523 Hz music WAV, a .cube LUT that swaps red
+// and blue, and two clips with a face-sized checker for the privacy blur); New film > Just make the folder ("realtest-080-<time>"); drop them all on the Assets
 // dock; then, each on the clip it needs, picked in the Scenes dock and saved with "Save as a new
 // version":
 //   - drag the Highlights color wheel towards blue: the saved file's pixels change, bluer;
@@ -21,6 +21,14 @@
 //   - pick the dropped LUT: the saved file is the original with red and blue swapped;
 //   - Stabilize 100% on the shaky clip: the saved file moves less from frame to frame;
 //   - Speed 2x: the saved file is half as long and its tone is still 440 Hz;
+//   - the privacy blur, frame by frame: a Blur box set with From here and To here (Start / End at
+//     the playhead), the playhead stepped there with the keys, on a phone-style clip (30 fps with
+//     every 7th frame dropped) from inside a gap, the frame before it still on screen, to the first
+//     frame after a later gap, and on an even 30 fps clip on ordinary frames, each saved at 1x and at
+//     0.5x with smooth slow motion: every frame on screen while the box is on is blurred (the checker
+//     under it reads sd under 40), with at most one of the clip's own frames blurred either side; the
+//     live preview's box is on at the frames From here and To here were pressed on, and off a step
+//     either side;
 //   - Voice in the Audio mixer sets its values; saved, the sound is at -16 LUFS;
 // then import an edit whose tracks are named Dialogue and Music (an OTIO file the script writes in
 // the film's folder, picked from the Edit dock's Import menu), and export its stems from the Audio
@@ -62,7 +70,9 @@
 //   - a portrait phone clip (stored landscape, display rotation 90) previews upright: pillarboxed,
 //     red above blue (as realtest070 checks 0.7.0);
 //   - a 120-clip edit written by the chat renders at 1080p with every ffmpeg the app runs under
-//     3 GB (peak working set) and with every frame there (as realtest070).
+//     3 GB (peak working set) and with every frame there (as realtest070);
+//   - the privacy blur on the edit: the phone-style clip alone on the edit, its box set the same way
+//     on the edit's frames, rendered as H.264 at 1x and checked frame by frame the same way.
 // A screenshot of every step goes to the folder, with realtest080.json. The film stays in the
 // Library to look at; delete it there afterwards.
 //
@@ -141,6 +151,7 @@ const TALK_HZ = 300;
 const MUSIC_HZ = 523;
 const EDIT_SECONDS = 6;
 const FX_SECONDS = 4;
+const BLUR_SECONDS = 4;
 const MEDIA = {
   look: { name: "rt080-look.mp4", type: "video/mp4", make: (f) => chk.makeLookClip(FFMPEG, f, 4, LOOK_HZ) },
   shaky: { name: "rt080-shaky.mp4", type: "video/mp4", make: (f) => chk.makeShakyClip(FFMPEG, f, 4) },
@@ -148,6 +159,9 @@ const MEDIA = {
   music: { name: "rt080-music.wav", type: "audio/wav", make: (f) => chk.makeMusicWav(FFMPEG, f, EDIT_SECONDS, MUSIC_HZ) },
   fx: { name: "rt080-fx.mp4", type: "video/mp4", make: (f) => chk.makeFxClip(FFMPEG, f, FX_SECONDS) },
   lut: { name: "rt080-swap-rb.cube", type: "application/octet-stream", make: (f) => chk.writeSwapCube(f) },
+  // The privacy blur's clips, each with a face-sized checker where a new Blur box lands; make returns their frames' times.
+  blurPhone: { name: "rt080-blur-phone.mp4", type: "video/mp4", make: (f) => chk.makeBlurClip(FFMPEG, f, { seconds: BLUR_SECONDS, drop: 7 }) },
+  blurEven: { name: "rt080-blur-even.mp4", type: "video/mp4", make: (f) => chk.makeBlurClip(FFMPEG, f, { seconds: BLUR_SECONDS }) },
 };
 const results = [];
 const pageErrors = [];
@@ -700,7 +714,7 @@ await step("make the test media with ffmpeg", async () => {
   for (const m of Object.values(MEDIA)) {
     m.file = path.join(dir, m.name);
     try {
-      m.make(m.file);
+      m.made = m.make(m.file);
     } catch (e) {
       throw new Error(`ffmpeg (${FFMPEG}) could not make ${m.name}: ${String(e?.stderr ?? e?.message ?? e).trim().split("\n")[0]}. Pass --ffmpeg or set RW_FFMPEG.`);
     }
@@ -892,6 +906,139 @@ await step("Speed 2x and save: half the duration, the pitch kept", async () => {
   if (!REAL) return controlsOnly(`the player plays at ${player.rate}x, pitch kept${saved.edits ? `; Save sent motion.speed ${saved.edits.motion.speed}` : ""}; ${previewSave(saved)}`);
   const s = chk.checkSpeed(FFMPEG, inFilm("look"), saved.file, 2, LOOK_HZ);
   return `${saved.rel}: ${s.d0.toFixed(2)} s -> ${s.d1.toFixed(2)} s, its tone at ${s.hz} Hz (the original's is ${LOOK_HZ} Hz)`;
+});
+
+/* ------------------------------------------------------------ the privacy blur, frame by frame */
+// Four rounds of 0.8.0's blur boxes left the face showing for a frame at a box's edge. A box set
+// with "From here" and "To here" (Start / End at the playhead) must blur every frame on screen while
+// it's on. The phone-style clip (30 fps with every 7th frame dropped, so the frame before each gap
+// stays on screen for two frames' time) gets a box from inside a gap, where the frame before it is
+// still showing, to the first frame after a later gap; the even 30 fps clip gets one on ordinary
+// frames. Each is saved in Finish at 1x and at 0.5x with smooth slow motion, and the phone-style one
+// is rendered on the edit at 1x; chk.checkBlurFrames reads every frame of each. The live preview's
+// box is on at the frames From here and To here were pressed on, and off a step either side.
+
+/** The boxes, in the player's steps from the start (Finish's are 1/60 s; the edit preview's are its 30 fps frames). */
+const BLURS = [
+  { key: "blurPhone", from: 69, to: 126, where: "next to dropped frames: from inside frame 34's gap (frame 33 still on screen) to frame 63, the first after frame 62's gap" },
+  { key: "blurEven", from: 61, to: 121, where: "on ordinary frames: from the second half of frame 30 to the second half of frame 60" },
+];
+const EDIT_BLUR = { from: 34, to: 63, where: "edit frames 34 (dropped: frame 33 on screen) to 63 (the first after frame 62's gap)" };
+const near = (a, b) => typeof a === "number" && Math.abs(a - b) < 0.002;
+const secs = (t) => t.toFixed(3);
+
+/**
+ * The playhead to `n` steps from the start with the keys, as a person steps there: K first if the
+ * player is playing (the edit's preview plays as soon as it is rendered, and the Edit dock's arrow
+ * keys don't stop it, so the frame stepped to wouldn't hold), then Home, Shift+Right a second, Right
+ * a step. On the edit, in the Edit dock.
+ */
+async function stepTo(n, per, edit) {
+  await keysTo(edit);
+  if (await playing()) {
+    await page.keyboard.press("KeyK");
+    await page.waitForFunction(() => document.querySelector(".stage video")?.paused !== false, null, { timeout: 3000 }).catch(() => {});
+    assert(!(await playing()), "the player still plays after K");
+  }
+  await page.keyboard.press("Home");
+  for (let i = 0; i < Math.floor(n / per); i++) await page.keyboard.press("Shift+ArrowRight");
+  for (let i = 0; i < n % per; i++) await page.keyboard.press("ArrowRight");
+}
+/** The player's video is playing. */
+const playing = () => page.evaluate(() => document.querySelector(".stage video")?.paused === false);
+/** Where the keys go: the Edit dock's timeline on the edit, else the page (nothing focused that takes arrows). */
+async function keysTo(edit) {
+  if (edit) await page.locator(".edtl").focus();
+  else await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+}
+/** The live preview's selected blur box: "on" (blurring), "off" (shown idle) or "not shown". */
+const boxState = () =>
+  page.evaluate(() => {
+    const b = document.querySelector(".pp-blurs .pp-blur.sel");
+    return b ? (b.classList.contains("idle") ? "off" : "on") : "not shown";
+  });
+async function boxIs(want, when) {
+  await page.waitForFunction((w) => document.querySelector(".pp-blurs .pp-blur.sel")?.classList.contains("idle") === (w === "off"), want, { timeout: 3000 }).catch(() => {});
+  const is = await boxState();
+  assert(is === want, `the live preview's blur box is ${is} ${when}, not ${want}`);
+}
+/**
+ * In the Look dock's Fix group: Blur box with the playhead at the start, then From here at step `from`
+ * and To here at step `to`, the live box checked at each and a step either side. Returns the row's times.
+ */
+async function blurBox({ from, to }, per, edit = false) {
+  await dock("Look", `${LOOK} [data-pro-look]`);
+  const fix = await group("fix");
+  const rows = fix.locator(".lyl-row");
+  // The preview saves nothing, so its clip keeps the last box: removed first, as a person would (on the app a
+  // clip put in the player starts from its original settings, so there is none).
+  while (await rows.count()) await rows.first().locator(tipped("button", "=", "Remove")).click();
+  const had = 0;
+  await stepTo(0, per, edit);
+  await fix.locator("button", { hasText: "Blur box" }).click();
+  await page.waitForFunction(([s, n]) => document.querySelectorAll(`${s} [data-group="fix"] .lyl-row`).length === n, [LOOK, had + 1], { timeout: 5000 }).catch(() => {});
+  assert((await rows.count()) === had + 1, `Blur box added no row to the Fix group (it lists ${await rows.count()})`);
+  await stepTo(from, per, edit);
+  const tc = edit ? [await edClock()] : [];
+  await fix.locator(tipped("button", "=", "Start at the playhead")).click();
+  await boxIs("on", "at its start, the frame From here was pressed on");
+  await keysTo(edit);
+  await page.keyboard.press("ArrowLeft");
+  await boxIs("off", "a step before its start");
+  await stepTo(to, per, edit);
+  if (edit) tc.push(await edClock());
+  await fix.locator(tipped("button", "=", "End at the playhead")).click();
+  await boxIs("on", "at its end, the frame To here was pressed on");
+  await keysTo(edit);
+  await page.keyboard.press("ArrowRight");
+  await boxIs("off", "a step after its end");
+  const times = ((await rows.last().locator(".lyl-t").textContent()) ?? "").trim();
+  return edit ? `${times} (From here at ${tc[0]}, To here at ${tc[1]} on the Edit dock's clock)` : times;
+}
+/** The Edit dock's timecode. */
+const edClock = async () => ((await page.locator(".edcorner span").first().textContent().catch(() => null)) ?? "no clock").trim();
+
+// The Finish step comes here, while the preview's player still shows its own clip: after the edit
+// steps it shows the edit's preview, and the preview has no other clip to put back. The edit's blur
+// step is the last but one.
+await step("the privacy blur in Finish: a box set with From here and To here next to dropped frames, and one on ordinary frames, saved at 1x and at 0.5x smooth, blurs every frame on screen while it's on", async () => {
+  const gapped = MEDIA.blurPhone.made;
+  const has = (t) => gapped.some((x) => near(x, t));
+  assert(has(33 / 30) && !has(34 / 30) && has(35 / 30) && !has(62 / 30) && has(63 / 30), `the phone-style clip's frames don't have the gaps the boxes are set by (${gapped.length} frames)`);
+  const said = [];
+  let last = null;
+  for (const b of BLURS) {
+    const src = MEDIA[b.key];
+    for (const speed of [1, 0.5]) {
+      await play(b.key);
+      const times = await blurBox(b, 60);
+      const fix = await group("fix");
+      await fix.locator('select[aria-label="Speed"]').selectOption(String(speed));
+      if (speed < 1) {
+        const smooth = fix.locator("label.pp-check", { hasText: "Smooth slow motion" }).locator('input[type="checkbox"]');
+        await smooth.check();
+        assert(await smooth.isChecked(), "Smooth slow motion is not ticked after a click");
+      }
+      const what = `${src.name} at ${speed}x${speed < 1 ? " smooth" : ""}`;
+      const saved = (last = await save(LOOK, `the blurred ${what}`));
+      const box = saved.edits?.motion?.blur?.at(-1);
+      const [start, end] = [b.from / 60, b.to / 60];
+      sentHas(
+        saved,
+        `the blur box on ${what}`,
+        (e) => e.motion?.blur?.length === 1 && near(box.start, start) && near(box.end, end) && (speed === 1 ? (e.motion.speed || 1) === 1 : e.motion.speed === speed && e.motion.smooth === true),
+      );
+      const sent = box ? `, Save sent ${secs(box.start)}-${secs(box.end)} s${speed < 1 ? ` at ${saved.edits.motion.speed}x, smooth ${saved.edits.motion.smooth}` : ""}` : "";
+      if (!REAL) {
+        said.push(`${what}: the row says ${times}, the live box on at both ends and off a step outside${sent}`);
+        continue;
+      }
+      const r = chk.checkBlurFrames(FFMPEG, saved.file, { start: box?.start ?? start, end: box?.end ?? end, source: src.made, toBox: (t) => t * speed });
+      said.push(`${what} (${b.where})${sent}: ${saved.rel}, ${r.on} of ${r.frames} frames on screen while the box is on, all blurred (sd ${r.sdOn.toFixed(1)} at most, sharp ones ${r.sdOff.toFixed(0)}+), ${r.before} blurred just before and ${r.after} just after`);
+    }
+  }
+  if (!REAL) return controlsOnly(`${said.join("; ")}; ${previewSave(last)}`);
+  return said.join("; ");
 });
 
 const VOICE = { "Clean up": "35%", Low: "-2.0 dB", Mid: "+2.0 dB", High: "+3.0 dB", Compress: "50%", "De-ess": "30%" };
@@ -1479,6 +1626,71 @@ await step(`a ${LONG.clips}-clip edit written by the chat renders at 1080p with 
   const report = `${LONG.clips} clips of ${LONG.frames} frames with their sound, ${LONG.width}x${LONG.height} at ${LONG.fps} fps (${frames} frames): rendered to ${done.rel} in ${done.seconds.toFixed(1)} s; ffmpeg peak ${gb(mem.peak)} (by process: ${top || "none"}); ${got ?? "see above"} frames`;
   assert(!problems.length, `${problems.join("; ")}. ${report}`);
   return `${memNote}; ${report}`;
+});
+
+await step("the privacy blur on the edit: the phone-style clip with a box from inside a dropped frame's gap to the first frame after a later one, rendered as H.264 at 1x, blurs every frame on screen while it's on", async () => {
+  if (!(await menuHas("Docks", "Edit timeline"))) return new Skipped("this build has no Edit dock");
+  await toStudio();
+  await dock("Edit timeline", ".edtl, .edempty");
+  let vid;
+  if (REAL) {
+    // The phone-style clip and its sound alone on the edit, put there the way the film's chat writes the edit.
+    if (!(await readEdit())?.timeline) {
+      await page.locator(".edempty button", { hasText: "Empty edit" }).first().click();
+      await editWhere(() => true, "an empty edit");
+    }
+    const doc = await readEdit();
+    const v = doc.timeline.tracks.find((t) => t.kind === "video");
+    const a = doc.timeline.tracks.find((t) => t.kind === "audio");
+    assert(v && a, `the edit has no ${v ? "audio" : "video"} track to put the clip on`);
+    const cut = { kind: "clip", source: MEDIA.blurPhone.asset.file, in: 0, out: BLUR_SECONDS, at: 0, speed: 1 };
+    vid = "blur-v";
+    writeEdit({
+      ...doc.timeline,
+      fps: 30,
+      width: 1280,
+      height: 720,
+      markers: [],
+      tracks: [{ ...v, muted: false, locked: false, items: [{ id: vid, ...cut, link: "blur-a" }] }, { ...a, muted: false, locked: false, items: [{ id: "blur-a", ...cut, link: vid }] }],
+    });
+    await editWhere((tl, rev) => rev !== doc.revision && !!itemById(tl, vid), "the edit the chat wrote");
+  } else {
+    // The preview's sample edit: its first shot with its sound, the box at the same frames from its start.
+    const c = (await readEdit()).timeline.tracks.find((t) => t.kind === "video").items.find((i) => i.kind === "clip" && i.link);
+    assert(c, "the preview's edit has no clip with its sound");
+    vid = c.id;
+  }
+  await page.waitForSelector(`[data-item="${vid}"]`, { timeout: 15000 }).catch(() => {
+    throw new Error(`the Edit dock does not show ${vid}`);
+  });
+  await previewRender();
+  await pickOnEdit(vid);
+  await dock("Look", `${LOOK} [data-pro-look]`);
+  await editTakes(LOOK, "pic", vid);
+  const fps = (await readEdit()).timeline.fps || 30;
+  const clip0 = itemById((await readEdit()).timeline, vid);
+  const lead = Math.round(clip0.at * fps);
+  assert(dur(clip0) * fps >= EDIT_BLUR.to + 2, `${vid} is ${dur(clip0).toFixed(2)} s, too short for a box to frame ${EDIT_BLUR.to}`);
+  const times = await blurBox({ from: lead + EDIT_BLUR.from, to: lead + EDIT_BLUR.to }, fps, true);
+  // The box is in the clip's own time: in + (edit time - at) x speed.
+  const sp = clip0.speed || 1;
+  const toClip = (n) => clip0.in + ((lead + n) / fps - clip0.at) * sp;
+  const want = [toClip(EDIT_BLUR.from), toClip(EDIT_BLUR.to)];
+  const boxOf = (t) => itemById(t, vid)?.effects?.motion?.blur ?? [];
+  const tl = await editWhere((t) => boxOf(t).length === 1 && near(boxOf(t)[0].start, want[0]) && near(boxOf(t)[0].end, want[1]), "the box From here and To here set").catch(async (e) => {
+    const t = (await readEdit()).timeline;
+    const it = itemById(t, vid);
+    const shown = boxOf(t).map((b) => `${secs(b.start)}-${secs(b.end)}`).join(", ") || "none";
+    throw new Error(`${e.message}: the edit has ${shown} on ${vid}, not ${secs(want[0])}-${secs(want[1])} of the clip (${EDIT_BLUR.where}); ${vid} is at ${it?.at} s, ${it?.in}-${it?.out} s of ${it?.source} at ${it?.speed}x; the row says ${times}`);
+  });
+  const clip = itemById(tl, vid);
+  const box = boxOf(tl)[0];
+  const done = await renderH264();
+  const set = `${vid}: the row says ${times}, the live box on at both ends and off a step outside; the edit has it at ${secs(box.start)}-${secs(box.end)} s of the clip`;
+  if (!REAL) return controlsOnly(`${set}; Render > H.264 answered "${done.said}" (the preview's mock renders no file)`);
+  const out = path.join(filmPath, done.rel);
+  const r = chk.checkBlurFrames(FFMPEG, out, { start: box.start, end: box.end, source: MEDIA.blurPhone.made, toBox: (t) => clip.in + (t - clip.at) * sp });
+  return `${set}; ${done.rel} in ${done.seconds.toFixed(1)} s: ${r.on} of ${r.frames} frames on screen while the box is on, all blurred (sd ${r.sdOn.toFixed(1)} at most, sharp ones ${r.sdOff.toFixed(0)}+), ${r.before} blurred just before and ${r.after} just after`;
 });
 
 await step("no script errors in the app during the run", async () => {

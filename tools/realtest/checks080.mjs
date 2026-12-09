@@ -472,3 +472,105 @@ export function checkOnOriginal(before, after, ids, from) {
   }
   assert(!off.length, off.join("; "));
 }
+
+/* ------------------------------------------------------------ the privacy blur (blur boxes) */
+
+/** Where a new Blur box lands on the picture (app/src/state/finish.ts addBlur), as fractions. */
+export const BLUR_BOX = { x: 0.38, y: 0.32, w: 0.24, h: 0.3 };
+/** The face-sized checker the blur clips carry: inside that box, with room to spare on each side. */
+export const BLUR_TARGET = { x: 0.425, y: 0.37, w: 0.15, h: 0.22 };
+/** A frame whose target reads below this standard deviation (0-255 grey) is blurred; the checker itself reads about 110. */
+export const BLURRED_SD = 40;
+
+/**
+ * A clip for the blur step: a moving test picture (testsrc2) with a black-and-white checker the size
+ * of a face (BLUR_TARGET) and a 440 Hz tone. `drop` > 0 makes it phone-style: 30 fps with every
+ * `drop`th frame missing and the gap kept in the timestamps, as a phone's variable-rate clip has.
+ * Returns the timestamps of its frames.
+ */
+export function makeBlurClip(ffmpeg, file, { seconds = 4, fps = 30, drop = 0, width = 1280, height = 720 } = {}) {
+  const even = (v) => Math.round(v / 2) * 2;
+  const [tx, ty, tw, th] = [BLUR_TARGET.x * width, BLUR_TARGET.y * height, BLUR_TARGET.w * width, BLUR_TARGET.h * height].map(even);
+  const sq = Math.max(6, Math.round(tw / 12));
+  const keep = drop > 0 ? `,select='not(eq(mod(n,${drop}),${drop - 1}))'` : "";
+  make(ffmpeg, file, [
+    "-f", "lavfi", "-i", `testsrc2=s=${width}x${height}:r=${fps}:d=${seconds}`,
+    "-f", "lavfi", "-i", `color=c=black:s=${tw}x${th}:r=${fps}:d=${seconds},format=gray,geq=lum='if(mod(floor(X/${sq})+floor(Y/${sq}),2),235,16)'`,
+    "-f", "lavfi", "-i", `sine=frequency=440:sample_rate=48000:duration=${seconds}`,
+    "-filter_complex", `[1:v]format=yuv420p[t];[0:v][t]overlay=${tx}:${ty}${keep}[v]`,
+    "-map", "[v]", "-map", "2:a", "-fps_mode", "passthrough",
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+  ]);
+  return frameSd(ffmpeg, file).map((f) => f.t);
+}
+
+/**
+ * Every frame's time and how much the target area varies (the standard deviation of its grey,
+ * 0-255): the checker reads about 110, blurred it reads a few. The area is the target less a tenth
+ * on each side, so the blur box's own edges stay out of it. Read with showinfo, frames as stored.
+ */
+export function frameSd(ffmpeg, file, target = BLUR_TARGET, inset = 0.1) {
+  const [x, y, w, h] = [target.x + target.w * inset, target.y + target.h * inset, target.w * (1 - 2 * inset), target.h * (1 - 2 * inset)];
+  const r = spawnSync(
+    ffmpeg,
+    ["-hide_banner", "-nostats", "-i", plain(file), "-an", "-vf", `crop=w=iw*${w}:h=ih*${h}:x=iw*${x}:y=ih*${y},format=gray,showinfo`, "-fps_mode", "passthrough", "-f", "null", "-"],
+    { encoding: "utf8", maxBuffer: 1 << 28 },
+  );
+  const frames = [];
+  for (const line of (r.stderr ?? "").split(/\r?\n/)) {
+    const m = line.match(/\bn:\s*(\d+)\s+pts:\s*-?\d+\s+pts_time:(-?[\d.]+(?:e-?\d+)?)\b.*?\bstdev:\[\s*([\d.]+)/);
+    if (m) frames.push({ n: Number(m[1]), t: Number(m[2]), sd: Number(m[3]) });
+  }
+  assert(frames.length, `ffmpeg read no frames from ${file}: ${(r.stderr ?? "").trim().split("\n").slice(-2).join(" ")}`);
+  return frames.sort((a, b) => a.t - b.t);
+}
+
+/**
+ * The privacy blur held to its box's time. `source` is when the clip's own frames start (its
+ * seconds, as makeBlurClip returns them); `toBox` turns a time in `file` into the clip's time (x
+ * speed for a saved slow-motion file; in + (t - at) x speed on the edit). Each frame of `file` is on
+ * screen from its time until the next frame's. Every frame on screen at any moment from `start` to
+ * `end` must be blurred (its target's sd under BLURRED_SD), or the face shows while the box is on.
+ * Outside that, a frame may be blurred only within one of the clip's own frames either side of the
+ * frames the box covers (a 0.5x smooth file makes two or three frames of each): a blurred frame
+ * further out, or the whole clip blurred, fails too, and the target must read sharp somewhere.
+ */
+export function checkBlurFrames(ffmpeg, file, { start, end, source, toBox = (t) => t, target = BLUR_TARGET, sd = BLURRED_SD }) {
+  assert(source?.length > 1, "checkBlurFrames needs the clip's own frame times");
+  const eps = 0.0005;
+  const f = frameSd(ffmpeg, file, target);
+  const step = (list, i) => (i + 1 < list.length ? list[i + 1] - list[i] : list.length > 1 ? list[1] - list[0] : 1 / 30);
+  const box = f.map((x, i) => ({ ...x, a: toBox(x.t), b: toBox(x.t + step(f.map((y) => y.t), i)) }));
+  // The clip's own frames on screen while the box is on, and one more either side.
+  const src = source.map((t, j) => ({ a: t, b: t + step(source, j) }));
+  const covered = src.map((x, j) => j).filter((j) => src[j].b > start + eps && src[j].a <= end + eps);
+  assert(covered.length, `none of the clip's frames is on screen from ${start.toFixed(3)} to ${end.toFixed(3)} s`);
+  const zone = { from: src[Math.max(0, covered[0] - 1)].a, to: src[Math.min(src.length - 1, covered[covered.length - 1] + 1)].b };
+  const on = box.map((x) => x.b > start + eps && x.a <= end + eps);
+  const blurred = box.map((x) => x.sd < sd);
+  const at = (i) => `frame ${i} at ${box[i].t.toFixed(3)} s (the clip's ${box[i].a.toFixed(3)} s) sd ${box[i].sd.toFixed(1)}`;
+  const shown = `the box's ${start.toFixed(3)}-${end.toFixed(3)} s of the clip`;
+  assert(on.some(Boolean), `no frame of ${path.basename(file)} is on screen during ${shown}`);
+  const open = box.map((x, i) => i).filter((i) => on[i] && !blurred[i]);
+  assert(!open.length, `${open.length} frame${open.length === 1 ? "" : "s"} on screen during ${shown} not blurred: ${open.slice(0, 4).map(at).join("; ")}`);
+  const extra = box.map((x, i) => i).filter((i) => blurred[i] && !on[i]);
+  const stray = extra.filter((i) => box[i].a < zone.from - eps || box[i].b > zone.to + eps);
+  assert(
+    !stray.length,
+    `${stray.length} frame${stray.length === 1 ? "" : "s"} blurred outside ${shown}, more than one of the clip's frames from it (${zone.from.toFixed(3)}-${zone.to.toFixed(3)} s): ${stray.slice(0, 4).map(at).join("; ")}`,
+  );
+  const sharp = box.filter((x, i) => !on[i] && !blurred[i]);
+  assert(sharp.length, `the target is blurred in every frame of ${path.basename(file)}, so the box's time can't be told apart`);
+  const onIdx = box.map((x, i) => i).filter((i) => on[i]);
+  return {
+    frames: box.length,
+    on: onIdx.length,
+    covered: covered.length,
+    before: extra.filter((i) => i < onIdx[0]).length,
+    after: extra.filter((i) => i > onIdx[onIdx.length - 1]).length,
+    from: box[onIdx[0]].t,
+    to: box[onIdx[onIdx.length - 1]].t,
+    sdOn: Math.max(...onIdx.map((i) => box[i].sd)),
+    sdOff: Math.min(...sharp.map((x) => x.sd)),
+  };
+}
