@@ -611,8 +611,8 @@ impl Builder<'_> {
     }
 
     /// An audio clip's sound, whole: from 0, or `adelay`ed to its place when `place`. It ends
-    /// in 32-bit float stereo at the edit's rate, so a mix of them adds in float however the
-    /// clips are grouped.
+    /// in 32-bit float stereo at the edit's rate, at least as long as the clip, so a mix of them
+    /// adds in float however the clips are grouped.
     fn audio_clip(&mut self, p: &Part, place: bool) -> Result<String, StudioError> {
         let (c, frames, fade_in, fade_out) = (p.clip, p.frames, p.fade_in, p.fade_out);
         let len = self.rate.seconds(frames);
@@ -640,6 +640,10 @@ impl Builder<'_> {
         // Finish's loudness filter ends at 48 kHz: back to the edit's rate, which amix would
         // have done, and the raw sound added into the mix needs.
         f.push(format!("aformat=sample_fmts=fltp:sample_rates={}:channel_layouts=stereo", self.sample_rate));
+        // A clip past the end of its file's sound (a recording whose sound stops before its
+        // picture) gets no samples there: silence to its length, as amix has it, and a batch's
+        // output that isn't empty (ffmpeg stops the whole batch on one that is).
+        f.push(format!("apad=whole_dur={}", num(len)));
         let samples = self.sample_of(p.at);
         if place && samples > 0 {
             f.push(format!("adelay=delays={samples}S:all=1"));
