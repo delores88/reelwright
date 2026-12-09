@@ -27,6 +27,9 @@ const results = [];
 let failed = 0;
 async function check(name, fn) {
   try {
+    // Each check starts with no dialog open: one that failed part way can leave a delete still moving its films,
+    // which would then count against the next check.
+    if (await dialog.count()) await settled();
     const note = await fn();
     results.push({ name, ok: true });
     console.log(`PASS ${name}${note ? ` — ${note}` : ""}`);
@@ -113,7 +116,10 @@ await check("Keep the rest, pressed while several films move, stops before the n
   await dialog.screenshot({ path: join(SHOTS, `library-stopping-${THEME}.png`) });
   await settled();
   const told = (await notice()).trim();
-  assert(/^Delete stopped\. 1 of 4 films went to the Recycle Bin\. The other 3 stay in the Library\./.test(told), `the notice says ${JSON.stringify(told)}`);
+  assert(
+    told === "Delete stopped. 1 of 4 films went to the Recycle Bin. The other 3 stay in the Library. You can put them back from the Recycle Bin until it is emptied.",
+    `the notice says ${JSON.stringify(told)}`,
+  );
   const now = await names();
   assert(!now.includes(picked[0]), `${picked[0]}, being moved when Keep the rest was pressed, is still listed`);
   for (const n of picked.slice(1)) assert(now.includes(n), `${n} left the Library though the delete was stopped before it`);

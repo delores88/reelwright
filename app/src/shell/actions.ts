@@ -938,7 +938,10 @@ export async function recycleFilms(films: LibFilm[]) {
         setLib("selected", []);
         await afterOp(`Moved ${n === 1 ? `"${shown[0].name}"` : `${n} films`} to the Recycle Bin.`);
       } catch (e) {
-        tell(fail(e, "That could not be deleted."));
+        // A stopped delete also says how to get back the films that went (0.8.1): the card's fix, which fail() leaves out.
+        const err = e as { kind?: string; fix?: string } | null;
+        const back = err?.kind === "stopped" && err.fix ? ` ${err.fix}` : "";
+        tell(fail(e, "That could not be deleted.") + back);
         await scan();
       }
     },
