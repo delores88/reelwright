@@ -8,10 +8,10 @@ import { activeFilms, activeProjects, lib } from "../state/library";
 import { ui } from "../state/ui";
 import { recorder } from "../studio/recorder-state";
 import { I } from "../ui/icons";
-import { notice, openSettings, show } from "./actions";
+import { holdNotice, notice, openSettings, show, type Notice } from "./actions";
 import { finishText, jobs, running } from "../state/jobs";
 import { openReview, review } from "../state/review";
-import { createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 import { menuAt } from "./overlay";
 import { indicator } from "../state/updates";
 
@@ -33,6 +33,39 @@ export const usageText = () => {
   const turns = u.providers.reduce((a, p) => a + p.completed_turns, 0);
   return { short: `${tokens.toLocaleString("en-US")} tokens`, long: `${turns} Director turn${turns === 1 ? "" : "s"}: ${u.providers.map((p) => `${p.provider === "claude" ? "Claude" : "Codex"} ${p.reported_tokens.toLocaleString("en-US")}`).join(", ")} tokens, as the providers reported them${missing ? `; ${missing} turn${missing === 1 ? "" : "s"} reported no usage` : ""}` };
 };
+
+/**
+ * The notice, on one line. When it is cut short, hovering shows all of it in the app's tooltip (data-tip, set here
+ * rather than as a title, which shell/native.ts would adopt once and not clear), and a timed one waits while the
+ * pointer is on it.
+ */
+function NoticeLine(props: { n: Notice }) {
+  let el!: HTMLSpanElement;
+  const [cut, setCut] = createSignal(false);
+  const measure = () => setCut(el.scrollWidth > el.clientWidth + 1);
+  createEffect(on(() => props.n.text, () => requestAnimationFrame(measure)));
+  onMount(() => {
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    onCleanup(() => seen.disconnect());
+  });
+  return (
+    <span
+      ref={el}
+      class="notice"
+      classList={{ stub: props.n.tone === "stub" }}
+      data-tip={cut() ? props.n.text : undefined}
+      onMouseEnter={() => {
+        measure();
+        holdNotice(true);
+      }}
+      onMouseLeave={() => holdNotice(false)}
+    >
+      <I n={props.n.tone === "stub" ? "wrench" : "check"} s="xs" />
+      {props.n.text}
+    </span>
+  );
+}
 
 export default function StatusBar() {
   const job = () => running()[0];
@@ -102,14 +135,7 @@ export default function StatusBar() {
           </span>
         </Show>
       </Show>
-      <Show when={notice()}>
-        {(n) => (
-          <span class="notice" classList={{ stub: n().tone === "stub" }}>
-            <I n={n().tone === "stub" ? "wrench" : "check"} s="xs" />
-            {n().text}
-          </span>
-        )}
-      </Show>
+      <Show when={notice()}>{(n) => <NoticeLine n={n()} />}</Show>
       <span class="grow" />
       <Show when={indicator()}>
         {(t) => (
