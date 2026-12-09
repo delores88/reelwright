@@ -102,12 +102,15 @@ const DEC_THREADS: u32 = 2;
 /// Decoding threads for a picture clip (`-threads` before its `-i`) from a source of `pixels`.
 /// Every clip in a window has its own decoder, primed when the window starts (overlay reads each
 /// layer's first frame) and kept until the window's ffmpeg ends, so threads cost memory. In a
-/// final the encoder sets the pace and 2 threads per 1080p of source keep up with it; in a
-/// preview the encoder is quick and the decoders set the pace, so 4. At most 8 (a 4K source).
+/// final the encoder sets the pace and 2 keep up with it (8 on a 4K clip held a third more and
+/// made only an H.264 4K final quicker, 51 s against 61). In a preview the encoder is quick and
+/// the decoders set the pace: 4 per 1080p of source, at most 8.
 fn decode_threads(preview: bool, pixels: u64) -> u32 {
-    let base = if preview { 2 * DEC_THREADS } else { DEC_THREADS };
+    if !preview {
+        return DEC_THREADS;
+    }
     let per = (pixels as f64 / (1920.0 * 1080.0)).max(1.0);
-    ((base as f64 * per).round() as u32).clamp(base, 8)
+    ((2.0 * DEC_THREADS as f64 * per).round() as u32).clamp(2 * DEC_THREADS, 8)
 }
 
 /// What a pipe between two ffmpegs holds. Raw 4K 10-bit frames are 25 MB each: through the
@@ -433,13 +436,17 @@ impl Builder<'_> {
         Ok(acc)
     }
 
-    /// A title `frames` long, from `skip` frames into it for `n` frames (its fades keep their
-    /// times when a window cuts it).
+    /// A title `frames` long, from `skip` frames into it for `n` frames. Only those `n` are drawn:
+    /// they start at the title's frame `skip` (the source counts in frames), so its fades keep
+    /// their times when a window cuts it.
     fn title(&mut self, t: &Title, frames: i64, skip: i64, n: i64) -> String {
         let (w, h) = (self.w as f64, self.h as f64);
         let size = t.extra.get("size").and_then(Value::as_f64).filter(|s| *s > 0.05 && *s < 20.0).unwrap_or(1.0);
-        let dur = self.secs(frames);
+        let dur = self.secs(n);
         let mut f = vec![format!("color=c=black@0:s={}x{}:r={}:d={dur}", self.w, self.h, self.fps()), "format=rgba".to_owned()];
+        if skip > 0 {
+            f.push(format!("setpts=PTS+{skip}"));
+        }
         let k = self.files.len();
         let text = |this: &mut Self, s: &str, font: &Option<PathBuf>, px: f64, color: &str, x: String, base: f64, shadow: bool| {
             let file = this.scratch.join(format!("title-{}-{k}-{}.txt", this.tag, this.files.len()));
@@ -511,7 +518,7 @@ impl Builder<'_> {
             let end = (self.rate.seconds(frames) - anim).max(0.0);
             f.push(format!("fade=t=in:st=0:d={}:alpha=1,fade=t=out:st={}:d={}:alpha=1", num(anim), num(end), num(anim)));
         }
-        f.push(if skip > 0 { format!("trim=start_frame={skip}:end_frame={}", skip + n) } else { format!("trim=end_frame={n}") });
+        f.push(format!("trim=end_frame={n}"));
         let out = self.label("t");
         self.chains.push(format!("{}[{out}]", f.join(",")));
         out
@@ -792,7 +799,11 @@ pub fn windows(t: &Timeline, media: &HashMap<String, Media>, quality: Quality, f
     let total = rate.frames(t.duration());
     let canvas = size(t, quality);
     let deep = depth_of(t, quality, format, media).pix.contains("10");
-    let layer = 4 * frame_bytes(canvas.0, canvas.1, false) * 2;
+    // A title or picture is RGBA at the canvas's size, held from the window's start (its overlay
+    // reads its first frame), plus its filters' own state: measured on ffmpeg 9.0.2 about 40 MB a
+    // 1080p title and 18 MB at the preview's size. Counted half again, for a margin: two windows
+    // and the encoder stay under 2 GB at 1080p even when a window is all titles.
+    let layer = 6 * u64::from(canvas.0) * u64::from(canvas.1) * 4 + (12 << 20);
     // Each picture item: its frames, what it holds, its inputs; and where no cut may fall.
     let mut units: Vec<(i64, i64, u64, usize)> = Vec::new();
     let mut zones: Vec<(i64, i64)> = Vec::new();
