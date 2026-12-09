@@ -63,10 +63,15 @@ function setupStatus(): SetupStatus {
   const missing = q().has("setup") && !installed;
   // ?setup=older: the store has the narrator model of an earlier catalog generation.
   const older = q().get("setup") === "older" && !installed;
+  // ?ffmpeg=old: FFmpeg 7.1 is on the PATH and passed over (older than 9.0); ?ffmpeg=path: 9.0.2 is there and used.
+  const onPath = installed ? null : q().get("ffmpeg");
   const needs = NEEDS.map((n) => {
+    const base = { ...n, files: [...n.files], unpacked_bytes: UNPACKED[n.id], cached_bytes: 0, installed_version: null, found_version: null, too_old: null };
+    if (n.id === "ffmpeg" && onPath === "old") return { ...base, present: false, found_at: null, found_by: null, too_old: "FFmpeg 7.1 on PATH" };
+    if (n.id === "ffmpeg" && onPath === "path") return { ...base, present: true, found_at: "C:\\Tools\\ffmpeg\\bin\\ffmpeg.exe", found_by: "PATH", found_version: "9.0.2" };
     const stale = older && n.id === "ming-voice";
     const here = !(missing && !older) && !stale;
-    return { ...n, files: [...n.files], unpacked_bytes: UNPACKED[n.id], cached_bytes: 0, installed_version: stale ? "1f0c2b9e7d4a3c5b6e8f9a0b1c2d3e4f5a6b7c8d" : null, present: here, found_at: here || stale ? `C:\\Users\\you\\AppData\\Local\\Reelwright\\components\\installed\\${n.id}` : null, found_by: here || stale ? "component store" : null };
+    return { ...base, installed_version: stale ? "1f0c2b9e7d4a3c5b6e8f9a0b1c2d3e4f5a6b7c8d" : null, present: here, found_at: here || stale ? `C:\\Users\\you\\AppData\\Local\\Reelwright\\components\\installed\\${n.id}` : null, found_by: here || stale ? "component store" : null };
   });
   const absent = needs.filter((n) => !n.present);
   // ?space=6: 6.0 GB free on the drive, more than 1.6 times the downloads but less than the install needs.

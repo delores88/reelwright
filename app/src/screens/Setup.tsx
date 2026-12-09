@@ -86,8 +86,20 @@ export default function Setup() {
                     </div>
                     <div class="faint">
                       From {n.source} ({n.host}) · {n.license}
-                      <Show when={n.present && n.found_by}> · found as {n.found_by}</Show>
+                      <Show when={n.present && n.found_by}>
+                        {" · "}
+                        <span data-found>
+                          found {n.found_by === "PATH" ? "on PATH" : `as ${n.found_by}`}
+                          {n.found_version ? `, version ${n.found_version}` : ""}
+                        </span>
+                      </Show>
                     </div>
+                    {/* An FFmpeg older than 9.0 was passed over: the timeline's effects are measured on 9.0 and later. */}
+                    <Show when={!n.present && n.too_old}>
+                      <div class="faint" data-too-old>
+                        Found {n.too_old}. Reelwright needs FFmpeg 9.0 or later. Download installs {n.version.split(" ")[0]}.
+                      </div>
+                    </Show>
                     <Show when={!n.present && n.installed_version}>
                       <div class="faint" data-older>
                         An older version is on this computer ({/^[0-9a-f]{40}$/.test(n.installed_version!) ? `revision ${n.installed_version!.slice(0, 8)}` : n.installed_version}). This downloads the one listed here and switches to it.
