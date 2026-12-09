@@ -34,9 +34,9 @@ pub struct Levels {
 
 /// Count the levels of RGB bytes, three to a pixel.
 pub fn levels(rgb: &[u8]) -> Result<Levels> {
-    ensure!(!rgb.is_empty() && rgb.len() % 3 == 0, "the frame's levels are {} bytes, not whole pixels", rgb.len());
+    ensure!(!rgb.is_empty() && rgb.len().is_multiple_of(3), "the frame's levels are {} bytes, not whole pixels", rgb.len());
     let mut l = Levels { red: vec![0; 256], green: vec![0; 256], blue: vec![0; 256] };
-    for px in rgb.chunks_exact(3) {
+    for px in rgb.as_chunks::<3>().0 {
         l.red[px[0] as usize] += 1;
         l.green[px[1] as usize] += 1;
         l.blue[px[2] as usize] += 1;

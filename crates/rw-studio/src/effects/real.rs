@@ -450,7 +450,7 @@ fn scopes_come_at_the_size_asked() {
         for (name, p, (pw, ph)) in [("waveform", &s.waveform, (w, h)), ("parade", &s.parade, (w, h)), ("vectorscope", &s.vectorscope, (h, h))] {
             assert_eq!((p.width, p.height), (pw, ph), "{name}, asked for {aw}x{ah}");
             let px = rgb_of(film.path(), p, name);
-            let on = px.chunks_exact(3).filter(|c| lit(c)).count();
+            let on = px.as_chunks::<3>().0.iter().filter(|c| lit(&c[..])).count();
             said.push(format!("{name} {pw}x{ph} {:.1}% lit", 100.0 * on as f64 / (pw * ph) as f64));
             assert!(on * 200 > (pw * ph) as usize, "{name} at {pw}x{ph} is nearly blank: {on} pixels lit");
         }
@@ -485,7 +485,7 @@ fn scopes_of_one_flat_colour_are_its_traces_on_black() {
     let want = row(16.0 + 219.0 * y);
     let mut stray = 0;
     let (mut sum, mut n) = (0.0f64, 0.0f64);
-    for (i, c) in px.chunks_exact(3).enumerate() {
+    for (i, c) in px.as_chunks::<3>().0.iter().enumerate() {
         let yy = (i / w) as f64 + 0.5;
         if lit(c) {
             if (yy - want).abs() <= 0.04 * h as f64 {
@@ -534,7 +534,7 @@ fn scopes_of_one_flat_colour_are_its_traces_on_black() {
     let (cb, cr) = (128.0 + 224.0 * (b - y) / 1.8556, 128.0 + 224.0 * (r - y) / 1.5748);
     let (wx, wy) = ((cb + 0.5) / 256.0 * h as f64, (255.5 - cr) / 256.0 * h as f64);
     let (mut sx, mut sy, mut n, mut far) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
-    for (i, c) in px.chunks_exact(3).enumerate() {
+    for (i, c) in px.as_chunks::<3>().0.iter().enumerate() {
         if lit(c) {
             let (x, yy) = ((i % h) as f64 + 0.5, (i / h) as f64 + 0.5);
             sx += x;
@@ -575,7 +575,7 @@ fn the_vectorscope_targets_are_where_the_bars_land() {
     for t in &s.targets {
         let (tx, ty) = (t.x * 256.0, t.y * 256.0);
         let (mut sx, mut sy, mut n) = (0.0f64, 0.0f64, 0.0f64);
-        for (i, c) in px.chunks_exact(3).enumerate() {
+        for (i, c) in px.as_chunks::<3>().0.iter().enumerate() {
             let (x, y) = ((i % 256) as f64 + 0.5, (i / 256) as f64 + 0.5);
             if lit(c) && (x - tx).abs() <= 12.0 && (y - ty).abs() <= 12.0 {
                 sx += x;
