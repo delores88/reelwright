@@ -261,6 +261,50 @@ fn redo_of_a_chat_change_undo_took_back_unseen_keeps_hand_set_values() {
     assert_eq!(String::from_utf8(unseen).unwrap(), String::from_utf8(seen_first).unwrap(), "Redo's edit is the one the watcher would have written");
 }
 
+/// fix/083-redo-relist (0.8.3): the chat writes the clip's effects without `set_by_hand` and changes
+/// nothing the user set by hand, and Ctrl+Z comes before the watcher's look, then Ctrl+Y. A write
+/// that leaves the list out releases nothing (keep-list): the watcher writes the list back, and Redo
+/// must put the change back the same way, the list and the user's values with it. (Before, Redo kept
+/// the watcher's merge only when a value was put back, so it saved the chat's write as it was and
+/// the pins were gone without a word.)
+#[test]
+fn redo_of_a_chat_write_without_the_list_undo_took_back_unseen_keeps_the_list() {
+    const PINNED: &str = r#"{ "version": 1, "fps": 30, "tracks": [
+  { "id": "V1", "kind": "video", "items": [
+    { "id": "c1", "kind": "clip", "source": "assets/A.mov", "in": 0, "out": 4, "at": 0, "speed": 1,
+      "effects": { "exposure": 0.4, "warmth": 0.1, "set_by_hand": ["exposure", "item.speed"] } } ] } ] }"#;
+    // The film's edit after Ctrl+Z and Ctrl+Y, the watcher looking first or not.
+    let redo = |watcher_first: bool| -> Vec<u8> {
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        std::fs::create_dir_all(file(film).parent().unwrap()).unwrap();
+        std::fs::write(file(film), PINNED).unwrap();
+        load(film).unwrap();
+        // The chat warms the clip (not set by hand) and writes its effects without the list.
+        let mut v: Value = serde_json::from_str(PINNED).unwrap();
+        v["tracks"][0]["items"][0]["effects"]["warmth"] = json!(0.5);
+        v["tracks"][0]["items"][0]["effects"].as_object_mut().unwrap().remove("set_by_hand");
+        std::fs::write(file(film), serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+        if watcher_first {
+            let o = outside_change(film).expect("the watcher sees the chat's change");
+            assert_eq!(o.by_hand.relisted, ["c1"], "the watcher put the list back");
+            assert!(o.by_hand.kept.is_empty(), "no value to put back");
+        }
+        let u = undo(film).unwrap();
+        assert_eq!(std::fs::read(file(film)).unwrap(), PINNED.as_bytes(), "Undo put the user's edit back");
+        save(film, u.took_back.as_ref().expect("Undo says what it took back"), &u.revision).unwrap();
+        std::fs::read(file(film)).unwrap()
+    };
+    let unseen = redo(false);
+    let now: Value = serde_json::from_slice(&unseen).unwrap();
+    let clip = &now["tracks"][0]["items"][0];
+    assert_eq!(clip["effects"]["set_by_hand"], json!(["exposure", "item.speed"]), "Redo left the list out: the user's pins are gone");
+    assert_eq!((clip["effects"]["exposure"].clone(), clip["speed"].clone()), (json!(0.4), json!(1.0)), "the user's hand-set values");
+    assert_eq!(clip["effects"]["warmth"], json!(0.5), "the chat's own change is back");
+    let seen_first = redo(true);
+    assert_eq!(String::from_utf8(unseen).unwrap(), String::from_utf8(seen_first).unwrap(), "Redo's edit is the one the watcher would have written");
+}
+
 /// For a test: Windows refuses new files in `dir` (a deny rule for everyone) until this is dropped.
 #[cfg(windows)]
 struct NoNewFiles(std::path::PathBuf);

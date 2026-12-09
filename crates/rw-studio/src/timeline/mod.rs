@@ -905,11 +905,12 @@ pub fn undo(film: &Path) -> Result<Undone> {
     let before = read(film)?;
     let took_back_revision = before.as_deref().map(revision_of).unwrap_or_default();
     // Redo puts that change back as the watcher would have taken it in: with the user's hand-set
-    // values it changed put back while their paths are listed (0.8.2: Redo saved the chat's write
-    // as it was, so the chat's value replaced the user's and kept the pin). Not written here: the
-    // file is about to be the earlier edit. The revision stays the file's, which the dock compares.
+    // values it changed put back while their paths are listed, and a list it left out put back
+    // (0.8.2: Redo saved the chat's write as it was, so the chat's value replaced the user's and
+    // kept the pin; 0.8.3: a write without the list lost every pin on the clip). Not written here:
+    // the file is about to be the earlier edit. The revision stays the file's, which the dock compares.
     let took_back = match seen.get(film).filter(|s| s.revision != took_back_revision) {
-        Some(known) => merge_by_hand(known.bytes.as_deref(), before.as_deref()).filter(|(_, by_hand)| !by_hand.kept.is_empty()).and_then(|(merged, _)| serde_json::from_value::<Timeline>(merged).ok()),
+        Some(known) => merge_by_hand(known.bytes.as_deref(), before.as_deref()).filter(|(_, by_hand)| !by_hand.kept.is_empty() || !by_hand.relisted.is_empty()).and_then(|(merged, _)| serde_json::from_value::<Timeline>(merged).ok()),
         None => None,
     }
     .or_else(|| before.as_deref().and_then(|b| parse(b).ok()));
