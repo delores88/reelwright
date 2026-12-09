@@ -210,6 +210,30 @@ await check("the film open here stays open when Keep the rest stops the delete b
   return `${picked[0]} went; ${open} stayed in the Library and open (${now.length} films left)`;
 });
 
+await check("when the film open here can't be closed in its turn, the delete stops there and says why and what stays", async () => {
+  await hold(300);
+  await page.evaluate(() => window.__rwPreview.recycleUnanswered(1500));
+  try {
+    const open = await openLast();
+    const picked = await deleteLast(2);
+    assert(picked[1] === open, `the second film picked is ${picked[1]}, not the open ${open}`);
+    await move.click();
+    await settled();
+    const told = (await notice()).trim();
+    const words =
+      `Delete stopped. Reelwright couldn't close "${open}" to move it. 1 of 2 films went to the Recycle Bin. The other one stays in the Library. ` +
+      `Films that went to the Recycle Bin can be put back until it is emptied. To delete the last one, close "${open}" with File > Close film, then delete it again.`;
+    assert(told === words, `the notice says ${JSON.stringify(told)}`);
+    const now = await names();
+    assert(!now.includes(picked[0]) && now.includes(open), `${picked[0]} should have gone and ${open} stayed: the Library shows ${now.join(", ")}`);
+    assert((await backTo()) === open, `the title bar says ${JSON.stringify((await backTo()) || "no film open")}: ${open} was closed`);
+    await page.screenshot({ path: join(SHOTS, `library-open-not-closed-${THEME}.png`) });
+    return `${picked[0]} went; the notice says why it stopped at ${open}, which stayed open`;
+  } finally {
+    await page.evaluate(() => window.__rwPreview.recycleUnanswered(0));
+  }
+});
+
 await check("the film open here stays open while the films before it move, and goes in its turn", async () => {
   await hold(900);
   const open = await openLast();

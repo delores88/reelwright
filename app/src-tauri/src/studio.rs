@@ -693,7 +693,8 @@ pub async fn library_recycle_confirmed(app: tauri::AppHandle, pending: tauri::St
             if run.wait_closed(CLOSE_WAIT) {
                 Ok(())
             } else {
-                Err(StudioError::new("stopped", "Delete stopped", format!("Reelwright couldn't close \"{}\" to move it.", c.name), "Close the film, then delete it again."))
+                // The words the user sees are made below, where what went and what stays is known.
+                Err(StudioError::new("stopped", "Delete stopped", format!("Reelwright couldn't close \"{}\" to move it.", c.name), ""))
             }
         };
         match library::library_recycle_batch_confirmed_each(&root, &confirmations, &run.stop, ready) {
@@ -720,12 +721,10 @@ pub async fn library_recycle_confirmed(app: tauri::AppHandle, pending: tauri::St
                         if failure.completed.is_empty() { "" } else { "You can put them back from the Recycle Bin until it is emptied." },
                     ),
                     // The film open in the app didn't close in time: it and the films after it stay.
-                    library::RecycleBatchPhase::NotReady => StudioError::new(
-                        e.kind,
-                        e.title,
-                        format!("{} {}", library::recycle_kept_words(failure.completed.len(), total), e.detail),
-                        e.fix,
-                    ),
+                    library::RecycleBatchPhase::NotReady => {
+                        let (detail, fix) = library::recycle_not_closed_words(failure.completed.len(), total, &named(&failure.failed_selection_id));
+                        StudioError::new(e.kind, e.title, detail, fix)
+                    }
                 })
             }
         }

@@ -42,6 +42,26 @@ export function libraryOps(lib: Library) {
   const kept: string[] = [];
   /** For the checks: how long each film takes to reach the Recycle Bin (0: at once). */
   let holdMs = 0;
+  /** For the checks: the app isn't asked to close its open film, and the delete waits this long for it (0: asked, 10 s). */
+  let unansweredMs = 0;
+  /** As rw_studio's recycle_not_closed_words: the open film couldn't be closed in its turn. */
+  const notClosed = (done: number, total: number, name: string) => {
+    const rest = total - done;
+    const them = rest <= 1 ? "it" : "them";
+    const close = `"${name}" with File > Close film, then delete ${them} again.`;
+    const why = `Reelwright couldn't close "${name}" to move it.`;
+    if (done === 0) {
+      const stays = total <= 1 ? "It stays in the Library." : `Nothing went to the Recycle Bin: all ${total} films stay in the Library.`;
+      return { kind: "stopped", title: "Delete stopped", detail: `${why} ${stays}`, fix: `Close ${close}` };
+    }
+    const what = rest <= 1 ? "the last one" : "the rest";
+    return {
+      kind: "stopped",
+      title: "Delete stopped",
+      detail: `${why} ${stopped(done, total).detail}`,
+      fix: `Films that went to the Recycle Bin can be put back until it is emptied. To delete ${what}, close ${close}`,
+    };
+  };
   /** As rw_studio's recycle_kept_words, in the error library_recycle_confirmed gives for a stopped batch. */
   const stopped = (done: number, total: number) => {
     const rest = total - done;
@@ -118,13 +138,10 @@ export function libraryOps(lib: Library) {
           // The film open in the app goes in its turn: it is asked to close it now, and the film moves once it has (0.8.2).
           if (id === open) {
             const f = films.find((x) => x.selection_id === id);
-            void emit("library-recycle-closing", { token, path: f?.path ?? "" });
-            const until = Date.now() + 10000;
+            if (!unansweredMs) void emit("library-recycle-closing", { token, path: f?.path ?? "" });
+            const until = Date.now() + (unansweredMs || 10000);
             while (!run.closed && Date.now() < until) await new Promise((go) => setTimeout(go, 20));
-            if (!run.closed) {
-              const said = stopped(n, ids.length);
-              throw { ...said, detail: `${said.detail} Reelwright couldn't close "${f?.name ?? ""}" to move it.`, fix: "Close the film, then delete it again." };
-            }
+            if (!run.closed) throw notClosed(n, ids.length, f?.name ?? "");
           }
           if (holdMs) await new Promise((go) => setTimeout(go, holdMs));
           const i = films.findIndex((f) => f.selection_id === id);
@@ -159,6 +176,9 @@ export function libraryOps(lib: Library) {
     },
     recycleHold(ms: number) {
       holdMs = ms;
+    },
+    recycleUnanswered(ms: number) {
+      unansweredMs = ms;
     },
     /** For the checks: the folder at `path` is replaced by another one behind the Library's back. */
     replace(path: string) {

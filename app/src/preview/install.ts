@@ -604,6 +604,8 @@ export function installPreview() {
     recycled: () => libOps.recycled(),
     /** Each film of a delete takes this long to reach the Recycle Bin (0.8.1 checks: Keep the rest mid-batch). */
     recycleHold: (ms: number) => libOps.recycleHold(ms),
+    /** The app isn't asked to close its open film when a delete reaches it, and the delete waits `ms` for it (0: as the host). */
+    recycleUnanswered: (ms: number) => libOps.recycleUnanswered(ms),
     /** Every second-opinion Apply: the line, the review's revision and who suggested and applied it. */
     opinionApplies: () => structuredClone(opinionApplies),
     /** Every second opinion started: its film and whether it was asked with enabled true. */
