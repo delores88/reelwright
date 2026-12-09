@@ -49,6 +49,7 @@ import { revealFilm } from "../shell/actions";
 import { I } from "../ui/icons";
 import { DockFrame } from "./Docks";
 import { ItemPin, KeptNote } from "./Pin";
+import { pickStart } from "./player-state";
 import { playing, refreshSource, sessionClip, setSessionClip, shuttle, stop, toggle } from "./player-state";
 import { frameAt, levelsOf, paint, quant, wavePath } from "./edit/media";
 
@@ -101,13 +102,13 @@ const secs = (t: number) => (t < 10 ? `${t.toFixed(2)} s` : `${t.toFixed(1)} s`)
 bindPlayer(
   () => sessionClip(),
   async (path, rel, at) => {
+    const start = pickStart();
     const url = mediaUrl(await studio.harnessMedia(path, rel));
     setSessionClip({ film: path, path: rel, title: "Edit preview", url, edit: true, fps: view.tl?.fps ?? 30 });
     setFilm("playhead", at);
     refreshSource();
-    setTimeout(() => {
-      if (!playing()) toggle();
-    }, 350);
+    // It plays once the player has it, unless the user played, paused, stepped or sought meanwhile.
+    start.after(350);
   },
 );
 
