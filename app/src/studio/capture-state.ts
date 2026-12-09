@@ -16,7 +16,7 @@ import { asError, type BridgeError } from "../bridge";
 import { inTauri, isPreview } from "../engine";
 import { capture as api, type Begin, type Corner, type Look, type Privacy, type Saved, type Settings, type Sound } from "../engine/capture";
 import { film } from "../state/film";
-import { ed, load as loadEdit, ph } from "../state/edit";
+import { ed, load as loadEdit, ph, say } from "../state/edit";
 import { loadAssets } from "../state/assets";
 import { tell } from "../shell/actions";
 import { isOpen, setDock } from "../state/ui";
@@ -543,8 +543,13 @@ export async function stopTake() {
     // An edit being saved finishes first, so the take lands on the newest edit.
     for (let i = 0; i < 100 && ed.saving > 0; i++) await new Promise((r) => setTimeout(r, 50));
     try {
-      await api.place(path, placeAt, saved, cap.settings.corner);
-      if (ed.path === path) await loadEdit(path, true);
+      const placed = await api.place(path, placeAt, saved, cap.settings.corner);
+      if (ed.path === path) {
+        await loadEdit(path, true);
+        // The edit before the take couldn't be kept as a version: the Edit dock says so, as it does
+        // for every other change to the edit (0.8.2's not_kept).
+        if (placed.opened.not_kept) say(placed.opened.not_kept);
+      }
       const words = saved.map((s) => s.file.split("/").pop()).join(" and ");
       setCap("said", `Saved ${words} and placed ${saved.length > 1 ? "them" : "it"} on the edit at ${clock(placeAt)}.`);
     } catch (reason) {

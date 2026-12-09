@@ -1186,9 +1186,9 @@ fn a_write_that_keeps_the_list_but_leaves_a_value_out_has_it_put_back() {
 
 /// For a test: something that happens while the app is writing a film's edit, after its
 /// temporary file is written and before it replaces the edit (the chat writing again, say).
-pub(super) static WHILE_WRITING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Meanwhile>>> =
+pub(crate) static WHILE_WRITING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Meanwhile>>> =
     std::sync::LazyLock::new(Default::default);
-pub(super) type Meanwhile = Box<dyn FnOnce() + Send>;
+pub(crate) type Meanwhile = Box<dyn FnOnce() + Send>;
 
 /// The film the by-hand review cases start from (te-byhand-fixes): c1 slowed to 0.5x by hand (in
 /// 0, out 2, so 4 s long), c2 right after it at 4 s with Exposure and Clean up set by hand.

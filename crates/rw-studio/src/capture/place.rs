@@ -184,7 +184,8 @@ pub fn placed(mut t: Timeline, at: f64, takes: &[Saved], corner: Corner) -> (Tim
 }
 
 /// Put finished takes on the film's edit at `at` seconds and save it (the edit before is kept
-/// for Undo). A film with no edit gets one.
+/// for Undo). A film with no edit gets one. When the edit before the takes couldn't be kept as a
+/// version, `opened.not_kept` says so in the Edit dock's words, as `timeline::replace` does (0.8.2).
 pub fn place(film: &Path, at: f64, takes: &[Saved], corner: Corner) -> Result<Placed> {
     let opened = timeline::load(film)?;
     let base = opened.revision.clone();
