@@ -1378,7 +1378,22 @@ function Body() {
     onCleanup(() => ro.disconnect());
   });
   // A narrower edit or a zoom out can pull the scroll position in without a scroll event: read it back.
-  createEffect(on(contentW, () => syncView(), { defer: true }));
+  // An edit made shorter (the chat wrote it, Undo, a change by hand) while the view was all past its
+  // new end would show nothing: its end comes into view instead. A view still on the edit stays.
+  let lastT = totalT();
+  createEffect(
+    on(
+      contentW,
+      () => {
+        const t = totalT();
+        const shorter = t < lastT;
+        lastT = t;
+        if (scroller && shorter && scrollX() >= t * pps()) scroller.scrollLeft = Math.max(0, t * pps() - (viewW() - HEAD) * 0.9);
+        syncView();
+      },
+      { defer: true },
+    ),
+  );
   // A newly loaded edit fits the view once.
   createEffect(
     on(
@@ -1391,9 +1406,10 @@ function Body() {
       },
     ),
   );
-  // While playing, the view follows the playhead.
+  // While playing, the view follows the playhead, up to the edit's end: a longer version's preview
+  // still playing after the chat shortened the edit doesn't take the view past the clips.
   createEffect(() => {
-    const x = ph() * pps();
+    const x = Math.min(ph(), totalT()) * pps();
     if (!scroller || !isPlaying()) return;
     const w = viewW() - HEAD;
     if (x < scrollX() || x > scrollX() + w - 20) scroller.scrollLeft = Math.max(0, x - w * 0.1);

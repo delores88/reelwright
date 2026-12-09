@@ -317,6 +317,12 @@ export const hooks = {
     if (!silent) void emit("timeline-changed", { path, revision: f.rev });
     return f.rev;
   },
+  /** The film's chat writes a whole new edit to the file: a new revision, and the watcher's event. */
+  chatWritesTimeline: (timeline: Timeline, path = lastPath) => {
+    const r = editStore.put(path, timeline);
+    if (r !== null) void emit("timeline-changed", { path, revision: r });
+    return r;
+  },
   /**
    * The film's chat writes one value on an item: a dotted path in its effects (`audio.cleanup`), or
    * `item.` and one of its own fields. A new revision, and the watcher's timeline-changed event.

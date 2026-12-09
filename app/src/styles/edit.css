@@ -48,7 +48,10 @@
 .edtl:focus-visible { box-shadow: inset 0 0 0 1px var(--hair), 0 0 0 2px var(--focus-ring); }
 /* brought into view, an item clears the sticky ruler and track heads */
 .edscroll { flex: 1; min-width: 0; overflow: auto; position: relative; touch-action: none; overscroll-behavior: contain; scroll-padding: 36px 0 0 128px; }
-.edcontent { position: relative; }
+/* Clipped to the edit's own width: a playhead past the end (a longer version's preview still
+   playing, or parked there before the edit got shorter) must not widen the scroll and hold the
+   view out where the edit has nothing. */
+.edcontent { position: relative; overflow: clip; }
 .edrrow { position: sticky; top: 0; z-index: 6; display: flex; height: 36px; background: var(--surf); box-shadow: 0 1px 0 var(--hair); }
 .edcorner { position: sticky; left: 0; z-index: 7; flex: none; width: 128px; display: flex; align-items: center; padding: 0 10px; background: var(--surf); box-shadow: 1px 0 0 var(--hair); font-family: var(--font-mono); font-size: 11px; color: var(--accent); }
 .edruler { position: relative; flex: none; height: 100%; overflow: hidden; }
