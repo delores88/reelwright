@@ -142,10 +142,10 @@ impl<T: Clone> JobBoard<T> {
             let frame = frame.min(job.total);
             if frame > job.frame {
                 job.frame = frame;
-                if let Some(seconds) = seconds.filter(|s| s.is_finite() && *s >= 0.0) {
-                    if job.frame_seconds.len() < job.total as usize {
-                        job.frame_seconds.push(seconds);
-                    }
+                if let Some(seconds) = seconds.filter(|s| s.is_finite() && *s >= 0.0)
+                    && job.frame_seconds.len() < job.total as usize
+                {
+                    job.frame_seconds.push(seconds);
                 }
             }
         }

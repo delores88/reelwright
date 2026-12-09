@@ -300,7 +300,7 @@ pub fn levels(ffmpeg: &Path, input: &Path) -> Result<Vec<u8>> {
     let mut raw = Vec::new();
     child.stdout.take().context("no sound")?.read_to_end(&mut raw)?;
     let _ = child.wait();
-    let samples: Vec<i16> = raw.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let samples: Vec<i16> = raw.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
     Ok(samples
         .chunks(200)
         .map(|w| {

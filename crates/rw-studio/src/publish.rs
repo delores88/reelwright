@@ -882,7 +882,7 @@ mod tests {
         tickets: HashMap<String, (std::path::PathBuf, Draft, String)>,
         next: Arc<Mutex<Vec<anyhow::Result<Value>>>>,
         history: Arc<Mutex<Vec<Value>>>,
-        reconciled: Arc<Mutex<Vec<(String, bool)>>>,
+        reconciled: Reconciled,
         /// The publishing records cannot be read while this is set.
         broken: Arc<AtomicBool>,
     }
@@ -950,12 +950,14 @@ mod tests {
             youtube: Some(YoutubeChoices { made_for_kids: false, contains_synthetic_media: true, notify_subscribers: false }),
         }
     }
-    fn desk(next: Vec<anyhow::Result<Value>>, history: Vec<Value>) -> (Desk, Arc<Mutex<Vec<(String, bool)>>>) {
+    /// Each post the desk reconciled, and whether it was there.
+    type Reconciled = Arc<Mutex<Vec<(String, bool)>>>;
+    fn desk(next: Vec<anyhow::Result<Value>>, history: Vec<Value>) -> (Desk, Reconciled) {
         let (desk, reconciled, _) = desk_over(next, Arc::new(Mutex::new(history)), Arc::new(AtomicBool::new(false)));
         (desk, reconciled)
     }
     /// A desk over records the test keeps: a second desk over the same records is Reelwright after a restart.
-    fn desk_over(next: Vec<anyhow::Result<Value>>, history: Arc<Mutex<Vec<Value>>>, broken: Arc<AtomicBool>) -> (Desk, Arc<Mutex<Vec<(String, bool)>>>, Arc<AtomicBool>) {
+    fn desk_over(next: Vec<anyhow::Result<Value>>, history: Arc<Mutex<Vec<Value>>>, broken: Arc<AtomicBool>) -> (Desk, Reconciled, Arc<AtomicBool>) {
         let reconciled = Arc::new(Mutex::new(Vec::new()));
         let (next, seen, flag) = (Arc::new(Mutex::new(next)), Arc::clone(&reconciled), Arc::clone(&broken));
         let open: Opener = Box::new(move || {

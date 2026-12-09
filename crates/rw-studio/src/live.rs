@@ -248,9 +248,10 @@ pub fn close_all() {
     let handles: Vec<_> = all
         .into_iter()
         .map(|e| {
-            std::thread::spawn(move || match e.chat.try_lock() {
-                Ok(mut c) => quit(&mut c),
-                Err(_) => {}
+            std::thread::spawn(move || {
+                if let Ok(mut c) = e.chat.try_lock() {
+                    quit(&mut c);
+                }
             })
         })
         .collect();

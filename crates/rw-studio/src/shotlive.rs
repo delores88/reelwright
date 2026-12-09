@@ -24,7 +24,9 @@ struct Viewer {
     _dir: tempfile::TempDir,
     seq: u64,
 }
-static OPEN: LazyLock<Mutex<HashMap<(PathBuf, String), Arc<Mutex<Viewer>>>>> = LazyLock::new(Mutex::default);
+/// The open live viewers, by film and shot.
+type Viewers = HashMap<(PathBuf, String), Arc<Mutex<Viewer>>>;
+static OPEN: LazyLock<Mutex<Viewers>> = LazyLock::new(Mutex::default);
 
 fn ask(v: &mut Viewer, req: &Value) -> Result<Value> {
     writeln!(v.input, "{req}")?;
@@ -50,10 +52,10 @@ fn reply(v: &mut Viewer) -> Result<Value> {
 
 fn open(blender: &Path, film: &Path, shot: &str, tools_env: &BTreeMap<String, String>) -> Result<Arc<Mutex<Viewer>>> {
     let key = (film.to_path_buf(), shot.to_owned());
-    if let Some(v) = OPEN.lock().unwrap().get(&key).cloned() {
-        if matches!(v.lock().unwrap().child.try_wait(), Ok(None)) {
-            return Ok(v);
-        }
+    if let Some(v) = OPEN.lock().unwrap().get(&key).cloned()
+        && matches!(v.lock().unwrap().child.try_wait(), Ok(None))
+    {
+        return Ok(v);
     }
     // Plain paths only: Blender reads the app's \\?\ form ("//") as "next to the scene".
     let blend = PathBuf::from(crate::library::display(&film.join(shot)));

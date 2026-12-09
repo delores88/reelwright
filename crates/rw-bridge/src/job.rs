@@ -175,21 +175,20 @@ impl Intake {
         // Progress that had to wait goes first, so order is kept. Past the
         // per-job cap it only waits: the newest value is delivered with the
         // worker's last word, and nothing in between.
-        if self.events <= MAX_EVENTS {
-            if let Some(waiting) = self.pending_progress.take() {
-                if let Err(mpsc::TrySendError::Full(waiting)) = self.queue.try_send(waiting) {
-                    self.pending_progress = Some(waiting);
-                }
-            }
+        if self.events <= MAX_EVENTS
+            && let Some(waiting) = self.pending_progress.take()
+            && let Err(mpsc::TrySendError::Full(waiting)) = self.queue.try_send(waiting)
+        {
+            self.pending_progress = Some(waiting);
         }
         match event {
             // The worker's last word is always delivered, however full the
             // queue: this blocks until there is room.
             JobEvent::Finished { .. } | JobEvent::Error { .. } | JobEvent::Started { .. } => {
-                if let Some(waiting) = self.pending_progress.take() {
-                    if self.queue.send(waiting).is_err() {
-                        return false;
-                    }
+                if let Some(waiting) = self.pending_progress.take()
+                    && self.queue.send(waiting).is_err()
+                {
+                    return false;
                 }
                 self.queue.send(event).is_ok()
             }

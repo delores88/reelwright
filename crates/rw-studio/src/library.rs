@@ -505,7 +505,7 @@ fn media(dir: &Path, extensions: &[&str]) -> Vec<Media> {
             path: display(&p),
         })
         .collect();
-    out.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    out.sort_by_key(|f| std::cmp::Reverse(f.modified_ms));
     out
 }
 

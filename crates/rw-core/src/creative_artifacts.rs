@@ -7,7 +7,7 @@ use crate::{
     dirs::disk::{self, ProjectDir},
     project,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,

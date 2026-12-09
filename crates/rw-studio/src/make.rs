@@ -210,10 +210,10 @@ impl Writer {
     }
     /// The model, effort and behavior are short plain words; the files exist.
     pub fn check(&self) -> Result<(), StudioError> {
-        if let Some(id) = &self.continue_request {
-            if !request_id_ok(id) || self.resume_request.is_some() {
-                return Err(StudioError::refused("The finished writer receipt does not identify one request."));
-            }
+        if let Some(id) = &self.continue_request
+            && (!request_id_ok(id) || self.resume_request.is_some())
+        {
+            return Err(StudioError::refused("The finished writer receipt does not identify one request."));
         }
         if self.script_timeout_seconds == Some(0) {
             return Err(StudioError::refused("Give the writer at least one second."));
@@ -719,14 +719,14 @@ impl Tracker {
             let now = fs::metadata(self.film.join("script.json")).and_then(|m| m.modified()).ok();
             let wrote = now.is_some() && now != self.script_mtime;
             if wrote || (self.view.stage == "starting" && self.stage_t0.elapsed().as_secs_f64() > 1.5) {
-                if wrote {
-                    if let Ok(Some(ids)) = script::scene_ids(&self.film) {
-                        let est = script::estimate_work(&self.film);
-                        self.est_lines = est.lines.max(1);
-                        self.est_frames = est.frames.max(60);
-                        for id in ids {
-                            self.scene(&id);
-                        }
+                if wrote
+                    && let Ok(Some(ids)) = script::scene_ids(&self.film)
+                {
+                    let est = script::estimate_work(&self.film);
+                    self.est_lines = est.lines.max(1);
+                    self.est_frames = est.frames.max(60);
+                    for id in ids {
+                        self.scene(&id);
                     }
                 }
                 self.enter("preparing");
@@ -932,11 +932,11 @@ impl Tracker {
         self.view.text = format!("Sign in to {} to write the script", if p == "claude" { "Claude" } else { "Codex" });
         self.view.sign_in = Some(p);
         self.view.sign_in_reason = Some(
-            match row.get("reason").and_then(Value::as_str) {
-                Some(r @ ("expired" | "subscription_required" | "not_signed_in")) => r,
-                _ => "not_signed_in",
-            }
-            .to_owned(),
+            row.get("reason")
+                .and_then(Value::as_str)
+                .filter(|r| matches!(*r, "expired" | "subscription_required" | "not_signed_in"))
+                .unwrap_or("not_signed_in")
+                .to_owned(),
         );
         self.view.sign_in_request = row.get("request_id").and_then(Value::as_str).filter(|id| request_id_ok(id)).map(str::to_owned);
         self.view.question = None;

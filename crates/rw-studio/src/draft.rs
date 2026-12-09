@@ -109,7 +109,7 @@ fn motion(layer: &Value) -> Vec<String> {
         let slow = if ms >= 3000 { "slow " } else { "" };
         out.push(format!("{slow}{}", if inward { "push in" } else { "pull out" }));
     }
-    let moves = layer["motion_path"].is_object() || ["/transform/x", "/transform/y", "/crop/x", "/crop/y"].iter().any(|p| ends(*p).is_some_and(|(a, b, _)| a != b));
+    let moves = layer["motion_path"].is_object() || ["/transform/x", "/transform/y", "/crop/x", "/crop/y"].iter().any(|p| ends(p).is_some_and(|(a, b, _)| a != b));
     if moves {
         out.push("moves across".into());
     }
@@ -176,11 +176,11 @@ pub fn layer_words(layer: &Value, assets: &Value) -> String {
         },
         _ => "Layer".into(),
     };
-    if matches!(layer["kind"].as_str(), Some("video" | "photo" | "logo")) {
-        if let Some(p) = place(&layer["transform"]) {
-            head.push(' ');
-            head.push_str(p);
-        }
+    if matches!(layer["kind"].as_str(), Some("video" | "photo" | "logo"))
+        && let Some(p) = place(&layer["transform"])
+    {
+        head.push(' ');
+        head.push_str(p);
     }
     let m = motion(layer);
     if m.is_empty() { head } else { format!("{head}, {}", m.join(", ")) }
