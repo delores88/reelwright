@@ -4,7 +4,7 @@
 mod disk;
 mod operations;
 mod recycle_batch;
-pub use recycle_batch::{RecycleBatchFailure, RecycleBatchPhase, library_recycle_batch_confirmed, recycle_stopped_words};
+pub use recycle_batch::{RecycleBatchFailure, RecycleBatchPhase, library_recycle_batch_confirmed, recycle_kept_words, recycle_stopped_words};
 mod windows_mutations;
 
 use crate::{Result as StudioResult, StudioError};
@@ -328,7 +328,8 @@ pub fn library_recycle_confirmed(
     root: &Path,
     confirmation: &RecycleConfirmation,
 ) -> StudioResult<FilmChange> {
-    let mut changes = library_recycle_batch_confirmed(root, std::slice::from_ref(confirmation))
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let mut changes = library_recycle_batch_confirmed(root, std::slice::from_ref(confirmation), &never)
         .map_err(|failure| failure.error)?;
     Ok(changes.pop().expect("one confirmed item was recycled"))
 }
