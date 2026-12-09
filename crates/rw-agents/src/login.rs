@@ -294,6 +294,12 @@ impl Shared {
     }
     /// Ask the program's status every `poll` while the sign-in waits.
     fn poll(&self) {
+        // Signed in already when this sign-in began (a stored sign-in the provider no longer takes: the
+        // expired case Sign in is offered for), the status can't tell this sign-in's approval from that
+        // one. Only the program's own finish counts then: exit 0 and the status (watch).
+        if status(&self.cli, self.dir.path(), self.limits.status) == Some(true) {
+            return;
+        }
         loop {
             let next = Instant::now() + self.limits.poll;
             while Instant::now() < next {
@@ -627,8 +633,8 @@ mod tests {
             out.flush().unwrap();
         }
         match mode.as_str() {
-            "approve" => {
-                thread::sleep(Duration::from_millis(1500));
+            "approve" | "approve-later" => {
+                thread::sleep(Duration::from_millis(if mode == "approve" { 1500 } else { 4000 }));
                 signed();
                 println!("Login successful.");
                 std::process::exit(0);
@@ -919,6 +925,45 @@ mod tests {
         assert_eq!(login.page().as_deref(), Some(CODEX_URL), "the https page, not the local server");
         assert!(!view.can_paste && login.paste(CODE.into()).is_err(), "Codex takes no pasted code");
         assert_eq!(wait_for(&login, |v| !v.active(), 30).phase, Phase::SignedIn);
+    }
+
+    /// The status says signed in before the sign-in starts, as it does for a stored sign-in the provider no
+    /// longer takes (a run that failed with an expired token), and nobody approves the page: the sign-in keeps
+    /// waiting, and its program keeps running (before, the first status ended it as signed in, and its program
+    /// was stopped 20 s later, mid-approval).
+    fn a_stale_sign_in_with_nothing_approved_keeps_waiting(provider: &'static str) {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("status.json"), "signed in").unwrap();
+        let login = Login::start(fake("never", provider, dir.path()), quick()).unwrap();
+        let cli = pid(dir.path(), "cli.pid");
+        let _end = EndOnDrop(cli);
+        wait_for(&login, |v| v.phase != Phase::Starting, 20);
+        thread::sleep(Duration::from_secs(4));
+        let v = login.view();
+        assert!(v.active(), "{provider}: nothing was approved, yet the sign-in ended as {:?}", v.phase);
+        assert!(login.running() && alive(cli), "{provider}: the program was stopped while the sign-in waited");
+    }
+    #[test]
+    fn a_stale_claude_sign_in_with_nothing_approved_keeps_waiting() {
+        a_stale_sign_in_with_nothing_approved_keeps_waiting("claude");
+    }
+    #[test]
+    fn a_stale_codex_sign_in_with_nothing_approved_keeps_waiting() {
+        a_stale_sign_in_with_nothing_approved_keeps_waiting("codex");
+    }
+    /// The same stale status, then the page is approved: signed in once the program finishes, not before.
+    #[test]
+    fn a_stale_sign_in_then_approved_is_signed_in_once_its_program_finishes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("status.json"), "signed in").unwrap();
+        let login = Login::start(fake("approve-later", "claude", dir.path()), quick()).unwrap();
+        let cli = pid(dir.path(), "cli.pid");
+        let _end = EndOnDrop(cli);
+        let v = wait_for(&login, |v| !v.active(), 30);
+        let running = login.running();
+        assert_eq!(v.phase, Phase::SignedIn, "approved in the browser, and the program finished");
+        assert!(!running, "said signed in while the program was still waiting for the approval");
+        assert!(settles(&login));
     }
 
     #[test]
