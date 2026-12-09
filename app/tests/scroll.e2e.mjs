@@ -2,10 +2,12 @@
 // browser preview in the light and the dark theme. The film's chat (the preview's mock of it) writes
 // a 120-clip, 79 s edit, which the dock shows zoomed in, and then a 2-clip, 4 s one:
 //   - the long edit's end on screen and its playhead parked there (End): within 1 s of the chat's
-//     short edit, both its clips are on screen. Undo brings the long edit back, wide again, with the
-//     view where it was; scrolled to its end again, Redo gives the short edit and its clips again;
+//     short edit, both its clips are on screen and the dock's clock is back at its end (4 s). Undo
+//     brings the long edit back, wide again, with the view where it was; scrolled to its end again,
+//     Redo gives the short edit and its clips again;
 //   - the long edit's preview playing in the player, past 7 s, when the chat writes the short edit:
-//     both clips are on screen within 1 s and still are while the old preview plays on;
+//     both clips are on screen within 1 s and still are while the old preview plays on past the
+//     end (it isn't stopped); the dock's clock stops at 4 s instead of following it;
 //   - a view still on the edit stays: scrolled to about 10 s of the long edit, the chat writes a
 //     60 s edit and the view doesn't move.
 // Before the fix the playhead's line past the end kept the scroll area as wide as the long edit,
@@ -85,6 +87,29 @@ async function chatWrites(page, tl, n) {
 /** Waits until the dock's head counts `n` items (it reads "Edit timeline120 items · …"). */
 const counts = (page, n) =>
   page.waitForFunction((n) => new RegExp(`(^|\\D)${n} items`).test(document.querySelector('[data-dock="edit"] .dh')?.textContent ?? ""), n, { timeout: 5000 });
+/** The Edit dock's clock (its playhead) in seconds, read off its HH:MM:SS:FF at the edit's frame rate. */
+const clock = (page) =>
+  page.evaluate(() => {
+    const text = document.querySelector(".edcorner .num")?.textContent?.trim() ?? "";
+    const fps = window.__rwPreview.timeline()?.fps ?? 30;
+    const [h, m, s, f] = text.split(":").map(Number);
+    return { text, t: h * 3600 + m * 60 + s + f / fps };
+  });
+/** Waits up to `ms` until the dock's clock is at or before `end` s. */
+async function clockWithin(page, end, ms, what) {
+  try {
+    await page.waitForFunction(
+      (end) => {
+        const [h, m, s, f] = (document.querySelector(".edcorner .num")?.textContent?.trim() ?? "").split(":").map(Number);
+        return h * 3600 + m * 60 + s + f / (window.__rwPreview.timeline()?.fps ?? 30) <= end + 1e-6;
+      },
+      end,
+      { timeout: ms },
+    );
+  } catch {
+    throw new Error(`${what}: after ${ms} ms the Edit dock's clock reads ${(await clock(page)).text}, past the ${end} s edit's end`);
+  }
+}
 /** Where the view is, and which items are drawn and actually on screen (in the lanes, right of the track heads). */
 const view = (page) =>
   page.evaluate(() => {
@@ -148,9 +173,13 @@ for (const theme of ["light", "dark"]) {
       const atEnd = await wheelToEnd(page);
       assert(atEnd.scrollWidth > 15000, `the long edit is only ${atEnd.scrollWidth} px wide zoomed in, so the check proves little`);
       assert(!atEnd.seen.includes("c120-0") && !atEnd.seen.includes("c120-1"), `the long edit's first clips are on screen at its end: ${atEnd.seen.join(", ")}`);
+      const parked = await clock(page);
+      assert(parked.t > 78, `End put the dock's clock at ${parked.text}, not the long edit's end`);
       await page.screenshot({ path: join(SHOTS, `scroll-${theme}-long-end.png`) });
       await chatWrites(page, await edit(page, 2, 4), 2);
       await onScreen(page, SHORT, 1000, "the chat's short edit");
+      await clockWithin(page, 4, 1000, "the chat's short edit, the playhead parked at the long one's end");
+      const shortClock = await clock(page);
       const short = await view(page);
       await page.screenshot({ path: join(SHOTS, `scroll-${theme}-short.png`) });
       assert(short.scrollWidth < 3000, `the short edit's view is still ${short.scrollWidth} px wide`);
@@ -169,7 +198,7 @@ for (const theme of ["light", "dark"]) {
       await counts(page, 2);
       await onScreen(page, SHORT, 1000, "Redo's short edit");
       assert(errors.length === 0, errors.join(" | "));
-      return `end of the long edit at ${atEnd.scrollLeft} of ${atEnd.scrollWidth} px → short edit at ${short.scrollLeft} of ${short.scrollWidth} px, on screen: ${short.seen.join(", ")}; Undo ${undone.scrollWidth} px wide, view kept; Redo shows both`;
+      return `end of the long edit at ${atEnd.scrollLeft} of ${atEnd.scrollWidth} px, clock ${parked.text} → short edit at ${short.scrollLeft} of ${short.scrollWidth} px, on screen: ${short.seen.join(", ")}, clock ${shortClock.text}; Undo ${undone.scrollWidth} px wide, view kept; Redo shows both`;
     } finally {
       await ctx.close();
     }
@@ -187,15 +216,26 @@ for (const theme of ["light", "dark"]) {
       }, null, { timeout: 20000 });
       const playing = await view(page);
       assert(playing.scrollLeft > 1000, `the view didn't follow the playing preview (at ${playing.scrollLeft} px), so the check proves little`);
+      const following = await clock(page);
+      assert(following.t > 5, `the dock's clock reads ${following.text} while the preview plays past 7 s, so the check below proves little`);
       await chatWrites(page, await edit(page, 2, 4), 2);
       await onScreen(page, SHORT, 1000, "the short edit while the long one's preview plays");
+      await clockWithin(page, 4, 1000, "the short edit while the long one's preview plays");
       await page.waitForTimeout(1500);
-      const still = await page.evaluate(() => !document.querySelector(".stage video").paused);
+      // The old preview plays on (this change doesn't stop the player), past the new end; the dock's
+      // playhead and clock stay at the end, and so do the clips on screen.
+      const pic = await page.evaluate(() => {
+        const v = document.querySelector(".stage video");
+        return { playing: !!v && !v.paused, t: v?.currentTime ?? -1 };
+      });
+      assert(pic.playing && pic.t > 4, `the old preview isn't playing past the new end (playing ${pic.playing}, at ${pic.t.toFixed(2)} s), so the check below proves little`);
+      await clockWithin(page, 4, 100, "1.5 s later, the old preview still playing");
       await onScreen(page, SHORT, 100, "1.5 s later, the old preview still playing");
+      const c = await clock(page);
       const v = await view(page);
       await page.screenshot({ path: join(SHOTS, `scroll-${theme}-playing.png`) });
       assert(errors.length === 0, errors.join(" | "));
-      return `followed the preview to ${playing.scrollLeft} px; short edit at ${v.scrollLeft} of ${v.scrollWidth} px, on screen: ${v.seen.join(", ")}${still ? " (the old preview still playing)" : ""}`;
+      return `followed the preview to ${playing.scrollLeft} px, clock ${following.text}; short edit at ${v.scrollLeft} of ${v.scrollWidth} px, on screen: ${v.seen.join(", ")}; the old preview at ${pic.t.toFixed(2)} s and playing, the dock's clock ${c.text}`;
     } finally {
       await ctx.close();
     }

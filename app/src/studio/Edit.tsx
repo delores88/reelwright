@@ -1414,10 +1414,11 @@ function Body() {
     const w = viewW() - HEAD;
     if (x < scrollX() || x > scrollX() + w - 20) scroller.scrollLeft = Math.max(0, x - w * 0.1);
   });
-  // The player shows this edit's preview: the playhead follows it.
+  // The player shows this edit's preview: the playhead follows it, up to the edit's end. A preview of
+  // a longer version still playing (the chat shortened the edit) doesn't take it past the end.
   createEffect(() => {
     if (playerOnEdit()) {
-      const t = film.playhead;
+      const t = Math.min(film.playhead, totalT());
       if (Math.abs(t - ph()) > 1e-3) seekEditQuiet(t);
     }
   });
