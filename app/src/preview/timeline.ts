@@ -249,9 +249,11 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
         );
       const prev = f.versions.pop();
       if (!prev) refuse("Nothing to undo", "The edit has no earlier version.", "Make a change first.");
+      // As the engine's: what Undo took back (the file as it was, a change of the chat's the dock hasn't seen too).
+      const took = { took_back: f.tl ? clone(f.tl) : null, took_back_revision: f.rev };
       f.tl = prev!;
       f.rev = revisionOf(prev!);
-      return { timeline: clone(f.tl), revision: f.rev, can_undo: canUndo(f) };
+      return { timeline: clone(f.tl), revision: f.rev, can_undo: canUndo(f), ...took };
     }
     case "timeline_render": {
       calls.push({ cmd, args: clone(args) });
@@ -380,6 +382,8 @@ export const hooks = {
     if (!silent) void emit("timeline-changed", { path, revision: f.rev });
     return f.rev;
   },
+  /** The watcher's timeline-changed event for `revision`, now: a report of a `silent` chat write that comes late. */
+  watcherReports: (revision: number, path = lastPath) => void emit("timeline-changed", { path, revision }),
   /**
    * The film's chat saves the edit with the same bytes: the engine's revision is a hash of the file, so the
    * watcher's timeline-changed event carries the revision the dock already has.

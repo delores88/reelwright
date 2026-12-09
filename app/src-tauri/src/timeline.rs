@@ -9,7 +9,7 @@ use rw_studio::{
     finish::Format,
     intake,
     timeline::{
-        self, Opened, Saved, Start, Timeline,
+        self, Opened, Saved, Start, Timeline, Undone,
         interchange::{self, Kind},
         render::{self, Quality},
     },
@@ -190,7 +190,7 @@ pub async fn timeline_import(app: tauri::AppHandle, path: String, file: String) 
 
 /// Put the newest kept version of the edit back.
 #[tauri::command]
-pub async fn timeline_undo(app: tauri::AppHandle, path: String) -> Result<Opened, StudioError> {
+pub async fn timeline_undo(app: tauri::AppHandle, path: String) -> Result<Undone, StudioError> {
     let film = opened(&app, &path)?;
     admitted(work::EDIT, move || timeline::undo(&film)).await
 }

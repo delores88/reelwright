@@ -556,6 +556,22 @@ pub struct Opened {
     pub can_undo: bool,
 }
 
+/// Undo's answer: the edit it put back, as `timeline_get` returns one, and the edit it took back,
+/// which is what Redo puts back again.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Undone {
+    pub timeline: Option<Timeline>,
+    pub revision: String,
+    pub can_undo: bool,
+    /// The edit as the file held it just before this Undo; None when that wasn't an edit this
+    /// version can read. A change someone else made (the chat) that the Studio hasn't shown yet is
+    /// in it: Undo takes that change back, and only this answer still has it (0.8.2).
+    pub took_back: Option<Timeline>,
+    /// That file's revision ("" when there was no file). The Edit dock compares it with the one it
+    /// last had: a different one is a change Undo took back before the dock showed it.
+    pub took_back_revision: String,
+}
+
 /// A save's result.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Saved {
@@ -796,10 +812,12 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
 }
 
 /// Put the newest kept version back (it leaves the versions), so Undo again goes further back.
-pub fn undo(film: &Path) -> Result<Opened> {
+pub fn undo(film: &Path) -> Result<Undone> {
     let mut seen = seen_lock();
-    // A change made outside since (and not yet seen) is what this Undo takes back.
-    keep_before_outside_change(&seen, film, read(film)?.as_deref());
+    // A change made outside since (and not yet seen) is what this Undo takes back. The answer
+    // carries the file as it was, so Redo can put that change back: no version keeps it.
+    let before = read(film)?;
+    keep_before_outside_change(&seen, film, before.as_deref());
     // The newest version this Reelwright can read; any it can't (torn, hand-edited, or from a
     // newer Reelwright) is set aside as `unreadable-timeline-<n>.json`, out of Undo's way. One
     // listing, newest first, each version looked at once: Undo always comes to an end (0.8.1; it
@@ -828,7 +846,13 @@ pub fn undo(film: &Path) -> Result<Opened> {
     let revision = revision_of(&bytes);
     remember(&mut seen, film, Some(bytes));
     std::fs::remove_file(&newest).map_err(io("Tidying the earlier edit"))?;
-    Ok(Opened { timeline: Some(timeline), revision, can_undo: can_undo(film) })
+    Ok(Undone {
+        timeline: Some(timeline),
+        revision,
+        can_undo: can_undo(film),
+        took_back: before.as_deref().and_then(|b| parse(b).ok()),
+        took_back_revision: before.as_deref().map(revision_of).unwrap_or_default(),
+    })
 }
 
 /// Undo's answer when the newest kept version is there but can't be opened.

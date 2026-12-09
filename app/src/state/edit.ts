@@ -1,7 +1,8 @@
 // The Edit dock's state (0.7.0): the film's timeline (edit/timeline.json) as the Studio edits it.
 // Every change is applied here at once and saved behind it, one save at a time, each carrying the
 // revision it started from; a refused save (the chat changed the file) reloads the newest version.
-// Undo is the engine's (timeline_undo, from edit/.versions); Redo saves the undone timeline again.
+// Undo is the engine's (timeline_undo, from edit/.versions); Redo saves again what Undo took back, as its
+// answer says (a change of the chat's it took back before the dock showed it too).
 // Undo's button is on when the engine's last answer said Undo can go back (can_undo, in every
 // answer), so it offers exactly what Ctrl+Z does; Redo's is on while Redo has a step to save.
 // The chat's own edits arrive as `timeline-changed` and reload without losing the selection.
@@ -88,14 +89,17 @@ function setCurrent(tl: Timeline | null) {
   } else setSel([]);
 }
 
-/** Read the film's edit (on opening the dock or the film, after a refused save, or when the chat changed it). */
-export async function load(path: string | null, keepNote = false) {
+/**
+ * Read the film's edit (on opening the dock or the film, after a refused save, or when the chat changed it).
+ * True when the dock now shows what it read; false when something newer (an Undo) came first, or the read failed.
+ */
+export async function load(path: string | null, keepNote = false): Promise<boolean> {
   if (!path) {
     gen++;
     setEd({ path: null, loaded: false, revision: null, preview: null, previewRev: null, exports: [], note: null, canUndo: false });
     setRedo([]);
     setCurrent(null);
-    return;
+    return false;
   }
   const g = ++gen;
   const fresh = ed.path !== path;
@@ -107,13 +111,15 @@ export async function load(path: string | null, keepNote = false) {
   }
   try {
     const doc = await api.get(path);
-    if (g !== gen || ed.path !== path) return;
+    if (g !== gen || ed.path !== path) return false;
     setEd({ revision: doc.revision, loaded: true, canUndo: doc.can_undo });
     setCurrent(doc.timeline);
+    return true;
   } catch (e) {
-    if (g !== gen) return;
+    if (g !== gen) return false;
     setEd({ loaded: true });
     say(why(e, "The film's edit could not be read."));
+    return false;
   } finally {
     if (g === gen) setEd("loading", false);
   }
@@ -146,6 +152,7 @@ function save(tl: Timeline) {
       if (g !== gen || ed.path !== path || ed.revision === null) return;
       const r = await api.save(path, tl, ed.revision);
       if (g === gen) {
+        tookBack = null;
         setEd({ revision: r.revision, canUndo: r.can_undo });
         announce(path, tl, r.revision, r.can_undo);
       }
@@ -162,21 +169,32 @@ function save(tl: Timeline) {
   });
 }
 
+/**
+ * The revision of the change the last Undo took back, until the next save: the watcher can report that change
+ * after Undo took it back (it looked just before), and the report then changes nothing.
+ */
+let tookBack: Revision | null = null;
+
 /** Undo the newest saved change (the engine's version history, so the chat's edits undo too). */
 export async function undo() {
   const path = ed.path;
   if (!path || !current) return;
   await settled();
-  const before = current;
+  const had = ed.revision;
   try {
     const doc = await api.undo(path);
     if (ed.path !== path) return;
     gen++;
-    setRedo([...redoStack, before]);
+    // Redo saves what Undo took back, as the file held it: the chat's change too, when Undo took that back
+    // before the watcher told the dock (0.8.2; Redo used to save what the dock showed, and the chat's change was lost).
+    if (doc.took_back) setRedo([...redoStack, doc.took_back]);
+    tookBack = doc.took_back_revision;
     setEd({ revision: doc.revision, canUndo: doc.can_undo });
     setCurrent(doc.timeline);
     announce(path, doc.timeline, doc.revision, doc.can_undo);
-    say(null);
+    // A revision the dock never had: the change Undo took back is one it never showed.
+    const unseen = doc.took_back_revision !== had;
+    say(unseen ? `Undo took back a change the chat had just made, before it showed here.${doc.took_back ? " Redo puts it back." : ""}` : null);
   } catch (e) {
     if (ed.path !== path) return;
     say(why(e, "Nothing to undo."));
@@ -188,12 +206,17 @@ export async function undo() {
 export const canRedo = () => redoCount() > 0;
 /** Redo: save the timeline the last Undo took back. */
 export async function redo() {
+  if (!redoStack.length || !ed.path) return;
+  // Saves on their way go first, and the step is taken after them: a save the chat's change refuses drops Redo's
+  // steps, this one's too (0.8.2; it was taken before, so a second Redo saved over the chat's change).
+  await settled();
   const next = redoStack.at(-1);
   if (!next || !ed.path) return;
   setRedo(redoStack.slice(0, -1));
-  await settled();
   commit(next, true);
   setVersion((v) => v + 1);
+  // What Undo said ("Redo puts it back") is done with.
+  say(null);
 }
 
 /** A new edit for the film: its chat-made clips in order, its assets, or nothing. */
@@ -362,11 +385,16 @@ createRoot(() => {
       if (!ed.path || e.path !== ed.path) return;
       await settled();
       if (e.revision === ed.revision) return;
+      // A change Undo has already taken back (the watcher looked just before): Redo has it, and nothing changed since.
+      if (e.revision === tookBack) {
+        tookBack = null;
+        return;
+      }
       setRedo([]);
       // The engine kept the edit from before the chat's change as a version (none when the film had no edit),
       // and its answer to this read says so: Undo, the button too, takes the change back only when it can.
-      await load(ed.path, true);
-      say("The chat changed the edit. It now shows that version; your selection is kept.");
+      // An Undo that answered while this read was on its way said what happened; the read then shows nothing.
+      if (await load(ed.path, true)) say("The chat changed the edit. It now shows that version; your selection is kept.");
     });
   }
   // The Transcript panel cut words (transcript_cut saved the file): take its timeline as it is.

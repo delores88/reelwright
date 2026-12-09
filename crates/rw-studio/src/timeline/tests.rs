@@ -174,6 +174,46 @@ fn saves_with_revisions_versions_and_undo() {
     assert_eq!(load(film).unwrap_err().kind, "timeline");
 }
 
+/// Undo's answer carries the edit it took back, which Redo saves again: a change the chat made that
+/// the Studio hadn't seen yet (no version keeps that one, so only the answer has it), the Studio's
+/// own save, or no edit when the file wasn't one (0.8.2; before, Redo put back what the dock showed,
+/// and a chat change Undo took back before the watcher looked was lost).
+#[test]
+fn undo_answers_with_what_it_took_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let mut t = parse(SAMPLE.as_bytes()).unwrap();
+    let first = save(film, &t, "").unwrap();
+    t.markers[0].name = "Second".into();
+    let second = save(film, &t, &first.revision).unwrap();
+    // The chat changes the edit, and the watcher hasn't looked yet.
+    let mut chat = t.clone();
+    chat.markers[0].name = "The chat's".into();
+    let chat_bytes = to_bytes(&chat).unwrap();
+    std::fs::write(file(film), &chat_bytes).unwrap();
+    let u = undo(film).unwrap();
+    assert_eq!(u.revision, second.revision, "Undo takes back the chat's change");
+    assert_eq!(u.took_back.as_ref(), Some(&chat), "and says what it took back");
+    assert_eq!(u.took_back_revision, revision_of(&chat_bytes));
+    assert!(u.can_undo);
+    assert!(versions(film).iter().all(|(_, f)| std::fs::read(f).unwrap() != chat_bytes), "a version kept the chat's change");
+    // Redo, as the Edit dock does it: save what Undo took back, on the revision Undo answered with.
+    let redone = save(film, u.took_back.as_ref().unwrap(), &u.revision).unwrap();
+    assert_eq!(redone.revision, revision_of(&chat_bytes), "Redo put back the chat's change");
+    // The Studio's own save taken back: the answer has it, at the revision the Studio had.
+    let u = undo(film).unwrap();
+    assert_eq!((u.revision.as_str(), u.took_back.as_ref(), u.took_back_revision.as_str()), (second.revision.as_str(), Some(&chat), redone.revision.as_str()));
+    let u = undo(film).unwrap();
+    assert_eq!((u.revision.as_str(), u.took_back.as_ref(), u.took_back_revision.as_str()), (first.revision.as_str(), Some(&t), second.revision.as_str()));
+    // A file that isn't an edit (a torn write): Undo takes it back, and says so with no edit to put back.
+    save(film, &t, &first.revision).unwrap();
+    std::fs::write(file(film), b"{ torn").unwrap();
+    let u = undo(film).unwrap();
+    assert_eq!(u.revision, second.revision);
+    assert_eq!(u.took_back, None);
+    assert_eq!(u.took_back_revision, revision_of(b"{ torn"));
+}
+
 /// Every answer says whether Undo can go back, so the Edit dock's Undo is offered exactly when
 /// Ctrl+Z would put an earlier edit back: after a change, after the chat's change, on opening a film
 /// that kept versions from before; not for a film's first edit (the Studio's or the chat's), not

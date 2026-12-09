@@ -1,21 +1,24 @@
 // Headless checks of Undo and Redo racing the film's chat in the Edit dock, in the light and the dark theme, driven
-// through the browser preview. Each check says what should happen; at 0.8.1 (trial/081b d265270) the ones marked
-// RACE fail, which is the reproduction (0.8.2 row tu-082-undo-races). The rest show a feared race doesn't happen.
+// through the browser preview (0.8.2, tu-082-undo-races). Before 0.8.2 the ones marked RACE failed.
 //   - RACE, Redo behind a refused save: two Undos, then Ctrl+Y; while that Redo's save is on its way, the chat
 //     changes the edit, and Ctrl+Y is pressed again. The first Redo's save is refused (the chat's change came
-//     first) and the dock says it now shows the newest version. The second Redo should be dropped with it (its step
-//     was built on the same old state); it isn't: it saves over the chat's change just after the dock said it
-//     shows the newest version (Undo can still bring the chat's change back).
+//     first) and the dock says it now shows the newest version. The second Redo is dropped with it (its step was
+//     built on the same old state), so the chat's change stays. It used to save over the chat's change.
 //   - Redo while the chat's change is read in: the first Redo's save is accepted, the chat changes the edit after
 //     it, and Ctrl+Y is pressed again before the dock has read the chat's change. The dock ends on the chat's
-//     change, as on disk, says the edit changed, and Redo is off (the second Redo's save carries the old base, so
-//     it is refused).
+//     change, as on disk, says the edit changed, and Redo is off. This one never raced: the second Redo's save
+//     carried the old base, so it was refused.
 //   - RACE, Undo before the watcher reports: a change by hand, then the chat changes the edit and Ctrl+Z is pressed
 //     before the watcher (every 0.5 s in the app) has told the dock. The engine's Undo takes back the chat's change,
-//     which the dock never showed. Redo should bring the chat's change back; it saves the dock's own edit instead,
-//     so the chat's change is gone and nothing in the app can bring it back.
-// Saves are slowed or held in the preview by wrapping its IPC, so each race happens every run; in the app the
-// windows are the time a save takes (milliseconds) and the watcher's half second.
+//     which the dock never showed: the dock says so, and Redo brings the chat's change back. Redo used to save the
+//     dock's own edit, so the chat's change was gone and nothing in the app could bring it back.
+//   - RACE, the watcher's report crosses Undo: as above, but the watcher's report of the chat's change arrives
+//     while Undo's answer is on its way, and the dock's read of it answers last. The dock still says Undo took back
+//     the chat's change, not that the chat changed the edit, and Redo still brings it back.
+//   - RACE, the watcher's report comes after Undo's answer: it changes nothing (Undo already took that change
+//     back), so the dock's words and Redo stay.
+// The preview's IPC is wrapped to slow saves, Undo and reads, and the watcher's report is held back, so each race
+// happens every run; in the app the windows are the time a save takes (milliseconds) and the watcher's half second.
 // Screenshots go to RW_SHOTS.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -90,23 +93,26 @@ async function deleteItem(page, id) {
   await changed(page, r);
 }
 /**
- * Every timeline_save waits `ms` on the way: "before" the preview's engine takes it (so the chat can write first), or
- * "after" (accepted, but the dock hears late). `ms` 0 takes the wait away.
+ * Each command in `plan` waits its `ms` on the way: "before" the preview's engine takes it (so the chat can write
+ * first), or "after" (done, but the dock hears late). An empty plan takes every wait away.
  */
-const slowSaves = (page, ms, when = "before") =>
-  page.evaluate(([ms, when]) => {
+const slow = (page, plan) =>
+  page.evaluate((plan) => {
     const w = window.__TAURI_INTERNALS__;
     w.__rwInner ??= w.invoke;
     const inner = w.__rwInner;
-    const wait = () => new Promise((r) => setTimeout(r, ms));
-    w.invoke = !ms ? inner : async (cmd, args, o) => {
-      if (cmd !== "timeline_save") return inner(cmd, args, o);
+    w.invoke = async (cmd, args, o) => {
+      const [ms, when] = plan[cmd] ?? [0, ""];
+      if (!ms) return inner(cmd, args, o);
+      const wait = () => new Promise((r) => setTimeout(r, ms));
       if (when === "before") await wait();
+      // A refusal comes back at once either way.
       const r = await inner(cmd, args, o);
       if (when === "after") await wait();
       return r;
     };
-  }, [ms, when]);
+  }, plan);
+const slowSaves = (page, ms, when = "before") => slow(page, ms ? { timeline_save: [ms, when] } : {});
 /**
  * Waits out every slowed save (two Redos' saves, one after the other, and the reads behind them), then until the
  * dock has stayed the same for a while.
@@ -196,34 +202,56 @@ for (const theme of ["light", "dark"]) {
     }
   });
 
-  await check(`${theme}: RACE: Ctrl+Z before the watcher reports the chat's change takes it back, and Ctrl+Y brings it back`, async () => {
-    const { page, ctx, errors } = await open(theme);
-    try {
-      await deleteItem(page, "title-2");
-      const mine = await onDisk(page);
-      // The chat changes the edit; the watcher hasn't told the dock yet (`silent`).
-      await page.evaluate(() => window.__rwPreview.chatEditsTimeline(undefined, "Added by the chat", true));
-      const theirs = await onDisk(page);
-      assert(theirs.includes("title-chat"), "the chat's change didn't reach the disk");
-      let r = await rev(page);
-      await key(page, "Control+z");
-      await changed(page, r);
-      const afterUndo = { disk: await onDisk(page), dock: await drawn(page), said: await said(page) };
-      await page.screenshot({ path: join(SHOTS, `race-undo-unseen-${theme}.png`) });
-      r = await rev(page);
-      await key(page, "Control+y");
-      await page.waitForFunction((b) => window.__rwPreview.timelineRevision() !== b, r, { timeout: 2000 }).catch(() => {});
+  await check(`${theme}: RACE: Ctrl+Z before the watcher reports the chat's change takes it back and says so, and Ctrl+Y brings it back`, () => unseenUndo(theme, ""));
+  await check(`${theme}: RACE: the watcher's report crosses that Undo: the dock still says Undo took back the chat's change, and Ctrl+Y brings it back`, () => unseenUndo(theme, "crossing"));
+  await check(`${theme}: RACE: the watcher's report comes after that Undo's answer: it changes nothing, and Ctrl+Y brings the chat's change back`, () => unseenUndo(theme, "late"));
+}
+
+/**
+ * A change by hand, then the chat changes the edit and Ctrl+Z comes before the watcher's report. `report`: when the
+ * watcher's report of the chat's change (it looked just before Undo) arrives: "crossing", while Undo's answer is on
+ * its way, the dock's read of it answering after Undo; "late", after Undo's answer (the app sends the report once
+ * the engine's lock is free, so Undo can answer first); "", never.
+ */
+async function unseenUndo(theme, report) {
+  const crossing = report === "crossing";
+  const { page, ctx, errors } = await open(theme);
+  try {
+    await deleteItem(page, "title-2");
+    const mine = await onDisk(page);
+    // The chat changes the edit; the watcher hasn't told the dock yet (`silent`).
+    const theirRev = await page.evaluate(() => window.__rwPreview.chatEditsTimeline(undefined, "Added by the chat", true));
+    const theirs = await onDisk(page);
+    assert(theirs.includes("title-chat"), "the chat's change didn't reach the disk");
+    let r = await rev(page);
+    if (crossing) await slow(page, { timeline_undo: [400, "after"], timeline_get: [900, "after"] });
+    await key(page, "Control+z");
+    await changed(page, r);
+    if (!crossing) await page.waitForTimeout(300);
+    if (report) {
+      await page.evaluate((rv) => window.__rwPreview.watcherReports(rv), theirRev);
       await quiet(page);
-      const disk = await onDisk(page);
-      const what = `before Ctrl+Z the dock drew ${mine.join(", ")} and the disk held ${theirs.join(", ")}; after Ctrl+Z the disk holds ${afterUndo.disk.join(", ")}, the dock draws ${afterUndo.dock.join(", ") || "no titles"} and says ${JSON.stringify(afterUndo.said)}; after Ctrl+Y the disk holds ${disk.join(", ")}`;
-      assert(JSON.stringify(afterUndo.disk) === JSON.stringify(mine), `Ctrl+Z didn't take back the chat's change: ${what}`);
-      assert(disk.includes("title-chat"), `Ctrl+Y didn't bring back the chat's change, and nothing in the app can: ${what}`);
-      assert(errors.length === 0, errors.join(" | "));
-      return what;
-    } finally {
-      await ctx.close();
+      await slow(page, {});
     }
-  });
+    const afterUndo = { disk: await onDisk(page), dock: await drawn(page), said: await said(page), redo: await redoOn(page) };
+    await page.screenshot({ path: join(SHOTS, `race-undo-${report || "unseen"}-${theme}.png`) });
+    r = await rev(page);
+    await key(page, "Control+y");
+    await page.waitForFunction((b) => window.__rwPreview.timelineRevision() !== b, r, { timeout: 2000 }).catch(() => {});
+    await quiet(page);
+    const disk = await onDisk(page);
+    const dock = await drawn(page);
+    const what = `before Ctrl+Z the dock drew ${mine.join(", ")} and the disk held ${theirs.join(", ")}; after Ctrl+Z the disk holds ${afterUndo.disk.join(", ")}, the dock draws ${afterUndo.dock.join(", ") || "no titles"}, says ${JSON.stringify(afterUndo.said)}, Redo ${afterUndo.redo ? "on" : "off"}; after Ctrl+Y the disk holds ${disk.join(", ")} and the dock draws ${dock.join(", ") || "no titles"}`;
+    assert(JSON.stringify(afterUndo.disk) === JSON.stringify(mine), `Ctrl+Z didn't take back the chat's change: ${what}`);
+    assert(afterUndo.said === "Undo took back a change the chat had just made, before it showed here. Redo puts it back.", `the dock doesn't say Undo took back the chat's change: ${what}`);
+    assert(afterUndo.redo, `Redo is off after Undo took back the chat's change: ${what}`);
+    assert(disk.includes("title-chat"), `Ctrl+Y didn't bring back the chat's change, and nothing in the app can: ${what}`);
+    assert(dock.includes("title-chat"), `the dock doesn't draw the chat's change after Ctrl+Y: ${what}`);
+    assert(errors.length === 0, errors.join(" | "));
+    return what;
+  } finally {
+    await ctx.close();
+  }
 }
 
 await browser.close();

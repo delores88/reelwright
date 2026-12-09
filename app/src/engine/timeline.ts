@@ -80,6 +80,13 @@ export interface TimelineDoc {
   /** Undo has an earlier edit to put back now, as the engine says (a kept version it can read). */
   can_undo: boolean;
 }
+/** Undo's answer: the edit it put back, and the edit it took back, which Redo saves again (0.8.2). */
+export interface UndoneDoc extends TimelineDoc {
+  /** The edit as the file held it just before this Undo; null when that wasn't an edit (a torn write). */
+  took_back: Timeline | null;
+  /** That file's revision. One the dock never had is a change (the chat's) Undo took back before the dock showed it. */
+  took_back_revision: Revision;
+}
 export type NewFrom = "clips" | "assets" | "empty";
 export type Interchange = "otio" | "fcpxml" | "xml" | "edl";
 
@@ -103,7 +110,7 @@ export const timeline = {
   export: (path: string, to: Interchange) => call<string>("timeline_export", { path, to }),
   /** `file` is a .otio, .fcpxml, .xml or .edl inside the film. */
   import: (path: string, file: string) => call<TimelineDoc>("timeline_import", { path, file }),
-  undo: (path: string) => call<TimelineDoc>("timeline_undo", { path }),
+  undo: (path: string) => call<UndoneDoc>("timeline_undo", { path }),
   /** What the film's chat recorded about a file it made from an original (`<file>.made.json`), or null. */
   made: (path: string, source: string) => call<Made | null>("timeline_made", { path, source }),
   onChanged: (handler: (e: { path: string; revision: Revision }) => void): Promise<UnlistenFn> => listen<{ path: string; revision: Revision }>("timeline-changed", (m) => handler(m.payload)),
