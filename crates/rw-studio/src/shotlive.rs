@@ -24,7 +24,9 @@ struct Viewer {
     _dir: tempfile::TempDir,
     seq: u64,
 }
-static OPEN: LazyLock<Mutex<HashMap<(PathBuf, String), Arc<Mutex<Viewer>>>>> = LazyLock::new(Mutex::default);
+/// The open live viewers, by film and shot.
+type Viewers = HashMap<(PathBuf, String), Arc<Mutex<Viewer>>>;
+static OPEN: LazyLock<Mutex<Viewers>> = LazyLock::new(Mutex::default);
 
 fn ask(v: &mut Viewer, req: &Value) -> Result<Value> {
     writeln!(v.input, "{req}")?;
