@@ -10,7 +10,8 @@
 //   - Stop on the job chip takes a real click; the chip saying what plays then takes its place.
 // For each: every one of them (and everything inside it) is inside the stage, no two overlap, the scene's
 // name keeps at least 100 px (or its whole text), and the chip's Stop and the note's Preview again are on top
-// where a click lands. Before this, in the 280 px column the job chip lay over the scene's name, its finish
+// where a click lands. The job chip's words stay 4.5:1 (its Stop 3:1) over a white frame as over a black one
+// under its see-through background, and nothing on it is red. Before this, in the 280 px column the job chip lay over the scene's name, its finish
 // time and Stop ran off the stage's edge, and a pinned note's text ran off the right of the picture.
 // Screenshots of each window go to RW_SHOTS.
 //
@@ -140,6 +141,59 @@ const layout = (page) =>
       stage: `${Math.round(st.width)}x${Math.round(st.height)}`,
     };
   });
+/**
+ * The job chip's contrast: its words (and its Stop) against its own background laid over a white frame and over a
+ * black one, the worst of each, and whether anything on it is red. Also, for the record, the scene's name and the
+ * chip saying what plays, which have no background of their own.
+ */
+const chipInk = (page) =>
+  page.evaluate(() => {
+    const rgba = (s) => {
+      const m = s.match(/rgba?\(([^)]+)\)/);
+      const [r, g, b, a = 1] = m ? m[1].split(",").map(Number) : [0, 0, 0, 0];
+      return { r, g, b, a };
+    };
+    const over = (top, under) => ({ r: top.r * top.a + under.r * (1 - top.a), g: top.g * top.a + under.g * (1 - top.a), b: top.b * top.a + under.b * (1 - top.a), a: 1 });
+    const lum = (c) => {
+      const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+    };
+    const ratio = (a, b) => {
+      const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+      return (x + 0.05) / (y + 0.05);
+    };
+    const red = (c) => c.a > 0 && c.r > c.g + 40 && c.r > c.b + 40;
+    const WHITE = { r: 255, g: 255, b: 255, a: 1 };
+    const BLACK = { r: 0, g: 0, b: 0, a: 1 };
+    const worst = (el, bg) => {
+      const ink = over(rgba(getComputedStyle(el).color), bg);
+      return Math.min(ratio(ink, over(bg, WHITE)), ratio(ink, over(bg, BLACK)));
+    };
+    const chip = document.querySelector(".stage .jchip");
+    if (!chip) return null;
+    const bg = rgba(getComputedStyle(chip).backgroundColor);
+    // Every element on the chip that holds words of its own.
+    const words = [...chip.querySelectorAll("*")].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && e.getBoundingClientRect().width > 0);
+    const each = words.map((e) => ({ what: e.textContent.trim().slice(0, 24), r: worst(e, bg) }));
+    const low = each.reduce((a, b) => (b.r < a.r ? b : a), { what: "", r: Infinity });
+    const stop = chip.querySelector(".jstop");
+    const reds = [bg, ...[chip, ...chip.querySelectorAll("*")].map((e) => rgba(getComputedStyle(e).color))].some(red);
+    const bare = (sel) => {
+      const e = document.querySelector(sel);
+      return e ? Math.round(worst(e, { r: 0, g: 0, b: 0, a: 0 }) * 10) / 10 : null;
+    };
+    return {
+      bg: getComputedStyle(chip).backgroundColor,
+      words: low.r,
+      weakest: low.what,
+      count: each.length,
+      stop: stop ? worst(stop, bg) : null,
+      red: reds,
+      name: bare(".stage .ov:not(.srcov)"),
+      plays: bare(".stage .srcov"),
+    };
+  });
+
 async function clean(page, want, step) {
   const l = await layout(page);
   const missing = want.filter((k) => !l.parts.includes(k));
@@ -163,6 +217,12 @@ for (const theme of ["light", "dark"]) {
         await page.waitForSelector(".stage .onpin", { timeout: 10000 });
         await page.waitForSelector(".stage .jchip", { timeout: 10000 });
         const a = await clean(page, ["name", "chip", "pin"], "the film at 1:48");
+        // The job chip reads over any picture: a white frame or a black one under its background.
+        const k = await chipInk(page);
+        assert(k && k.count >= 2, `the job chip shows ${k?.count ?? 0} pieces of text`);
+        assert(k.words >= 4.5, `the job chip's "${k.weakest}" is ${k.words.toFixed(2)}:1 over a white or a black frame (its background ${k.bg})`);
+        assert(k.stop >= 3, `the job chip's Stop is ${k.stop.toFixed(2)}:1 over a white or a black frame`);
+        assert(!k.red, "the job chip has red on it");
         // The edit's preview plays; the chat writes a shorter edit; K stops it before 0:07, so note 5 (0:03) is pinned.
         const own = page.locator(".edhb button", { hasText: /^\s*Preview/ }).first();
         if (await own.isVisible()) await own.click();
@@ -188,7 +248,7 @@ for (const theme of ["light", "dark"]) {
         await page.waitForSelector(".stage .srcov", { timeout: 5000 });
         const c = await clean(page, ["name", "chip", "pin", "old"], "after Stop");
         assert(errors.length === 0, errors.join(" | "));
-        return `${b.stage} stage; at 1:48 ${a.boxes}; stopped preview ${b.boxes}; after Stop ${c.boxes}`;
+        return `${b.stage} stage; job chip words ${k.words.toFixed(1)}:1, Stop ${k.stop.toFixed(1)}:1 (bare name over white/black: ${k.name}:1); at 1:48 ${a.boxes}; stopped preview ${b.boxes}; after Stop ${c.boxes}`;
       } finally {
         await ctx.close();
       }

@@ -22,7 +22,8 @@
   .frame { --stagetop: calc(2 * var(--ctl-h-compact) + var(--sp-1)); }
 }
 .stage .ov.srcov b { color: #e9e9e6; font-weight: 600; }
-.jchip { display: flex; align-items: center; gap: var(--sp-2); height: var(--ctl-h-compact); padding: 0 2px 0 var(--sp-3); border-radius: var(--r-ctl); background: rgba(255, 255, 255, .06); font-size: var(--fs-caption); color: #9a9ca3; white-space: nowrap; }
+/* Nearly opaque, so its words stay 4.5:1 over a white frame as over the stage (a short stage puts it over the picture). */
+.jchip { display: flex; align-items: center; gap: var(--sp-2); height: var(--ctl-h-compact); padding: 0 2px 0 var(--sp-3); border-radius: var(--r-ctl); background: rgba(28, 29, 33, .92); font-size: var(--fs-caption); color: #9a9ca3; white-space: nowrap; }
 .jchip b { color: #e9e9e6; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .jchip .bar { width: 64px; flex: none; background: rgba(255, 255, 255, .12); }
 .jchip .bar i { background: var(--accent-fill); }
