@@ -353,23 +353,41 @@ fn twice_the_speed_is_half_as_long_with_the_pitch_kept() {
     assert!((hz - 440.0).abs() < 440.0 * 0.03);
 }
 
+/// The scopes come at the size the app shows them at in device pixels: four pictures with a
+/// trace on each, the vectorscope square. A darker look moves the waveform's trace down.
 #[test]
 #[ignore]
 fn scopes_are_pictures_of_the_graded_frame() {
+    use crate::effects::scopes::Size;
     let (film, clip) = film_with("bars.mp4", &["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=2", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p"]);
-    let t = std::time::Instant::now();
-    let s = finish::scopes(&ff(), film.path(), &clip, 1.0, &Edits::default()).unwrap();
-    println!("scopes in {:.2}s: waveform {}x{}, vectorscope {}x{}, histogram {}x{}", t.elapsed().as_secs_f64(), s.waveform.width, s.waveform.height, s.vectorscope.width, s.vectorscope.height, s.histogram.width, s.histogram.height);
-    for p in [&s.waveform, &s.vectorscope, &s.histogram] {
-        assert!(p.png.starts_with("data:image/png;base64,iVBORw0KGgo") && p.png.len() > 1000 && p.width >= 256 && p.height >= 160, "{}x{} {}", p.width, p.height, p.png.len());
-    }
-    // Darker on the Look, darker on the waveform: its trace moves down the picture.
-    let dark = finish::scopes(&ff(), film.path(), &clip, 1.0, &Edits { exposure: -1.0, color: Color { gain: Wheel { y: -0.6, ..Default::default() }, ..Default::default() }, ..Default::default() }).unwrap();
-    let centre = |p: &crate::effects::Picture| {
+    let gray = |p: &crate::effects::Picture| {
         let file = film.path().join("w.png");
         let b64 = p.png.split_once(',').unwrap().1;
         std::fs::write(&file, unbase64(b64)).unwrap();
-        let px = decode(&file, &["-f", "rawvideo", "-pix_fmt", "gray"]);
+        decode(&file, &["-f", "rawvideo", "-pix_fmt", "gray"])
+    };
+    // A 224 px dock at 150%, and a wider one at 200%.
+    for size in [Size { width: 336, height: 234 }, Size { width: 612, height: 312 }] {
+        let t = std::time::Instant::now();
+        let s = finish::scopes(&ff(), film.path(), &clip, 1.0, &Edits::default(), size).unwrap();
+        println!("scopes at {}x{} in {:.2}s", size.width, size.height, t.elapsed().as_secs_f64());
+        for (name, p, (w, h)) in [("waveform", &s.waveform, (size.width, size.height)), ("parade", &s.parade, (size.width, size.height)), ("vectorscope", &s.vectorscope, (size.height, size.height)), ("histogram", &s.histogram, (size.width, size.height))] {
+            assert!(p.png.starts_with("data:image/png;base64,iVBORw0KGgo"), "{name} is not a PNG");
+            assert_eq!((p.width, p.height), (w, h), "{name} came at {}x{}, not the {w}x{h} asked for", p.width, p.height);
+            let px = gray(p);
+            assert_eq!(px.len(), (w * h) as usize, "{name}'s pixels");
+            let lit = px.iter().filter(|&&v| v > 40).count();
+            println!("  {name} {}x{}: {lit} lit pixels of {}", p.width, p.height, px.len());
+            assert!(lit > px.len() / 200, "{name} has hardly any trace: {lit} lit pixels of {}", px.len());
+        }
+        assert_eq!(s.targets.len(), 6);
+    }
+    // Darker on the Look, darker on the waveform: its trace moves down the picture.
+    let size = Size { width: 336, height: 234 };
+    let s = finish::scopes(&ff(), film.path(), &clip, 1.0, &Edits::default(), size).unwrap();
+    let dark = finish::scopes(&ff(), film.path(), &clip, 1.0, &Edits { exposure: -1.0, color: Color { gain: Wheel { y: -0.6, ..Default::default() }, ..Default::default() }, ..Default::default() }, size).unwrap();
+    let centre = |p: &crate::effects::Picture| {
+        let px = gray(p);
         let (w, h) = (p.width as usize, p.height as usize);
         let (mut sum, mut weight) = (0.0, 0.0);
         for y in 0..h {
@@ -388,6 +406,38 @@ fn scopes_are_pictures_of_the_graded_frame() {
     assert!(b > a + 10.0, "the darker grade didn't move the waveform down: {a:.0} vs {b:.0}");
 }
 
+/// A frame of 75% red lands in the red target the app draws on the vectorscope, and a 75% blue
+/// one in the blue: the targets and ffmpeg's trace agree on where colors go.
+#[test]
+#[ignore]
+fn color_bars_land_in_their_vectorscope_targets() {
+    use crate::effects::scopes::Size;
+    let size = Size { width: 400, height: 256 };
+    for (color, target) in [("0xBF0000", "R"), ("0x0000BF", "B"), ("0x00BFBF", "Cy")] {
+        let (film, clip) = film_with("bar.mp4", &["-f", "lavfi", "-i", &format!("color=c={color}:s=640x360:r=30:d=1"), "-c:v", "libx264", "-crf", "1", "-pix_fmt", "yuv420p"]);
+        let s = finish::scopes(&ff(), film.path(), &clip, 0.5, &Edits::default(), size).unwrap();
+        let file = film.path().join("v.png");
+        std::fs::write(&file, unbase64(s.vectorscope.png.split_once(',').unwrap().1)).unwrap();
+        let px = decode(&file, &["-f", "rawvideo", "-pix_fmt", "gray"]);
+        let side = s.vectorscope.width as usize;
+        let (mut sx, mut sy, mut n) = (0.0, 0.0, 0.0);
+        for (i, &v) in px.iter().enumerate() {
+            if v > 20 {
+                sx += (i % side) as f64 + 0.5;
+                sy += (i / side) as f64 + 0.5;
+                n += 1.0;
+            }
+        }
+        assert!(n > 0.0, "{color}: no trace on the vectorscope");
+        let (x, y) = (sx / n / side as f64, sy / n / side as f64);
+        let t = s.targets.iter().find(|t| t.name == target).unwrap();
+        let off = ((x - t.x).powi(2) + (y - t.y).powi(2)).sqrt();
+        println!("{color}: trace at ({x:.3}, {y:.3}), the {target} target at ({:.3}, {:.3}), {:.1} px apart of {side}", t.x, t.y, off * side as f64);
+        // The app's target mark is 5% of the square across: the trace sits inside it.
+        assert!(off < 0.025, "{color} lands {:.1} px from the {target} target", off * side as f64);
+    }
+}
+
 /// A clip played to its end stops with the playhead at its length, past its last frame. The
 /// scopes there are the last frame's (the one the player shows), not an error.
 #[test]
@@ -395,14 +445,14 @@ fn scopes_are_pictures_of_the_graded_frame() {
 fn scopes_at_the_end_of_a_clip_read_its_last_frame() {
     // 2 s at 30 fps: frame 59 at 1.9667 s is the last. testsrc2 moves, so frames differ.
     let (film, clip) = film_with("bars.mp4", &["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=2", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p"]);
-    let read = |at: f64| finish::scopes(&ff(), film.path(), &clip, at, &Edits::default());
+    let read = |at: f64| finish::scopes(&ff(), film.path(), &clip, at, &Edits::default(), Default::default());
     let last = read(59.0 / 30.0).expect("the last frame's scopes");
     let first = read(0.0).expect("the first frame's scopes");
     let mut failed = vec![];
     for at in [2.0, 2.5, 30.0] {
         match read(at) {
             Ok(s) => {
-                let same = [(&s.waveform, &last.waveform), (&s.vectorscope, &last.vectorscope), (&s.histogram, &last.histogram)].iter().all(|(a, b)| a.png == b.png);
+                let same = [(&s.waveform, &last.waveform), (&s.parade, &last.parade), (&s.vectorscope, &last.vectorscope), (&s.histogram, &last.histogram)].iter().all(|(a, b)| a.png == b.png);
                 println!("at {at:.3} s: waveform {}x{}, the last frame's pictures: {same}", s.waveform.width, s.waveform.height);
                 if !same {
                     failed.push(format!("at {at} s the scopes are not the last frame's"));

@@ -354,12 +354,28 @@ export interface ScopePicture {
   width: number;
   height: number;
 }
-/** The waveform, vectorscope and histogram of one frame with the Look applied (rw_studio::effects::scopes). */
+/** Where a 75% color bar lands on the vectorscope, 0 to 1 across and down its square. */
+export interface ScopeTarget {
+  name: "R" | "Yl" | "G" | "Cy" | "B" | "Mg";
+  x: number;
+  y: number;
+}
+/**
+ * The waveform, RGB parade, vectorscope and histogram of one frame with the Look applied
+ * (rw_studio::effects::scopes): traces only, on black, at the size asked for in device pixels.
+ */
 export interface Scopes {
   at: number;
   waveform: ScopePicture;
+  parade: ScopePicture;
   vectorscope: ScopePicture;
   histogram: ScopePicture;
+  targets: ScopeTarget[];
+}
+/** A scope's size in device pixels: the waveform, parade and histogram are width by height, the vectorscope height square. */
+export interface ScopeSize {
+  width: number;
+  height: number;
 }
 /** The stems a film's edit timeline gives (rw_studio::effects::stems). */
 export interface StemsPlan {
@@ -819,7 +835,7 @@ export const studio = {
   finishClip: (path: string, file: string, edits: Record<string, unknown>) => call<string>("harness_finish", { path, file, edits }),
   onFinishProgress: (handler: (pct: number) => void): Promise<UnlistenFn> => listen<{ pct: number }>("film-finish", (m) => handler(m.payload.pct)),
   // Pro post (0.8.0): scopes for the frame at the playhead, the graphics card, and stems from the edit.
-  clipScopes: (path: string, file: string, at: number, edits: Record<string, unknown>) => call<Scopes>("harness_scopes", { path, file, at, edits }),
+  clipScopes: (path: string, file: string, at: number, edits: Record<string, unknown>, size?: ScopeSize) => call<Scopes>("harness_scopes", { path, file, at, edits, size }),
   harnessGpu: (path: string) => call<boolean>("harness_gpu", { path }),
   stemsPlan: (path: string) => call<StemsPlan | null>("film_stems_plan", { path }),
   exportStems: (path: string) => call<string[]>("film_stems", { path }),

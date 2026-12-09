@@ -304,12 +304,130 @@ function CurveEditor() {
 
 /* ------------------------------------------------------------ Look: scopes */
 
+type ScopeKind = "waveform" | "parade" | "vectorscope" | "histogram";
+const SCOPES: { id: ScopeKind; name: string; short: string; alt: string }[] = [
+  { id: "waveform", name: "Waveform", short: "Wave", alt: "Waveform: brightness across the picture, 0 to 100" },
+  { id: "parade", name: "Parade", short: "Parade", alt: "RGB parade: red, green and blue across the picture, 0 to 100" },
+  { id: "vectorscope", name: "Vectorscope", short: "Vector", alt: "Vectorscope: hue round the circle, saturation out from the middle" },
+  { id: "histogram", name: "Histogram", short: "Hist", alt: "Histogram: how much of the picture sits at each level, red, green and blue" },
+];
+/** The scope picked last, kept between runs. */
+const SCOPE_KEY = "rw.scope";
+const storedScope = (): ScopeKind => {
+  try {
+    const v = localStorage.getItem(SCOPE_KEY);
+    return SCOPES.some((s) => s.id === v) ? (v as ScopeKind) : "waveform";
+  } catch {
+    return "waveform";
+  }
+};
+const [scopeKind, setScopeKind] = createSignal<ScopeKind>(storedScope());
+function pickScope(k: ScopeKind) {
+  try {
+    localStorage.setItem(SCOPE_KEY, k);
+  } catch {
+    // Not kept: it still holds for this run.
+  }
+  setScopeKind(k);
+}
+
+/** The scope frame's layout in CSS pixels: a gutter for the labels, then the plot. */
+const SCOPE_H = 170;
+const PAD = 7;
+const GUTTER = 26;
+const plotOf = (w: number) => ({ x: GUTTER, y: PAD, w: Math.max(40, w - GUTTER - PAD), h: SCOPE_H - 2 * PAD });
+/** A level from 0 to 255 on a 256-row trace, as a height from the plot's top (0 to 1). */
+const rowOf = (level: number) => (255.5 - level) / 256;
+/** The waveform's 0 to 100 are video levels, 16 to 235; the parade's are 0 to 255. */
+const SCALE = [0, 25, 50, 75, 100];
+const TARGET_HUES: Record<string, string> = { R: "#d98080", Yl: "#d6c77a", G: "#82c98c", Cy: "#7cc6cc", B: "#8a9fe0", Mg: "#c98ac4" };
+
+/** The app's own scale over a scope: lines and labels in its type, under the trace. */
+function Graticule(props: { kind: ScopeKind; width: number; targets: Scopes["targets"] }) {
+  const p = () => plotOf(props.width);
+  const line = (y: number) => Math.round(y) + 0.5;
+  return (
+    <svg class="pp-grat" width={props.width} height={SCOPE_H} aria-hidden="true">
+      <Show when={props.kind === "waveform" || props.kind === "parade"}>
+        <For each={SCALE}>
+          {(v) => {
+            const y = () => line(p().y + rowOf(props.kind === "waveform" ? 16 + 2.19 * v : 2.55 * v) * p().h);
+            return (
+              <>
+                <line class={v === 0 || v === 100 ? "pp-gl edge" : "pp-gl"} x1={p().x} x2={p().x + p().w} y1={y()} y2={y()} />
+                <text class="pp-gt" x={p().x - 5} y={y()} text-anchor="end" dominant-baseline="central">
+                  {v}
+                </text>
+              </>
+            );
+          }}
+        </For>
+        <Show when={props.kind === "parade"}>
+          <For each={[1, 2]}>{(k) => <line class="pp-gl" x1={line(p().x + (p().w * k) / 3)} x2={line(p().x + (p().w * k) / 3)} y1={p().y} y2={p().y + p().h} />}</For>
+        </Show>
+      </Show>
+      <Show when={props.kind === "histogram"}>
+        <For each={[0, 0.25, 0.5, 0.75, 1]}>
+          {(q) => <line class={q === 0 || q === 1 ? "pp-gl edge" : "pp-gl"} x1={line(p().x + q * (p().w - 1))} x2={line(p().x + q * (p().w - 1))} y1={p().y} y2={p().y + p().h} />}
+        </For>
+        <line class="pp-gl edge" x1={p().x} x2={p().x + p().w} y1={line(p().y + p().h - 1)} y2={line(p().y + p().h - 1)} />
+      </Show>
+      <Show when={props.kind === "vectorscope"}>
+        {(() => {
+          // The square is the plot's height, in the middle of the frame. Cb across, Cr up.
+          const s = () => p().h;
+          const x0 = () => (props.width - s()) / 2;
+          const at = (x: number, y: number) => [x0() + x * s(), p().y + y * s()] as const;
+          const c = () => at(128.5 / 256, 127.5 / 256);
+          const r = () => (112 / 256) * s();
+          // Skin tones lie along a line about 123 degrees round from Cb (between red and yellow).
+          const skin = () => [c()[0] + Math.cos((123 * Math.PI) / 180) * r(), c()[1] - Math.sin((123 * Math.PI) / 180) * r()] as const;
+          const box = () => Math.max(6, Math.round(s() * 0.05));
+          return (
+            <>
+              <circle class="pp-gl edge" cx={c()[0]} cy={c()[1]} r={r()} fill="none" />
+              <line class="pp-gl" x1={c()[0] - r()} x2={c()[0] + r()} y1={line(c()[1])} y2={line(c()[1])} />
+              <line class="pp-gl" x1={line(c()[0])} x2={line(c()[0])} y1={c()[1] - r()} y2={c()[1] + r()} />
+              <line class="pp-skin" x1={c()[0]} y1={c()[1]} x2={skin()[0]} y2={skin()[1]} />
+              <For each={props.targets}>
+                {(t) => {
+                  const [x, y] = at(t.x, t.y);
+                  const out = Math.hypot(x - c()[0], y - c()[1]) || 1;
+                  const [lx, ly] = [x + ((x - c()[0]) / out) * (box() + 4), y + ((y - c()[1]) / out) * (box() + 4)];
+                  return (
+                    <g style={{ color: TARGET_HUES[t.name] }} data-target={t.name}>
+                      <rect class="pp-tg" x={Math.round(x - box() / 2) + 0.5} y={Math.round(y - box() / 2) + 0.5} width={box()} height={box()} />
+                      <text class="pp-tt" x={lx} y={ly} text-anchor="middle" dominant-baseline="central">
+                        {t.name}
+                      </text>
+                    </g>
+                  );
+                }}
+              </For>
+            </>
+          );
+        })()}
+      </Show>
+    </svg>
+  );
+}
+
 function ScopesView() {
   const [s, setS] = createSignal<Scopes | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [note, setNote] = createSignal<string | null>(null);
   const [open, setOpen] = createSignal(false);
+  const [width, setWidth] = createSignal(0);
+  let frame: HTMLDivElement | undefined;
   let wanted = false;
+  /** The pictures' size in device pixels: the plot's CSS size times the screen's pixel ratio. */
+  const size = () => {
+    const w = frame?.clientWidth || width() || 240;
+    const p = plotOf(w);
+    const dpr = window.devicePixelRatio || 1;
+    return { width: Math.round(p.w * dpr), height: Math.round(p.h * dpr) };
+  };
+  let readSize = "";
   const read = async () => {
     const c = sessionClip();
     if (!c || !film.path) return;
@@ -320,7 +438,9 @@ function ScopesView() {
     setBusy(true);
     setNote(null);
     try {
-      setS(await studio.clipScopes(c.film, c.path, film.playhead, { ...fin.edits, format: fin.format }));
+      const z = size();
+      readSize = `${z.width}x${z.height}`;
+      setS(await studio.clipScopes(c.film, c.path, film.playhead, { ...fin.edits, format: fin.format }, z));
     } catch (e) {
       setNote((e as { detail?: string; title?: string }).detail ?? (e as { title?: string }).title ?? "The scopes could not be read.");
     } finally {
@@ -333,14 +453,44 @@ function ScopesView() {
   };
   // Read again once the playhead or the look has stayed put for a moment.
   let timer: number | undefined;
+  const soon = (ms: number) => {
+    clearTimeout(timer);
+    timer = window.setTimeout(() => void read(), ms);
+  };
   createEffect(
     on([() => Math.round(film.playhead * 10), () => JSON.stringify([fin.edits.exposure, fin.edits.contrast, fin.edits.saturation, fin.edits.warmth, fin.edits.log, fin.edits.color]), open], () => {
-      if (!open()) return;
-      clearTimeout(timer);
-      timer = window.setTimeout(() => void read(), 450);
+      if (open()) soon(450);
     }),
   );
-  onCleanup(() => clearTimeout(timer));
+  // The dock resized, or the window moved to a screen with another pixel ratio: read at the new size.
+  const ro = new ResizeObserver(() => {
+    if (!frame) return;
+    setWidth(frame.clientWidth);
+    const z = size();
+    if (open() && s() && readSize && readSize !== `${z.width}x${z.height}`) soon(300);
+  });
+  const dprChanged = () => {
+    const z = size();
+    if (open() && s() && readSize !== `${z.width}x${z.height}`) soon(300);
+  };
+  window.addEventListener("resize", dprChanged);
+  onCleanup(() => {
+    clearTimeout(timer);
+    ro.disconnect();
+    window.removeEventListener("resize", dprChanged);
+  });
+  const pic = () => {
+    const x = s();
+    return x ? x[scopeKind()] : null;
+  };
+  const meta = () => SCOPES.find((k) => k.id === scopeKind())!;
+  /** Where the picture sits in the frame, in CSS pixels: the vectorscope square in the middle. */
+  const place = () => {
+    const p = plotOf(width() || frame?.clientWidth || 240);
+    if (scopeKind() !== "vectorscope") return { left: `${p.x}px`, top: `${p.y}px`, width: `${p.w}px`, height: `${p.h}px` };
+    const w = width() || frame?.clientWidth || 240;
+    return { left: `${(w - p.h) / 2}px`, top: `${p.y}px`, width: `${p.h}px`, height: `${p.h}px` };
+  };
   return (
     <details class="pp-sec" data-group="scopes" onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
       <summary>
@@ -349,36 +499,69 @@ function ScopesView() {
         <Show when={busy()}>
           <I n="spin" s="xs" class="pp-spin" />
         </Show>
-      </summary>
-      <div class="pp-body">
-        <div class="pp-scopes">
-          <Show when={s()} fallback={<div class="faint pp-note">{busy() ? "Reading the frame…" : "The frame at the playhead, with the look as it will be saved."}</div>}>
-            {(x) => (
-              <>
-                <figure>
-                  <img src={x().waveform.png} alt="Waveform: brightness across the picture" />
-                  <figcaption>Waveform</figcaption>
-                </figure>
-                <div class="pp-scopes2">
-                  <figure>
-                    <img src={x().vectorscope.png} alt="Vectorscope: hue round the circle, saturation out from the middle" />
-                    <figcaption>Vectorscope</figcaption>
-                  </figure>
-                  <figure>
-                    <img src={x().histogram.png} alt="Histogram of brightness" />
-                    <figcaption>Histogram</figcaption>
-                  </figure>
-                </div>
-              </>
-            )}
-          </Show>
-        </div>
-        <div class="frow">
-          <span class="faint">{s() ? `At ${t1(s()!.at)}` : ""}</span>
+        <Show when={open()}>
           <span class="grow" />
-          <button type="button" class="tbn sm" disabled={busy()} onClick={() => void read()}>
+          <span class="faint pp-scopeat">{s() ? `At ${t1(s()!.at)}` : ""}</span>
+          <button
+            type="button"
+            class="tbn sm"
+            disabled={busy()}
+            onClick={(e) => {
+              // A button in the group's title reads again; it doesn't fold the group.
+              e.preventDefault();
+              e.stopPropagation();
+              void read();
+            }}
+          >
             Read again
           </button>
+        </Show>
+      </summary>
+      <div class="pp-body pp-scopes">
+        <div class="pp-scopebar">
+          <div class="seg3 sm pp-sw" role="radiogroup" aria-label="Scope">
+            <For each={SCOPES}>
+              {(k) => (
+                <span
+                  role="radio"
+                  tabIndex={scopeKind() === k.id ? 0 : -1}
+                  data-scope={k.id}
+                  aria-checked={scopeKind() === k.id}
+                  aria-label={k.name}
+                  title={k.name}
+                  classList={{ on: scopeKind() === k.id }}
+                  onClick={() => pickScope(k.id)}
+                  onKeyDown={(e) => {
+                    const i = SCOPES.findIndex((x) => x.id === scopeKind());
+                    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+                    if (step) {
+                      e.preventDefault();
+                      const next = SCOPES[(i + step + SCOPES.length) % SCOPES.length].id;
+                      pickScope(next);
+                      (e.currentTarget.parentElement?.querySelector(`[data-scope="${next}"]`) as HTMLElement | null)?.focus();
+                    }
+                  }}
+                >
+                  <em class="full">{k.name}</em>
+                  <em class="short">{k.short}</em>
+                </span>
+              )}
+            </For>
+          </div>
+        </div>
+        <div
+          class="pp-scope"
+          data-scope={scopeKind()}
+          ref={(el) => {
+            frame = el;
+            ro.observe(el);
+            queueMicrotask(() => setWidth(el.clientWidth));
+          }}
+        >
+          <Graticule kind={scopeKind()} width={width() || 240} targets={s()?.targets ?? []} />
+          <Show when={pic()} fallback={<div class="pp-scopewait">{busy() ? "Reading the frame…" : "The frame at the playhead, with the look as it will be saved."}</div>}>
+            {(p) => <img src={p().png} alt={meta().alt} data-scope-picture={scopeKind()} style={place()} draggable={false} />}
+          </Show>
         </div>
         <Show when={note()}>
           <div class="fnote2">{note()}</div>
