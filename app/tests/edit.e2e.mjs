@@ -887,8 +887,8 @@ async function openSized(query, size) {
   if (size.editHeight) {
     // After open()'s own init script, on every load: the saved window state gets the band's height.
     await opened.page.addInitScript((h) => {
-      const key = "reelwright.window.v1";
-      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), editHeight: h }));
+      const saved = "reelwright.window.v1"; // the window state's storage name
+      localStorage.setItem(saved, JSON.stringify({ ...JSON.parse(localStorage.getItem(saved) ?? "{}"), editHeight: h }));
     }, size.editHeight);
   }
   await opened.page.reload();
@@ -1063,9 +1063,9 @@ await check(`at 1200x660, 1280x720 and 1366x768 with Edit and Assets open the st
   for (const size of [{ width: 1200, height: 660 }, { width: 1280, height: 720 }, { width: 1366, height: 768 }]) {
     const { page: p, errors: e9 } = await open("", THEME);
     await p.addInitScript(() => {
-      const key = "reelwright.window.v1";
+      const saved = "reelwright.window.v1";
       const docks = ["director", "edit", "assets"];
-      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), open: { auto: docks, manual: docks } }));
+      localStorage.setItem(saved, JSON.stringify({ ...JSON.parse(localStorage.getItem(saved) ?? "{}"), open: { auto: docks, manual: docks } }));
     });
     await p.setViewportSize(size);
     await p.reload();
