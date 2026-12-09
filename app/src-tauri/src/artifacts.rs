@@ -126,7 +126,7 @@ fn ffmpeg_for(app: &tauri::AppHandle, film: &std::path::Path) -> Result<std::pat
         .get("ffmpeg")
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_file())
-        .ok_or_else(|| StudioError::refused("ffmpeg isn't set up yet. Tools > Set up the film tools installs it."))
+        .ok_or_else(|| StudioError::refused("ffmpeg isn't set up yet. Tools > Get the film engine installs it."))
 }
 
 /// The sound's level over a film file, one value per 50 ms (0 = -60 dBFS, 100 = 0 dBFS): the
