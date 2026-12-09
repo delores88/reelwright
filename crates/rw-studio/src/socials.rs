@@ -175,7 +175,7 @@ fn tagged(text: &str) -> (Option<Who>, String) {
 }
 
 fn tidy(s: &str) -> String {
-    s.trim().trim_matches(|c: char| c == ':' || c == '-' || c == '—' || c == '·').trim().split_whitespace().collect::<Vec<_>>().join(" ")
+    s.trim().trim_matches(|c: char| c == ':' || c == '-' || c == '—' || c == '·').split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The checklist in a playbook: its numbered or bulleted steps (or step
