@@ -3,7 +3,9 @@
 // on files made with ffmpeg the right way and the wrong way, so a pass on the app means something.
 // Every check reads the files with ffmpeg (passed in, never looked up here).
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg);
@@ -411,4 +413,62 @@ export function keeperOutcome(tl, id, p, { hand, chat, label }, line = "") {
   if (same(v, hand)) throw new Error(`${id}'s ${p} is back to ${shown(hand)} in the file, but the dock ${line ? `says "${line}", not that it kept your ${label}` : "says nothing about keeping it"}`);
   if (same(v, chat)) throw new Error(`the dock says "${line}" but ${id}'s ${p} is still the chat's ${shown(chat)} in the file`);
   throw new Error(`${id}'s ${p} is ${shown(v)}: neither the value set by hand (${shown(hand)}) nor the chat's (${shown(chat)})`);
+}
+
+/* ------------------------------------------------------------ 0.8.0's own: a speed and its end, kept originals, files the chat made */
+
+/** A file's SHA-256, lowercase hex: an asset's id in the film's index. */
+export const sha256 = (file) => createHash("sha256").update(fs.readFileSync(plain(file))).digest("hex");
+/** Windows' read-only flag, as Node reads it: no write permission for anyone. */
+export const readOnly = (file) => (fs.statSync(plain(file)).mode & 0o222) === 0;
+
+/** A kept original in assets/: there, read-only, and still the bytes it arrived with (`id`, its SHA-256). */
+export function checkOriginal(file, id) {
+  const name = path.basename(file);
+  assert(fs.existsSync(plain(file)), `${name} is not there`);
+  const h = sha256(file);
+  assert(h === id, `${name} is not the original: its SHA-256 is ${h.slice(0, 16)}..., not ${id.slice(0, 16)}...`);
+  assert(readOnly(file), `${name} is not read-only`);
+  return h;
+}
+
+/** Where an item ends on the edit (a clip lasts (out - in) / speed). */
+const endOn = (it) => it.at + (it.kind === "clip" ? (it.out - it.in) / (it.speed || 1) : it.duration);
+/**
+ * A speed set in the Edit inspector and the end it trimmed so the clip doesn't run into the next one:
+ * on each of `ids` (the clip and its linked sound) both paths listed as set by hand and both at the
+ * user's values, and the clip ending where `next` starts, with no gap and no overlap (to half a
+ * frame). Returns the gap in seconds.
+ */
+export function checkSpeedAndEnd(tl, ids, { speed, out }, next) {
+  const off = [];
+  for (const id of ids) {
+    const it = itemOf(tl, id);
+    const missing = ["item.out", "item.speed"].filter((p) => !handOf(it).includes(p));
+    if (missing.length) off.push(`${id} doesn't list ${missing.join(" or ")} as set by hand (${JSON.stringify(handOf(it))})`);
+    if (!same(it.speed, speed) || Math.abs(it.out - out) > 1e-6) off.push(`${id} plays at ${it.speed}x to ${it.out} s of its source, not the user's ${speed}x to ${out} s`);
+  }
+  const gap = itemOf(tl, next).at - endOn(itemOf(tl, ids[0]));
+  const half = 0.5 / (tl.fps || 30);
+  if (gap > half) off.push(`${ids[0]} ends ${gap.toFixed(2)} s before ${next} starts: a gap`);
+  if (gap < -half) off.push(`${ids[0]} runs ${(-gap).toFixed(2)} s into ${next}`);
+  assert(!off.length, off.join("; "));
+  return gap;
+}
+
+/**
+ * "Use the original" on a clip on a file the chat made: each of `ids` (the clip, and its linked half on
+ * the same file) plays `from` again, lists item.source as set by hand so the chat can't swap it back
+ * unasked, and keeps its place and its part of the file.
+ */
+export function checkOnOriginal(before, after, ids, from) {
+  const off = [];
+  for (const id of ids) {
+    const was = itemOf(before, id);
+    const it = itemOf(after, id);
+    if (it.source !== from) off.push(`${id} plays ${it.source}, not the original ${from}`);
+    if (!handOf(it).includes("item.source")) off.push(`${id} doesn't list item.source as set by hand, so the chat could swap it back unasked`);
+    if (!same(it.in, was.in) || !same(it.out, was.out) || !same(it.at, was.at)) off.push(`${id} moved: ${was.in} to ${was.out} s at ${was.at} became ${it.in} to ${it.out} s at ${it.at}`);
+  }
+  assert(!off.length, off.join("; "));
 }

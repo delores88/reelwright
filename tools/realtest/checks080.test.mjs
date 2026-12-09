@@ -256,3 +256,70 @@ test("the keeper's outcome: put back and said is kept; the chat's value and sile
   assert.throws(() => c.keeperOutcome(chatWon, "fx-v", "exposure", ask, "Kept your Exposure at +0.40 EV"), /still the chat's -0\.5 in the file/);
   assert.throws(() => c.keeperOutcome(edited((t) => (fx(t, "fx-v").effects.exposure = 0)), "fx-v", "exposure", ask, ""), /exposure is 0: neither the value set by hand \(0\.4\) nor the chat's \(-0\.5\)/);
 });
+
+/* ------------------------------------------------------------ 0.8.0's own: originals, a speed and its end, Use the original */
+
+test("a kept original: there, read-only and its arrival hash passes; writable, changed or gone fails", () => {
+  const f = at("keep.bin");
+  fs.writeFileSync(f, "the user's take");
+  const id = c.sha256(f);
+  assert.match(id, /^[0-9a-f]{64}$/);
+  assert.throws(() => c.checkOriginal(f, id), /keep\.bin is not read-only/);
+  fs.chmodSync(f, 0o444);
+  assert.equal(c.checkOriginal(f, id), id);
+  // Written over in place after the flag was cleared, as ffmpeg -y could then.
+  fs.chmodSync(f, 0o666);
+  fs.writeFileSync(f, "the chat's version");
+  fs.chmodSync(f, 0o444);
+  assert.throws(() => c.checkOriginal(f, id), /keep\.bin is not the original: its SHA-256 is/);
+  fs.chmodSync(f, 0o666);
+  fs.rmSync(f);
+  assert.throws(() => c.checkOriginal(f, id), /keep\.bin is not there/);
+});
+
+/** The fx clip and its sound at the user's 0.5x, ended where next-v starts (at 4 s): 4 s of source would run to 8 s, so the end was trimmed to 2 s. */
+const speedEdit = (v = {}, a = v) => {
+  const hand = { set_by_hand: ["item.out", "item.speed"] };
+  const half = (id, link, o) => ({ id, kind: "clip", source: "assets/rt080-fx.mp4", in: 0, out: 2, at: 0, speed: 0.5, link, effects: { ...hand }, ...o });
+  return {
+    version: 1,
+    fps: 30,
+    tracks: [
+      { id: "V1", kind: "video", items: [half("fx-v", "fx-a", v), { id: "next-v", kind: "clip", source: "assets/rt080-look.mp4", in: 0, out: 2, at: 4, speed: 1 }] },
+      { id: "A1", kind: "audio", items: [half("fx-a", "fx-v", a)] },
+    ],
+  };
+};
+test("a speed and its end: both halves back at 0.5x to 2 s, ending where the next clip starts, passes; the chat's, a split or an unlisted one fails", () => {
+  const user = { speed: 0.5, out: 2 };
+  assert.equal(c.checkSpeedAndEnd(speedEdit(), ["fx-v", "fx-a"], user, "next-v"), 0);
+  // The chat's write: 1x to 3 s on both halves, a second's gap before next-v.
+  assert.throws(() => c.checkSpeedAndEnd(speedEdit({ speed: 1, out: 3 }), ["fx-v", "fx-a"], user, "next-v"), /fx-v plays at 1x to 3 s of its source, not the user's 0\.5x to 2 s.*fx-v ends 1\.00 s before next-v starts: a gap/);
+  // Split: the user's end with the chat's speed (the gap neither made), or the speed back without the end.
+  assert.throws(() => c.checkSpeedAndEnd(speedEdit({ speed: 1 }), ["fx-v", "fx-a"], user, "next-v"), /fx-v ends 2\.00 s before next-v starts: a gap/);
+  assert.throws(() => c.checkSpeedAndEnd(speedEdit({ out: 3 }), ["fx-v", "fx-a"], user, "next-v"), /fx-v runs 2\.00 s into next-v/);
+  // The picture back, its sound left at the chat's speed.
+  assert.throws(() => c.checkSpeedAndEnd(speedEdit({}, { speed: 1, out: 3 }), ["fx-v", "fx-a"], user, "next-v"), /fx-a plays at 1x to 3 s/);
+  assert.throws(() => c.checkSpeedAndEnd(speedEdit({ effects: { set_by_hand: ["item.speed"] } }), ["fx-v", "fx-a"], user, "next-v"), /fx-v doesn't list item\.out as set by hand/);
+  assert.throws(() => c.checkSpeedAndEnd(speedEdit(), ["fx-v", "fx-a"], user, "next-x"), /has no item next-x/);
+});
+
+const madeEdit = (source = "assets/rt080-fx-warm.mp4", hand = undefined, o = {}) => ({
+  version: 1,
+  fps: 30,
+  tracks: [
+    { id: "V1", kind: "video", items: [{ id: "fx-v", kind: "clip", source, in: 0, out: 4, at: 0, speed: 1, link: "fx-a", ...(hand ? { effects: { set_by_hand: hand } } : {}), ...o }] },
+    { id: "A1", kind: "audio", items: [{ id: "fx-a", kind: "clip", source, in: 0, out: 4, at: 0, speed: 1, link: "fx-v", ...(hand ? { effects: { set_by_hand: hand } } : {}) }] },
+  ],
+});
+test("Use the original: both halves back on the original, item.source listed, nothing moved, passes; one half, unlisted or moved fails", () => {
+  const before = madeEdit();
+  const from = "assets/rt080-fx.mp4";
+  assert.doesNotThrow(() => c.checkOnOriginal(before, madeEdit(from, ["item.source"]), ["fx-v", "fx-a"], from));
+  const oneHalf = madeEdit(from, ["item.source"]);
+  oneHalf.tracks[1].items[0].source = "assets/rt080-fx-warm.mp4";
+  assert.throws(() => c.checkOnOriginal(before, oneHalf, ["fx-v", "fx-a"], from), /fx-a plays assets\/rt080-fx-warm\.mp4, not the original assets\/rt080-fx\.mp4/);
+  assert.throws(() => c.checkOnOriginal(before, madeEdit(from), ["fx-v", "fx-a"], from), /fx-v doesn't list item\.source as set by hand, so the chat could swap it back unasked/);
+  assert.throws(() => c.checkOnOriginal(before, madeEdit(from, ["item.source"], { at: 1 }), ["fx-v", "fx-a"], from), /fx-v moved: 0 to 4 s at 0 became 0 to 4 s at 1/);
+  assert.throws(() => c.checkOnOriginal(before, before, ["fx-v"], from), /fx-v plays assets\/rt080-fx-warm\.mp4/);
+});

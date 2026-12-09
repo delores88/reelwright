@@ -39,11 +39,25 @@
 //     lists both paths in effects.set_by_hand, and both show a pin;
 //   - edit/timeline.json written from outside as the chat writes it, Exposure (pinned) and Contrast
 //     (not) changed: Contrast shows at once; Exposure is put back in the file and the Look dock says
-//     "Kept your ... Exposure". The keeper is te-ai-settings' file watcher: on a build without it the
-//     chat's Exposure stays, and the step says WAIT (waiting on te-ai-settings), not PASS;
+//     "Kept your ... Exposure". The keeper (the app's watcher on edit/timeline.json) is in 0.8.0, so
+//     a chat's Exposure that stays fails the step;
 //   - "Let the AI set this" on Exposure's pin: off the list, value kept; the chat's next Exposure
-//     stays (WAIT too while the keeper is missing, since then nothing is proved);
+//     stays;
 //   - back in Auto, "Let Auto choose": no paths left anywhere, every value as it was;
+//   - Speed 0.5x by hand in the Edit inspector on that clip, with another clip right after it: the
+//     inspector trims the clip's end so it doesn't run into the next one, and lists item.speed and
+//     item.out on the clip and its sound; the chat then writes 1x and a later end on both halves (a
+//     gap before the next clip): the app puts the speed and the end back together, the clip ends
+//     where the next one starts again, and the inspector says so;
+// then two more of 0.8.0's own:
+//   - originals: a clip dropped on the Assets dock is read-only in assets/ with the bytes it arrived
+//     with (its SHA-256 is its id); ffmpeg -y over it fails and leaves the bytes; deleted from outside
+//     (as a chat's rm -f does), the Assets dock lists it with Put back, and Put back brings it back
+//     whole (the same SHA-256) and read-only;
+//   - the chat makes a new file from the clip's original, records it in <file>.made.json as the
+//     settings reference says, and puts the clip and its sound on it: the Edit inspector says "Made
+//     by the chat from rt080-fx.mp4: ..." and Use the original puts both halves back on the
+//     original, with item.source listed as set by hand;
 // and last:
 //   - a portrait phone clip (stored landscape, display rotation 90) previews upright: pillarboxed,
 //     red above blue (as realtest070 checks 0.7.0);
@@ -66,10 +80,11 @@
 //                                   the preview's mock edit, not a file
 //   --size <WxH>                    the window for --preview (default 1600x1000); the installed
 //                                   app opens at 1200x660, its least size is 960x600
-//   --with-ai-settings              the build has te-ai-settings' keeper: a value set by hand that the
-//                                   chat wrote over and the app did not put back fails, instead of
-//                                   the step saying WAIT (waiting on te-ai-settings). A WAIT is never
-//                                   a pass: the run's summary counts it apart
+//   --theme <dark|light>            the theme for --preview (default: the app's first-run dark); the
+//                                   installed app keeps the one it has
+//   --with-ai-settings              accepted and no longer needed: 0.8.0 has the keeper, so a value
+//                                   set by hand that the chat wrote over and the app did not put back
+//                                   always fails
 //   --skip <step>                   skip a step by its number or a word of its name; repeatable
 //   RW_PLAYWRIGHT                   a node_modules folder that holds playwright
 //   RW_BROWSER                      the browser channel for --preview (default msedge)
@@ -86,14 +101,14 @@ import { checkFrameCount, checkPeakMemory, checkUprightPortrait, gb, makePhoneCl
 /* ------------------------------------------------------------ arguments */
 
 function usage(problem) {
-  console.error(`realtest080: ${problem}\nUsage: node tools/realtest/realtest080.mjs <screenshots folder> [--ffmpeg <path>] [--cdp <url>] [--app-pid <id>] [--preview <url> [--size <WxH>]] [--with-ai-settings] [--skip <step>]...`);
+  console.error(`realtest080: ${problem}\nUsage: node tools/realtest/realtest080.mjs <screenshots folder> [--ffmpeg <path>] [--cdp <url>] [--app-pid <id>] [--preview <url> [--size <WxH>] [--theme <dark|light>]] [--skip <step>]...`);
   process.exit(2);
 }
 const flags = { skip: [] };
 const rest = [];
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
-  if (["--ffmpeg", "--cdp", "--app-pid", "--preview", "--skip", "--size"].includes(a)) {
+  if (["--ffmpeg", "--cdp", "--app-pid", "--preview", "--skip", "--size", "--theme"].includes(a)) {
     const v = process.argv[++i];
     if (v === undefined) usage(`${a} needs a value`);
     if (a === "--skip") flags.skip.push(v.toLowerCase());
@@ -111,6 +126,8 @@ const REAL = !PREVIEW;
 if (REAL && flags.size) usage("--size is for --preview; the installed app keeps its own window");
 const SIZE = /^(\d+)x(\d+)$/.exec(flags.size ?? "1600x1000");
 if (!SIZE) usage(`--size wants WxH, such as 1200x660, not ${flags.size}`);
+if (REAL && flags.theme) usage("--theme is for --preview; the installed app keeps its own theme");
+if (flags.theme && !["dark", "light"].includes(flags.theme)) usage(`--theme is dark or light, not ${flags.theme}`);
 fs.mkdirSync(SHOTS, { recursive: true });
 
 const pw = process.env.RW_PLAYWRIGHT ? createRequire(path.join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
@@ -590,12 +607,16 @@ async function chatWrites(id, values) {
   for (const [p, v] of Object.entries(values)) setAt(it, p, v);
   writeEdit(tl);
 }
-/** Picks an item on the edit with a real click, brought into view first. */
-async function pickOnEdit(id) {
+/**
+ * Picks an item on the edit with a real click, brought into view first. A click picks a clip with its
+ * linked sound or picture; with `alone`, an Alt-click picks this half by itself, as the Edit
+ * inspector needs to show one item (its Speed still sets both halves).
+ */
+async function pickOnEdit(id, alone = false) {
   await dock("Edit timeline", ".edtl, .edempty");
   const clip = page.locator(`[data-item="${id}"]`).first();
   await clip.scrollIntoViewIfNeeded();
-  await clip.click();
+  await clip.click(alone ? { modifiers: ["Alt"] } : undefined);
 }
 /** The Look dock (part "pic") or the Audio mixer ("snd") works on the edit's clip `id`, not on a clip of its own. */
 const editTakes = (sel, part, id) =>
@@ -652,8 +673,8 @@ await step("connect to the app", async () => {
     browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
     const ctx = await browser.newContext({ viewport: { width: Number(SIZE[1]), height: Number(SIZE[2]) } });
     // No saved view: the preview opens its sample film, which ?clip=1 gives a clip and a LUT. No
-    // saved theme either, as on a first run: the app opens dark.
-    await ctx.addInitScript(() => localStorage.setItem("reelwright.window.v1", JSON.stringify({ onboarded: true })));
+    // saved theme either, as on a first run (the app opens dark), unless --theme names one.
+    await ctx.addInitScript((theme) => localStorage.setItem("reelwright.window.v1", JSON.stringify({ onboarded: true, ...(theme ? { theme } : {}) })), flags.theme ?? null);
     // The preview's mock shows every shot as /preview-clip.mp4, which app/public doesn't carry (it
     // is git-ignored): serve the copy committed for app/tests, as edit.e2e does, so any checkout runs.
     const clip = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "app", "tests", "fixtures", "preview-clip.mp4");
@@ -1111,9 +1132,9 @@ await step("the chat writes edit/timeline.json: Contrast (not set by hand) shows
     });
   const showMs = Date.now() - t0;
   const contrast = `Contrast ${await shownValue(LOOK, "Contrast")} ${showMs} ms after the write`;
-  kept = { waiting: false };
+  kept = {};
   if (!REAL) return controlsOnly(`${contrast}; the preview's engine has no keeper to put the chat's Exposure back (te-ai-settings is in the engine), so the dock shows the chat's ${await shownValue(LOOK, "Exposure")}`);
-  // The pinned value: te-ai-settings' watcher puts it back in the file and the dock says so. Give it 10 s.
+  // The pinned value: the app's watcher puts it back in the file and the dock says so. Give it 10 s.
   const ask = { hand: byHand.exposure, chat: CHAT.exposure, label: "Exposure" };
   let s = null;
   for (const t1 = Date.now(); Date.now() - t1 < 10000; await page.waitForTimeout(250)) {
@@ -1125,12 +1146,10 @@ await step("the chat writes edit/timeline.json: Contrast (not set by hand) shows
     } catch {} // between states while the keeper works: look again
   }
   assert(s, `the app's ${path.join("edit", "timeline.json")} could not be read for 10 s after the chat's write`);
-  // "none" is a build with no keeper; anything between "kept" and "none" throws here with what it saw.
+  // "none": nothing put it back (0.8.0 has the keeper, so that fails); anything between "kept" and
+  // "none" throws in keeperOutcome with what it saw.
   if (chk.keeperOutcome(s.tl, vid, "exposure", ask, s.line) === "none") {
-    const note = `${contrast}; the chat's Exposure ${CHAT.exposure} stayed in the file and the dock shows ${await shownValue(LOOK, "Exposure")}, with no "Kept your" line`;
-    if (flags["with-ai-settings"]) throw new Error(`${note}: --with-ai-settings says this build has te-ai-settings, but nothing kept the Exposure set by hand`);
-    kept = { waiting: true };
-    return waitingOn("te-ai-settings", `${note}: this build has no keeper yet`);
+    throw new Error(`${contrast}; the chat's Exposure ${CHAT.exposure} stayed in the file and the dock shows ${await shownValue(LOOK, "Exposure")}, with no "Kept your" line: nothing kept the Exposure set by hand`);
   }
   chk.checkKept(s.tl, vid, { kept: { exposure: byHand.exposure }, taken: { contrast: CHAT.contrast } });
   assert(await pinShows(LOOK, "exposure"), "Exposure lost its pin when the app kept it");
@@ -1170,7 +1189,6 @@ await step('"Let the AI set this" on Exposure: the file drops it from the list a
   assert(!/Exposure/.test(line), `the Look dock says "${line}" about the chat's own Exposure`);
   const stayed = `the chat's Exposure ${CHAT.again} stayed (the dock shows ${await shownValue(LOOK, "Exposure")}, no "Kept your" line)`;
   if (!REAL) return controlsOnly(`${released}; ${stayed} (the preview's mock edit: no file)`);
-  if (kept.waiting) return waitingOn("te-ai-settings", `${released}; ${stayed}, but with no keeper in this build it would have stayed anyway`);
   return `${released}; ${stayed}`;
 });
 
@@ -1195,6 +1213,167 @@ await step('back in Auto, "Let Auto choose": no paths left in edit/timeline.json
   assert(!pins, `${pins} pin(s) still show after Let Auto choose`);
   const said = `"${asked.slice(0, 90)}"; Let Auto choose took all ${went} path(s) off, every value as it was, no pin left`;
   return REAL ? said : controlsOnly(`${said} (the preview's mock edit: no file)`);
+});
+
+/* ------------------------------------------------------------ 0.8.0's own: a speed and its end, originals, files the chat made */
+
+const INS = ".edins";
+/** One write of edit/timeline.json by the chat, with values on several items (in the preview, its mock's writes, one a value). */
+async function chatWritesAll(values) {
+  if (!REAL) {
+    for (const [id, v] of Object.entries(values)) for (const [p, x] of Object.entries(v)) await page.evaluate(([i, f, y]) => window.__rwPreview.chatWrites(i, f, y), [id, p, x]);
+    return;
+  }
+  const tl = await editFile();
+  for (const [id, v] of Object.entries(values)) {
+    const it = itemById(tl, id);
+    assert(it, `the edit file has no ${id} to write on`);
+    for (const [p, x] of Object.entries(v)) setAt(it, p, x);
+  }
+  writeEdit(tl);
+}
+/** The preview's film (its mock engine's path), which its hooks for outside changes take. */
+const previewFilm = () => page.evaluate(() => (window.__rwPreview.tray().calls ?? []).map((c) => c.args?.path).filter(Boolean).pop() ?? "");
+
+await step("a speed set by hand in the Edit inspector and the end it trimmed: the chat writes 1x and a later end on both halves, unasked, and the app puts both back, the clip ending where the next one starts", async () => {
+  if (!onEditClip) return new Skipped("no clip on the edit (an earlier step did not run)");
+  const { vid, snd } = onEditClip;
+  let tl = await editFile();
+  const a = itemById(tl, vid);
+  const trackOf = (id) => tl.tracks.find((t) => t.items.some((i) => i.id === id));
+  let next;
+  if (REAL) {
+    // Another clip with its sound right after it, put on the edit as the chat writes it: at 0.5x the
+    // clip and its sound would run into them, so the inspector trims both ends.
+    next = "next-v";
+    const cut = { kind: "clip", source: MEDIA.look.asset.file, in: 0, out: 2, at: endOf(a), speed: 1 };
+    trackOf(vid).items.push({ id: next, ...cut, link: "next-a" });
+    trackOf(snd).items.push({ id: "next-a", ...cut, link: next });
+    writeEdit(tl);
+    tl = await fileWhere((t) => !!itemById(t, next), "the clip the chat put after it");
+  } else {
+    next = trackOf(vid).items.find((i) => i.id !== vid && Math.abs(i.at - endOf(a)) < 1e-6)?.id;
+    assert(next, `the preview's edit has no clip right after ${vid}`);
+  }
+  const span = itemById(tl, next).at - a.at;
+  const user = { speed: 0.5, out: a.in + span * 0.5 };
+  const chat = { "item.speed": 1, "item.out": a.in + span * 0.75 };
+  assert(a.speed === 1 && (a.out - a.in) / user.speed > span + 1e-6, `${vid} is at ${a.speed}x to ${a.out} s: at ${user.speed}x it would not reach ${next}, so nothing would be trimmed`);
+  await pickOnEdit(vid, true);
+  const speed = page.locator(`${INS} label.edf`, { hasText: "Speed" }).locator("select").first();
+  await speed.waitFor({ timeout: 5000 }).catch(async () => {
+    throw new Error(`with ${vid} picked alone the inspector shows no Speed: "${((await page.locator(INS).first().innerText().catch(() => "")) ?? "").replace(/\s+/g, " ").trim().slice(0, 160)}"`);
+  });
+  await speed.scrollIntoViewIfNeeded();
+  await speed.selectOption(String(user.speed));
+  tl = await fileWhere((t) => [vid, snd].every((id) => ["item.speed", "item.out"].every((p) => chk.handOf(itemById(t, id)).includes(p))), "the speed and the trimmed end listed as set by hand on both halves");
+  chk.checkSpeedAndEnd(tl, [vid, snd], user, next);
+  const set = `Speed ${user.speed}x on ${vid}: both halves trimmed to ${user.out} s, item.speed and item.out listed, ending where ${next} starts`;
+  // The chat's write: 1x and a later end on both halves, which leaves a gap before the next clip.
+  await chatWritesAll({ [vid]: chat, [snd]: chat });
+  if (!REAL) {
+    const now = await fileWhere((t) => itemById(t, vid).speed === 1, "the chat's 1x");
+    return controlsOnly(`${set}; the chat's write shows at once (${vid} at ${itemById(now, vid).speed}x to ${itemById(now, vid).out} s); the preview's engine has no keeper to put the speed and end back (the installed 0.8.0 has)`);
+  }
+  let last = null;
+  for (const t0 = Date.now(); Date.now() - t0 < 10000; await page.waitForTimeout(250)) {
+    const now = await editFile().catch(() => null);
+    if (!now) continue;
+    const line = await keptLine(INS);
+    try {
+      const gap = chk.checkSpeedAndEnd(now, [vid, snd], user, next);
+      assert(/Kept your .*Speed/.test(line), `the speed and end are back in the file, but the inspector ${line ? `says "${line}"` : "says nothing about keeping them"}`);
+      return `${set}; the chat wrote 1x to ${chat["item.out"]} s on both halves (a ${(span * 0.25).toFixed(2)} s gap); both back at ${user.speed}x to ${user.out} s, ${Math.abs(gap) < 1e-6 ? "no gap" : `${gap.toFixed(3)} s apart`}; the inspector says "${line}"`;
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw new Error(`10 s after the chat's write: ${last?.message ?? "the edit file could not be read"}`);
+});
+
+const KEEP = { name: "rt080-keep.mp4", type: "video/mp4", seconds: 2 };
+await step("originals: a clip dropped on the Assets dock is read-only with the bytes it arrived with; ffmpeg -y over it fails and leaves them; deleted from outside, the dock offers Put back, and it comes back whole and read-only", async () => {
+  KEEP.file = path.join(SHOTS, "media", KEEP.name);
+  chk.makeLookClip(FFMPEG, KEEP.file, KEEP.seconds, 660);
+  await toStudio();
+  await dropOnBin([KEEP]);
+  const rel = await page.locator("[data-asset-bin] [data-asset]").evaluateAll((rows, nm) => rows.map((r) => r.getAttribute("data-asset")).find((x) => x.endsWith(nm)), KEEP.name);
+  const tip = await page.locator(`[data-asset-bin] .arow[data-asset="${rel}"]`).first().getAttribute("data-tip");
+  assert(/Read-only/.test(tip ?? ""), `the bin's row for ${rel} doesn't say it's read-only: "${tip}"`);
+  let file = null;
+  let id = null;
+  let over = null;
+  if (REAL) {
+    const asset = (await invoke("assets_index", { path: filmPath })).assets.find((x) => x.file === rel);
+    assert(asset, `the film's asset index has no ${rel}`);
+    file = path.join(filmPath, rel);
+    id = asset.id;
+    assert(id === chk.sha256(KEEP.file), `${rel}'s id in the index is not the dropped file's SHA-256`);
+    chk.checkOriginal(file, id);
+    // The in-place clean-up a chat that ignores the settings reference would run.
+    const r = spawnSync(FFMPEG, ["-hide_banner", "-v", "error", "-y", "-i", chk.plain(KEEP.file), "-af", "highpass=f=200", "-c:v", "copy", chk.plain(file)], { encoding: "utf8" });
+    over = `ffmpeg -y over it: exit ${r.status}, "${(r.stderr ?? "").trim().split("\n").pop()}"`;
+    assert(r.status !== 0, `ffmpeg -y over ${rel} succeeded`);
+    chk.checkOriginal(file, id);
+    // Deleted from outside, as a chat's rm -f or Node's unlink does it (both clear read-only first).
+    fs.unlinkSync(file);
+    assert(!fs.existsSync(file), `${rel} is still there after the delete`);
+  } else {
+    await page.evaluate(([f, r]) => window.__rwPreview.outsideChange(f, r, "deleted"), [await previewFilm(), rel]);
+  }
+  await refreshAssets();
+  const row = page.locator(`[data-kept-file="${rel}"]`).first();
+  await row.waitFor({ timeout: 15000 }).catch(() => {
+    throw new Error(`the Assets dock doesn't list ${rel} as an original to put back`);
+  });
+  const state = await row.getAttribute("data-state");
+  const listed = ((await row.innerText()) ?? "").replace(/\s+/g, " ").trim();
+  assert(state === "deleted", `the dock lists ${rel} as ${state}, not deleted: "${listed}"`);
+  await row.locator("[data-put-back]").click();
+  await row.waitFor({ state: "detached", timeout: 15000 }).catch(() => {
+    throw new Error(`${rel} is still listed after Put back`);
+  });
+  await page.waitForFunction((r) => !!document.querySelector(`[data-asset-bin] .arow[data-asset="${r}"]`), rel, { timeout: 15000 }).catch(() => {
+    throw new Error(`the bin doesn't list ${rel} after Put back`);
+  });
+  const shown = `the bin's row says "${tip}"; deleted from outside, the dock listed "${listed}"; Put back took it off the list and the bin lists it again`;
+  if (!REAL) return controlsOnly(`${shown} (the preview's mock engine: no file to hash, write over or delete)`);
+  chk.checkOriginal(file, id);
+  return `${rel} read-only, SHA-256 ${id.slice(0, 12)}... = the dropped file's; ${over}, the bytes as they were; ${shown}; back whole (the same SHA-256) and read-only`;
+});
+
+await step('the chat makes a new file from the clip\'s original and puts the clip on it: the Edit inspector says "Made by the chat from" the original, and Use the original puts both halves back on it', async () => {
+  if (!onEditClip) return new Skipped("no clip on the edit (an earlier step did not run)");
+  const { vid, snd } = onEditClip;
+  const from = itemById(await editFile(), vid).source;
+  const made = from.replace(/(\.[^./]+)$/, "-warm$1");
+  const what = "Warmed the picture with ffmpeg's colorbalance, warmer than Warmth goes";
+  if (REAL) {
+    // As the settings reference tells the chat: a new file next to the original with the same timing,
+    // its record beside it, and the clip and its sound put on it.
+    execFileSync(FFMPEG, ["-hide_banner", "-v", "error", "-y", "-i", chk.plain(path.join(filmPath, from)), "-vf", "colorbalance=rs=0.3:gs=0.05:bs=-0.3", "-c:v", "libx264", "-preset", "veryfast", "-c:a", "copy", chk.plain(path.join(filmPath, made))]);
+    fs.writeFileSync(path.join(filmPath, `${made}.made.json`), JSON.stringify({ from, what }, null, 2));
+    await chatWritesAll({ [vid]: { "item.source": made }, [snd]: { "item.source": made } });
+  } else {
+    await page.evaluate(([i, f, o, w]) => window.__rwPreview.chatMakes(i, f, o, w), [vid, made, from, what]);
+  }
+  const before = await fileWhere((t) => itemById(t, vid)?.source === made && itemById(t, snd)?.source === made, "the clip and its sound on the chat's file");
+  await pickOnEdit(vid, true);
+  const note = page.locator(`${INS} .edmade`).first();
+  await note.waitFor({ timeout: 10000 }).catch(async () => {
+    const ins = ((await page.locator(INS).first().innerText().catch(() => "")) ?? "").replace(/\s+/g, " ").trim();
+    throw new Error(`the inspector doesn't say the chat made ${path.basename(made)}: it shows "${ins.slice(0, 200)}"`);
+  });
+  const said = ((await note.locator(".ell").first().textContent()) ?? "").replace(/\s+/g, " ").trim();
+  assert(said === `Made by the chat from ${path.basename(from)}: ${what}`, `the inspector says "${said}"`);
+  await note.locator("button", { hasText: "Use the original" }).click();
+  const after = await fileWhere((t) => itemById(t, vid)?.source === from && itemById(t, snd)?.source === from, "both halves back on the original");
+  chk.checkOnOriginal(before, after, [vid, snd], from);
+  await note.waitFor({ state: "detached", timeout: 5000 }).catch(() => {
+    throw new Error("the inspector still says the chat made it after Use the original");
+  });
+  const done = `"${said}"; Use the original put ${vid} and ${snd} back on ${from}, item.source listed as set by hand, in and out as they were`;
+  return REAL ? `${done}, in ${path.join("edit", "timeline.json")}` : controlsOnly(`${done} (the preview's mock edit and record: no file)`);
 });
 
 /* ------------------------------------------------------------ 0.7.0's render regressions, on 0.8.0 */
@@ -1320,4 +1499,11 @@ const parts = [
 ].filter(Boolean);
 const head = ctrl.length || skipped.length || waiting.length ? `${ran} STEPS PASSED IN FULL` : `ALL ${ran} STEPS PASSED`;
 console.log(`\n${head}${parts.length ? `; ${parts.join("; ")}` : ""}. ${REAL ? `The film ${FILM} is in the Library (${filmPath}); ` : ""}screenshots and realtest080.json in ${SHOTS}`);
+if (!REAL && (ctrl.length || skipped.length)) {
+  // A dry run on the preview names what is left for the installed app, step by step.
+  console.log("\nLeft for the installed 0.8.0 (the same run without --preview checks these in full):");
+  for (const r of [...ctrl, ...skipped].sort((x, y) => x.step - y.step)) {
+    console.log(`  ${String(r.step).padStart(2, "0")} ${r.name}${r.result === "skipped" ? ` (skipped here: ${r.note ?? "--skip"})` : ""}`);
+  }
+}
 await finish(waiting.length ? 3 : 0); // 3: nothing failed, but a step waits on work not in this build
