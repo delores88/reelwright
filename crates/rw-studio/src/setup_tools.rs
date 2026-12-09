@@ -531,6 +531,9 @@ pub trait Host: Sync {
     fn cancel(&self, chat: &str);
     /// Add the connected accounts' sign-ins to the redaction list ([`remember_all`]); may finish later.
     fn preload_redaction(&self) {}
+    /// The app's version, as its installer and update check name it (tauri.conf.json's), for drift reports. Not this
+    /// crate's Cargo version: the workspace's 0.0.1, which no release uses.
+    fn app_version(&self) -> String;
 }
 
 fn s<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -612,7 +615,7 @@ fn kb_search(args: &Value) -> Result<Value> {
     Ok(json!({"ok": true, "hits": hits}))
 }
 
-fn drift(root: &Path, chat: &SetupChat, args: &Value) -> Result<Value> {
+fn drift(root: &Path, chat: &SetupChat, host: &dyn Host, args: &Value) -> Result<Value> {
     let platform = platform_arg(args)?;
     let observed = need(args, "observed")?;
     ensure!(observed.chars().count() <= 2000, "Keep the report under 2000 characters.");
@@ -625,7 +628,7 @@ fn drift(root: &Path, chat: &SetupChat, args: &Value) -> Result<Value> {
         "expected": s(args, "expected").map(|e| short(e, 2000)),
         "url": s(args, "url").map(|u| short(u, 500)),
         "at_ms": now_ms(),
-        "app_version": env!("CARGO_PKG_VERSION"),
+        "app_version": host.app_version(),
     });
     let name = format!("drift-{}-{}.json", platform, now_ms());
     rw_core::project::write(&dir.join(&name), &report)?;
@@ -719,7 +722,7 @@ pub fn dispatch(root: &Path, chat: &SetupChat, host: &dyn Host, store: &dyn Secr
                 }
             }
         }
-        "kb_report_drift" => drift(root, chat, args),
+        "kb_report_drift" => drift(root, chat, host, args),
         other => bail!("{other} is not a setup tool."),
     }
 }
@@ -842,6 +845,9 @@ mod tests {
         fn cancel(&self, chat: &str) {
             self.0.lock().unwrap().push(chat.to_owned());
         }
+        fn app_version(&self) -> String {
+            "9.8.7".into()
+        }
     }
     fn chat() -> SetupChat {
         SetupChat { id: "setup-test-1".into(), platform: Some("linkedin".into()), title: "Set up LinkedIn".into(), provider: "claude".into(), created_ms: 1, archived: false, turns: 0, last_ms: 1 }
@@ -929,6 +935,21 @@ mod tests {
         // Account sign-ins come only from Connect.
         let grant = json!({"platform": "youtube", "kind": "refresh_token"});
         assert!(dispatch(tmp.path(), &chat(), &host, &store, &mut reads, &mut Message::default(), "secret_capture_clipboard", &grant).is_err());
+    }
+
+    /// A drift report names the app's version as the host gives it (the app's is tauri.conf.json's, 0.8.1 for 0.8.1),
+    /// not rw-studio's Cargo version, the workspace's 0.0.1, which every report said before.
+    #[test]
+    fn a_drift_report_names_the_apps_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (host, store) = (FakeHost::default(), FakeStore::default());
+        let mut clipboard = FakeClipboard(None, false);
+        let args = json!({"platform": "youtube", "step": "consent", "observed": "The consent screen has a new Data access tab."});
+        let out = dispatch(tmp.path(), &chat(), &host, &store, &mut clipboard, &mut Message::default(), "kb_report_drift", &args).unwrap();
+        let saved = out["saved"].as_str().unwrap();
+        let report: Value = serde_json::from_slice(&fs::read(tmp.path().join(chat().id).join(saved)).unwrap()).unwrap();
+        assert_eq!(report["app_version"], "9.8.7");
+        assert_eq!(report["observed"], "The consent screen has a new Data access tab.");
     }
 
     /// The masked dialog's value goes to Credential Manager only.

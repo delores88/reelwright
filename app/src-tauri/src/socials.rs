@@ -157,6 +157,10 @@ fn platform_of(p: &str) -> anyhow::Result<publish::Platform> {
 }
 
 impl setup_tools::Host for AppHost {
+    fn app_version(&self) -> String {
+        // tauri.conf.json's, as the installer and the update check name it (its test checks that).
+        crate::update_verify::installed_version().to_owned()
+    }
     fn platform_status(&self, platform: &str) -> anyhow::Result<Value> {
         let p = platform_of(platform)?;
         let row = slice4::available().into_iter().find(|c| c.row.platform == p);
