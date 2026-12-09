@@ -1,4 +1,7 @@
-"""Local test origin only. Requires the developer Python cryptography package."""
+"""Local test origin only (src/tests.rs, Origin). It needs the Python cryptography package,
+importable in isolated mode: the tests run it as `python -I`, which leaves out the user
+site-packages and every PYTHON* variable. RW_TEST_PYTHON names the python to use; see README.md
+beside this file."""
 import datetime
 import ipaddress
 import json
@@ -9,10 +12,15 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
+try:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+except ImportError as error:
+    # In place of the port: src/tests.rs reads this line and says which python this was and what to do.
+    print("no-cryptography", sys.executable, sys.version.split()[0], error, sep="\t", flush=True)
+    sys.exit(3)
 
 root = Path(sys.argv[1])
 root_key = ec.generate_private_key(ec.SECP256R1())
