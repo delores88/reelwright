@@ -50,7 +50,7 @@ const disk = () => page.evaluate(() => window.__rwPreview.timeline());
 const rev = () => page.evaluate(() => window.__rwPreview.timelineRevision());
 const saves = () => page.evaluate(() => window.__rwPreview.timelineSaves().length);
 async function saved(before) {
-  await page.waitForFunction((b) => window.__rwPreview.timelineRevision() > b, before, { timeout: 5000 });
+  await page.waitForFunction((b) => window.__rwPreview.timelineRevision() !== b, before, { timeout: 5000 });
   await page.waitForTimeout(120);
   return disk();
 }

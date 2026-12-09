@@ -3,6 +3,8 @@
 // is development-only). A film's edit is kept here with its revision and versions: a save with a
 // stale base is refused like the engine refuses it, Undo restores the newest version, and the
 // headless checks can make "the chat" change the file (timeline-changed) behind the dock's back.
+// Revisions model the engine's (a hash of the file): new content gets one no edit had before, and
+// Undo puts back the revision the restored edit had, so the dock sees it is that edit again.
 //
 // URL switches: ?edit=none (the film has no edit yet), ?edit=big (240 shots, for speed checks),
 // ?edit=talk (the Transcript panel's sample: a talking-head take with its words, preview/transcript.ts).
@@ -14,7 +16,18 @@ import { talkTimeline } from "./transcript";
 interface FilmEdit {
   tl: Timeline | null;
   rev: number;
-  versions: Timeline[];
+  /** The highest revision this film's edit has had: the next new content gets the one after. */
+  top: number;
+  /** Earlier edits, newest last, each with the revision it had (the engine's version file hashes to it). */
+  versions: { tl: Timeline; rev: number }[];
+}
+/** Keeps the edit as it is now for Undo, with its revision. */
+function keep(f: FilmEdit) {
+  if (f.tl) f.versions.push({ tl: clone(f.tl), rev: f.rev });
+}
+/** New content: a revision no earlier edit of this film had. */
+function bump(f: FilmEdit) {
+  f.rev = ++f.top;
 }
 const films: Record<string, FilmEdit> = {};
 const calls: { cmd: string; args: Record<string, unknown> }[] = [];
@@ -120,7 +133,7 @@ function filmOf(path: string): FilmEdit {
   lastPath = path;
   if (!films[path]) {
     const q = new URLSearchParams(location.search).get("edit");
-    films[path] = { tl: q === "none" ? null : fresh(q === "big" ? "big" : q === "talk" ? "talk" : "clips"), rev: 1, versions: [] };
+    films[path] = { tl: q === "none" ? null : fresh(q === "big" ? "big" : q === "talk" ? "talk" : "clips"), rev: 1, top: 1, versions: [] };
   }
   return films[path];
 }
@@ -137,9 +150,9 @@ export const editStore = {
   put: (path: string, timeline: Timeline): number | null => {
     const f = filmOf(path);
     if (!f.tl) return null;
-    f.versions.push(clone(f.tl));
+    keep(f);
     f.tl = clone(timeline);
-    f.rev++;
+    bump(f);
     return f.rev;
   },
 };
@@ -177,18 +190,18 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
       calls.push({ cmd, args: clone(args) });
       const f = filmOf(path);
       if (args.base !== f.rev) refuse("The edit changed since you opened it", "Someone else (the film's chat) saved the edit after you opened it.", "It reloads with the newest version.", "stale");
-      if (f.tl) f.versions.push(clone(f.tl));
+      keep(f);
       f.tl = clone(args.timeline as Timeline);
-      f.rev++;
+      bump(f);
       saves.push({ base: args.base, revision: f.rev, timeline: clone(f.tl) });
       return { revision: f.rev };
     }
     case "timeline_new": {
       calls.push({ cmd, args: clone(args) });
       const f = filmOf(path);
-      if (f.tl) f.versions.push(clone(f.tl));
+      keep(f);
       f.tl = fresh(args.from as NewFrom);
-      f.rev++;
+      bump(f);
       return { timeline: clone(f.tl), revision: f.rev };
     }
     case "timeline_undo": {
@@ -196,8 +209,8 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
       const f = filmOf(path);
       const prev = f.versions.pop();
       if (!prev) refuse("Nothing to undo", "The edit has no earlier version.", "");
-      f.tl = prev!;
-      f.rev++;
+      f.tl = prev!.tl;
+      f.rev = prev!.rev;
       return { timeline: clone(f.tl), revision: f.rev };
     }
     case "timeline_render": {
@@ -224,12 +237,12 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
       const f = filmOf(path);
       const file = String(args.file);
       if (!/\.(otio|fcpxml|xml|edl)$/i.test(file)) refuse("That is not a timeline file", `${file} is not .otio, .fcpxml, .xml or .edl.`, "Pick one of those.");
-      if (f.tl) f.versions.push(clone(f.tl));
+      keep(f);
       // A file exported here comes back as it was written (an EDL keeps one video track only).
       const back = exported.get(file);
       f.tl = back ? clone(back) : sampleEdit();
       if (/\.edl$/i.test(file)) f.tl.tracks = f.tl.tracks.filter((t) => t.id === "V1").map((t) => ({ ...t, items: t.items.map((i) => (i.kind === "clip" ? { ...i, link: null } : i)) }));
-      f.rev++;
+      bump(f);
       return { timeline: clone(f.tl), revision: f.rev };
     }
     case "timeline_made":
@@ -308,11 +321,11 @@ export const hooks = {
   chatEditsTimeline: (path = lastPath, text = "Added by the chat", silent = false) => {
     const f = films[path];
     if (!f?.tl) return null;
-    f.versions.push(clone(f.tl));
+    keep(f);
     const v2 = f.tl.tracks.find((t) => t.id === "V2") ?? f.tl.tracks.find((t) => t.kind === "video")!;
     const end = v2.items.reduce((m, i) => Math.max(m, i.at + (i.kind === "clip" ? (i.out - i.in) / i.speed : i.duration)), 0);
     v2.items.push({ id: "title-chat", kind: "title", text, sub: "", style: "text", pos: "tc", at: end + 1, duration: 3, anim: "fade" });
-    f.rev++;
+    bump(f);
     // `silent`: the watcher has not noticed yet, so the dock's next save carries a stale base.
     if (!silent) void emit("timeline-changed", { path, revision: f.rev });
     return f.rev;
@@ -341,7 +354,7 @@ export const hooks = {
     const f = films[path];
     const it = f?.tl?.tracks.flatMap((t) => t.items).find((i) => i.id === id) as unknown as Record<string, unknown> | undefined;
     if (!f?.tl || !it) return null;
-    f.versions.push(clone(f.tl));
+    keep(f);
     if (field.startsWith("item.")) it[field.slice(5)] = value;
     else {
       const keys = field.split(".");
@@ -349,7 +362,7 @@ export const hooks = {
       for (const k of keys.slice(0, -1)) o = (o[k] ??= {}) as Record<string, unknown>;
       o[keys[keys.length - 1]] = value;
     }
-    f.rev++;
+    bump(f);
     void emit("timeline-changed", { path, revision: f.rev });
     return f.rev;
   },
@@ -362,11 +375,11 @@ export const hooks = {
     const items = f?.tl?.tracks.flatMap((t) => t.items) ?? [];
     const it = items.find((i) => i.id === id);
     if (!f?.tl || !it || it.kind !== "clip") return null;
-    f.versions.push(clone(f.tl));
+    keep(f);
     const was = it.source;
     for (const c of items) if (c.kind === "clip" && (c.id === id || c.id === it.link) && c.source === was) c.source = file;
     madeFiles.set(file, { from, what });
-    f.rev++;
+    bump(f);
     void emit("timeline-changed", { path, revision: f.rev });
     return f.rev;
   },

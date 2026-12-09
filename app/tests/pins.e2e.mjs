@@ -59,7 +59,7 @@ const disk = () => page.evaluate(() => window.__rwPreview.timeline());
 const rev = () => page.evaluate(() => window.__rwPreview.timelineRevision());
 const saves = () => page.evaluate(() => window.__rwPreview.timelineSaves().length);
 async function saved(before) {
-  await page.waitForFunction((b) => window.__rwPreview.timelineRevision() > b, before, { timeout: 5000 });
+  await page.waitForFunction((b) => window.__rwPreview.timelineRevision() !== b, before, { timeout: 5000 });
   await page.waitForTimeout(150);
   return disk();
 }
@@ -485,7 +485,7 @@ await check("11. a clip on a file the chat made names its original; Use the orig
   const WHAT = "Removed the hum at 50 Hz with a notch filter";
   const r0 = await rev();
   await page.evaluate(([m, f, w]) => window.__rwPreview.chatMakes("clip-3", m, f, w), [MADE, FROM, WHAT]);
-  await page.waitForFunction((b) => window.__rwPreview.timelineRevision() > b, r0, { timeout: 3000 });
+  await page.waitForFunction((b) => window.__rwPreview.timelineRevision() !== b, r0, { timeout: 3000 });
   await page.waitForTimeout(300);
   await select("clip-3", true);
   const line = ins.locator(".edmade");

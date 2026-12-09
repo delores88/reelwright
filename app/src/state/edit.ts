@@ -348,7 +348,11 @@ createRoot(() => {
       await settled();
       if (e.revision === ed.revision) return;
       redoStack = [];
+      const had = !!current;
       await load(ed.path, true);
+      // The engine kept the edit from before the chat's change as a version, so Undo (the button too) takes the
+      // change back; a film that had no edit before has nothing to go back to.
+      if (had && ed.path === e.path && ed.revision === e.revision) setEd("canUndo", true);
       say("The chat changed the edit. It now shows that version; your selection is kept.");
     });
   }
