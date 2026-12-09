@@ -155,7 +155,8 @@ fn frame_pipe() -> std::io::Result<(std::fs::File, std::fs::File)> {
     Ok((read, unsafe { std::fs::File::from_raw_handle(write) }))
 }
 
-/// Seconds of source a piece of a clip is read from before its first frame.
+/// Seconds of source a piece of a clip is read from before its first frame, at least: the read
+/// starts a whole number of seconds after the clip's own (`clip_input`), so up to a second more.
 const PRE_ROLL: f64 = 0.5;
 
 /// What a window's clips may hold, by `clip_cost`'s estimate: about 6 1080p clips, or one 4K
@@ -177,8 +178,8 @@ fn num(v: f64) -> String {
 /// input's options and the filter after the input's label: timed in source seconds from the
 /// clip's in point (whatever the window), so a piece of a clip shows the same frames as the
 /// whole clip. The render's pieces and the stabilizing measurement both read this, so they see
-/// the same frames. `from_in`: read from the in point rather than from PRE_ROLL before the
-/// piece, for a look that carries from frame to frame (`from_in_point`).
+/// the same frames. `from_in`: read from (a second before) the in point rather than from
+/// PRE_ROLL before the piece, for a look that carries from frame to frame (`from_in_point`).
 #[allow(clippy::too_many_arguments)]
 fn clip_input(film: &Path, media: Option<&Media>, rate: Rate, c: &Clip, skip: i64, frames: i64, from_in: bool, preview: bool) -> (Vec<String>, String) {
     let path = source_path(film, &c.source).to_string_lossy().into_owned();
@@ -187,17 +188,36 @@ fn clip_input(film: &Path, media: Option<&Media>, rate: Rate, c: &Clip, skip: i6
     let off = rate.seconds(skip) * c.speed;
     let src_fps = media.and_then(|m| m.fps).filter(|f| *f >= 1.0).unwrap_or(24.0);
     let end = rate.seconds(skip + frames) * c.speed + 1.0 / src_fps;
-    // A piece is read from up to PRE_ROLL before its first frame (not before the in point),
-    // so `fps` sees the frames before it as it would whole. `-ss` seeks there exactly (after
-    // the file's own start time) and counts the input's timestamps, and `-t`, from there.
-    let lead = if from_in { 0.0 } else { (off - PRE_ROLL).max(0.0) };
+    // A piece is read from PRE_ROLL to PRE_ROLL + 1 s before its first frame (not before the in
+    // point), so `fps` sees the frames before it as it would whole. `-ss` seeks there exactly
+    // (after the file's own start time) and counts the input's timestamps, and `-t`, from there.
+    // ffmpeg turns the seek into timestamps rounded to the nearest unit of the source's time
+    // base, so the read starts a whole number of seconds after the clip's own (a whole number of
+    // units in any 1/n time base): only then are the piece's timestamps, put back by the lead,
+    // exactly the whole clip's, and every source frame lands on the edit frame it lands on in one
+    // window. Both seeks are written from the in point in whole microseconds, as `-ss` reads it.
+    let lead = if from_in { 0 } else { (off - PRE_ROLL).max(0.0).floor() as i64 };
+    // The source frame on screen at the in point mostly started before it, and seeking drops
+    // every frame that starts before the seek point. So a read from the in point (the whole
+    // clip, and a piece near its start) starts a whole second before it (before the file's
+    // start, if need be), and the frames before the in point come below 0: `fps` keeps the last
+    // one at or before each edit frame. A piece read from a lead starts PRE_ROLL or more before
+    // its first frame already.
+    let back = i64::from(lead == 0);
+    let put = lead - back;
+    let at = (c.src_in * 1e6).round() as i64;
     let pixels = media.map_or(0, |m| u64::from(m.width) * u64::from(m.height));
     let threads = decode_threads(preview, pixels).to_string();
-    let args = ["-threads", &threads, "-ss", &num(c.src_in + lead), "-t", &num(end - lead + 1.0), "-i", &path].map(String::from).to_vec();
-    let shift = if lead > 0.0 { format!("setpts=PTS+{}/TB,", num(lead)) } else { String::new() };
+    let seek = num((at + put * 1_000_000) as f64 / 1e6);
+    let args = ["-threads", &threads, "-ss", &seek, "-t", &num(end - put as f64 + 1.0), "-i", &path].map(String::from).to_vec();
+    // The whole seconds put back, so the frames count from the in point exactly as a seek to it
+    // would. `round`: setpts truncates, and put/TB worked out in floating point can fall a unit
+    // short.
+    let shift = if put > 0 { format!("setpts=PTS+round({put}/TB),") } else { format!("setpts=PTS-round({}/TB),", -put) };
     // At the file's end the last frame has nothing after it, and `fps` would drop it; a copy of
     // it one frame later (cut off by `trim=end_frame`) keeps it.
-    (args, format!("{shift}trim=start=0:end={},tpad=stop_mode=clone:stop=1", num(end)))
+    let first = if back > 0 { "-1" } else { "0" };
+    (args, format!("{shift}trim=start={first}:end={},tpad=stop_mode=clone:stop=1", num(end)))
 }
 
 /// Whether a clip's look must come before the speed change, `fps` and `scale`, on the source's own
