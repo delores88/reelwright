@@ -3,7 +3,8 @@
 // Histogram), its trace brightness and the vectorscope's zoom; every picture read at the size its
 // pane shows it in device pixels, all in one read; the app's own scale over each, grey, never
 // green, the vectorscope's names outside its circle; the choices kept between runs; a window laid
-// out by 0.8.x gets the dock beside Look. Every step is a real click, key press or choice on the
+// out by 0.8.x gets the dock beside Look; another film opened with no clip of its own in the player
+// gets "Play a clip…" and no read of the last film's clip. Every step is a real click, key press or choice on the
 // preview (?clip=1&chats=1: a clip made by the chat in the player); the preview's harness_scopes
 // draws stand-in pictures in the browser at the size asked and counts its frame's levels (the
 // app's come from ffmpeg, checked by rw-studio's effects::scopes and effects::real). Screenshots
@@ -348,6 +349,20 @@ await check("the dock's width settles: no change over two seconds once read", as
   }
   assert(new Set(widths).size === 1, `the dock's width moved: ${widths.join(", ")}`);
   return `${widths[0]} px`;
+});
+
+await check("another film opened: with no clip of its own in the player, the dock says so and reads nothing of the last film's", async () => {
+  const n = (await asked(page)).length;
+  const other = "Front Desk Tour";
+  await page.locator(".nv2-name", { hasText: other }).first().click();
+  await page.waitForFunction((f) => document.querySelector(".wt-film b")?.textContent === f, other, { timeout: 5000 });
+  await page.waitForTimeout(3000);
+  const wrong = (await asked(page)).slice(n).filter((x) => !String(x.film).endsWith(other));
+  assert(wrong.length === 0, `in ${other} the dock read the last film's clip ${wrong.length} time(s): ${wrong.map((x) => `${x.file} @${x.at}`).join("; ")}`);
+  const d = await dock(page).evaluate((d) => ({ empty: d.querySelector(".sc-empty")?.textContent ?? null, panes: d.querySelectorAll("[data-pane]").length, sub: d.querySelector(".dh .sub")?.textContent }));
+  assert(d.empty && d.panes === 0, `in ${other} the dock shows ${d.panes} blank pane(s) and says "${d.sub}"`);
+  await page.screenshot({ path: join(SHOTS, `scopes-${THEME}-other-film.png`) });
+  return `"${d.empty}"`;
 });
 
 /* ------------------------------------------------------------ on the Edit's preview */
