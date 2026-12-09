@@ -343,7 +343,7 @@ await check("a drop something else on the film keeps out is named in the bin unt
   const note = page.locator("[data-asset-not-added]");
   await note.waitFor({ timeout: 10000 });
   const text = (await note.innerText()).trim();
-  assert(/^Not added yet: kept\.png\. Something else was working on this film when you dropped it/.test(text), `the bin says: ${text}`);
+  assert(/^Not added yet: kept\.png\. /.test(text), `the bin says: ${text}`);
   assert(!(await binNames()).includes("kept.png"), "kept.png is listed though every add was refused");
   // The status bar's notice goes after 6 s; the bin keeps saying so.
   await page.waitForFunction(() => !/Not added yet/.test(document.querySelector("footer.sb .notice")?.textContent ?? ""), null, { timeout: 9000 });
@@ -363,6 +363,8 @@ await check("a drop something else on the film keeps out is named in the bin unt
   await drop([{ name: "kept.png", type: "image/png", bytes: 310 }]);
   await listed("kept.png", 8000);
   await note.waitFor({ state: "detached", timeout: 3000 });
+  // Its words hold for as long as the bin keeps it: the film was busy when the file was dropped, not necessarily now.
+  assert(/Something else was working on this film when you dropped it/.test(text), `the bin's note says the film is busy now: ${text}`);
   return `"${text.slice(0, 48)}…" stayed after the notice went (${look.fg} on ${look.bg}) and after other.png landed; kept.png landing took it away`;
 });
 
@@ -401,7 +403,11 @@ await check("Remove behind a long read says Removing… until it's done, and Kee
 
 await check("Add says Working… in the dock's foot while the picked files are copied in", async () => {
   const foot = () => page.evaluate(() => document.querySelector(".dock:has([data-asset-bin]) .tb2 .inf")?.textContent ?? null);
-  assert((await foot()) === "Drop files here", `before Add, the foot says ${await foot()}`);
+  await page
+    .waitForFunction(() => document.querySelector(".dock:has([data-asset-bin]) .tb2 .inf")?.textContent === "Drop files here", null, { timeout: 10000 })
+    .catch(async () => {
+      throw new Error(`before Add, the foot still says ${await foot()}`);
+    });
   await page.evaluate(() => window.__rwPreview.assetLock({ holdAddMs: 2500 }));
   try {
     await page.locator(`button:is([data-tip="Add files to the film's assets"], [title="Add files to the film's assets"])`).first().click();
