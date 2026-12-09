@@ -44,8 +44,12 @@ function installTooltips() {
 
   let owner: Element | null = null;
   let timer = 0;
+  // While it is open, the tooltip follows its element's words (a job's frame count, a notice that changed).
+  let following: MutationObserver | null = null;
   const hide = () => {
     window.clearTimeout(timer);
+    following?.disconnect();
+    following = null;
     owner = null;
     tip.hidden = true;
   };
@@ -54,6 +58,20 @@ function installTooltips() {
     if (!text || !el.isConnected) return;
     tip.textContent = text;
     tip.hidden = false;
+    place(el);
+    following?.disconnect();
+    following = new MutationObserver(() => {
+      if (owner !== el) return;
+      const now = el.getAttribute("data-tip");
+      if (!now) return hide();
+      if (now === tip.textContent) return;
+      tip.textContent = now;
+      place(el);
+    });
+    following.observe(el, { attributes: true, attributeFilter: ["data-tip"] });
+  };
+  /** Below the element (above it near the window's bottom edge), inside the window. */
+  const place = (el: Element) => {
     const r = el.getBoundingClientRect();
     const w = tip.offsetWidth;
     const h = tip.offsetHeight;

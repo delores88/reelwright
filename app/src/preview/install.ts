@@ -33,7 +33,7 @@ import { previewScopes } from "./scopes";
 /**
  * ?stagebusy=1 (tests/stage.e2e.mjs): everything the player's stage can show at once, at its longest. Every scene of
  * the sample film gets a long name, and a long note the Director is acting on sits at 0:03, where the edit's preview
- * plays (the sample's own acted note is at 1:48), with a file's name in it that has nowhere to break.
+ * plays (the sample's own acted note is at 1:48), a web address that has nowhere to break right after its first word.
  * ?stagebusy=rtl: the same, the scenes named in Hebrew, which reads right to left.
  */
 const busy = () => new URLSearchParams(location.search).has("stagebusy");
@@ -45,7 +45,7 @@ const stageBusy = <T extends { name: string }>(scenes: T[]): T[] =>
         name: busyRtl() ? "המאפייה נפתחת וההזמנות הראשונות של הבוקר מגיעות מהלקוחות הקבועים" : `${sc.name}, as the bakery opens and the first orders come in`,
       }))
     : scenes;
-const busyNotes = (): Note[] => (busy() ? [{ n: 5, t: 3, text: "Hold the opening shot (OpeningShotTakeThreeTheLongVersion.mp4) a beat longer before the title and the music come in", state: "act" }] : []);
+const busyNotes = (): Note[] => (busy() ? [{ n: 5, t: 3, text: "Use https://example.com/footage/OpeningShotTakeThreeTheLongVersion.mp4 for the opening, and hold it a beat longer before the title and the music come in", state: "act" }] : []);
 
 /** Questions waiting in simulated makes, by question id. */
 const asked = new Map<string, () => void>();
@@ -575,6 +575,15 @@ export function installPreview() {
     soundCalls: () => snd.previewSoundCalls(),
     /** Every Director text sent (with its preamble) and every tray and asset call (preview/tray.ts). */
     tray: () => trayp.previewTray(),
+    /** The running job says how far it has got (its next frame, or `text`), as the engine's film-job does. */
+    jobAdvances: (text?: string) => {
+      const j = jobs.find((x) => x.state === "running");
+      if (!j) return null;
+      j.text = text ?? j.text.replace(/frame (\d+) of/, (_m, n: string) => `frame ${Number(n) + 1} of`);
+      j.updated_ms = Date.now();
+      void emit("film-job", structuredClone(j));
+      return j.text;
+    },
     /** The film engine's lock on a film's assets: hold each index read for a while, or refuse the next adds as busy. */
     assetLock: (o: { holdReadMs?: number; holdAddMs?: number; refuseAdds?: number }) => trayp.assetLock(o),
     /** A chat deletes an original in assets/, or writes another file in its place (rw_core::originals). */
