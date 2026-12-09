@@ -625,7 +625,7 @@ function Part(props: { p: ChatPart; thread: string }) {
         <ToolStep tool={props.p.who ?? ""} cmd={props.p.text ?? ""} running={!!props.p.running} />
       </Match>
       <Match when={props.p.kind === "tools"}>
-        <ToolSteps steps={props.p.steps ?? []} />
+        <ToolSteps steps={props.p.steps ?? []} running={!!props.p.running} />
       </Match>
       <Match when={props.p.kind === "acts"}>
         <div class="acts">
@@ -784,8 +784,11 @@ export function ToolStep(props: { tool: string; cmd: string; running: boolean })
   );
 }
 
-/** A finished message's steps, folded into one line. */
-export function ToolSteps(props: { steps: { tool: string; cmd: string }[] }) {
+/**
+ * A message's steps, folded into one line: while it runs, the step it is on; when it ends, what it did
+ * ("Ran 4 commands · edited 1 file"). Show steps opens the list.
+ */
+export function ToolSteps(props: { steps: { tool: string; cmd: string }[]; running?: boolean }) {
   const [open, setOpen] = createSignal(false);
   const summary = () => {
     const n = (f: (t: string) => boolean) => props.steps.filter((s) => f(s.tool)).length;
@@ -802,16 +805,20 @@ export function ToolSteps(props: { steps: { tool: string; cmd: string }[] }) {
     const s = parts.join(" · ");
     return s.charAt(0).toUpperCase() + s.slice(1);
   };
+  const now = () => props.steps[props.steps.length - 1];
   return (
-    <div class="tsteps">
+    <div class="tsteps" classList={{ run: props.running }}>
       <button type="button" class="tsl sum" onClick={() => setOpen((o) => !o)} aria-expanded={open()}>
-        <I n="check" s="xs" />
-        <span class="targ">{summary()}</span>
+        <Show when={props.running} fallback={<I n="check" s="xs" />}>
+          <span class="tdot" />
+        </Show>
+        <span class="targ">{props.running && now() ? `${toolName(now().tool)} · ${firstLine(now().cmd)}` : summary()}</span>
+        <span class="tshow">{open() ? "Hide steps" : "Show steps"}</span>
         <I n={open() ? "cd" : "cr"} s="xs" />
       </button>
       <Show when={open()}>
         <div class="tlist">
-          <For each={props.steps}>{(s) => <ToolStep tool={s.tool} cmd={s.cmd} running={false} />}</For>
+          <For each={props.steps}>{(s, i) => <ToolStep tool={s.tool} cmd={s.cmd} running={!!props.running && i() === props.steps.length - 1} />}</For>
         </div>
       </Show>
     </div>
