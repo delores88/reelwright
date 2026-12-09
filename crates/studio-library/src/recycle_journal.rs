@@ -189,6 +189,16 @@ impl Library {
         if s.recycles.is_empty() {
             return Ok(());
         }
+        // A film comes back by a rename into the Library's folder, which needs write sharing on
+        // the Library's own handle to it (else ERROR_SHARING_VIOLATION). A Library opened afresh,
+        // as for every app command, holds the folder without it: hold it as a delete does.
+        if let Err(e) = self.pin_for_folder_updates() {
+            let e = e.context("the Library's folder can't be held for the move back");
+            for id in s.recycles.keys() {
+                self.note(id, &e);
+            }
+            return Ok(());
+        }
         let mut changed = false;
         for (id, r) in s.recycles.clone() {
             match self.recover(&id, &r) {
