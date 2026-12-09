@@ -1056,7 +1056,9 @@ fn smooth_slow_motion_never_mixes_a_sharp_frame_into_a_blur_box() {
 /// level and neither is left; grey shows as neither.
 fn face_pixels(file: &Path) -> Vec<(usize, usize)> {
     decode(file, &["-vf", "scale=320:180", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24"])
-        .chunks_exact(320 * 180 * 3)
+        .as_chunks::<{ 320 * 180 * 3 }>()
+        .0
+        .iter()
         .map(|f| {
             let px = f.as_chunks::<3>().0;
             (px.iter().filter(|p| p[0] as i32 - p[1] as i32 > 90).count(), px.iter().filter(|p| p[1] as i32 - p[0] as i32 > 90).count())
@@ -1214,7 +1216,7 @@ fn finish_saves_start_on_the_frame_on_screen_at_in() {
                 assert!(got.len() == times.len() && got.len() >= 8, "{what}: {} frames, {} times", got.len(), times.len());
                 let line: String = got.iter().map(|(id, _)| format!("{id} ")).collect();
                 println!("{what} (on screen at In: {}): {line}", ids[on(at)]);
-                if !(lead.abs() < 0.001) {
+                if lead.is_nan() || lead.abs() >= 0.001 {
                     wrong.push(format!("{what}: the save starts {lead:.4} s in (an empty edit before its first frame)"));
                 }
                 if !shown(at, at).contains(&got[0].0) {
