@@ -932,11 +932,11 @@ impl Tracker {
         self.view.text = format!("Sign in to {} to write the script", if p == "claude" { "Claude" } else { "Codex" });
         self.view.sign_in = Some(p);
         self.view.sign_in_reason = Some(
-            match row.get("reason").and_then(Value::as_str) {
-                Some(r @ ("expired" | "subscription_required" | "not_signed_in")) => r,
-                _ => "not_signed_in",
-            }
-            .to_owned(),
+            row.get("reason")
+                .and_then(Value::as_str)
+                .filter(|r| matches!(*r, "expired" | "subscription_required" | "not_signed_in"))
+                .unwrap_or("not_signed_in")
+                .to_owned(),
         );
         self.view.sign_in_request = row.get("request_id").and_then(Value::as_str).filter(|id| request_id_ok(id)).map(str::to_owned);
         self.view.question = None;
