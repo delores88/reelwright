@@ -3,10 +3,10 @@
 // Premiere or DaVinci. Click a clip to play it in the player; pictures and text open in the preview.
 import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { mediaUrl, studio, type HarnessArtifact } from "../engine";
-import { film, seek } from "../state/film";
+import { film } from "../state/film";
 import { loadMade, made } from "../state/assets";
 import { isHarness } from "../state/chat";
-import { refreshSource, sessionClip, setSessionClip, toggle } from "./player-state";
+import { pickStart, refreshSource, sessionClip, setSessionClip } from "./player-state";
 import { kindOfFile, previewFile } from "./Preview";
 import { I } from "../ui/icons";
 
@@ -27,12 +27,16 @@ export const workClips = () => media().filter((a) => !isFinal(a));
 /** Play one of the session's videos in the main player. */
 export async function playClip(a: HarnessArtifact, start = false) {
   if (!film.path) return;
+  // A new pick forgets a start still pending from the last one (0.8.3: a double-click used to play
+  // a few frames and stop).
+  const pick = pickStart();
   try {
     const url = mediaUrl(await studio.harnessMedia(film.path, a.path));
     setSessionClip({ film: film.path, path: a.path, title: a.title || a.path.split(/[\\/]/).pop() || a.path, url });
-    seek(0);
+    pick.seek(0);
     refreshSource();
-    if (start) setTimeout(() => toggle(), 300);
+    // It plays once the player has it, unless the user played, paused or sought meanwhile.
+    if (start) pick.after(300);
   } catch {
     void previewFile(a.path, a.title);
   }

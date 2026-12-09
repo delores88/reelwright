@@ -11,10 +11,11 @@ Every value a Reelwright control sets, by the name it has in the film's files: w
 
 ## Set by hand
 
-An item's `effects` may hold `"set_by_hand": ["audio.cleanup", "exposure", "item.speed"]`: the paths of the values the user set by hand, sorted, left out when empty (`TIMELINE.md` section 2). Those values are the user's:
+An item's `effects` may hold `"set_by_hand": ["audio.cleanup", "exposure", "item.speed"]`: the paths of the values the user set by hand, sorted; the app leaves it out when it's empty (`TIMELINE.md` section 2). Those values are the user's:
 
-- Leave a listed value as it is, unless the user asks for that change in the chat. Then change it and take its path off the list.
-- When the chat writes the edit and changes a listed value without taking its path off, Reelwright puts the user's value back and tells them.
+- Keep `set_by_hand` as you read it, and the values it lists, when you write the effects again. Leaving the list out, or writing something that isn't a list, changes nothing in it: Reelwright puts it back, with the user's values.
+- Leave a listed value as it is, unless the user asks for that change in the chat. Then change it and write the list without its path (`"set_by_hand": []` when it was the only one).
+- When the chat writes the edit and changes or leaves out a listed value without taking its path off, Reelwright puts the user's value back and tells them.
 - Everything not listed is the chat's to set.
 
 ## Look (the picture: the clip on a video track)
@@ -117,3 +118,11 @@ When a value above does what's asked, set it. Don't process footage with ffmpeg 
 ```
 
 Keep the new file's timing the same as the original's, so the clip's `in` and `out` fit both. The Edit inspector then shows the clip as made by the chat from its original, with "Use the original": it puts the clip (and its linked sound or picture on the same file) back on the original and lists `item.source` as set by hand.
+
+## Not set by the chat
+
+These are the user's, in Reelwright itself. The chat can't set them, and doesn't ask the user for them.
+
+| What | Whose | Where the user sets it |
+|---|---|---|
+| Signing in to Claude Code or Codex | The user's: the chat can't sign in or out, and never asks for a password or a code | Settings > Claude Code, Sign in to Claude in the composer, or Sign in on the chat's sign-in card |

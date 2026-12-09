@@ -591,12 +591,34 @@ pub struct Saved {
 /// order), so the chat writing the edit as it already is, compact or with its fields in another
 /// order, is the same revision: the watcher reports nothing, no Undo step that changes nothing is
 /// kept, the preview isn't marked as an older edit, and the dock's next save is taken (it compared
-/// the file's bytes). Anything else (torn, not an edit) is hashed as its bytes.
+/// the file's bytes). A whole number counts as one however it is written (`1`, `1.0`, `1e0`), in the
+/// values the model keeps as they are too (effects, keys and item kinds it doesn't know). Anything
+/// else (torn, not an edit) is hashed as its bytes.
 pub fn revision_of(bytes: &[u8]) -> String {
-    match as_json(bytes).and_then(|v| serde_json::to_vec(&v).ok()) {
+    match as_json(bytes).map(whole_numbers).and_then(|v| serde_json::to_vec(&v).ok()) {
         Some(said) => digest(&said),
         None => digest(bytes),
     }
+}
+
+/// `v` with every number that is a whole one written with a fraction (`1.0`, as a writer that
+/// keeps numbers as floats puts it) as the integer, so it hashes as `1` does. Only below 2^53,
+/// where a float holds every whole number exactly.
+fn whole_numbers(mut v: Value) -> Value {
+    fn walk(v: &mut Value) {
+        match v {
+            Value::Number(n) => {
+                if let Some(f) = n.as_f64().filter(|f| n.is_f64() && f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0) {
+                    *v = Value::from(f as i64);
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(walk),
+            Value::Object(m) => m.values_mut().for_each(walk),
+            _ => {}
+        }
+    }
+    walk(&mut v);
+    v
 }
 
 /// SHA-256 of `bytes`, in hex.
@@ -883,11 +905,12 @@ pub fn undo(film: &Path) -> Result<Undone> {
     let before = read(film)?;
     let took_back_revision = before.as_deref().map(revision_of).unwrap_or_default();
     // Redo puts that change back as the watcher would have taken it in: with the user's hand-set
-    // values it changed put back while their paths are listed (0.8.2: Redo saved the chat's write
-    // as it was, so the chat's value replaced the user's and kept the pin). Not written here: the
-    // file is about to be the earlier edit. The revision stays the file's, which the dock compares.
+    // values it changed put back while their paths are listed, and a list it left out put back
+    // (0.8.2: Redo saved the chat's write as it was, so the chat's value replaced the user's and
+    // kept the pin; 0.8.3: a write without the list lost every pin on the clip). Not written here:
+    // the file is about to be the earlier edit. The revision stays the file's, which the dock compares.
     let took_back = match seen.get(film).filter(|s| s.revision != took_back_revision) {
-        Some(known) => merge_by_hand(known.bytes.as_deref(), before.as_deref()).filter(|(_, by_hand)| !by_hand.kept.is_empty()).and_then(|(merged, _)| serde_json::from_value::<Timeline>(merged).ok()),
+        Some(known) => merge_by_hand(known.bytes.as_deref(), before.as_deref()).filter(|(_, by_hand)| !by_hand.kept.is_empty() || !by_hand.relisted.is_empty()).and_then(|(merged, _)| serde_json::from_value::<Timeline>(merged).ok()),
         None => None,
     }
     .or_else(|| before.as_deref().and_then(|b| parse(b).ok()));
@@ -1064,7 +1087,7 @@ fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Optio
     let Some((new, kept)) = merge_by_hand(before, now) else {
         return Some((as_written, byhand::ByHand::default()));
     };
-    if kept.kept.is_empty() {
+    if kept.kept.is_empty() && kept.relisted.is_empty() {
         return Some((as_written, kept));
     }
     // Only over the very write that was read: a newer one is looked at next time.

@@ -61,9 +61,10 @@ export default function Tray(props: { thread: string; width: number }) {
       tell((e as { title?: string }).title ?? "The preference was not saved.");
     }
   };
-  const busy = () => chat.working || !!openQuestion(props.thread);
+  const answering = () => chat.working && chat.request?.film === props.thread;
+  const busy = () => answering() || !!openQuestion(props.thread);
   const ask = (text: string) => {
-    if (busy()) return tell(chat.working ? "The Director is still answering; ask once it finishes." : "Answer the open question first.");
+    if (busy()) return tell(answering() ? "The Director is still answering; ask once it finishes." : "Answer the open question first.");
     void send(props.thread, text);
   };
   const chips = () => prefChips();

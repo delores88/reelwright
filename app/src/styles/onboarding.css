@@ -9,10 +9,27 @@
 .aiw .aii { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--step); color: var(--muted); }
 .aiw.ok .aii { color: var(--ok); }
 .aiw.lead:not(.ok) .aii { background: transparent; color: var(--hl-text); }
-.aiw .aib { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; line-height: var(--lh-body); }
-.aiw .aib .muted { font-size: var(--fs-caption); line-height: var(--lh-caption); }
-.aiw.lead:not(.ok) .aib .muted { color: inherit; opacity: .85; }
+.aiw .aitx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; line-height: var(--lh-body); }
+.aiw .aitx .muted { font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.aiw.lead:not(.ok) .aitx .muted { color: inherit; opacity: .85; }
 .aiw > button { flex: none; }
+/* 0.8.3: a sign-in run in the app (SignInFlow): the wait for the browser, the page again, Cancel, and the code
+ * the page shows. Plain words in the text colour, never red; signed in is the ok colour. */
+.sif { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); border-radius: var(--r-card); background: var(--raise); box-shadow: inset 0 0 0 1px var(--hair); color: var(--text); }
+.sif .muted { font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.sifh { display: flex; align-items: center; gap: var(--sp-2); }
+.sifh.ok { color: var(--ok); }
+.sifh.ok b { color: var(--text); }
+.sifa { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.sifc { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs-caption); }
+.sifc .nfi { flex: 1 1 180px; min-width: 0; }
+.sifm { font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--text); }
+.qcard .sif { margin-top: var(--sp-2); }
+/* The composer's sign-in line: why Auto uses Codex, and Sign in to Claude, above the composer's buttons. */
+.comp .sgnr { display: flex; align-items: center; gap: var(--sp-2); padding: 0 2px var(--sp-1); font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--muted); cursor: default; }
+.comp .sgnr .grow { min-width: 0; }
+.comp .sgnr .sgnb { flex: none; padding: 2px var(--sp-1); border-radius: var(--r-ctl); color: var(--accent); font-size: inherit; font-weight: var(--fw-strong); cursor: pointer; }
+.comp .sgnr .sgnb:hover { background: var(--fill-hover); }
 .aialt { margin: var(--sp-1) 0 0 var(--sp-1); font-size: var(--fs-caption); }
 .aift { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); }
 .aift .faint { font-size: var(--fs-caption); line-height: var(--lh-caption); }

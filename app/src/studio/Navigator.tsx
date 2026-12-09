@@ -8,6 +8,8 @@ import { createStore } from "solid-js/store";
 import { studio, type FilmChat, type LibFilm } from "../engine";
 import { lib, scan } from "../state/library";
 import { film } from "../state/film";
+import { busyIn } from "../state/busy";
+import { lastLeft } from "../state/places";
 import { aiName, archiveChat, chat, currentChat, loadArchived, newChat, openChat, pickChat, refreshChats } from "../state/chat";
 import { openLibFilm, setConfirm, setPrompt, tell } from "../shell/actions";
 import { menuAt } from "../shell/overlay";
@@ -168,7 +170,8 @@ function FilmNode(props: { f: LibFilm }) {
   createEffect(() => {
     if (expanded() && !isOpen() && !other[f().path]) void loadChats(f().path);
   });
-  const running = () => chat.request?.film === f().path;
+  // A chat, a make or render job, or an edit render keeps going while another film is open (0.9.0).
+  const running = () => busyIn(f().path);
   const newIn = (e: MouseEvent) =>
     menuAt(e.currentTarget as Element, () => (["claude", "codex"] as const).map((p) => ({ label: `New ${aiName(p)} chat`, detail: `in ${f().name}`, icon: "newchat", run: () => void startChat(f(), p) })), { width: 240 });
   return (
@@ -182,7 +185,7 @@ function FilmNode(props: { f: LibFilm }) {
           <span class="ell">{f().name}</span>
         </button>
         <Show when={running()}>
-          <span class="nv2-run" title="A message is running in this film" />
+          {(words) => <span class="nv2-run" role="img" aria-label={words()} title={words()} />}
         </Show>
         <button type="button" class="nv2-act" title={`New chat in ${f().name}`} aria-label="New chat" onClick={newIn}>
           <I n="plus" s="xs" />
@@ -267,15 +270,34 @@ export default function Navigator() {
   const shown = () => (picked() === undefined ? openProject() : picked()!);
   const projects = () => (lib.data?.projects ?? []).filter((p) => !p.archived);
   const project = () => projects().find((p) => p.id === shown());
+  // By name, so a film stays where it is when it is clicked (0.9.0: the open film used to jump to the top).
   const films = () =>
-    (lib.data?.films ?? []).filter((f) => (f.project ?? null) === (shown() ?? null) && !f.archived).sort((a, b) => Number(b.path === film.path) - Number(a.path === film.path) || (b.edited_ms ?? 0) - (a.edited_ms ?? 0));
+    (lib.data?.films ?? []).filter((f) => (f.project ?? null) === (shown() ?? null) && !f.archived).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+  /**
+   * Choosing a project goes to it (0.9.0): its film used last this run, else its newest, opens as it
+   * was left. A project with no films yet keeps the film on screen, and the panel says where that is.
+   */
+  const goProject = (id: string | null) => {
+    pickProject(id);
+    const inIt = (lib.data?.films ?? []).filter((f) => (f.project ?? null) === id && !f.archived);
+    if (!inIt.length || inIt.some((f) => f.path === film.path)) return;
+    const last = lastLeft(inIt.map((f) => f.path));
+    const next = inIt.find((f) => f.path === last) ?? [...inIt].sort((a, b) => (b.edited_ms ?? 0) - (a.edited_ms ?? 0))[0];
+    void openLibFilm(next);
+  };
+  const elsewhere = () => {
+    if (!film.path || films().some((f) => f.path === film.path)) return null;
+    const f = lib.data?.films.find((x) => x.path === film.path);
+    const p = f?.project ? lib.data?.projects.find((x) => x.id === f.project)?.name : null;
+    return `${film.name} is open${p ? `, in ${p}` : ""}.`;
+  };
   const projectMenu = (e: MouseEvent) =>
     menuAt(
       e.currentTarget as Element,
       () => [
         { head: "Projects" },
-        ...projects().map((p) => ({ label: p.name, swatch: p.color ? `--${p.color}` : "--faint", checked: shown() === p.id, run: () => pickProject(p.id) })),
-        { label: "Not in a project", icon: "folder", checked: shown() === null, run: () => pickProject(null) },
+        ...projects().map((p) => ({ label: p.name, swatch: p.color ? `--${p.color}` : "--faint", checked: shown() === p.id, run: () => goProject(p.id) })),
+        { label: "Not in a project", icon: "folder", checked: shown() === null, run: () => goProject(null) },
         { sep: true },
         { label: "Manage projects and films…", icon: "library", run: () => setUi("view", "library") },
         { label: "Manage chats…", icon: "newchat", run: () => void openChatsManager() },
@@ -308,7 +330,7 @@ export default function Navigator() {
           </button>
         </div>
         <div class="nv2-tree">
-          <For each={films()} fallback={<div class="nv2-row none">{lib.data ? "No films in this project yet" : "Reading the Library…"}</div>}>
+          <For each={films()} fallback={<div class="nv2-row none">{lib.data ? `No films in this project yet.${elsewhere() ? ` ${elsewhere()}` : ""}` : "Reading the Library…"}</div>}>
             {(f) => <FilmNode f={f} />}
           </For>
         </div>

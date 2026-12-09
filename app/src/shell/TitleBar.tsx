@@ -10,6 +10,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { inTauri } from "../engine";
 import { film } from "../state/film";
+import { busyIn } from "../state/busy";
 import { activeFilms, lib, scan, select } from "../state/library";
 import { setUi, ui, VIEW_NAMES } from "../state/ui";
 import { I } from "../ui/icons";
@@ -137,6 +138,8 @@ export default function TitleBar() {
         ...(lib.data?.films ?? []).slice(0, 8).map((f) => ({
           label: f.name,
           icon: "studio",
+          // Busy while not on screen: its chat, a job or its edit's render goes on (0.9.0).
+          detail: busyIn(f.path) ?? undefined,
           checked: f.path === film.path,
           run: () => {
             select(f.id, "plain");
