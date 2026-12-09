@@ -32,3 +32,9 @@
 .atext b { font-weight: var(--fw-strong); }
 .atext small { color: var(--faint); font-size: var(--fs-caption); }
 .atext .aheard { color: var(--muted); font-style: italic; }
+/* originals deleted or replaced outside the app (rw_core::originals), above the bin's list */
+.akept { display: flex; flex-direction: column; gap: 2px; padding: var(--sp-1); border-radius: var(--r-ctl); background: var(--step); }
+.akept .akhead { display: flex; gap: var(--sp-1); align-items: flex-start; padding: 2px var(--sp-1); color: var(--muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.akept .akhead .i { color: var(--accent); flex: none; margin-top: 2px; }
+.akept .arow { flex-wrap: wrap; }
+.akept .akbtns { flex-basis: 100%; display: flex; gap: var(--sp-1); padding-left: calc(44px + var(--sp-2)); }

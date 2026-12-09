@@ -11,9 +11,11 @@
 //   looked, the files added to the film in this page (and with ?clip=1 the LUT its
 //   chat made, as state/finish.ts shows it); harness_media plays an added video as
 //   the preview's sample clip.
+// - assets_original: put back or let go an original the page's check deleted or replaced as a
+//   chat would (window.__rwPreview.outsideChange), as rw_core::originals does.
 // ?assets=none starts the sample film with no assets.
 import { emit } from "@tauri-apps/api/event";
-import type { Asset, AssetIndex, AssetKind, TrayPrefs } from "../engine/assets";
+import type { Asset, AssetIndex, AssetKind, KeptOriginal, TrayPrefs } from "../engine/assets";
 import type { DirectorTurn, HarnessArtifact } from "../engine";
 import { hex64 } from "./slice5";
 
@@ -67,7 +69,38 @@ function listOf(path: string): Asset[] {
   }
   return indexes[path];
 }
-const index = (path: string): AssetIndex => ({ version: 1, assets: structuredClone(listOf(path)).sort((a, b) => (a.file < b.file ? -1 : 1)) });
+/** Originals deleted or replaced outside the app, by film: the row as it was, and how. */
+const kept: Record<string, Map<string, { row: Asset; state: KeptOriginal["state"] }>> = {};
+const index = (path: string): AssetIndex => ({
+  version: 1,
+  assets: structuredClone(listOf(path)).sort((a, b) => (a.file < b.file ? -1 : 1)),
+  originals: [...(kept[path] ?? [])].map(([file, k]) => ({ file, state: k.state, size: k.row.size })).sort((a, b) => (a.file < b.file ? -1 : 1)),
+});
+
+/** A chat (or Explorer) deletes an original, or writes another file in its place. */
+export function outsideChange(path: string, file: string, how: KeptOriginal["state"]) {
+  const list = listOf(path);
+  const at = list.findIndex((a) => a.file === file);
+  if (at < 0) return;
+  const [row] = list.splice(at, 1);
+  (kept[path] ??= new Map()).set(file, { row, state: how });
+  if (how === "changed") list.push({ ...row, id: hex64(`${file} changed`), size: Math.max(1, Math.round(row.size * 0.8)), poster: null, warnings: [] });
+}
+function original(path: string, file: string, action: string): AssetIndex {
+  const k = kept[path]?.get(file);
+  if (!k) refuse("There is no original to put back", "Reelwright no longer keeps that file.", "Look at the bin again.");
+  if (action === "restore") {
+    const list = listOf(path);
+    const now = list.find((a) => a.file === file);
+    if (now) {
+      const dot = file.lastIndexOf(".");
+      now.file = `${file.slice(0, dot)} (changed)${file.slice(dot)}`;
+    }
+    list.push(k!.row);
+  }
+  kept[path]!.delete(file);
+  return index(path);
+}
 
 /** When each file was added to a film in this page: what harness_artifacts lists as changed. */
 const addedAt: Record<string, Map<string, number>> = {};
@@ -168,7 +201,7 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
     if (at && kindOf(file) === "video") return { path: "/preview-clip.mp4", modified_ms: at };
     return undefined;
   }
-  if (!["assets_index", "assets_add_staged", "assets_add_pick", "assets_remove", "tray_preferences"].includes(cmd)) return undefined;
+  if (!["assets_index", "assets_add_staged", "assets_add_pick", "assets_remove", "assets_original", "tray_preferences"].includes(cmd)) return undefined;
   calls.push({ cmd, args: structuredClone(args) });
   const path = String(args.path ?? "");
   switch (cmd) {
@@ -195,6 +228,8 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
       if (a) addedAt[path]?.delete(a.file);
       return index(path);
     }
+    case "assets_original":
+      return original(path, String(args.file ?? ""), String(args.action ?? ""));
     case "tray_preferences": {
       const all = loadPrefs();
       const next = args.preferences as TrayPrefs | null;

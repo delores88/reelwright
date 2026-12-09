@@ -40,9 +40,18 @@ export interface Asset {
   /** Added by the host: the poster in the film's cache, to show it. */
   poster_media?: MediaRef | null;
 }
+/** An original the user added that the app keeps a second name of (rw_core::originals), whose file
+ *  in assets/ was deleted or replaced outside the app: the chat, a script, Explorer. */
+export interface KeptOriginal {
+  file: string;
+  state: "deleted" | "changed";
+  size: number;
+}
 export interface AssetIndex {
   version: 1;
   assets: Asset[];
+  /** Added by the host, not in the film's index file. */
+  originals?: KeptOriginal[];
 }
 
 /** Standing preferences (rw_studio::tray::Preferences); null is "not set". */
@@ -61,5 +70,7 @@ export const assets = {
   /** A dropped file, by its copy in the app's inbox (attachment_stage). */
   addStaged: (path: string, staged: string) => call<AssetIndex>("assets_add_staged", { path, staged }),
   remove: (path: string, file: string, expectedId: string) => call<AssetIndex>("assets_remove", { path, file, expectedId }),
+  /** Put a kept original back in assets/, or let it go and free its space. */
+  original: (path: string, file: string, action: "restore" | "forget") => call<AssetIndex>("assets_original", { path, file, action }),
   prefs: (preferences: TrayPrefs | null = null) => call<TrayPrefs>("tray_preferences", { preferences }),
 };

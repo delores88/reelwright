@@ -162,6 +162,39 @@ pub(crate) fn keep(project: &Project, assets: &disk::ProjectDir, name: &str) {
     })();
 }
 
+/// After a Library copy of a film (Duplicate, Short), which leaves `.reelwright/originals/` out
+/// so the copy doesn't hold a second full copy of every original: each original the copy has as
+/// the source keeps it gets its second name in the copy too. An original the source keeps but no
+/// longer has in `assets/` stays with the source, to put back there. Best effort, like `keep`.
+pub fn relink_copy(source: &Path, copy: &Path) {
+    let _ = (|| -> Result<()> {
+        let kept = source.join(STORE);
+        let Ok(entries) = fs::read_dir(&kept) else { return Ok(()) };
+        if in_onedrive(copy) {
+            return Ok(());
+        }
+        let mut store = None;
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str().filter(|n| valid_component(n)) else { continue };
+            if !same(&source.join("assets").join(name), &kept.join(name)) {
+                continue;
+            }
+            let asset = copy.join("assets").join(name);
+            let (Ok(a), Ok(k)) = (fs::symlink_metadata(&asset), fs::metadata(kept.join(name))) else { continue };
+            if !a.is_file() || a.len() != k.len() {
+                continue;
+            }
+            if store.is_none() {
+                store = Some(disk::ProjectDir::root(copy, false)?.sub(Path::new(STORE), true)?.for_publish()?);
+            }
+            let held = store.as_ref().expect("store held");
+            let _ = fs::hard_link(&asset, held.path().join(name));
+        }
+        Ok(())
+    })();
+}
+
 /// The kept originals whose name in `assets/` no longer holds them: `deleted` (nothing there) or
 /// `changed` (another file there), each with its size, for the Assets dock.
 pub fn missing(project: &Project) -> Vec<Value> {
