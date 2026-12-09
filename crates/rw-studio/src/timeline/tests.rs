@@ -387,8 +387,9 @@ fn the_watcher_keeps_hand_set_values_the_chat_changed_unasked() {
 
 /// For a test: something that happens while the app is writing a film's edit, after its
 /// temporary file is written and before it replaces the edit (the chat writing again, say).
-pub(super) static WHILE_WRITING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Box<dyn FnOnce() + Send>>>> =
+pub(super) static WHILE_WRITING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Meanwhile>>> =
     std::sync::LazyLock::new(Default::default);
+pub(super) type Meanwhile = Box<dyn FnOnce() + Send>;
 
 /// The film the by-hand review cases start from (te-byhand-fixes): c1 slowed to 0.5x by hand (in
 /// 0, out 2, so 4 s long), c2 right after it at 4 s with Exposure and Clean up set by hand.

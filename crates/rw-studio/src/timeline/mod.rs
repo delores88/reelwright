@@ -836,7 +836,7 @@ fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Optio
         Ok(t) => validate(&t).map_err(|e| e.detail),
         Err(e) => Err(e.to_string()),
     };
-    let mut kept = byhand::keep(&old, &mut new, fits);
+    let kept = byhand::keep(&old, &mut new, fits);
     if kept.kept.is_empty() {
         return Some((as_written, kept));
     }
