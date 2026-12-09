@@ -284,9 +284,9 @@ impl Turn {
                 }
                 Ok(())
             })?
-            .context("The provider closed before completing the turn.")?;
+            .context("The AI closed before finishing this reply. Send your message again to carry on; files it already finished are kept.")?;
         self.frames.set(self.frames.get() + 1);
-        serde_json::from_slice(&bytes).context("Invalid provider protocol message.")
+        serde_json::from_slice(&bytes).context("The AI answered in a way this Reelwright can't follow, so this reply stopped. Send your message again to carry on; files it already finished are kept.")
     }
     fn started(&self, id: &str) -> Result<()> {
         ensure!(

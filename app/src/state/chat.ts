@@ -880,18 +880,28 @@ export function allowAllCommands(key: string, part: ChatPart) {
   void answerQuestion(key, part, "Allow");
 }
 
+/**
+ * A running message's steps come in folded: one line saying what it is doing now, the whole list behind
+ * Show steps (0.8.1 listed every command as it ran, 19 lines of PowerShell for one small change). The
+ * newest step is the one running; the same step again is no new step.
+ */
+function addStep(key: string, rid: string, tool: string, cmd: string) {
+  setChat("threads", key, (t) => {
+    const list = t ?? [];
+    const at = list.findIndex((p) => p.rid === rid && p.kind === "tools" && p.running);
+    if (at < 0) return [...list, { kind: "tools", rid, steps: [{ tool, cmd }], running: true } as ChatPart];
+    const steps = list[at].steps ?? [];
+    const newest = steps[steps.length - 1];
+    if (newest?.tool === tool && newest.cmd === cmd) return list;
+    return list.map((p, i) => (i === at ? { ...p, steps: [...steps, { tool, cmd }] } : p));
+  });
+}
+
 /** Live film-session events: what it is doing now, and (Manual) each command it asks to run. */
 function harnessEvent(key: string, rid: string, e: Record<string, unknown>) {
   const kind = String(e.event ?? "");
   if (kind === "activity") {
-    const tool = String(e.tool ?? "");
-    const cmd = String(e.action ?? "").slice(0, 8000);
-    setChat("threads", key, (t) => {
-      const list = t ?? [];
-      const last = [...list].reverse().find((p) => p.rid === rid && p.kind === "tool");
-      if (last?.running && last.who === tool && last.text === cmd) return list;
-      return [...list.map((p) => (p.rid === rid && p.kind === "tool" && p.running ? { ...p, running: false } : p)), { kind: "tool", rid, who: tool, text: cmd, running: true } as ChatPart];
-    });
+    addStep(key, rid, String(e.tool ?? ""), String(e.action ?? "").slice(0, 8000));
   } else if (kind === "approval_request") {
     const approval = String(e.request_id ?? "");
     const part: ChatPart = {
@@ -970,9 +980,9 @@ export function previewMarkdown(key: string) {
 /** Browser preview only (?md=1): the next message, still running: two steps done, one running now. */
 export function previewRunning(key: string) {
   addParts(key, { kind: "user", text: "Render the vertical cut too." });
-  addParts(key, { kind: "tool", rid: "run", who: "Bash", text: "node tools/render.mjs --project bakery --shape 9x16 --frames 1-120", running: false });
-  addParts(key, { kind: "tool", rid: "run", who: "Edit", text: "stage/projects/bakery/film-vertical.js", running: false });
-  addParts(key, { kind: "tool", rid: "run", who: "Bash", text: "ffmpeg -y -framerate 60 -i frames/v_%04d.png -c:v libx264 -crf 16 -pix_fmt yuv420p out/vertical.mp4", running: true });
+  addStep(key, "run", "Bash", "node tools/render.mjs --project bakery --shape 9x16 --frames 1-120");
+  addStep(key, "run", "Edit", "stage/projects/bakery/film-vertical.js");
+  addStep(key, "run", "Bash", "ffmpeg -y -framerate 60 -i frames/v_%04d.png -c:v libx264 -crf 16 -pix_fmt yuv420p out/vertical.mp4");
 }
 /** Browser preview only (?cmdcard=1): a sample command card, to look at and check its design. */
 export function previewCommandCard(key: string) {
@@ -989,7 +999,8 @@ export function previewCommandCard(key: string) {
   });
   addParts(key, { kind: "question", origin: "director", who: "Bash", text: 'ls -la "review/"', options: ["Allow", "Deny"], allowText: false, qid: "harness:preview:approval-1", rid: "preview", answered: "Allow" });
 }
-if (inTauri())
+// The browser preview sends them too (its film chat answers as Codex does), so its steps can be checked headless.
+if (inTauri() || isPreview())
   void import("@tauri-apps/api/event").then(({ listen }) =>
     listen<{ path: string; request_id: string; event: Record<string, unknown> }>("film-harness", ({ payload }) => harnessEvent(payload.path, payload.request_id, payload.event ?? {})),
   );
@@ -1055,9 +1066,10 @@ async function runTurn(key: string, m: SentMessage, via: "claude" | "codex", lab
   // ones still unanswered are retired now that the message has ended.
   setChat("threads", key, (t) => {
     const list = t ?? [];
-    // The message's steps fold into one line ("Ran 12 commands · edited 3 files"), opened with a click.
-    const steps = list.filter((p) => p.rid === rid && p.kind === "tool").map((p) => ({ tool: p.who ?? "", cmd: p.text ?? "" }));
-    const kept = list.filter((p) => !(p.rid === rid && ((p.kind === "acts" && p.acts?.some((a) => a.run)) || p.kind === "tool")));
+    // The message's steps fold into one line ("Ran 12 commands · edited 3 files"), opened with Show steps.
+    const running = (p: ChatPart) => p.rid === rid && (p.kind === "tool" || (p.kind === "tools" && !!p.running));
+    const steps = list.filter(running).flatMap((p) => (p.kind === "tool" ? [{ tool: p.who ?? "", cmd: p.text ?? "" }] : (p.steps ?? [])));
+    const kept = list.filter((p) => !running(p) && !(p.rid === rid && p.kind === "acts" && p.acts?.some((a) => a.run)));
     return [...kept, ...(steps.length ? [{ kind: "tools" as const, rid, steps }] : []), ...parts];
   });
   if (turn?.status !== "awaiting_user") retireQuestions(key, rid);

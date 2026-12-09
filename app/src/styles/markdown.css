@@ -76,7 +76,10 @@
 .tsl.sum .targ { font-family: inherit; font-size: var(--fs-caption); }
 .tsl.sum > .i:first-child { color: var(--ok); }
 .tsl > .i:last-child { color: var(--faint); flex: none; }
-.tstep .tdot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+.tstep .tdot, .tsteps .tdot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+.tsteps.run > .tsl .tdot { background: var(--accent); animation: tpulse 1.2s ease-in-out infinite; }
+.tsl .tshow { flex: none; color: var(--faint); font-size: var(--fs-caption); }
+.tsl:hover .tshow { color: var(--muted); }
 .tstep.run .tdot { background: var(--accent); animation: tpulse 1.2s ease-in-out infinite; }
 .tstep.run .tsl b, .tstep.run .tsl .targ { background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 35%, var(--text) 50%, var(--muted) 65%, var(--muted) 100%); background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: tshimmer 1.8s linear infinite; }
 @keyframes tshimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }

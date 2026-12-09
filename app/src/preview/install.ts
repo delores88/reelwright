@@ -383,6 +383,8 @@ export function installPreview() {
   const bump = (path: string) => (revisions[path] = (revisions[path] ?? 0) + 1);
   const approvals: { path: string; reviewed: string | undefined; draft?: string }[] = [];
   let lastReviewed = "";
+  /** ?hold=1: a film chat's reply waits for __rwPreview.finishChat(), so the running message can be looked at. */
+  let releaseChat: (() => void) | undefined;
   /** Every film_make and writer_switch asked for, with its arguments (the writer's choices). */
   const makes: { cmd: string; args: Record<string, unknown> }[] = [];
   /**
@@ -549,6 +551,13 @@ export function installPreview() {
     archives: () => structuredClone(archiveCalls),
     replaceLegacy: (path: string) => legacyDrafts.set(path, "c".repeat(64)),
     finishArchive: () => { releaseArchive?.(); releaseArchive = undefined; },
+    /** ?hold=1: the film chat's running message ends with its reply (false while it hasn't all its steps yet). */
+    finishChat: () => {
+      const release = releaseChat;
+      releaseChat = undefined;
+      release?.();
+      return !!release;
+    },
     /** What a file holds on the pretend disk (0.3.1 review: the bytes a Director send carried). */
     contentOf: (path: string) => disk.get(path) ?? null,
     /** The user edits a picked or staged file in place after sending it. */
@@ -942,6 +951,25 @@ export function installPreview() {
           return 2;
         case "harness_phone_trust":
           return null;
+        case "harness_send": {
+          // Preview only (?chats=1): the film's chat answers as Codex does, each step coming in as the
+          // engine's film-harness event (what it is doing now, in the words the harness sends), then its reply.
+          if (q.get("chats") !== "1") throw { title: "No film session in the preview" };
+          const path = String(args.path);
+          const rid = String(args.requestId);
+          const steps: [string, string][] = [
+            ["commandExecution", "Read brief.md"],
+            ["commandExecution", "Listed the files in assets"],
+            ["commandExecution", "Searched edit/timeline.json for exposure"],
+            ["fileChange", "edit/timeline.json"],
+          ];
+          for (const [tool, action] of steps) {
+            await new Promise((r) => setTimeout(r, 120));
+            await emit("film-harness", { path, request_id: rid, event: { event: "activity", provider: args.provider, tool, action } });
+          }
+          if (q.get("hold") === "1") await new Promise<void>((done) => (releaseChat = done));
+          return { request_id: rid, chat: String(args.chat ?? ""), provider: String(args.provider), text: String(args.text), reply: "The first clip is a little brighter now.", status: "completed", detail: "", started_ms: Date.now(), version: null, artifacts: [] };
+        }
         case "harness_state": {
           // Preview only (?chats=1): each sample film has a few chats, so the chat pages have something to show.
           if (q.get("chats") !== "1") throw { title: "No film session in the preview" };

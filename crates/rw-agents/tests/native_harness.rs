@@ -16,6 +16,9 @@ const GRANDCHILD: &str = "01a25827-4a10-7c00-8a2e-1b2c3d4e5f60";
 /// Threads the film's thread didn't start: a top-level one, and one started by it.
 const STRANGER: &str = "0b5e7c1d-0000-4000-8000-00000000beef";
 const OUTSIDER: &str = "0b5e7c1d-0000-4000-8000-00000000f00d";
+/// A thread Codex starts for itself inside the chat's Codex (0.166: its memory work), which no
+/// thread of the film started.
+const MEMORY: &str = "01a25b30-0000-7000-8000-00000000a11e";
 fn send(mut w: impl Write, v: Value) -> Result<()> {
     writeln!(w, "{v}")?;
     w.flush()?;
@@ -104,6 +107,8 @@ fn claude() -> Result<()> {
 
 fn codex() -> Result<()> {
     checked_env()?;
+    // How it was started, for the test to look at (its working directory is the film's).
+    fs::write("codex.args", env::args().collect::<Vec<_>>().join("\n"))?;
     let mut input = io::stdin().lock();
     let expect = |frame: &Value, m: &str| -> Result<()> {
         ensure!(frame["method"] == m, "Expected {m}");
@@ -164,11 +169,26 @@ fn codex() -> Result<()> {
         emit(json!({"method":"turn/completed","params":{"threadId":HELPER,"turn":{"id":"h1","status":"completed"}}}))?;
     }
     if said.ends_with("stranger") {
-        // Work from a thread started by another top-level thread: refused before anything runs.
+        // Work from a thread started by another top-level thread: not the film's, so it's passed
+        // over, and the film's turn goes on.
         emit(json!({"method":"item/started","params":{"threadId":STRANGER,"turnId":"x1","item":{"type":"commandExecution","command":"rm -rf assets"}}}))?;
         answer(&mut input, &[(STRANGER, Some(OUTSIDER))])?;
         answer(&mut input, &[(OUTSIDER, None)])?;
-        return Ok(());
+    }
+    if said.ends_with("memory") {
+        // As Codex 0.166 does it: a thread it started for its own memory work runs inside the
+        // chat's Codex, with no parent. Its steps aren't the film's, its question is declined, the
+        // end of its turn isn't the film's, and the film's turn goes on.
+        emit(json!({"method":"turn/started","params":{"threadId":MEMORY,"turn":{"id":"m1"}}}))?;
+        emit(json!({"method":"item/started","params":{"threadId":MEMORY,"turnId":"m1","item":{"type":"commandExecution","command":"tidy the memory folder"}}}))?;
+        emit(json!({"id":995,"method":"item/commandExecution/requestApproval","params":{
+            "threadId":MEMORY,"turnId":"m1","itemId":"mcommand","command":"tidy the memory folder","cwd":cwd}}))?;
+        answer(&mut input, &[(MEMORY, None)])?;
+        let declined = next(&mut input)?;
+        ensure!(declined["id"] == 995 && declined["result"]["decision"] == "decline", "the memory thread's question: {declined}");
+        // Known now as not the film's: its later work is passed over without asking again.
+        emit(json!({"method":"item/completed","params":{"threadId":MEMORY,"turnId":"m1","item":{"type":"agentMessage","text":"memories tidied"}}}))?;
+        emit(json!({"method":"turn/completed","params":{"threadId":MEMORY,"turn":{"id":"m1","status":"completed"}}}))?;
     }
     emit(
         json!({"method":"item/started","params":{"threadId":ID,"turnId":turn,
@@ -289,6 +309,17 @@ fn main() -> Result<()> {
             "PASS {provider} {mode} {prompt}, approval {allow} reached exactly its original request"
         );
     }
+    // A film chat's Codex runs with its memories off: no thread of its own tidying them that the
+    // chat wouldn't show, and the film's thread is kept out of the user's memories.
+    let args = fs::read_to_string(film.join("codex.args"))?;
+    let lines: Vec<_> = args.lines().collect();
+    for key in ["features.memories=false", "memories.generate_memories=false"] {
+        ensure!(
+            lines.windows(2).any(|v| v == ["-c", key]),
+            "the film chat's Codex was started without {key}: {args:?}"
+        );
+    }
+    println!("PASS a film chat's Codex starts with its memories off");
     ensure!(
         exercise(film, "codex", "manual", "first", false)?[0]["code"]
             == "manual_approval_unavailable"
@@ -306,16 +337,22 @@ fn main() -> Result<()> {
     ensure!(actions == ["count the lines", "read the brief", "make a preview"], "{actions:?}");
     ensure!(helped.iter().all(|e| e["text"] != "37 lines"), "a helper's message became the film's: {helped:?}");
     println!("PASS a helper the film's thread started, and its helper, work inside the film turn");
-    // A thread the film's thread didn't start is still refused, before its work runs.
-    let stranger = exercise(film, "codex", "auto", "stranger", true)?;
-    let last = stranger.last().unwrap();
-    ensure!(
-        last["event"] == "error"
-            && last["message"] == "Codex reported work for a different film session."
-            && stranger.iter().all(|e| e["event"] != "activity"),
-        "{stranger:?}"
-    );
-    println!("PASS work from a thread the film didn't start is refused");
+    // Threads none of the film's threads started (Codex's own memory work in 0.166, or one another
+    // top-level thread started) aren't the film's: their steps aren't shown, their questions are
+    // declined, and the film's turn finishes. 0.8.1 stopped the turn ("Codex reported work for a
+    // different film session"), so a chat lost its reply whenever Codex tidied its memories.
+    for prompt in ["memory", "stranger"] {
+        let other = exercise(film, "codex", "auto", prompt, true)?;
+        let names: Vec<_> = other.iter().map(|e| e["event"].as_str().unwrap_or("")).collect();
+        ensure!(
+            names == ["session_started", "activity", "approval_request", "message", "completed"],
+            "{prompt}: {names:?} {other:?}"
+        );
+        let actions: Vec<_> = other.iter().filter(|e| e["event"] == "activity").map(|e| e["action"].as_str().unwrap_or("")).collect();
+        ensure!(actions == ["make a preview"], "{prompt}: another thread's step was shown: {actions:?}");
+        ensure!(other.iter().all(|e| e["text"] != "memories tidied"), "{prompt}: another thread's message became the film's: {other:?}");
+        println!("PASS {prompt}: work from a thread the film didn't start is passed over and the film's turn finishes");
+    }
     let end = std::time::Instant::now();
     ensure!(
         exercise(film, "claude", "manual", "stop", false)?
