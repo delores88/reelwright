@@ -2,13 +2,13 @@
 
 **Status:** working decisions, 2026-11-24. Each one names what would make us change it.
 **Supersedes:** the stack sections (§5, §9, §11) of `Downloads/Delores-Video-Studio-Build-Plan.md`. That plan's agent design (§6) and publishing research (§16) still stand.
-**Owner's constraints (Ben, 2026-11-24):**
+**Owner's constraints (2026-11-24):**
 - Use a high-performance backend and frontend.
 - No Electron and no Python.
-- **Windows only for now, on any graphics hardware.** Ben, 2026-11-24: "3d should be in scope for users that don't have nvidia machines and need to render of an amd gpu, an intel arc, or even their cpu. Those should be options for local builds the bridge integration is the only thing that requires the nvidia gpu".
+- **Windows only for now, on any graphics hardware.** The owner, 2026-11-24: "3d should be in scope for users that don't have nvidia machines and need to render of an amd gpu, an intel arc, or even their cpu. Those should be options for local builds the bridge integration is the only thing that requires the nvidia gpu".
   - **Local rendering:** NVIDIA, AMD, Intel Arc or integrated graphics, or the CPU. 2D, voice and 3D must all work on each, at whatever speed the machine allows.
   - **Render helpers (the bridge):** NVIDIA only for now.
-  - **Later, in Ben's order:** Intel and AMD helpers, NVIDIA on Linux, then Mac with Metal. Nothing below should close those off, but no work goes into them yet.
+  - **Later, in the owner's order:** Intel and AMD helpers, NVIDIA on Linux, then Mac with Metal. Nothing below should close those off, but no work goes into them yet.
 - Exactly one voice model, delivered with the app so users don't download it themselves, with **one fixed narrator at one fixed pace**. Users get no choice of voice or speed. See `VOICE.md`.
 - Render helpers: RTX Bridge's SSH connection logic and Connection screen are built into the app (D15).
 
@@ -70,14 +70,14 @@ Labels used below: **[measured]** means checked on this machine or in this month
 - **Precedent:** Cap, the open-source screen recorder and editor, ships on this stack: Tauri 2, a SolidJS interface, and a Rust + wgpu rendering pipeline.
 
 **Rejected:**
-- **Electron:** Ben's call, and not needed.
+- **Electron:** the owner's call, and not needed.
 - **A fully native Rust interface (Slint, Iced, egui, GPUI):** these are faster at drawing, but slower to build a polished consumer interface with them (rich text editing, drag and drop, accessibility, sign-in flows). GPUI, Zed's framework, is the fastest but isn't a stable public library yet.
 
 **Would change if:** the M0 preview spike can't show Rust-made frames smoothly inside a Tauri window on Linux. Then the viewer becomes a native child window, or the whole interface moves to Slint. The Rust core is unchanged either way.
 
 ## D3. No Python in the shipped app
 
-> **Exception (Ben, 2026-11-24):** "You can add other utilities as needed if there are no workarounds for something." Rust and native code stay the default. Where something worth having has no native route (for example a music or video model that only runs under PyTorch), a helper utility is allowed under these conditions: it is a separate program downloaded as a verified component; the user never installs, configures or sees it; its license allows it; and the reason there was no workaround is written down next to it. Each such utility is named here when it is added. None has been added yet.
+> **Exception (the owner, 2026-11-24):** "You can add other utilities as needed if there are no workarounds for something." Rust and native code stay the default. Where something worth having has no native route (for example a music or video model that only runs under PyTorch), a helper utility is allowed under these conditions: it is a separate program downloaded as a verified component; the user never installs, configures or sees it; its license allows it; and the reason there was no workaround is written down next to it. Each such utility is named here when it is added. None has been added yet.
 
 | Today (this month's films) | In the app |
 |---|---|
@@ -139,7 +139,7 @@ The machine check picks the fastest device Blender supports on that PC, and the 
 
 **Decision:** the app ships exactly one speech model, **Ming-3.0-tts-0.5B** from inclusionAI. Its code and weights are MIT-licensed [measured: model card and our setup receipt], so we may redistribute it. It runs through **candle** (Hugging Face's Rust ML framework), using CUDA on NVIDIA, Metal on Apple Silicon, and the CPU elsewhere.
 
-**One narrator:** UK_Charlotte, a voice learned inside the weights, with the exact settings and pace of Ben's films (`VOICE.md`). The model's other voices are not exposed, and there is no voice cloning. The narrator's identity embedding ships as a constant, so the audio encoder and speaker encoder are never needed.
+**One narrator:** UK_Charlotte, a voice learned inside the weights, with the exact settings and pace of the owner's films (`VOICE.md`). The model's other voices are not exposed, and there is no voice cloning. The narrator's identity embedding ships as a constant, so the audio encoder and speaker encoder are never needed.
 
 **What the model is made of** [measured from the weights file, 1.48B parameters in bf16, 2.96 GB]:
 
@@ -153,7 +153,7 @@ The machine check picks the fastest device Blender supports on that PC, and the 
 | Speaker encoder (CAMPPlus, ONNX) | 28 MB file | not shipped |
 
 The **built-in voices therefore need about 1.06B parameters, about 2.1 GB in bf16.**
-- [est] About 1.1 GB if 8-bit weights keep the quality. We check that with transcription accuracy plus Ben's ear, never with transcription alone.
+- [est] About 1.1 GB if 8-bit weights keep the quality. We check that with transcription accuracy plus the owner's ear, never with transcription alone.
 
 **Why candle:**
 - It already implements Qwen2, the backbone.
@@ -193,7 +193,7 @@ The **built-in voices therefore need about 1.06B parameters, about 2.1 GB in bf1
 
 ## D10. Heavy parts install automatically, not inside the installer
 
-Ben asked whether the voice model can be bundled with the app. **It can, but it shouldn't be, and users won't be able to tell the difference.**
+The owner asked whether the voice model can be bundled with the app. **It can, but it shouldn't be, and users won't be able to tell the difference.**
 
 **What the user experiences:**
 - They install one app.
@@ -273,9 +273,9 @@ Keep platform-specific code behind small modules so the later ports stay possibl
 
 ## D15. Render helpers: RTX Bridge built in
 
-**Ben, 2026-11-24:** "build in the ssh connection logic from rtx bridge directly in the app so users can offload tasks to other computers with strong Nvidia GPUs" and "We want the rtx bridge ui in the actual app to establish the ssh connection."
+**The owner, 2026-11-24:** "build in the ssh connection logic from rtx bridge directly in the app so users can offload tasks to other computers with strong Nvidia GPUs" and "We want the rtx bridge ui in the actual app to establish the ssh connection."
 
-**Decision:** the **Machines** screen is RTX Bridge's Connection screen, adapted. Its connection code is copied from RTX Bridge (`delores88/nvidialink`, MIT, Ben's own app) into `crates/rw-bridge`, with provenance recorded for each piece.
+**Decision:** the **Machines** screen is RTX Bridge's Connection screen, adapted. Its connection code is copied from RTX Bridge (`delores88/nvidialink`, MIT, the owner's own app) into `crates/rw-bridge`, with provenance recorded for each piece.
 
 **What carries over:**
 - the system OpenSSH client, with strict host-key pinning (`StrictHostKeyChecking=yes`, `BatchMode=yes`);
@@ -283,7 +283,7 @@ Keep platform-specific code behind small modules so the later ports stay possibl
 - the test-connection flow and its plain-language error classification.
 
 **What changes:**
-- **Helpers are Windows PCs with NVIDIA RTX GPUs** running the Windows OpenSSH server, like AntonPC. RTX Bridge targets a Linux DGX Spark with Docker. NVIDIA is a rule for helpers only; the user's own computer renders on whatever it has. Intel, AMD and Linux helpers come later.
+- **Helpers are Windows PCs with NVIDIA RTX GPUs** running the Windows OpenSSH server, like the build PC. RTX Bridge targets a Linux DGX Spark with Docker. NVIDIA is a rule for helpers only; the user's own computer renders on whatever it has. Intel, AMD and Linux helpers come later.
 - Dropped: Docker, relays, phone pairing and the Spark job scheduler.
 - Added:
   - a GPU probe (`nvidia-smi`);
@@ -299,7 +299,7 @@ See `HARDWARE.md`. In short: the NVIDIA build targets CUDA 13.4 today (13.5 exis
 
 ## D17. One edit model: the film is data, every edit is a command
 
-**Ben, 2026-11-24:** "we do need chat for prompting in case a user doesn't want to click anything at all" and "Enabling full edit via chat".
+**The owner, 2026-11-24:** "we do need chat for prompting in case a user doesn't want to click anything at all" and "Enabling full edit via chat".
 
 **Decision:** the project holds the film as data (scenes, sentences, elements with stable ids and names, timing, audio tracks, look and output settings). Every change to it is one **edit command**: a name, typed inputs, validation, and an exact inverse for undo. The commands are the only way to change a film.
 

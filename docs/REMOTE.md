@@ -1,6 +1,6 @@
 # Reaching render helpers on the same network and over the internet
 
-**Ben, 2026-11-24:** "Keep the rtx bridge like ui. And features for managing it over the same network or internet."
+**The owner, 2026-11-24:** "Keep the rtx bridge like ui. And features for managing it over the same network or internet."
 
 **Source:** the RTX Bridge chat's answer of 2026-11-24, saved in full at `docs/inbox/codex-dgxbridge-71d07159-d11f-40fb-8e4f-403c99d80bf3.md`. It describes released RTX Bridge 0.6.4 (`dbc1e2c`).
 

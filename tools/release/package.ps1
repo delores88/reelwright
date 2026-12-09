@@ -7,6 +7,7 @@
 # Signing is opt-in (RW_SIGN_WINDOWS=1; 0.1.1 ships unsigned). For a signed release, sign in with az login on the
 # build machine and set RW_SIGNING_PROFILE_EKU to the approved reelwright-release profile's properties.enhancedKeyUsage.
 # Run this script after updating the version in app/src-tauri/tauri.conf.json.
+# Needs RW_MARKETPLACE_DIR: the Marketplace checkout (its Syft config, and the dry run's checks).
 # Optional: RW_LINKEDIN_CLIENT_ID_FILE names the build host's public LinkedIn registration file.
 # -SkipBuild uses the registration already embedded in and recorded for the staged host.
 # build.ps1 uses sign-windows.ps1 and the checked-in azure-signing.json metadata.
@@ -24,6 +25,9 @@ if (-not $Out) { $Out = Join-Path $repo ("dist-release\" + (Get-Date -Format 'yy
 $Out = [IO.Path]::GetFullPath($Out)
 $stage = Join-Path $Out '_stage'
 function Check($what) { if ($LASTEXITCODE) { throw "$what failed ($LASTEXITCODE)" } }
+# The Marketplace checkout: gen_release.mjs reads its Syft config and -DryRun runs against it. Required, with no default.
+$market = $env:RW_MARKETPLACE_DIR
+if (-not $market) { throw 'RW_MARKETPLACE_DIR is not set. Set it to the Marketplace checkout (the folder with services/validation/syft.yaml) and run again.' }
 # The laptop's build guard waits for free memory. The build PC (256 GB) has no guard script, so commands run directly there.
 function Invoke-Guarded {
   if (Test-Path -LiteralPath $guard) { python -I $guard -- @args }
@@ -61,7 +65,6 @@ Invoke-Guarded node @gen; Check 'generate'
 
 # 4. Optional: the Marketplace-mirroring dry run (needs gitleaks, syft, grype, 7-Zip at the pinned versions).
 if ($DryRun) {
-  $market = 'C:\Users\Benny\.codex\worktrees\publisher-release-retry\DeloresAI'
   $dry = Join-Path $Out 'dry-run'
   Invoke-Guarded cargo run --release --locked --manifest-path "$repo\tools\release\Cargo.toml" -- dry-run $repo $market $dry (Join-Path $Out (Get-ChildItem $Out -Filter 'Reelwright_*_x64-setup.exe').Name)
   $dryExit = $LASTEXITCODE

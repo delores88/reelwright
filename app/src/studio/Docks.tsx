@@ -469,13 +469,15 @@ export function NotesPanel() {
   );
 }
 
+/** The film's chat questions still waiting for an answer: the Issues panel's list, and the count on its tab. */
+export const openIssues = () => (chat.threads[film.path ?? ""] ?? []).filter((p) => p.kind === "question" && p.options?.length && p.answered == null);
+
 export function IssuesPanel() {
-  const qs = () => (chat.threads[film.path ?? ""] ?? []).filter((p) => p.kind === "question" && p.options?.length);
   return (
-    <div class="ls notes">
-      <For each={qs()} fallback={<div class="dempty">No issues. Checks run on every render: flicker, overlap, numbers, loudness.</div>}>
+    <div class="ls notes" data-issues>
+      <For each={openIssues()} fallback={<div class="dempty">No issues. Checks run on every render: flicker, overlap, numbers, loudness.</div>}>
         {(q) => (
-          <div class="rw">
+          <div class="rw" data-issue>
             <span class="waitm">
               <I n="quest" s="s" />
             </span>

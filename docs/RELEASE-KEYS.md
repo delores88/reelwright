@@ -1,6 +1,6 @@
 # Trusting the Reelwright component catalog
 
-**First release: there is no signing key, and nothing for Ben to do.** The component manager's release build carries the SHA-256 of the catalog it ships with and accepts no other bytes. No key is generated, held, backed up or used, and no signature file ships.
+**First release: there is no signing key, and nothing for the owner to do.** The component manager's release build carries the SHA-256 of the catalog it ships with and accepts no other bytes. No key is generated, held, backed up or used, and no signature file ships.
 
 ## How the first release trusts the catalog
 
@@ -45,13 +45,13 @@ These come from the PhaseForge chat's answer of 2026-11-25 (`D:/PhaseForge-claud
 - **Pin a list of keys, not one.** Embed a second public key whose private half is an offline backup, so a lost or leaked key does not strand installed apps. Today's verifier takes exactly one key, so change that before the first key ships.
 - **Bind each signature to its purpose.** Sign a fixed prefix such as `reelwright/component-catalog/v1` followed by the exact bytes, or require a fixed purpose field inside the catalog. Today's verifier signs the bare bytes, so change that before first use as well.
 - **Choose expiry on purpose.** For a first-launch catalog, use the generation (an older catalog is already refused) and the minimum app version (already enforced), with no hard expiry date. Do not add fields that nothing enforces.
-- **No agent ever touches the private file.** Ben generates and holds it. An agent never generates, reads, copies or derives from it. Claude's permission classifier refused even loading PhaseForge's seed to derive its public key. Wrap the ceremony in one owner-run script, as PhaseForge did. It refuses a non-interactive session, checks input hashes against a receipt, compares the derived public key with the pinned one and prints only true or false. It writes to a new folder, never overwrites, and verifies with the public key only.
+- **No agent ever touches the private file.** The owner generates and holds it. An agent never generates, reads, copies or derives from it. Claude's permission classifier refused even loading PhaseForge's seed to derive its public key. Wrap the ceremony in one owner-run script, as PhaseForge did. It refuses a non-interactive session, checks input hashes against a receipt, compares the derived public key with the pinned one and prints only true or false. It writes to a new folder, never overwrites, and verifies with the public key only.
 - **The Marketplace secret scan rejects key-like literals.** It runs gitleaks on the GitHub source archive; PhaseForge 0.20.0 was rejected over one constant whose name ended in `_KEY`. Keep public keys in hex files or byte arrays, never in constants named like keys. Generate test private keys at test time, and run `python -I tools/release/secret_scan.py .` on the frozen source before publishing.
 - **Keep the signing folder outside every sync root.** The Reelwright repo is inside OneDrive, so the signing folder must live somewhere else.
 
 ### The ceremony, when it is needed
 
-1. Ben creates the key pair on a trusted workstation, in a private local folder outside source control and all sync roots, with a passphrase kept in his password manager and an encrypted offline recovery copy. Keep both out of terminals shared with agents, build jobs, chat and the board.
+1. The owner creates the key pair on a trusted workstation, in a private local folder outside source control and all sync roots, with a passphrase kept in their password manager and an encrypted offline recovery copy. Keep both out of terminals shared with agents, build jobs, chat and the board.
 
    ```powershell
    openssl genpkey -algorithm ED25519 -aes-256-cbc -out component-private.pem
@@ -63,7 +63,7 @@ These come from the PhaseForge chat's answer of 2026-11-25 (`D:/PhaseForge-claud
    Get-FileHash -Algorithm SHA256 component-public.hex
    ```
 
-   Record the SHA-256 of the 64-character public hex file in the release record. The builder receives only the public material and confirms its fingerprint with Ben independently.
+   Record the SHA-256 of the 64-character public hex file in the release record. The builder receives only the public material and confirms its fingerprint with the owner independently.
 
 2. Build the verifier with the public key. The build script rejects malformed hex and both development keys. A key change means rebuilding every shipped binary that embeds the verifier.
 
@@ -73,7 +73,7 @@ These come from the PhaseForge chat's answer of 2026-11-25 (`D:/PhaseForge-claud
    if ($LASTEXITCODE) { throw 'Release verifier build failed' }
    ```
 
-3. Ben signs the reviewed catalog bytes in his signing folder, after confirming the catalog's SHA-256 against the release record.
+3. The owner signs the reviewed catalog bytes in their signing folder, after confirming the catalog's SHA-256 against the release record.
 
    ```powershell
    openssl pkeyutl -sign -rawin -inkey component-private.pem -in catalog.json -out catalog.signature.bin
@@ -91,6 +91,6 @@ These come from the PhaseForge chat's answer of 2026-11-25 (`D:/PhaseForge-claud
    if ($LASTEXITCODE) { throw 'Release verifier rejected the catalog' }
    ```
 
-Any reformatting, newline conversion or change of encoding means signing the new bytes again. If the private key is lost or suspected compromised, stop signing with it. Ben must then authorize a new trust anchor and a rebuilt verifier before a replacement catalog is used.
+Any reformatting, newline conversion or change of encoding means signing the new bytes again. If the private key is lost or suspected compromised, stop signing with it. The owner must then authorize a new trust anchor and a rebuilt verifier before a replacement catalog is used.
 
 [OpenSSL key generation](https://docs.openssl.org/3.0/man1/openssl-genpkey/) · [OpenSSL Ed25519 signing and verification](https://docs.openssl.org/3.0/man1/openssl-pkeyutl/)

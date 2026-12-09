@@ -1,10 +1,10 @@
 # Provenance
 
-Reelwright's first-party code is licensed under the PolyForm Shield License 1.0.0 (the root `LICENSE`; Required Notice: Copyright (c) 2026 Ben Van Dorn / DeloresAI). It was MIT through 0.1.0; Ben chose PolyForm Shield for 0.1.1. The pieces below that came from Ben's own MIT-licensed apps (RTX Bridge, CodaClauda) keep their source notices here. This file records every piece that was copied or adapted from somewhere else: the source file, the commit, what was copied and what changed. Add a row before a copied piece is committed.
+Reelwright's first-party code is licensed under the PolyForm Shield License 1.0.0 (the root `LICENSE`; Required Notice: Copyright (c) 2026 Ben Van Dorn / DeloresAI). It was MIT through 0.1.0; the owner chose PolyForm Shield for 0.1.1. The pieces below that came from the owner's own MIT-licensed apps (RTX Bridge, CodaClauda) keep their source notices here. This file records every piece that was copied or adapted from somewhere else: the source file, the commit, what was copied and what changed. Add a row before a copied piece is committed.
 
 ## RTX Bridge → `crates/rw-bridge` and the Machines screen
 
-**Source:** RTX Bridge (formerly DGXBridge), repository `delores88/nvidialink`, MIT, copyright Ben Van Dorn / DeloresAI. It is Ben's own app, reused at his direction on 2026-11-24 (`docs/ARCHITECTURE.md` D15).
+**Source:** RTX Bridge (formerly DGXBridge), repository `delores88/nvidialink`, MIT, copyright Ben Van Dorn / DeloresAI. It is the owner's own app, reused at their direction on 2026-11-24 (`docs/ARCHITECTURE.md` D15).
 
 **Commit:** `dbc1e2ca769ef75f443ca3c72d7ff56de48e3667`, the released 0.6.4 source. It was read from a local NVIDIALink worktree, read-only. Nothing in that worktree was changed.
 
@@ -68,7 +68,7 @@ Docker and runtimes, the scheduler, relays and the iroh link, phone pairing, the
 
 ## Slot-lock pattern → `crates/rw-bridge/src/slots.rs`
 
-**Source:** `anton_run.py` from Ben's earlier explainer tooling (Ben's own script, October 2026; not under version control, so there is no commit).
+**Source:** the build PC's render script from the owner's earlier explainer tooling (the owner's own script, October 2026; not under version control, so there is no commit).
 
 **What was taken:** the idea only: a slot is an entry on this computer's disk, a heartbeat every 30 seconds keeps it fresh, and a slot untouched for 5 minutes is stale and can be taken. **What changed:** rewritten in Rust; slots are per helper and per GPU; each slot reserves VRAM and admission checks a budget against a live `nvidia-smi` reading. No code was copied.
 

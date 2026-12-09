@@ -9,7 +9,7 @@ Constraint used: native code first; since the owner's 2026-11-24 change, a hidde
 - **Video: go native, and test it now.** `stable-diffusion.cpp` (C++, MIT) runs Wan 2.1/2.2, LTX-2.3/2.5, HunyuanVideo 1.5 and LingBot-Video. It publishes Windows builds for CUDA 12, Vulkan, ROCm and CPU on every commit. That covers NVIDIA, AMD and Intel with no Python. Run it as a sidecar program, the way we run ffmpeg. Nobody has published its speed on a 4090, so the first experiment measures it.
 - **First video model: Wan 2.2 TI2V-5B.** It is Apache 2.0, does text-to-video and image-to-video in one model, and makes 720p at 24 fps. It is the only strong model with clean terms that fits 16 GB. LTX-2.x is the quality upgrade, but it is not free for entities with $10M+ revenue. HunyuanVideo 1.5 and MiniMax-H3 have territory exclusions that rule them out for a worldwide app.
 - **Stills: Z-Image-Turbo, FLUX.2 [klein] 4B and Qwen-Image / Qwen-Image-Edit**, all Apache 2.0 and all in the same runtime. Avoid Qwen-Image-2.1 (research licence only) and the FLUX non-commercial models.
-- **Music: this changes D9.** `acestep.cpp` is a native C++/GGML port of ACE-Step 1.5 (MIT), runs on CUDA, Vulkan, ROCm and CPU, and needs about 5.7 GB of weights. A native "build a track" feature now looks feasible. Ben has to judge it by ear.
+- **Music: this changes D9.** `acestep.cpp` is a native C++/GGML port of ACE-Step 1.5 (MIT), runs on CUDA, Vulkan, ROCm and CPU, and needs about 5.7 GB of weights. A native "build a track" feature now looks feasible. The owner has to judge it by ear.
 - **Cloud:** OpenAI's Sora API is gone (shut down 2026-09-24). A single Runway API key reaches Runway, Veo, Kling, Seedance, Wan 3 and Gemini Omni, plus Eleven Music. Google's Gemini API offers Veo/Omni and Lyria directly.
 - **Helper-utility route (embedded Python + PyTorch):** keep it in reserve only. It costs about 2 GB compressed for torch alone, and AMD support on Windows covers only recent Radeon cards. Nothing on the shortlist needs it today.
 
@@ -102,14 +102,14 @@ All of these run in stable-diffusion.cpp [V README]. A helper route is not neede
 - Run the documented `-M vid_gen` command from `docs/models/wan.md` at 1280×704 with 121 frames, then at 832×480 with 81 frames. Use `--offload-to-cpu --vae-tiling` and `--temporal-tiling` if needed. Log wall time and peak VRAM from `nvidia-smi`.
 - Use five prompts: a photoreal person, a cartoon character, a product on a table, a landscape, and I2V from a Z-Image-Turbo still.
 - Repeat one prompt with the **Vulkan** build to get the AMD/Intel path's speed on the same card.
-- **Pass:** a 5 s 720p clip in 10 minutes or less, and at least 3 of 5 clips Ben would put in a film.
+- **Pass:** a 5 s 720p clip in 10 minutes or less, and at least 3 of 5 clips the owner would put in a film.
 - **Kill local-first:** over 20 minutes per clip, or fewer than 2 usable clips. Footage would then come from render helpers (the 24 GB desktop) and Runway, and LTX-2.3 Q4 would be tried on the desktop.
 
 **Music: ACE-Step 1.5 on acestep.cpp, CUDA build.**
 - Build with `buildcuda.cmd`. That needs the CUDA Toolkit and Visual Studio on the dev machine only; I did not check whether prebuilt Windows binaries exist.
 - Downloads (5.65 GB) from https://huggingface.co/Serveurperso/ACE-Step-1.5-GGUF: `acestep-v15-turbo-Q8_0.gguf`, `acestep-5Hz-lm-1.7B-Q8_0.gguf`, `Qwen3-Embedding-0.6B-Q8_0.gguf`, `vae-BF16.gguf`.
-- Generate three 90 s instrumentals from Ben's own direction ("high energy rock, deep bass on the reveals, no lulls") plus one track timed to an existing cut. Log time and VRAM, then rebuild with Vulkan and repeat one.
-- **Pass:** Ben, listening blind, rates them at least as good as his Python ACE-Step tracks.
+- Generate three 90 s instrumentals from the owner's own direction ("high energy rock, deep bass on the reveals, no lulls") plus one track timed to an existing cut. Log time and VRAM, then rebuild with Vulkan and repeat one.
+- **Pass:** the owner, listening blind, rates them at least as good as their Python ACE-Step tracks.
 
 ## Least certain
 1. stable-diffusion.cpp's real speed on a 4090 for Wan 2.2 5B. No published number exists, and the only data point is a slow AMD run with the VAE on the CPU.

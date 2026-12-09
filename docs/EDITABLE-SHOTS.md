@@ -1,6 +1,6 @@
 # Editable shots (0.5.4): After Effects-style edits on what the chat animates, with Blender
 
-**Ben, Nov 27:** "Yes that's what the next release should have. Editable animations. I get that you can't edit rendered shit. Add controls like those in premier pro to enable the edits."
+**The owner, Nov 27:** "Yes that's what the next release should have. Editable animations. I get that you can't edit rendered shit. Add controls like those in premier pro to enable the edits."
 
 A rendered MP4 is pixels; its text, moves and 3D can't be edited. So animated shots stay **live Blender scenes** in the film, and Reelwright edits those scenes and renders them again.
 
@@ -51,7 +51,7 @@ Blender runs headless: `blender -b shots/x.blend --python bridge.py -- <command>
 4. Set up Blender when it's missing (pinned component, or the user's own install).
 5. The guide change, so chats build editable shots.
 
-## Interactive editing (Ben: "Figured it would be more interactive")
+## Interactive editing (the owner: "Figured it would be more interactive")
 
 A form that re-renders after every change isn't After Effects. The editor works in the viewer:
 
@@ -62,7 +62,7 @@ A form that re-renders after every change isn't After Effects. The editor works 
   - `move`: puts a layer's center at a point of the frame, at its depth from the camera, and keyframes it if it's animated.
   - `edits`: the same edits as `shots.py`, in memory.
   - `save`.
-  - Measured on AntonPC (bpy 4.5, RTX 4090): 0.7 s to open, 14 s for the first frame (shader compile, once), then 0.6–0.7 s per frame at 960 px. Outlines take 1 ms, a move is exact and instant, a 48-point path takes 3 ms.
+  - Measured on the build PC (bpy 4.5, RTX 4090): 0.7 s to open, 14 s for the first frame (shader compile, once), then 0.6–0.7 s per frame at 960 px. Outlines take 1 ms, a move is exact and instant, a 48-point path takes 3 ms.
 - **Studio (next):**
   - The Rust side keeps one live process per shot (like `live.rs`). The viewer shows the latest frame, rendered at a smaller size while dragging.
   - Click a layer's outline to select it. Drag it to move. Corner handles scale it; a handle above it rotates it.

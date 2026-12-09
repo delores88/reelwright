@@ -1,6 +1,6 @@
 # The first film, end to end: the contract between the pieces
 
-**Goal:** on Ben's laptop, one command turns a short brief into a narrated, animated film file, with no Python and no Node at run time. Then one line of the script is changed, and only the affected parts are redone.
+**Goal:** on the owner's laptop, one command turns a short brief into a narrated, animated film file, with no Python and no Node at run time. Then one line of the script is changed, and only the affected parts are redone.
 
 This is the "first target" in `ROADMAP.md`. Every piece below already exists on its own; this document fixes how they fit together, so three builders can work at once without guessing.
 
@@ -79,7 +79,7 @@ Shared rules for every command:
 1. A three-scene brief becomes `out/film.mp4`, 1080p60, with narration, in one command.
 2. One sentence in `script.json` is edited by hand and the command is run again: only that sentence is voiced again and only its scene is rendered again, and the report shows the other work as skipped.
 3. The run is killed during rendering and started again: it finishes without redoing completed scenes.
-4. Ben watches the film. That is the real test.
+4. The owner watches the film. That is the real test.
 
 ## Not in the slice
 Music and sound effects, word-level timing (sentence-level is enough here), 3D shots, the storyboard screen, takes checked for delivery, pronunciation entries, and 4K. Each is added after the slice works.

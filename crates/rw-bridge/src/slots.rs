@@ -1,6 +1,6 @@
 //! Per-GPU slot locks with a VRAM budget.
 //!
-//! The pattern is `anton_run.py` (the author's earlier explainer tooling, October
+//! The pattern is the build PC's render script (the author's earlier explainer tooling, October
 //! 2026): a slot is an entry on this computer's disk, a heartbeat keeps it
 //! fresh, and a slot nobody has touched for five minutes is stale and can be
 //! taken. That script counted three slots for one GPU; here each slot also

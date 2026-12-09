@@ -1,6 +1,6 @@
 # Reelwright brand: Reel Bloom, final package
 
-Polished from the tile Ben chose on 2026-11-24 (`brand/concepts/r2-b1`, see `brand/CHOSEN.md`). Same design: a film reel seen front-on, a cyan-to-blue neon rim, six openings lit like a painter's wheel, a warm cream play triangle as the hub, one glint, on deep navy. **Start with `board.png`.**
+Polished from the tile the owner chose on 2026-11-24 (`brand/concepts/r2-b1`, see `brand/CHOSEN.md`). Same design: a film reel seen front-on, a cyan-to-blue neon rim, six openings lit like a painter's wheel, a warm cream play triangle as the hub, one glint, on deep navy. **Start with `board.png`.**
 
 ## Files
 
@@ -32,7 +32,7 @@ Polished from the tile Ben chose on 2026-11-24 (`brand/concepts/r2-b1`, see `bra
 | Text | `#f3f6ff`, muted `#a3b3dc`, faint `#6f80ad` |
 | Status (separate tokens) | success `#34d17f`, warning `#ffd84a`, error `#ff7a2f` |
 
-No red anywhere. That includes the error colour, which is a hot orange; if the app needs a conventional red for errors, that is Ben's call to make.
+No red anywhere. That includes the error colour, which is a hot orange; if the app needs a conventional red for errors, that is the owner's call to make.
 
 ## What changed from the chosen tile
 
