@@ -61,6 +61,20 @@ class BuildGuard(unittest.TestCase):
             self.assertNotIn("built", out.stdout)
             self.assertIn("RW_BUILD_GUARD names", out.stderr)
 
+    def test_the_release_scripts_name_their_sibling_scripts_exactly(self):
+        # package.ps1 once dot-sourced the guard through a path whose backslash-b had become a backspace
+        # character, so packaging stopped before it began. No release script may hold a control character,
+        # and every sibling script one names through $PSScriptRoot must exist.
+        import re
+        control = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+        sibling = re.compile(r"\$PSScriptRoot\\([\w.-]+\.ps1)")
+        for script in sorted(HERE.glob("*.ps1")):
+            data = script.read_bytes()
+            self.assertIsNone(control.search(data), f"{script.name} holds a control character")
+            for name in sibling.findall(data.decode("utf-8")):
+                self.assertTrue((HERE / name).is_file(), f"{script.name} names {name}, which is not there")
+        self.assertIn('. "$PSScriptRoot\\build-guard.ps1"', (HERE / "package.ps1").read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

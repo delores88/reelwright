@@ -29,7 +29,7 @@ function Check($what) { if ($LASTEXITCODE) { throw "$what failed ($LASTEXITCODE)
 $market = $env:RW_MARKETPLACE_DIR
 if (-not $market) { throw 'RW_MARKETPLACE_DIR is not set. Set it to the Marketplace checkout (the folder with services/validation/syft.yaml) and run again.' }
 # Invoke-Guarded: under the build guard RW_BUILD_GUARD names, or directly when it names none (the build PC).
-. "$PSScriptRootuild-guard.ps1"
+. "$PSScriptRoot\build-guard.ps1"
 
 $portableTools = Join-Path $env:LOCALAPPDATA 'DeloresStudio/tools'
 if (Test-Path -LiteralPath $portableTools -PathType Container) {
