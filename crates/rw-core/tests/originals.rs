@@ -95,7 +95,6 @@ fn an_original_arrives_read_only_with_a_second_name_and_ordinary_writes_and_dele
 
     // What a chat's tools do that respect the flag.
     assert!(fs::write(&asset, b"overwritten").is_err(), "a write over it");
-    assert!(fs::remove_file(&asset).is_err(), "Rust's remove_file");
     let _ = Command::new("cmd.exe").args(["/d", "/c", "del"]).arg(&asset).output()?;
     let _ = Command::new("powershell.exe").args(["-NoProfile", "-Command", "Remove-Item -LiteralPath $args[0]"]).arg(&asset).output()?;
     let _ = Command::new("powershell.exe").args(["-NoProfile", "-Command", "Set-Content -LiteralPath $args[0] -Value x"]).arg(&asset).output()?;
@@ -109,7 +108,8 @@ fn a_deleted_original_is_put_back_and_one_let_go_frees_its_second_name() -> Resu
     let f = Film::new()?;
     f.add("take.wav", b"the user's take")?;
     let id = rw(&f.film, "index", &[])?["index"]["assets"][0]["id"].clone();
-    force_delete(&f.asset("take.wav"))?;
+    // Rust's remove_file (Codex's patch tool) deletes a read-only file: only the name goes.
+    fs::remove_file(f.asset("take.wav"))?;
     let now = rw(&f.film, "index", &[])?;
     assert_eq!(now["index"]["assets"], json!([]));
     assert_eq!(now["originals"], json!([{ "file": "assets/take.wav", "state": "deleted", "size": 15 }]));
@@ -138,7 +138,6 @@ fn a_replaced_original_comes_back_and_the_other_file_stays_beside_it() -> Result
     force_delete(&f.asset("take.wav"))?;
     fs::write(f.asset("take.wav"), b"the chat's version")?;
     assert_eq!(f.originals()?, json!([{ "file": "assets/take.wav", "state": "changed", "size": 15 }]));
-    // Let it go is refused only while the original is still in place; here it isn't, so keep it.
     let back = rw(&f.film, "restore", &["--file", "assets/take.wav"])?;
     assert_eq!(fs::read(f.asset("take.wav"))?, b"the user's take");
     assert_eq!(fs::read(f.asset("take (changed).wav"))?, b"the chat's version");

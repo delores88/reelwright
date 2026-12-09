@@ -95,9 +95,17 @@ fn delete_name(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// True when the folder sits inside a OneDrive folder (as rw_studio::location says it).
+/// True when the folder sits inside a OneDrive folder (as rw_studio::location says it). The
+/// film's folder comes canonical (`\\?\C:\...`); the environment's roots don't.
 fn in_onedrive(path: &Path) -> bool {
-    let lower = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    let lower = |p: &Path| {
+        let s = p.to_string_lossy().replace('/', "\\");
+        let s = match s.strip_prefix(r"\\?\UNC\") {
+            Some(unc) => format!(r"\\{unc}"),
+            None => s.strip_prefix(r"\\?\").unwrap_or(&s).to_owned(),
+        };
+        s.trim_end_matches('\\').to_lowercase()
+    };
     let here = lower(path);
     for var in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
         if let Some(root) = std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()) {
