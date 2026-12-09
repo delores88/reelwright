@@ -124,14 +124,28 @@ fn on_screen(frames: &[f64], start: f64, end: f64, mixed: bool, frame: f64) -> O
 /// When the source's frames start around timed blur boxes, for [`blur`]: from a second before
 /// the first box to 1.5 s after the last, in seconds from the file's start as `-ss` counts them,
 /// sorted. Read from the file's packets, so nothing is decoded. Empty if they can't be read
-/// (the boxes then reach back by the frame rate).
+/// (the boxes then reach back two frames or more).
 pub fn frame_times(ffmpeg: &Path, input: &Path, boxes: &[BlurBox]) -> Vec<f64> {
     let timed: Vec<&BlurBox> = boxes.iter().filter(|b| b.start.is_finite() && b.end.is_finite() && b.end > b.start + 1e-3).collect();
     if timed.is_empty() {
         return Vec::new();
     }
-    let lo = (timed.iter().map(|b| b.start).fold(f64::INFINITY, f64::min) - 1.0).max(0.0);
+    let lo = timed.iter().map(|b| b.start).fold(f64::INFINITY, f64::min) - 1.0;
     let hi = timed.iter().map(|b| b.end).fold(f64::NEG_INFINITY, f64::max) + 2.0;
+    frames_between(ffmpeg, input, lo, hi)
+}
+
+/// The start of the source frame on screen at `at` seconds (from the file's start, as `-ss`
+/// counts them): the last frame starting by then, or up to half a millisecond after (an In
+/// typed to the millisecond). None if the frames there can't be read.
+pub fn frame_start(ffmpeg: &Path, input: &Path, at: f64) -> Option<f64> {
+    frames_between(ffmpeg, input, at - 1.0, at + 1.0).into_iter().rev().find(|t| *t < at + 0.0005)
+}
+
+/// When the source's frames start from the frame on screen at `lo` seconds to half a second
+/// before `hi`, sorted (see [`frame_times`]).
+fn frames_between(ffmpeg: &Path, input: &Path, lo: f64, hi: f64) -> Vec<f64> {
+    let lo = lo.max(0.0);
     let read = |from: f64| -> Vec<f64> {
         // `-copyts -start_at_zero` keeps the times from the file's start; the copy starts at
         // the key frame before `from`, so the frame on screen there is in it.

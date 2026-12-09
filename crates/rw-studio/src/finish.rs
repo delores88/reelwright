@@ -582,6 +582,17 @@ pub fn prune_motion(film: &Path, keep: &[PathBuf]) {
 /// `prepare`, with the stabilizing measurement read from `frames`.
 pub fn prepare_frames(ffmpeg: &Path, film: &Path, input: &Path, p: &Probe, e: &mut Edits, frames: Frames, mut progress: impl FnMut(u8)) -> Result<()> {
     use crate::effects::{gpu, has_filter, motion};
+    // Finish's In is where the playhead stopped (or the chat put it), inside the frame on screen
+    // there. ffmpeg's seek keeps only the frames starting at or after it, so the save lost that
+    // frame and ran a frame early from then on. In moves back to the frame's start, and the
+    // save, its stabilize measurement and its blur boxes all count from there.
+    if matches!(frames, Frames::Seek) {
+        if let Some(at) = e.start.filter(|s| s.is_finite() && *s > 0.0) {
+            if let Some(t) = motion::frame_start(ffmpeg, input, at) {
+                e.start = Some(t.max(0.0));
+            }
+        }
+    }
     e.ready.look_lut = match &e.color.lut {
         Some(rel) => Some(crate::effects::color::find_lut(film, rel)?),
         None => None,
