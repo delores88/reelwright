@@ -304,3 +304,71 @@ fn real_tools_against_a_real_clip() -> Result<()> {
     }
     Ok(())
 }
+
+/// A put-back by copy (the Recycle Bin still holds the original) of a large file, stopped part way, as the Studio
+/// stops an engine that goes quiet: nothing is left in assets/ (the copy is staged in the film's folder and named
+/// there only once checked), the original and its second name are as they were, the next read of the folder clears
+/// the staged copy, and Put back then works.
+#[test]
+#[ignore = "writes about 3 GB"]
+fn a_put_back_stopped_part_way_leaves_nothing_in_assets_and_the_next_read_clears_its_staged_copy() -> Result<()> {
+    let f = Film::new()?;
+    let from = f.root.join("from");
+    fs::create_dir_all(&from)?;
+    let bytes = 900u64 << 20;
+    // A file of zeros, made without writing them.
+    fs::File::create(from.join("long-take.mov"))?.set_len(bytes)?;
+    rw(&f.film, "add", &[from.join("long-take.mov").to_str().unwrap()])?;
+    let recycled = f.root.join("$R0001.mov");
+    fs::rename(f.asset("long-take.mov"), &recycled)?;
+    let in_assets = || -> Vec<String> {
+        fs::read_dir(f.film.join("assets"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.eq_ignore_ascii_case("!directory-anchor"))
+            .collect()
+    };
+    let staged = || -> Vec<PathBuf> {
+        fs::read_dir(&f.film)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".rw-asset-copy-"))
+            .map(|e| e.path())
+            .collect()
+    };
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rw"))
+        .args(["assets", "restore"])
+        .arg(&f.film)
+        .args(["--file", "assets/long-take.mov"])
+        .stdout(std::process::Stdio::null())
+        .spawn()?;
+    // Stopped once its copy has begun, wherever that copy is made.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        ensure!(child.try_wait()?.is_none(), "the put-back ended before it could be stopped part way");
+        ensure!(std::time::Instant::now() < until, "no copy began");
+        let began = staged().iter().chain(in_assets().iter().map(|n| f.asset(n)).collect::<Vec<_>>().iter()).any(|p| fs::metadata(p).is_ok_and(|m| m.len() > 0));
+        if began {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    child.kill()?;
+    child.wait()?;
+    assert_eq!(in_assets(), Vec::<String>::new(), "a stopped put-back left this in assets/");
+    let left = staged();
+    assert_eq!(left.len(), 1, "{left:?}");
+    let partial = fs::metadata(&left[0])?.len();
+    assert_eq!(file_id(&f.kept("long-take.mov")).map(|k| k.2), Some(2), "the original's two names are as they were");
+    assert_eq!(f.originals()?, json!([{ "file": "assets/long-take.mov", "state": "deleted", "size": bytes }]));
+    assert_eq!(staged(), Vec::<PathBuf>::new(), "the next read left the stopped put-back's staged copy");
+    let back = rw(&f.film, "restore", &["--file", "assets/long-take.mov"])?;
+    assert_eq!(back["originals"], json!([]));
+    assert_eq!(in_assets(), ["long-take.mov"]);
+    assert_eq!(staged(), Vec::<PathBuf>::new());
+    println!("Stopped with {partial} of {bytes} bytes staged; nothing in assets/; the next read cleared it; put back again.");
+    Ok(())
+}

@@ -271,6 +271,58 @@ for (const theme of ["light", "dark"]) {
     }
   });
 
+  await check(`${theme}: Undo back to the edit the preview was made from: the note goes within 1 s and the preview plays on; Redo brings the note back`, async () => {
+    const { page, ctx, errors } = await open(theme);
+    try {
+      await preview(page, 1);
+      const r0 = await page.evaluate(() => window.__rwPreview.timelineRevision());
+      assert((await note(page)) === null, "the player says its preview is old while it is the current one");
+      await page.locator('[data-item="clip-2"]').click();
+      await page.keyboard.press("Delete");
+      await noteWithin(page, true, 1000, "clip-2 deleted by hand");
+      await page.locator(".edtl").focus();
+      await page.keyboard.press("Control+z");
+      await noteWithin(page, false, 1000, "Undo back to the edit the preview was made from");
+      // As the engine's Undo: the earlier file's bytes again, so its revision (their hash) again.
+      const r1 = await page.evaluate(() => window.__rwPreview.timelineRevision());
+      assert(r1 === r0, `after Undo the edit is at revision ${r1}, not the previewed ${r0}`);
+      assert(await page.locator('[data-item="clip-2"]').isVisible(), "Undo did not bring clip-2 back");
+      const v = await video(page);
+      assert(v.playing, "the preview stopped on Undo");
+      await page.keyboard.press("Control+y");
+      await noteWithin(page, true, 1000, "Redo of the delete");
+      assert(errors.length === 0, errors.join(" | "));
+      return `note gone within 1 s of Undo (revision ${r0} again) while the preview played at ${v.t.toFixed(2)} s; back on Redo`;
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await check(`${theme}: the chat's change undone in the Edit dock: the note goes within 1 s`, async () => {
+    const { page, ctx, errors } = await open(theme);
+    try {
+      await preview(page, 1);
+      const r0 = await page.evaluate(() => window.__rwPreview.timelineRevision());
+      await chatWrites(page, await edit(page, 2, 4), 2);
+      await noteWithin(page, true, 1000, "the chat's 4 s edit");
+      // The dock's own Undo button, a real click: the chat's change is Undo's newest step (the engine kept the edit
+      // from before it), so the button is there for it, not only Ctrl+Z.
+      const undoButton = page.locator('[data-dock="edit"] button[aria-label^="Undo (Ctrl+Z)"]');
+      await page.waitForTimeout(300);
+      assert(await undoButton.isEnabled(), "the Edit dock's Undo is disabled after the chat's change, though Ctrl+Z takes it back");
+      await undoButton.click({ timeout: 3000 });
+      await noteWithin(page, false, 1000, "Undo of the chat's change");
+      const r1 = await page.evaluate(() => window.__rwPreview.timelineRevision());
+      assert(r1 === r0, `after Undo the edit is at revision ${r1}, not the previewed ${r0}`);
+      const v = await video(page);
+      assert(v.playing, "the preview stopped on Undo");
+      assert(errors.length === 0, errors.join(" | "));
+      return `the chat's change undone: note gone within 1 s, revision ${r0} again, preview playing at ${v.t.toFixed(2)} s`;
+    } finally {
+      await ctx.close();
+    }
+  });
+
   await check(`${theme}: in the smallest window (960 x 1064) the note sits inside the stage, clear of the job, the scene's name and pinned notes, and its button takes a real click`, async () => {
     const { page, ctx, errors } = await open(theme, { width: 960, height: 1064 });
     try {

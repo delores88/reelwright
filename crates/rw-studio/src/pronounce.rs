@@ -273,7 +273,7 @@ pub fn clips(film: &Path) -> Vec<PathBuf> {
         .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()).is_some_and(|e| AUDIO.contains(&e.to_ascii_lowercase().as_str())))
         .filter_map(|p| Some((fs::metadata(&p).ok()?.modified().ok()?, p)))
         .collect();
-    list.sort_by(|a, b| b.0.cmp(&a.0));
+    list.sort_by_key(|p| std::cmp::Reverse(p.0));
     list.into_iter().map(|(_, p)| p).collect()
 }
 

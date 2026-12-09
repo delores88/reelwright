@@ -123,7 +123,7 @@ await check("a trim in the Edit dock reaches the Transcript panel, and the next 
   await page.mouse.down();
   for (let i = 1; i <= 12; i++) await page.mouse.move(x0 - (2 * pps * i) / 12, y);
   await page.mouse.up();
-  await page.waitForFunction((r) => window.__rwPreview.timelineRevision() > r, r0, { timeout: 5000 });
+  await page.waitForFunction((r) => window.__rwPreview.timelineRevision() !== r, r0, { timeout: 5000 });
   await page.waitForTimeout(150);
   const trimmed = await disk();
   const r1 = await rev();

@@ -56,7 +56,7 @@ const stems = () => page.locator("[data-stems]");
 /** The audio tracks of the edit on the pretend disk that have a clip in them. */
 const soundTracks = async () => ((await disk())?.tracks ?? []).filter((t) => t.kind === "audio" && t.items.some((i) => i.kind === "clip")).map((t) => t.name);
 async function changed(before) {
-  await page.waitForFunction((b) => window.__rwPreview.timelineRevision() > b, before, { timeout: 5000 });
+  await page.waitForFunction((b) => window.__rwPreview.timelineRevision() !== b, before, { timeout: 5000 });
 }
 async function shown() {
   await stems().waitFor({ state: "visible", timeout: 5000 });

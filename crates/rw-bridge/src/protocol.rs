@@ -648,11 +648,11 @@ mod tests {
         let mut edited = scene.clone();
         edited.sha256 = "cc".repeat(32);
         assert_ne!(digest, request_digest(&spec, &[edited, other.clone()]));
-        assert_ne!(digest, request_digest(&spec, &[scene.clone()]));
+        assert_ne!(digest, request_digest(&spec, std::slice::from_ref(&scene)));
         assert_ne!(digest, request_digest(&spec, &[]));
         let mut other = spec.clone();
         other.args.push("--frames".into());
-        assert_ne!(digest, request_digest(&other, &[scene.clone()]), "any change to the spec changes it");
+        assert_ne!(digest, request_digest(&other, std::slice::from_ref(&scene)), "any change to the spec changes it");
         let run = Request::Run {
             request_id: "render-1".into(),
             digest: digest.clone(),

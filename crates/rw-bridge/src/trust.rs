@@ -123,10 +123,10 @@ impl Drop for IdentityProbeFile {
 fn scanned_ed25519(text: &str) -> Option<String> {
     for line in text.lines().filter(|line| !line.trim_start().starts_with('#')) {
         let mut parts = line.split_whitespace();
-        if let (Some(_), Some("ssh-ed25519"), Some(blob)) = (parts.next(), parts.next(), parts.next()) {
-            if STANDARD.decode(blob).is_ok_and(|bytes| !bytes.is_empty()) {
-                return Some(blob.to_string());
-            }
+        if let (Some(_), Some("ssh-ed25519"), Some(blob)) = (parts.next(), parts.next(), parts.next())
+            && STANDARD.decode(blob).is_ok_and(|bytes| !bytes.is_empty())
+        {
+            return Some(blob.to_string());
         }
     }
     None

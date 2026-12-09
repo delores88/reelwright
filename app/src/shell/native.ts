@@ -6,7 +6,7 @@
 // Tooltips: any element's `title` becomes `data-tip` as it reaches the page (a MutationObserver),
 // so the browser has nothing to show; an icon-only control keeps an accessible name through
 // aria-label. The tooltip opens 500 ms after the pointer rests on the element, sits below it (above
-// near the window's bottom edge), and closes on leave, press, key, wheel or scroll.
+// near the window's bottom edge), and closes on leave, press, key, wheel, or a scroll that moves the element.
 
 const DELAY_MS = 500;
 
@@ -104,7 +104,17 @@ function installTooltips() {
     },
     true,
   );
-  for (const ev of ["pointerdown", "keydown", "wheel", "scroll", "blur"]) window.addEventListener(ev, hide, true);
+  for (const ev of ["pointerdown", "keydown", "wheel", "blur"]) window.addEventListener(ev, hide, true);
+  // A scroll closes the tooltip only when it moves its element: the page's own, or a list or pane the element is in.
+  // The chat scrolling itself to a new line (after Stop, say) leaves a tooltip elsewhere where it is (0.8.1).
+  window.addEventListener(
+    "scroll",
+    (e) => {
+      const moved = e.target;
+      if (owner && (moved === document || moved === window || (moved instanceof Node && moved.contains(owner)))) hide();
+    },
+    true,
+  );
 }
 
 function preventZoom() {

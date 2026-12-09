@@ -538,10 +538,62 @@ pub struct RecycleAsk {
     films: Vec<Named>,
 }
 
-/// Delete confirmations prepared and not yet answered, by token. The
+/// Delete confirmations prepared and not yet answered, by token, and the
+/// batches moving films now, each with the stop it checks between films. The
 /// confirmations stay here, so the click acts on exactly what was shown.
 #[derive(Default)]
-pub struct PendingRecycles(std::sync::Mutex<Vec<(String, Vec<library::RecycleConfirmation>)>>);
+pub struct PendingRecycles(std::sync::Mutex<Recycles>);
+
+#[derive(Default)]
+pub struct Recycles {
+    asked: Vec<(String, Vec<library::RecycleConfirmation>)>,
+    running: Vec<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    /// Answered with Keep it before their batch began (the newest few).
+    kept: Vec<String>,
+}
+
+enum Begun {
+    Run(Vec<library::RecycleConfirmation>, std::sync::Arc<std::sync::atomic::AtomicBool>),
+    /// Keep it reached the host before the affirmative button did: nothing moves.
+    Kept,
+}
+
+impl Recycles {
+    fn ask(&mut self, token: String, confirmations: Vec<library::RecycleConfirmation>) {
+        self.asked.push((token, confirmations));
+        // Only the newest few unanswered confirmations are kept.
+        let excess = self.asked.len().saturating_sub(8);
+        self.asked.drain(..excess);
+    }
+    /// The affirmative button: the confirmation is used up and its batch gets a stop.
+    fn begin(&mut self, token: &str) -> Option<Begun> {
+        if self.kept.iter().any(|t| t == token) {
+            return Some(Begun::Kept);
+        }
+        let at = self.asked.iter().position(|(t, _)| t == token)?;
+        let confirmations = self.asked.remove(at).1;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.running.push((token.to_owned(), stop.clone()));
+        Some(Begun::Run(confirmations, stop))
+    }
+    /// Keep it: a running batch is told to stop before its next film (0.8.1), though
+    /// its token is used up; an unanswered confirmation is forgotten. Says whether a
+    /// batch was running.
+    fn keep(&mut self, token: &str) -> bool {
+        if let Some((_, stop)) = self.running.iter().find(|(t, _)| t == token) {
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            return true;
+        }
+        self.asked.retain(|(t, _)| t != token);
+        self.kept.push(token.to_owned());
+        let excess = self.kept.len().saturating_sub(8);
+        self.kept.drain(..excess);
+        false
+    }
+    fn finish(&mut self, token: &str) {
+        self.running.retain(|(t, _)| t != token);
+    }
+}
 
 static RECYCLE_ASKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -561,11 +613,7 @@ pub async fn library_prepare_recycle(app: tauri::AppHandle, pending: tauri::Stat
     let confirmations = blocking(move || films.iter().map(|f| library::library_prepare_recycle(&root, &f.selection_id, std::path::Path::new(&f.path))).collect::<StudioResult<Vec<_>>>()).await?;
     let token = format!("recycle-{}-{}", std::process::id(), RECYCLE_ASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let films = confirmations.iter().map(|c| Named { name: c.name.clone(), path: library::display(&c.path) }).collect();
-    let mut list = pending.0.lock().map_err(|_| pending_lost())?;
-    list.push((token.clone(), confirmations));
-    // Only the newest few unanswered confirmations are kept.
-    let excess = list.len().saturating_sub(8);
-    list.drain(..excess);
+    pending.0.lock().map_err(|_| pending_lost())?.ask(token.clone(), confirmations);
     Ok(RecycleAsk { token, films })
 }
 
@@ -576,22 +624,24 @@ pub async fn library_prepare_recycle(app: tauri::AppHandle, pending: tauri::Stat
 /// A change Windows makes after that check stops the batch; the error says
 /// how many films went to the Recycle Bin first, and that the one being moved
 /// is not confirmed either way.
+/// Keep it while the batch runs (`library_recycle_cancel`) stops it before
+/// its next film: the error says how many went and that the rest stay.
 /// Returns how many went. The token is used up either way.
 #[tauri::command]
 pub async fn library_recycle_confirmed(app: tauri::AppHandle, pending: tauri::State<'_, PendingRecycles>, token: String) -> StudioResult<u32> {
     // Admitted before the confirmation is used up: a refusal leaves it pending.
     let permit = ADMISSION.enter(work::LIBRARY)?;
     let root = library_root(&app)?;
-    let confirmations = {
-        let mut list = pending.0.lock().map_err(|_| pending_lost())?;
-        let at = list.iter().position(|(t, _)| *t == token).ok_or_else(pending_lost)?;
-        list.remove(at).1
+    let begun = pending.0.lock().map_err(|_| pending_lost())?.begin(&token).ok_or_else(pending_lost)?;
+    let (confirmations, stop) = match begun {
+        Begun::Run(confirmations, stop) => (confirmations, stop),
+        Begun::Kept => return Err(StudioError::new("stopped", "Delete stopped", library::recycle_kept_words(0, 0), "")),
     };
-    blocking(move || {
+    let result = blocking(move || {
         // Held by this worker until the whole batch has moved or stopped.
         let _permit = permit;
         let total = confirmations.len();
-        match library::library_recycle_batch_confirmed(&root, &confirmations) {
+        match library::library_recycle_batch_confirmed(&root, &confirmations, &stop) {
             Ok(changes) => Ok(changes.len() as u32),
             Err(failure) => {
                 let e = failure.error;
@@ -607,20 +657,30 @@ pub async fn library_recycle_confirmed(app: tauri::AppHandle, pending: tauri::St
                         library::recycle_stopped_words(failure.completed.len(), total, &named(&failure.failed_selection_id), &e.detail),
                         "Refresh the Library and look in the Recycle Bin to see where each film is now.",
                     ),
+                    // Keep it, pressed while the films moved: whole films went, the rest stay.
+                    library::RecycleBatchPhase::Stopped => StudioError::new(
+                        "stopped",
+                        "Delete stopped",
+                        library::recycle_kept_words(failure.completed.len(), total),
+                        if failure.completed.is_empty() { "" } else { "You can put them back from the Recycle Bin until it is emptied." },
+                    ),
                 })
             }
         }
     })
-    .await
+    .await;
+    if let Ok(mut recycles) = pending.0.lock() {
+        recycles.finish(&token);
+    }
+    result
 }
 
-/// The confirmation was dismissed: forget it. Nothing is deleted.
+/// Keep it. Before the affirmative button: the confirmation is forgotten and
+/// nothing is deleted. While its batch runs (0.8.1): the batch stops before its
+/// next film, and the film being moved finishes. Returns whether a batch was running.
 #[tauri::command]
-pub async fn library_recycle_cancel(pending: tauri::State<'_, PendingRecycles>, token: String) -> StudioResult<()> {
-    if let Ok(mut list) = pending.0.lock() {
-        list.retain(|(t, _)| *t != token);
-    }
-    Ok(())
+pub async fn library_recycle_cancel(pending: tauri::State<'_, PendingRecycles>, token: String) -> StudioResult<bool> {
+    Ok(pending.0.lock().map(|mut recycles| recycles.keep(&token)).unwrap_or(false))
 }
 
 /// Films matching a search (name or project name), as their folder paths, best first.
@@ -884,6 +944,29 @@ mod tests {
         Arc, mpsc,
         atomic::{AtomicBool, Ordering},
     };
+
+    /// pp-recycle-stop (0.8.1): Keep it, pressed after the affirmative button has used up
+    /// the token, still reaches the running batch: it sets the stop that batch checks
+    /// between films. Keep it before the button forgets the confirmation, and a confirm
+    /// that reaches the host after it moves nothing.
+    #[test]
+    fn keep_it_reaches_a_running_delete_after_its_token_is_used() {
+        let mut recycles = Recycles::default();
+        recycles.ask("a".into(), Vec::new());
+        let Some(Begun::Run(_, stop)) = recycles.begin("a") else { panic!("the confirmed delete did not begin") };
+        assert!(recycles.asked.is_empty(), "the confirmation was not used up");
+        assert!(!stop.load(Ordering::SeqCst));
+        assert!(recycles.keep("a"), "Keep it did not find the running delete");
+        assert!(stop.load(Ordering::SeqCst), "Keep it did not set the running batch's stop");
+        assert!(recycles.begin("a").is_none(), "a used confirmation began a second batch");
+        recycles.finish("a");
+        assert!(!recycles.keep("a"), "a finished delete still counts as running");
+
+        recycles.ask("b".into(), Vec::new());
+        assert!(!recycles.keep("b"));
+        assert!(recycles.asked.is_empty(), "Keep it left the confirmation pending");
+        assert!(matches!(recycles.begin("b"), Some(Begun::Kept)), "a confirm after Keep it was not stopped");
+    }
 
     /// Codex review of d79eaca (P1): Library file work takes a permit before it
     /// starts and its worker holds it until the work has finished. While an

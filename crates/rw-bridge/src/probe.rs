@@ -115,8 +115,7 @@ pub fn sign_in(tools: &Tools, route: &Route, name: &str) -> Result<SignIn> {
     let hostname = text
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.contains("[Version "))
-        .next_back()
+        .rfind(|line| !line.is_empty() && !line.contains("[Version "))
         .map(|line| display_text(line, 64))
         .unwrap_or_default();
     Ok(SignIn {

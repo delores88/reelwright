@@ -23,8 +23,44 @@ import { lineLabel, loadOpinion, nameOf, opinion, otherOf, secondOpinionOn, setO
 
 /* ------------------------------------------------------------ status line */
 
-export const [notice, setNotice] = createSignal<{ text: string; tone: "info" | "stub" } | null>(null);
+/**
+ * The status bar's notice. Most go on a timer: 6 s, which reads about 90 characters at 15 a second, and 1 s more
+ * for each 15 past that; it waits while the pointer is on the notice. `stays`: "click", the result of a delete or a
+ * move the user asked for, stays until the next notice or a click anywhere; "next" (a playable preview being made)
+ * stays until the next notice.
+ */
+export type Notice = { text: string; tone: "info" | "stub"; stays?: "click" | "next" };
+export const [notice, setNotice] = createSignal<Notice | null>(null);
 let noticeTimer = 0;
+/** When the timed notice goes; how long it had left when the pointer came onto it; whether the pointer is on it. */
+let noticeEnds = 0;
+let noticeLeft = 0;
+let noticeHeld = false;
+/** How long a timed notice shows. */
+export const noticeMs = (text: string) => Math.max(6000, Math.round((text.length / 15) * 1000));
+function noticeAfter(ms: number) {
+  window.clearTimeout(noticeTimer);
+  noticeEnds = Date.now() + ms;
+  noticeTimer = window.setTimeout(clearNotice, ms);
+}
+function clearNotice() {
+  window.clearTimeout(noticeTimer);
+  // The notice's line goes with it, and with it the pointer's place on it.
+  noticeHeld = false;
+  setNotice(null);
+}
+/** The pointer came onto the notice (true) or left it: a timed notice waits while it is there, then gets what it had left (2 s at least). */
+export function holdNotice(on: boolean) {
+  noticeHeld = on;
+  const n = notice();
+  if (!n || n.stays) return;
+  if (on) {
+    window.clearTimeout(noticeTimer);
+    noticeLeft = Math.max(0, noticeEnds - Date.now());
+  } else noticeAfter(Math.max(2000, noticeLeft));
+}
+// A result that stays until a click goes with the next one, anywhere in the window.
+if (typeof document !== "undefined") document.addEventListener("pointerdown", () => notice()?.stays === "click" && clearNotice(), true);
 /** The status bar's recent notices, oldest first (Help > Send a report offers them, redacted). */
 export const recentNotices: { at: number; text: string }[] = [];
 // Footage and masters the player can't open play from a preview copy (0.6.0, rw_studio::playable).
@@ -36,17 +72,20 @@ if (inTauri()) {
       const name = e.payload.file.split("/").pop() ?? e.payload.file;
       const what = [CODECS[e.payload.codec ?? ""] ?? e.payload.codec, e.payload.pix_fmt?.includes("10") ? "10-bit" : null].filter(Boolean).join(" ");
       window.clearTimeout(noticeTimer);
-      setNotice({ text: `Making a playable preview of ${name}${what ? ` (${what})` : ""}. Edits and renders use the original.`, tone: "info" });
+      setNotice({ text: `Making a playable preview of ${name}${what ? ` (${what})` : ""}. Edits and renders use the original.`, tone: "info", stays: "next" });
     });
     void listen("preview-ready", () => tell("Preview ready. Edits and renders still use the original."));
   });
 }
-export function tell(text: string, tone: "info" | "stub" = "info") {
+export function tell(text: string, tone: "info" | "stub" = "info", stays?: "click") {
   recentNotices.push({ at: Date.now(), text });
   if (recentNotices.length > 40) recentNotices.splice(0, recentNotices.length - 40);
-  setNotice({ text, tone });
+  setNotice({ text, tone, stays });
   window.clearTimeout(noticeTimer);
-  noticeTimer = window.setTimeout(() => setNotice(null), 6000);
+  if (stays) return;
+  // Under the pointer it waits, and starts its time when the pointer leaves.
+  if (noticeHeld) noticeLeft = noticeMs(text);
+  else noticeAfter(noticeMs(text));
 }
 onStub(({ label, command }) => tell(`Not built yet: ${label} (${command})`, "stub"));
 onAttachWarning((text) => tell(text));
@@ -787,15 +826,21 @@ export interface Confirm {
   run: () => Promise<void>;
   /** Called when the confirmation is dismissed without the affirmative button. */
   cancel?: () => void;
+  /** What Keep it can still stop once `run` has started (0.8.1: a delete of several films, before its next
+   *  film). Without it Keep it can't close the dialog while `run` goes, or it would say "kept" over something
+   *  that still happens. `label` is the button's words then, `note` says what it stops, `stopping` what is
+   *  said once it was pressed, and `run` asks for the stop; `run` above then ends as the work did. */
+  stop?: { label: string; note: string; stopping: string; run: () => void };
 }
 export const [prompt, setPrompt] = createSignal<Prompt | null>(null);
 export const [confirm, setConfirm] = createSignal<Confirm | null>(null);
 export const [settingsOpen, setSettingsOpen] = createSignal(false);
 export const [location, setLocation] = createSignal<LibLocation | null>(null);
 
-async function afterOp(text: string) {
+/** `stays`: the result of a delete or a move the user asked for stays until a click or the next notice. */
+async function afterOp(text: string, stays?: "click") {
   await scan();
-  tell(text);
+  tell(text, "info", stays);
 }
 const fail = (e: unknown, fallback: string) => why(e, fallback);
 const projectPath = (id: string | null) => (id ? lib.data?.projects.find((p) => p.id === id)?.path ?? null : null);
@@ -867,9 +912,9 @@ export async function moveFilms(films: LibFilm[], project: string | null) {
     await studio.move(todo.map((f) => ({ selection_id: f.selection_id, path: f.path })), to ? { selection_id: to.selection_id, path: to.path } : null);
     const name = project ? lib.data?.projects.find((p) => p.id === project)?.name : null;
     if (todo.some((f) => f.path === film.path)) closeCurrentFilm();
-    await afterOp(`Moved ${todo.length === 1 ? `"${todo[0].name}"` : `${todo.length} films`} ${name ? `into ${name}` : "out of their project"}.`);
+    await afterOp(`Moved ${todo.length === 1 ? `"${todo[0].name}"` : `${todo.length} films`} ${name ? `into ${name}` : "out of their project"}.`, "click");
   } catch (e) {
-    tell(fail(e, "The films could not be moved."));
+    tell(fail(e, "The films could not be moved."), "info", "click");
     await scan();
   }
 }
@@ -914,15 +959,29 @@ export async function recycleFilms(films: LibFilm[]) {
       : `${names}: their folders go to the Windows Recycle Bin with everything in them: scripts, narration, renders and recordings.`,
     detail: "You can put them back from the Recycle Bin until it is emptied.",
     ok: one ? "Move to the Recycle Bin" : `Move ${shown.length} to the Recycle Bin`,
+    working: "Moving to the Recycle Bin…",
     cancel: () => void studio.recycleCancel(ask.token).catch(() => {}),
+    // The films go one at a time, and the host checks for a stop before each one: Keep it can stop the rest.
+    // With one film there is no next film to stop before, so Keep it stays locked while it moves.
+    stop: one
+      ? undefined
+      : {
+          label: "Keep the rest",
+          note: "They go one at a time. Keep the rest stops before the next film: the one being moved finishes, and the films after it stay in the Library.",
+          stopping: "Stopping before the next film. The one being moved finishes first.",
+          run: () => void studio.recycleCancel(ask.token).catch(() => {}),
+        },
     run: async () => {
       try {
         if (films.some((f) => f.path === film.path)) closeCurrentFilm();
         const n = await studio.recycleConfirmed(ask.token);
         setLib("selected", []);
-        await afterOp(`Moved ${n === 1 ? `"${shown[0].name}"` : `${n} films`} to the Recycle Bin.`);
+        await afterOp(`Moved ${n === 1 ? `"${shown[0].name}"` : `${n} films`} to the Recycle Bin.`, "click");
       } catch (e) {
-        tell(fail(e, "That could not be deleted."));
+        // A stopped delete also says how to get back the films that went (0.8.1): the card's fix, which fail() leaves out.
+        const err = e as { kind?: string; fix?: string } | null;
+        const back = err?.kind === "stopped" && err.fix ? ` ${err.fix}` : "";
+        tell(fail(e, "That could not be deleted.") + back, "info", "click");
         await scan();
       }
     },

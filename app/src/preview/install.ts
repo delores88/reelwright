@@ -585,7 +585,7 @@ export function installPreview() {
       return j.text;
     },
     /** The film engine's lock on a film's assets: hold each index read for a while, or refuse the next adds as busy. */
-    assetLock: (o: { holdReadMs?: number; holdAddMs?: number; refuseAdds?: number }) => trayp.assetLock(o),
+    assetLock: (o: Parameters<typeof trayp.assetLock>[0]) => trayp.assetLock(o),
     /** A chat deletes an original in assets/, or writes another file in its place (rw_core::originals). */
     outsideChange: (path: string, file: string, how: "deleted" | "changed") => trayp.outsideChange(path, file, how),
     /** Every timeline and transcript call with its answer, and the edit as it is now (preview/transcript.ts). */
@@ -602,6 +602,8 @@ export function installPreview() {
     replaceFilm: (path: string) => libOps.replace(path),
     pendingDeletes: () => libOps.pendingCount(),
     recycled: () => libOps.recycled(),
+    /** Each film of a delete takes this long to reach the Recycle Bin (0.8.1 checks: Keep the rest mid-batch). */
+    recycleHold: (ms: number) => libOps.recycleHold(ms),
     /** Every second-opinion Apply: the line, the review's revision and who suggested and applied it. */
     opinionApplies: () => structuredClone(opinionApplies),
     /** Every second opinion started: its film and whether it was asked with enabled true. */

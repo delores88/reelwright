@@ -221,7 +221,7 @@ fn main() {
             request_id: format!("e2e-{}", std::process::id()),
             provider: "codex".into(),
             text: "In one short sentence: what is the store's name in the attached note, and what year did it open?".into(),
-            options: director::SessionOptions { model: Some(model.id.clone()), effort: Some("low".into()).filter(|_| model.efforts.iter().any(|e| e.id == "low")), behavior: "ask_before_large_changes".into() },
+            options: director::SessionOptions { model: Some(model.id.clone()), effort: model.efforts.iter().any(|e| e.id == "low").then_some("low".into()), behavior: "ask_before_large_changes".into() },
             attachments: vec![note.clone()],
         };
         let turn = director::director_send(&d2, send, move |e| ev.lock().unwrap().push(e));
@@ -257,7 +257,7 @@ fn main() {
         json!({"rename": {"from": f1.path, "to": new_path, "old_folder_gone": !Path::new(&f1.path).exists(), "new_folder_exists": Path::new(&new_path).is_dir(), "scan_lists_it": scan_has_new,
                           "search_renamed": search, "recents": recents},
                "recycle": {"film": scratch.path, "ok": recycled.as_ref().ok(), "error": recycled.as_ref().err().map(|e| &e.title), "folder_gone": !Path::new(&scratch.path).exists(),
-                           "in_recycle_bin": bin.iter().any(|n| *n == scratch_name), "scan_lists_it": library::scan(&root).map(|l| l.films.iter().any(|f| f.path == scratch.path)).unwrap_or(true)},
+                           "in_recycle_bin": bin.contains(&scratch_name), "scan_lists_it": library::scan(&root).map(|l| l.films.iter().any(|f| f.path == scratch.path)).unwrap_or(true)},
                "seconds": t.elapsed().as_secs_f64()}),
     );
 

@@ -19,7 +19,7 @@ pub use crate::library_ops::{
     FilmChange, library_archive, library_duplicate, library_make_short, library_move,
     library_recents, library_recycle, library_recycle_confirmed, library_prepare_recycle, RecycleConfirmation,
     library_rename, library_restore, library_search, library_move_selected, library_rename_selected,
-    library_archive_selected, library_restore_selected, library_recycle_batch_confirmed, RecycleBatchFailure, RecycleBatchPhase, recycle_stopped_words,
+    library_archive_selected, library_restore_selected, library_recycle_batch_confirmed, RecycleBatchFailure, RecycleBatchPhase, recycle_kept_words, recycle_stopped_words,
 };
 pub use studio_library::Filter as SearchFilter;
 
@@ -505,7 +505,7 @@ fn media(dir: &Path, extensions: &[&str]) -> Vec<Media> {
             path: display(&p),
         })
         .collect();
-    out.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    out.sort_by_key(|f| std::cmp::Reverse(f.modified_ms));
     out
 }
 

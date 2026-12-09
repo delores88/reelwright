@@ -221,17 +221,23 @@ pub fn bypass_accepted() -> bool {
         || read(home().join(".claude.json"))["bypassPermissionsModeAccepted"] == true
 }
 
+/// The keys a person presses to leave Claude Code: Escape (out of whatever prompt is open), then
+/// /exit and Enter, with `pause` between them so each lands on its own.
+fn type_exit(input: &mut impl Write, pause: Duration) {
+    let _ = input.write_all(b"\x1b");
+    let _ = input.flush();
+    std::thread::sleep(pause);
+    let _ = input.write_all(b"/exit");
+    let _ = input.flush();
+    std::thread::sleep(pause);
+    let _ = input.write_all(b"\r");
+    let _ = input.flush();
+}
+
 /// Leave Claude Code the way a person would (/exit), so its Remote Control session ends cleanly;
 /// stop it outright if it hasn't left within a few seconds.
 fn quit(c: &mut Chat) {
-    let _ = c.input.write_all(b"");
-    let _ = c.input.flush();
-    std::thread::sleep(Duration::from_millis(250));
-    let _ = c.input.write_all(b"/exit");
-    let _ = c.input.flush();
-    std::thread::sleep(Duration::from_millis(250));
-    let _ = c.input.write_all(b"\r");
-    let _ = c.input.flush();
+    type_exit(&mut c.input, Duration::from_millis(250));
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(4) {
         if !alive(c) {
@@ -248,9 +254,10 @@ pub fn close_all() {
     let handles: Vec<_> = all
         .into_iter()
         .map(|e| {
-            std::thread::spawn(move || match e.chat.try_lock() {
-                Ok(mut c) => quit(&mut c),
-                Err(_) => {}
+            std::thread::spawn(move || {
+                if let Ok(mut c) = e.chat.try_lock() {
+                    quit(&mut c);
+                }
             })
         })
         .collect();
@@ -530,6 +537,13 @@ pub fn turn(s: &Start, prompt: &str, stopped: &dyn Fn() -> bool, event: &mut dyn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaving_presses_escape_then_types_exit() {
+        let mut keys = Vec::new();
+        type_exit(&mut keys, Duration::ZERO);
+        assert_eq!(keys, [&[0x1b][..], b"/exit", b"\r"].concat());
+    }
 
     #[test]
     fn reads_the_terminal() {

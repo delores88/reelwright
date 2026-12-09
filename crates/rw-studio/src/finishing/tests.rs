@@ -25,7 +25,7 @@ fn toolkit_exposes_real_paths_and_keeps_optional_programs_independent() {
     assert_eq!(kit.env["RW_BLENDER_EXE"], kit.commands["blender_render"][0]);
     assert!(kit.blender_download_url.is_none());
     assert_eq!(
-        kit.commands.get("narrate_with_charlotte").is_some(),
+        kit.commands.contains_key("narrate_with_charlotte"),
         ["voice", "weights", "anchor"]
             .into_iter()
             .all(|key| kit.tools.contains_key(key))

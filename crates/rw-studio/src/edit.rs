@@ -180,16 +180,13 @@ pub fn approve_reviewed(
     reviewed_script_sha256: &str,
 ) -> Result<Approved> {
     let g = script::gate(film);
-    match g.state {
-        "none" => {
-            return Err(StudioError::new(
-                "script",
-                "There is no script yet",
-                "The writer has not finished a script for this film.",
-                "Make the film; it stops here when the script is ready.",
-            ));
-        }
-        _ => {}
+    if g.state == "none" {
+        return Err(StudioError::new(
+            "script",
+            "There is no script yet",
+            "The writer has not finished a script for this film.",
+            "Make the film; it stops here when the script is ready.",
+        ));
     }
     if g.brief_changed {
         return Err(StudioError::new(
@@ -363,10 +360,10 @@ pub fn presented(rw: &Path, film: &Path, stage: ReviewStage) -> Result<Presented
 }
 
 fn presented_from(stage: ReviewStage, success: bool, row: &Value) -> Result<Presented> {
-    if success && row["ok"] == true && row["stage"] == stage.id() {
-        if let Some(revision) = row["revision"].as_str() {
-            return Ok(Presented { stage, revision: revision.to_owned(), approved: row["approved"] == true, content: row["content"].clone() });
-        }
+    if success && row["ok"] == true && row["stage"] == stage.id()
+        && let Some(revision) = row["revision"].as_str()
+    {
+        return Ok(Presented { stage, revision: revision.to_owned(), approved: row["approved"] == true, content: row["content"].clone() });
     }
     Err(stage_error(stage, row["message"].as_str().unwrap_or("rw film review gave no answer")))
 }
