@@ -5,7 +5,8 @@
 // it back and says so). Trim, Save as, Mute and the layers are in the file the same way; "Back to the
 // original" on an AI mark makes the original the user's; the pin's "Let the AI set this" takes the
 // path off the list; a file the chat broke is said, the values stay, and the next change writes a
-// good one. Run in both themes:
+// good one. A chat file with no set_by_hand releases nothing; a removed file and one held open are
+// said plainly; log footage the app converted has no AI mark. Run in both themes:
 //   RW_PREVIEW_URL=http://127.0.0.1:1517/ RW_THEME=dark node tests/finishfile.e2e.mjs
 //   RW_PREVIEW_URL=http://127.0.0.1:1517/ RW_THEME=light node tests/finishfile.e2e.mjs
 import { createRequire } from "node:module";
@@ -198,6 +199,63 @@ await check("10. playing the clip again reads the file back: the values, pins an
   assert((await page.locator('select[aria-label="Format of the new version"]').first().inputValue()) === "prores_hq", "Save as didn't come back");
   await look.screenshot({ path: join(SHOTS, `finishfile-reread-${THEME}.png`) });
   return `${f0.set_by_hand.length} values set by hand shown with pins`;
+});
+
+await check("11. the chat's file with only what it set and no set_by_hand: the user's values and pins stay", async () => {
+  const f0 = await file();
+  const by = await page.evaluate(() => window.__rwPreview.chatWritesFinishRaw({ warmth: 0.3 }));
+  const f = await file();
+  assert(JSON.stringify(hand(f)) === JSON.stringify(hand(f0)), `the list changed: ${JSON.stringify(hand(f0))} -> ${JSON.stringify(hand(f))}`);
+  assert(f.saturation === f0.saturation && f.format === "prores_hq" && f.layers.length === 1 && f.mute === true && f.contrast === f0.contrast && f.warmth === 0.3, `values: ${JSON.stringify([f.saturation, f.format, f.layers.length, f.mute, f.contrast, f.warmth])}`);
+  assert(!by.released.length, `released: ${JSON.stringify(by.released)}`);
+  await page.locator('[data-session-look] [data-byai="warmth"]').first().waitFor({ timeout: 3000 });
+  assert(Math.abs(Number(await slider(look, "Saturation").inputValue()) - f0.saturation) < 1e-6, "the dock lost the user's Saturation");
+  await page.locator('[data-session-look] [data-byhand="saturation"]').first().waitFor({ timeout: 3000 });
+  return `${hand(f).length} pins kept; Warmth 0.3 is the chat's (AI mark)`;
+});
+
+await check("12. the chat removes the file while the clip plays: said in the dock, the values stay, the next change writes them all back", async () => {
+  const f0 = await file();
+  await page.evaluate(() => window.__rwPreview.chatRemovesFinish());
+  await page.waitForSelector('[data-finish-unreadable="gone"]', { timeout: 3000 });
+  const note = page.locator('[data-finish-unreadable="gone"]').first();
+  const text = (await note.innerText()).trim();
+  assert(/was removed/.test(text) && /values from before stay/.test(text), text);
+  assert(notRed(await note.evaluate((e) => getComputedStyle(e).color)), "the note is red");
+  assert((await file()) === null, "the file is still there");
+  assert(Math.abs(Number(await slider(look, "Saturation").inputValue()) - f0.saturation) < 1e-6, "the values changed when the file went");
+  await look.screenshot({ path: join(SHOTS, `finishfile-removed-${THEME}.png`) });
+  await slide(slider(look, "Saturation"), 0.25);
+  const f = await fileWhen((f) => f !== null, "the next change didn't write the file");
+  assert(f.saturation !== f0.saturation && f.format === "prores_hq" && f.layers.length === 1 && f.contrast === f0.contrast && f.warmth === 0.3, `values lost: ${JSON.stringify([f.saturation, f.format, f.layers.length, f.contrast, f.warmth])}`);
+  assert(hand(f0).every((p) => hand(f).includes(p)), `pins lost: ${JSON.stringify(hand(f0))} -> ${JSON.stringify(hand(f))}`);
+  await page.waitForFunction(() => !document.querySelector("[data-finish-unreadable]"), null, { timeout: 3000 });
+  return `${text.replace(/\s+/g, " ")} Then Saturation ${f.saturation.toFixed(2)} and every other value written`;
+});
+
+await check("13. the chat holds the file open: the dock says so plainly and saves the change once it's let go", async () => {
+  const s0 = (await file()).saturation;
+  await page.evaluate(() => window.__rwPreview.chatHoldsFinish(1500));
+  await slide(slider(look, "Saturation"), 0.75);
+  await page.waitForSelector(".fnote2", { timeout: 4000 });
+  const said = (await page.locator(".fnote2").first().innerText()).trim();
+  assert(/Another program has the file open/.test(said) && !/folder/.test(said), said);
+  const f = await fileWhen((f) => f && f.saturation !== s0, "the change wasn't saved once the file was let go");
+  await look.screenshot({ path: join(SHOTS, `finishfile-held-${THEME}.png`) });
+  return `"${said.replace(/\s+/g, " ").slice(0, 70)}…", then Saturation ${f.saturation.toFixed(2)} saved`;
+});
+
+await check("14. log footage the app converted from its camera file has no AI mark", async () => {
+  const p2 = await context.newPage();
+  p2.on("pageerror", (e) => errors.push(String(e)));
+  await p2.goto(URL0 + "?clip=1&chats=1&camlog=1");
+  await p2.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await p2.waitForFunction(() => document.querySelector('select[aria-label="Log footage"]')?.value === "slog3_cine", null, { timeout: 8000 });
+  await p2.waitForTimeout(500);
+  const marks = await p2.locator('[data-byai="log"]').count();
+  assert(marks === 0, `Log footage shows ${marks} AI mark(s)`);
+  await p2.close();
+  return "Log footage slog3_cine from the camera file, no AI mark";
 });
 
 console.log(`errors: ${errors.length ? errors.join(" | ") : "none"}`);

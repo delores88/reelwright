@@ -14,7 +14,7 @@ import { DockPin } from "./Pin";
 import { inClip, liveLook, onEdit, renderedLook, target } from "../state/clipfx";
 import { previewStale } from "../state/edit";
 import { sessionClip } from "./player-state";
-import { finishKept, finishUnreadable, type FinishPart } from "../state/finishfile";
+import { finishKept, finishTrouble, type FinishPart } from "../state/finishfile";
 import { finishFileOf } from "../engine/finishfile";
 import { I } from "../ui/icons";
 
@@ -138,7 +138,7 @@ export function FinishBar() {
 function FinishFileNotes(props: { part: FinishPart }) {
   const mine = () => finishKept().filter((k) => k.part === props.part);
   return (
-    <Show when={!onEdit() && (mine().length || finishUnreadable())}>
+    <Show when={!onEdit() && (mine().length || finishTrouble())}>
       <div class="kepts" data-finish-kept={props.part}>
         <For each={mine()}>
           {(t) => (
@@ -148,11 +148,15 @@ function FinishFileNotes(props: { part: FinishPart }) {
             </div>
           )}
         </For>
-        <Show when={finishUnreadable()}>
-          <div class="faint kept" role="status" data-finish-unreadable>
-            <I n="file" s="xs" />
-            <span title={finishFileOf(sessionClip()?.path ?? "")}>The chat's settings file for this clip can't be read, so the values from before stay. Your next change saves a good one.</span>
-          </div>
+        <Show when={finishTrouble()}>
+          {(t) => (
+            <div class="faint kept" role="status" data-finish-unreadable={t().kind}>
+              <I n="file" s="xs" />
+              <span title={finishFileOf(sessionClip()?.path ?? "")}>
+                {t().kind === "gone" ? "The chat's settings file for this clip was removed" : "The chat's settings file for this clip can't be read"}, so the values from before stay. Your next change saves them.
+              </span>
+            </div>
+          )}
         </Show>
       </div>
     </Show>

@@ -765,6 +765,43 @@ mod by_hand_cases {
         &v["tracks"][0]["items"][i]
     }
 
+    /// 0.9.0 review: the chat changes c2's Clean up and keeps the edit open (a reader that doesn't
+    /// let it be replaced). Let go within a second, the put-back waits for it; held on, the user is
+    /// told plainly, and the next look puts it back once it's let go (before, never).
+    #[cfg(windows)]
+    #[test]
+    fn a_put_back_over_an_edit_the_chat_holds_open_is_tried_again() {
+        let f = Film::new(&base());
+        let path = f.dir().join(FILE);
+        f.chat_edits(None, |v| v["tracks"][0]["items"][1]["effects"]["audio"]["cleanup"] = json!(0.35));
+        let held = crate::replace::tests::hold(&path);
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        });
+        let o = outside_change(f.dir()).expect("seen");
+        release.join().unwrap();
+        assert_eq!(item(&f.disk(), 1)["effects"]["audio"]["cleanup"], json!(1), "{:?}", o.by_hand);
+        // Held on past the retry.
+        f.chat_edits(None, |v| v["tracks"][0]["items"][1]["effects"]["exposure"] = json!(0.9));
+        let held = crate::replace::tests::hold(&path);
+        let o = outside_change(f.dir()).expect("said");
+        let [nk] = o.by_hand.not_kept.as_slice() else { panic!("{:?}", o.by_hand) };
+        assert!(nk.why.contains("another program has it open") && !nk.why.contains("folder"), "{}", nk.why);
+        assert!(outside_change(f.dir()).is_none(), "said again while still held");
+        drop(held);
+        let o = outside_change(f.dir()).expect("tried again once let go");
+        assert!(o.by_hand.kept.iter().any(|k| k.item == "c2" && k.field == "exposure"), "{:?}", o.by_hand);
+        assert_eq!(item(&f.disk(), 1)["effects"]["exposure"], json!(0.2));
+        // The user's save over a held edit says so plainly.
+        let opened = load(f.dir()).unwrap();
+        let _held = crate::replace::tests::hold(&path);
+        let mut user = f.disk();
+        user["tracks"][0]["items"][1]["effects"]["warmth"] = json!(0.1);
+        let e = save(f.dir(), &parse(&serde_json::to_vec(&user).unwrap()).unwrap(), &opened.revision).unwrap_err();
+        assert_eq!(e.kind, "held", "{e:?}");
+    }
+
     /// Finding 1. The chat speeds c1 up to 1x and closes the gap (c2 moves up to 2 s), and sets
     /// c2's Clean up. Putting 0.5x back would make c1 overlap c2, so it can't be kept; c2's Clean up
     /// has nothing to do with that and is put back, and the user is told about both.

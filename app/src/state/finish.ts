@@ -280,6 +280,8 @@ export async function loadImage(filmPath: string, file: string): Promise<HTMLIma
 
 /** The log footage the clip's camera file names, for the clip in the player. */
 let cameraLog: { key: string; log: LogProfile } | null = null;
+/** What the app itself sets Log footage to for the clip in the player (its camera file's), or null. */
+export const cameraLogNow = (): LogProfile | null => (cameraLog && cameraLog.key === fin.clip ? cameraLog.log : null);
 /**
  * Convert the clip's log footage as its camera file says, as the app's own change: once its
  * settings file has been read (or there's none), and only while the file leaves Log footage at

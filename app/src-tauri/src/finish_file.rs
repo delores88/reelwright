@@ -55,9 +55,9 @@ pub async fn finish_settings_get(app: tauri::AppHandle, path: String, clip: Stri
 /// Change a clip's settings by dotted path, with paths put on (`add`) or taken off (`drop`) the list
 /// of those set by hand; the file as it then is comes back.
 #[tauri::command]
-pub async fn finish_settings_set(app: tauri::AppHandle, path: String, clip: String, changes: Map<String, Value>, add: Vec<String>, drop: Vec<String>) -> Result<finish_file::State, StudioError> {
+pub async fn finish_settings_set(app: tauri::AppHandle, path: String, clip: String, changes: Map<String, Value>, add: Vec<String>, drop: Vec<String>, whole: Option<bool>) -> Result<finish_file::State, StudioError> {
     let film = intake::film_dir(&library_root(&app)?, &path)?;
-    blocking(move || finish_file::set(&film, &clip, &changes, &add, &drop)).await
+    blocking(move || finish_file::set(&film, &clip, &changes, &add, &drop, whole.unwrap_or(false))).await
 }
 
 /// The player left the clip: its file isn't watched any more.

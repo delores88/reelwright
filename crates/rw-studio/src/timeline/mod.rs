@@ -611,6 +611,9 @@ struct Seen {
     stamp: Option<(u64, SystemTime)>,
     revision: String,
     bytes: Option<Vec<u8>>,
+    /// The user's values couldn't be put back because another program held the edit open: the
+    /// next look tries again, though the file hasn't changed since.
+    again: bool,
 }
 static SEEN: LazyLock<Mutex<HashMap<PathBuf, Seen>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -625,7 +628,7 @@ fn stamp(film: &Path) -> Option<(u64, SystemTime)> {
 
 fn remember(seen: &mut HashMap<PathBuf, Seen>, film: &Path, bytes: Option<Vec<u8>>) {
     let revision = bytes.as_deref().map(revision_of).unwrap_or_default();
-    seen.insert(film.to_path_buf(), Seen { stamp: stamp(film), revision, bytes });
+    seen.insert(film.to_path_buf(), Seen { stamp: stamp(film), revision, bytes, again: false });
 }
 
 /// When the edit is no longer what this process last read or wrote (someone else, the chat,
@@ -747,7 +750,7 @@ fn edit_file(film: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     let path = file(film);
     let dir = path.parent().expect("the edit file has a folder");
     std::fs::create_dir_all(dir).map_err(io("Making the edit folder"))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(io("Saving the edit"))?;
+    let mut tmp = crate::replace::temp_in(dir).map_err(io("Saving the edit"))?;
     std::io::Write::write_all(&mut tmp, bytes).map_err(io("Saving the edit"))?;
     tmp.as_file().sync_all().map_err(io("Saving the edit"))?;
     #[cfg(test)]
@@ -759,7 +762,7 @@ fn edit_file(film: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
 
 /// Write the edit file whole or not at all.
 fn write_atomic(film: &Path, bytes: &[u8]) -> Result<()> {
-    edit_file(film, bytes)?.persist(file(film)).map_err(|e| StudioError::io("Saving the edit", &e.error))?;
+    crate::replace::persist(edit_file(film, bytes)?, &file(film)).map_err(|e| crate::replace::error("Saving the edit", FILE, &e))?;
     Ok(())
 }
 
@@ -786,7 +789,7 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
     if read(film)?.as_deref().map(revision_of).unwrap_or_default() != current_rev {
         return Err(stale());
     }
-    next.persist(file(film)).map_err(|e| StudioError::io("Saving the edit", &e.error))?;
+    crate::replace::persist(next, &file(film)).map_err(|e| crate::replace::error("Saving the edit", FILE, &e))?;
     let revision = revision_of(&bytes);
     remember(&mut seen, film, Some(bytes));
     if let Some(earlier) = earlier {
@@ -883,7 +886,7 @@ pub fn outside_change(film: &Path) -> Option<Outside> {
     let mut seen = seen_lock();
     let now = stamp(film);
     let known = seen.get(film);
-    if known.is_some_and(|k| k.stamp == now) {
+    if known.is_some_and(|k| k.stamp == now && !k.again) {
         return None;
     }
     let bytes = read(film).ok()?;
@@ -898,10 +901,19 @@ pub fn outside_change(film: &Path) -> Option<Outside> {
         return None;
     }
     let before = known.bytes.clone();
-    let Some((on_disk, by_hand)) = keep_by_hand(film, before.as_deref(), bytes.as_deref()) else {
+    let trying_again = known.again;
+    let Some((on_disk, by_hand, held)) = keep_by_hand(film, before.as_deref(), bytes.as_deref()) else {
         // Written again meanwhile: the next look starts from what was known before both writes.
         return None;
     };
+    if held {
+        // Another program held the edit open past the retry: the user's values stay the base, and
+        // the next look puts them back. Said the first time only.
+        let k = seen.get_mut(film).expect("known");
+        k.stamp = stamp(film);
+        k.again = true;
+        return (!trying_again).then_some(Outside { revision, by_hand });
+    }
     keep_before_outside_change(&seen, film, bytes.as_deref());
     let revision = on_disk.as_deref().map(revision_of).unwrap_or_default();
     // A file this version can't read (torn, bad JSON the chat fixes a moment later) or that's gone
@@ -925,12 +937,13 @@ fn as_json(bytes: &[u8]) -> Option<Value> {
 }
 
 /// Put back the user's hand-set values that `now` (the chat's write) changed while their paths
-/// are still listed, and write the edit so. Returns the edit as it now is on disk and what was
-/// kept; None when a value was to be put back but the file was written again meanwhile.
-fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Option<(Option<Vec<u8>>, byhand::ByHand)> {
+/// are still listed, and write the edit so. Returns the edit as it now is on disk, what was
+/// kept, and whether another program held the file open so it couldn't be written (try again);
+/// None when a value was to be put back but the file was written again meanwhile.
+fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Option<(Option<Vec<u8>>, byhand::ByHand, bool)> {
     let as_written = now.map(<[u8]>::to_vec);
     let (Some(old), Some(mut new)) = (before.and_then(as_json), now.and_then(as_json)) else {
-        return Some((as_written, byhand::ByHand::default()));
+        return Some((as_written, byhand::ByHand::default(), false));
     };
     let fits = |v: &Value| match serde_json::from_value::<Timeline>(v.clone()) {
         Ok(t) => validate_in_dock_words(&t).map_err(|e| e.detail),
@@ -938,7 +951,7 @@ fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Optio
     };
     let kept = byhand::keep(&old, &mut new, fits);
     if kept.kept.is_empty() && kept.relisted.is_empty() {
-        return Some((as_written, kept));
+        return Some((as_written, kept, false));
     }
     // Only over the very write that was read: a newer one is looked at next time.
     let still_theirs = || read(film).ok().flatten().as_deref() == now;
@@ -956,12 +969,13 @@ fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Optio
             if !still_theirs() {
                 return None;
             }
-            match tmp.persist(file(film)) {
-                Ok(_) => Some((Some(fixed), kept)),
-                Err(e) => Some((as_written, not_written(kept, &e.error.to_string()))),
+            match crate::replace::persist(tmp, &file(film)) {
+                Ok(()) => Some((Some(fixed), kept, false)),
+                Err(e) if crate::replace::held(&e) => Some((as_written, not_written(kept, "another program has it open. Reelwright puts them back once it's let go"), true)),
+                Err(e) => Some((as_written, not_written(kept, &e.to_string()), false)),
             }
         }
-        Err(why) => Some((as_written, not_written(kept, &why))),
+        Err(why) => Some((as_written, not_written(kept, &why), false)),
     }
 }
 

@@ -74,8 +74,14 @@ function state(f: FileOn | undefined, by_hand: Rec = {}) {
     return { settings: null, revision: String(f.rev), unreadable: String(e), by_hand: { kept: [], not_kept: [], released: [], replaced: [], ...by_hand } };
   }
 }
+/** Until when the chat holds the open clip's file open so it can't be replaced. */
+let heldUntil = 0;
+/** The last readable settings the app saw for each file (rw_studio::finish_file's SEEN). */
+const lastGood = new Map<string, Rec>();
 const write = (k: string, v: Rec) => {
-  disk.set(k, { text: JSON.stringify(normal(v), null, 2), rev: ++revs });
+  const s = normal(v);
+  disk.set(k, { text: JSON.stringify(s, null, 2), rev: ++revs });
+  lastGood.set(k, clone(s));
   store();
 };
 
@@ -83,6 +89,8 @@ const write = (k: string, v: Rec) => {
 function keep(before: Rec, after: Rec): { kept: Rec[]; released: Rec[] } {
   const kept: Rec[] = [];
   const released: Rec[] = [];
+  // A write that leaves the list out releases nothing: the list goes back as it was (0.9.0).
+  if (!("set_by_hand" in after) && Array.isArray(before.set_by_hand)) after.set_by_hand = clone(before.set_by_hand);
   const still = (after.set_by_hand as string[] | undefined) ?? [];
   for (const path of (before.set_by_hand as string[] | undefined) ?? []) {
     const theirs = get(before, path);
@@ -108,17 +116,32 @@ export function answer(cmd: string, args: Rec): unknown {
   const k = id(path, clip);
   if (cmd === "finish_settings_get") {
     open = { path, clip };
-    return state(disk.get(k));
+    const st = state(disk.get(k));
+    if (st.settings) lastGood.set(k, clone(st.settings));
+    return st;
   }
   if (cmd === "finish_settings_set") {
-    const now = state(disk.get(k)).settings ?? DEFAULTS();
+    if (Date.now() < heldUntil)
+      throw { kind: "held", title: "Another program has the file open", detail: `Saving the clip's settings: another program has edit/finish/${clip}.json open, so Reelwright couldn't replace it. It tried again for a second.`, fix: "Reelwright tries again on its own. If this stays, close the program that has the file open." };
+    // Never on a file that can't be read, nor on the defaults in its place: the last good values.
+    const on = disk.get(k);
+    const read = state(on);
+    let mended: string | null = null;
+    let now: Rec;
+    if (read.settings) now = read.settings;
+    else if (lastGood.has(k)) {
+      now = clone(lastGood.get(k)!);
+      mended = on?.text ? String(read.unreadable) : "the file was removed";
+    } else if (on?.text && !args.whole)
+      throw { kind: "unreadable", title: "The clip's settings file can't be read", detail: "It isn't settings, and the app has no earlier copy of it, so nothing was written.", fix: "Your values are still in the docks; the app writes them all." };
+    else now = DEFAULTS();
     for (const [p, v] of Object.entries((args.changes as Rec) ?? {})) put(now, p, v);
     const list = new Set((now.set_by_hand as string[] | undefined) ?? []);
     for (const p of (args.add as string[]) ?? []) list.add(p);
     for (const p of (args.drop as string[]) ?? []) list.delete(p);
     now.set_by_hand = [...list];
     write(k, now);
-    return state(disk.get(k));
+    return { ...state(disk.get(k)), mended };
   }
   return undefined;
 }
@@ -157,6 +180,31 @@ export const hooks = {
     write(k, after);
     void emit("finish-changed", { path: p, clip: c, state: state(disk.get(k), by) });
     return by;
+  },
+  /** The chat writes exactly `file` (a short file: only what it set, and no list unless given), then the keeper. */
+  chatWritesFinishRaw: (file: Rec, clip?: string, path?: string) => {
+    const p = path ?? open?.path ?? "";
+    const c = clip ?? open?.clip ?? "";
+    const k = id(p, c);
+    const before = state(disk.get(k)).settings;
+    const after = merge(DEFAULTS(), file);
+    if (!("set_by_hand" in file)) delete after.set_by_hand;
+    const by = before ? keep(before, after) : { kept: [], released: [] };
+    write(k, after);
+    void emit("finish-changed", { path: p, clip: c, state: state(disk.get(k), by) });
+    return by;
+  },
+  /** The chat holds the clip's file open (so it can't be replaced) for `ms`. */
+  chatHoldsFinish: (ms: number) => {
+    heldUntil = Date.now() + ms;
+  },
+  /** The chat removes the clip's settings file. */
+  chatRemovesFinish: (clip?: string, path?: string) => {
+    const p = path ?? open?.path ?? "";
+    const c = clip ?? open?.clip ?? "";
+    disk.delete(id(p, c));
+    store();
+    void emit("finish-changed", { path: p, clip: c, state: state(undefined) });
   },
   /** The chat writes something that isn't settings. */
   chatBreaksFinish: (clip?: string, path?: string) => {

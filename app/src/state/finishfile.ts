@@ -12,7 +12,7 @@ import { createEffect, createRoot, createSignal, on } from "solid-js";
 import { produce, unwrap } from "solid-js/store";
 import { inTauri, isPreview } from "../engine";
 import { finishFile, type FinishFileState } from "../engine/finishfile";
-import { appSet, fin, FORMATS, noEdits, setFin, useCameraLog, type Edits, type UiLayer } from "./finish";
+import { appSet, cameraLogNow, fin, FORMATS, noEdits, setFin, useCameraLog, type Edits, type UiLayer } from "./finish";
 import { keptWords, merged, notKeptWords, releasedWords, spot, SPOTS } from "./byhand";
 import { onEdit } from "./clipfx";
 import { sessionClip } from "../studio/player-state";
@@ -38,13 +38,15 @@ const canon = (v: unknown) =>
   JSON.stringify(v ?? null, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, (x as Rec)[k]])) : x));
 const differs = (a: Rec, b: Rec, path: string) => canon(at(a, fileKey(path))) !== canon(at(b, fileKey(path)));
 
-/** The value at a path is set (not the clip's original). */
-export const isSet = (path: string) => differs(snapNow(), ORIGINAL, path);
+/** The value at a path was set (by the AI): not the clip's original, nor what the app set itself (log footage its camera file names). */
+export const isSet = (path: string) => (path === "log" ? (fin.edits.log ?? null) !== cameraLogNow() : differs(snapNow(), ORIGINAL, path));
 
 /** "Back to the original" on a value the AI set: the original, as the user's own value. */
 export function backToOriginal(path: string) {
   if (path === "format") return void setFin("format", "h264");
   if (path === "layers") return void setFin({ layers: [], sel: null });
+  // Log footage's original is what its camera file names (none: not log).
+  if (path === "log") return void setFin("edits", "log", cameraLogNow());
   const s = spot(path);
   if (s) setFin("edits", produce((e) => s.set(e, structuredClone(s.get(noEdits())))));
 }
@@ -55,6 +57,8 @@ export function backToOriginal(path: string) {
 let synced: { key: string; snap: Rec; hand: string[] } | null = null;
 let applying = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
+/** A save tried again because another program had the file open. */
+let heldAgain: ReturnType<typeof setTimeout> | undefined;
 let saving = false;
 let again = false;
 let down = false;
@@ -62,11 +66,13 @@ let down = false;
 export type FinishPart = "pic" | "snd" | "layers";
 const partOf = (field: string): FinishPart => (field === "layers" ? "layers" : spot(field)?.part ?? "pic");
 const [kept, setKept] = createSignal<{ part: FinishPart; text: string }[]>([]);
-const [unreadable, setUnreadable] = createSignal<string | null>(null);
+/** The clip's file can't be read, or was removed, while its values show in the docks: they keep them. */
+export type FileTrouble = { kind: "unreadable" | "gone"; why: string };
+const [trouble, setTrouble] = createSignal<FileTrouble | null>(null);
 /** What the app kept of the user's values when the chat wrote the clip's settings: a quiet line each. */
 export const finishKept = kept;
-/** The chat's settings file for the clip can't be read: why. */
-export const finishUnreadable = unreadable;
+/** The chat's settings file for the clip can't be read, or was removed: which, and why. */
+export const finishTrouble = trouble;
 
 const clipKey = () => fin.clip;
 
@@ -142,8 +148,8 @@ async function save() {
   if (saving) return void (again = true);
   const now = snapNow();
   const hand = [...fin.edits.set_by_hand];
-  // A file the chat broke is written whole from the docks (they still have its last good values).
-  const broken = unreadable() !== null;
+  // A file the chat broke or removed is written whole from the docks (they still have its last good values).
+  const broken = trouble() !== null;
   const changes: Rec = {};
   for (const p of FILE_PATHS) if (broken || differs(now, base.snap, p)) changes[fileKey(p)] = structuredClone(at(now, fileKey(p)));
   const add = broken ? hand : hand.filter((p) => !base.hand.includes(p));
@@ -152,19 +158,30 @@ async function save() {
   saving = true;
   setKept([]);
   try {
-    const st = await finishFile.set(c.film, c.path, changes, add, drop);
+    const st = await finishFile.set(c.film, c.path, changes, add, drop, broken);
     if (clipKey() !== base.key || !st.settings) return;
+    setFin("file", "loaded");
     // What the user changed while it was written stays as they have it, and is written next.
     const later = snapNow();
     const since = new Set(FILE_PATHS.filter((p) => differs(later, now, p)));
     const handNow = [...fin.edits.set_by_hand];
     synced = { key: base.key, snap: structuredClone(st.settings), hand: [...((st.settings.set_by_hand as string[] | undefined) ?? [])] };
     apply(st.settings, since, { add: handNow.filter((p) => !hand.includes(p)), drop: hand.filter((p) => !handNow.includes(p)) });
-    setUnreadable(null);
+    setTrouble(null);
     said(st.by_hand);
+    if (st.mended)
+      setKept((k) => [...k, { part: "pic", text: `The chat's settings file for this clip ${st.mended === "the file was removed" ? "was removed" : "couldn't be read"}, so your change went on the values from before, and the file has them again.` }]);
   } catch (e) {
-    const err = e as { title?: string; detail?: string };
-    setFin("note", `${err.title ?? "The clip's settings could not be saved"}. ${err.detail ?? ""}`.trim());
+    const err = e as { kind?: string; title?: string; detail?: string; fix?: string };
+    // A file that can't be read and no earlier copy: the docks' values are written whole, at once.
+    if (err.kind === "unreadable" && !broken) {
+      setTrouble({ kind: "unreadable", why: err.detail ?? "" });
+      again = true;
+      return;
+    }
+    setFin("note", `${err.title ?? "The clip's settings could not be saved"}. ${err.detail ?? ""} ${err.fix ?? ""}`.trim());
+    // Another program has the file open: the change is still to save, so it's tried again soon.
+    if (err.kind === "held") heldAgain = setTimeout(() => void save(), 2000);
   } finally {
     saving = false;
     if (again) {
@@ -174,15 +191,18 @@ async function save() {
   }
 }
 const arm = (ms: number) => {
+  clearTimeout(heldAgain);
   clearTimeout(timer);
   timer = setTimeout(() => void save(), ms);
 };
 
 /** The chat (or anyone but the docks) wrote the open clip's file. */
 function changedOutside(st: FinishFileState) {
-  if (st.unreadable) return void setUnreadable(st.unreadable);
-  setUnreadable(null);
-  if (!st.settings || !synced) return;
+  if (st.unreadable) return void setTrouble({ kind: "unreadable", why: st.unreadable });
+  // Removed while the docks show it: they keep its values, and the next change writes them back.
+  if (!st.settings) return void (fin.file === "loaded" && setTrouble({ kind: "gone", why: "" }));
+  setTrouble(null);
+  if (!synced) return;
   // The user's changes not yet written stay theirs, and go next.
   const now = snapNow();
   const pending = new Set(FILE_PATHS.filter((p) => differs(now, synced!.snap, p)));
@@ -211,7 +231,7 @@ createRoot(() => {
         clearTimeout(timer);
         synced = null;
         setKept([]);
-        setUnreadable(null);
+        setTrouble(null);
         setFin("file", key ? "loading" : "none");
         if (!key) return void finishFile.close().catch(() => {});
         const c = sessionClip()!;
@@ -223,7 +243,7 @@ createRoot(() => {
             // What the user set while it was read stays theirs (the list starts empty for each clip).
             const mine = [...fin.edits.set_by_hand];
             if (settings) apply(settings, new Set(mine), { add: mine, drop: [] });
-            if (st.unreadable) setUnreadable(st.unreadable);
+            if (st.unreadable) setTrouble({ kind: "unreadable", why: st.unreadable });
             synced = { key, snap: structuredClone(settings ?? ORIGINAL), hand: [...((settings?.set_by_hand as string[] | undefined) ?? [])] };
             setFin("file", settings ? "loaded" : "absent");
             said(st.by_hand);

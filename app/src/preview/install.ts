@@ -916,6 +916,8 @@ export function installPreview() {
         case "harness_media": {
           const file = (args as { file: string }).file;
           if (file.startsWith("work/.live/")) return { path: `/live/${file.split("/").pop()}`, modified_ms: 1 };
+          // ?camlog=1: the chat-made clip is S-Log3 footage, as its camera file would say.
+          if (q.get("camlog") === "1" && file === "out/reelwright-launch-16x9.mp4") return { path: "/preview-clip.mp4", modified_ms: 1, log: "slog3_cine" };
           throw { title: "Not in the preview" };
         }
         case "harness_levels":

@@ -13,6 +13,7 @@ use crate::{
     effects::{audio::Audio, color::Color, motion::Motion},
     finish::Format,
     logfootage::Log,
+    replace,
     timeline::byhand::{self, BY_HAND, ByHand},
 };
 use serde::{Deserialize, Serialize};
@@ -165,10 +166,23 @@ pub fn path_of(film: &Path, clip: &str) -> Result<PathBuf> {
     if !ok {
         return Err(StudioError::refused(format!("\"{clip}\" is not a clip in the film.")));
     }
-    let mut name = p.as_os_str().to_owned();
-    name.push(".json");
-    Ok(film.join(DIR).join(name))
+    let name = p.file_name().expect("a clip's path ends in its name").to_string_lossy();
+    let file = if name.encode_utf16().count() > LONG_NAME {
+        // Past what a file name can hold with .json after it: shortened, and told apart by the
+        // clip's path (docs/SETTINGS.md, "Finish").
+        let hash = sha2::Sha256::digest(clip.replace('\\', "/").as_bytes());
+        let hex: String = hash.iter().take(8).map(|b| format!("{b:02x}")).collect();
+        format!("{}~{hex}.json", name.chars().take(SHORT_NAME).collect::<String>())
+    } else {
+        format!("{name}.json")
+    };
+    Ok(film.join(DIR).join(p.parent().unwrap_or(Path::new(""))).join(file))
 }
+
+/// A clip name longer than this (in UTF-16 units, as Windows counts) has a shortened settings file
+/// name: its first `SHORT_NAME` characters, `~`, and 16 hex digits of the SHA-256 of its path.
+pub const LONG_NAME: usize = 200;
+pub const SHORT_NAME: usize = 100;
 
 /// A clip's settings as the app knows them now, and what it kept of the user's own.
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
@@ -181,6 +195,10 @@ pub struct State {
     pub unreadable: Option<String>,
     /// The user's hand-set values the app put back (or couldn't) after the chat wrote the file.
     pub by_hand: ByHand,
+    /// The file on disk couldn't be read when the user's change was saved, so the change went on
+    /// the last good values the app had (never on the defaults): why it couldn't be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mended: Option<String>,
 }
 
 /// The process's own view of each settings file: what it last read or wrote.
@@ -259,15 +277,15 @@ fn from_edit(edit: &Value) -> Value {
 /// Write the file whole or not at all, unless it changed from `was` meanwhile (Err(false) then).
 fn write_over(file: &Path, bytes: &[u8], was: Option<&[u8]>) -> std::result::Result<(), Option<StudioError>> {
     let dir = file.parent().expect("a settings file has a folder");
-    std::fs::create_dir_all(dir).map_err(|e| Some(StudioError::io("Making the clip's settings folder", &e)))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| Some(StudioError::io("Saving the clip's settings", &e)))?;
+    std::fs::create_dir_all(replace::long(dir)).map_err(|e| Some(StudioError::io("Making the clip's settings folder", &e)))?;
+    let mut tmp = replace::temp_in(dir).map_err(|e| Some(StudioError::io("Saving the clip's settings", &e)))?;
     std::io::Write::write_all(&mut tmp, bytes).map_err(|e| Some(StudioError::io("Saving the clip's settings", &e)))?;
     tmp.as_file().sync_all().map_err(|e| Some(StudioError::io("Saving the clip's settings", &e)))?;
     // The chat may have written since it was read: look again just before replacing.
     if read(file).ok().flatten().as_deref() != was {
         return Err(None);
     }
-    tmp.persist(file).map_err(|e| Some(StudioError::io("Saving the clip's settings", &e.error)))?;
+    replace::persist(tmp, file).map_err(|e| Some(replace::error("Saving the clip's settings", &shown(file), &e)))?;
     Ok(())
 }
 
@@ -290,9 +308,10 @@ fn absorb(seen: &mut HashMap<PathBuf, Seen>, file: &Path) -> Result<(Option<Vec<
         }
         let before = known.bytes.clone();
         let (Some(old), Some(new)) = (before.as_deref().and_then(as_json), now.as_deref().and_then(as_json)) else {
-            // Nothing to keep against (a first file, one gone, or one that can't be read): a file that
-            // can't be read stays no base, so the user's values stay protected through it.
-            if now.as_deref().is_some_and(|b| parse(b).is_err()) && before.as_deref().is_some_and(|b| parse(b).is_ok()) {
+            // Nothing to keep against (a first file, one gone, or one that can't be read). A file that
+            // can't be read or is gone is never the base: the last good one stays it, so the user's
+            // values stay protected through it, and a change goes on them (`set`).
+            if now.as_deref().is_none_or(|b| parse(b).is_err()) && before.as_deref().is_some_and(|b| parse(b).is_ok()) {
                 seen.get_mut(file).expect("known").stamp = stamp(file);
             } else {
                 remember(seen, file, now.clone());
@@ -300,9 +319,14 @@ fn absorb(seen: &mut HashMap<PathBuf, Seen>, file: &Path) -> Result<(Option<Vec<
             return Ok((now, ByHand::default(), true));
         };
         let mut new_e = as_edit(&new);
+        // A list the chat wrote, even an empty one, is its list; one it left out releases nothing
+        // (byhand::keep puts it back). The settings can't tell the two apart; the file can.
+        if lists_hand(now.as_deref().unwrap_or_default()) {
+            new_e["tracks"][0]["items"][0]["effects"][BY_HAND] = new.get(BY_HAND).cloned().unwrap_or_else(|| json!([]));
+        }
         let fits = |e: &Value| serde_json::from_value::<Settings>(from_edit(e)).map(|_| ()).map_err(|e| e.to_string());
         let kept = byhand::keep(&as_edit(&old), &mut new_e, fits);
-        if kept.kept.is_empty() {
+        if kept.kept.is_empty() && kept.relisted.is_empty() {
             remember(seen, file, now.clone());
             return Ok((now, kept, true));
         }
@@ -332,9 +356,9 @@ fn absorb(seen: &mut HashMap<PathBuf, Seen>, file: &Path) -> Result<(Option<Vec<
 fn state(bytes: Option<&[u8]>, by_hand: ByHand) -> State {
     let revision = bytes.map(revision_of).unwrap_or_default();
     match bytes.map(parse) {
-        None => State { settings: None, revision, unreadable: None, by_hand },
-        Some(Ok(s)) => State { settings: serde_json::to_value(s).ok(), revision, unreadable: None, by_hand },
-        Some(Err(why)) => State { settings: None, revision, unreadable: Some(why), by_hand },
+        None => State { settings: None, revision, unreadable: None, by_hand, mended: None },
+        Some(Ok(s)) => State { settings: serde_json::to_value(s).ok(), revision, unreadable: None, by_hand, mended: None },
+        Some(Err(why)) => State { settings: None, revision, unreadable: Some(why), by_hand, mended: None },
     }
 }
 
@@ -344,6 +368,11 @@ pub fn load(film: &Path, clip: &str) -> Result<State> {
     let file = path_of(film, clip)?;
     let mut seen = seen_lock();
     let (now, by_hand, _) = absorb(&mut seen, &file)?;
+    // The docks open on what is there: with no file, a change goes on the clip as it was made, not
+    // on values from before it was removed (those are kept only while the docks still show them).
+    if now.is_none() {
+        remember(&mut seen, &file, None);
+    }
     Ok(state(now.as_deref(), by_hand))
 }
 
@@ -381,7 +410,17 @@ fn put(v: &mut Value, path: &str, value: Value) -> Result<()> {
 /// Change a clip's settings: `changes` by dotted path over the file as it is now (so a chat write
 /// that landed meanwhile stays, kept against the user's values first), with `add` put on the list of
 /// paths set by hand and `drop` taken off it. Writes the file whole; returns what it now holds.
-pub fn set(film: &Path, clip: &str, changes: &Map<String, Value>, add: &[String], drop: &[String]) -> Result<State> {
+/// The file's own JSON has a `set_by_hand` key (an empty list included).
+fn lists_hand(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)).is_ok_and(|v| v.get(BY_HAND).is_some())
+}
+
+/// Write the user's changes (`changes` by dotted path, and paths `add`ed to the list of values set
+/// by hand or `drop`ped from it) over the clip's file as it is now. A file that can't be read is
+/// never the base, nor are the defaults in its place: the change goes on the last good values the
+/// app had, and the reply says so (`mended`). With none, nothing is written unless `whole` says the
+/// changes are every value the docks have (then they are the file).
+pub fn set(film: &Path, clip: &str, changes: &Map<String, Value>, add: &[String], drop: &[String], whole: bool) -> Result<State> {
     let file = path_of(film, clip)?;
     let mut seen = seen_lock();
     let mut said = ByHand::default();
@@ -390,11 +429,35 @@ pub fn set(film: &Path, clip: &str, changes: &Map<String, Value>, add: &[String]
         said.kept.extend(by_hand.kept);
         said.not_kept.extend(by_hand.not_kept);
         said.released.extend(by_hand.released);
+        let mut mended = None;
+        let last_good = || seen.get(&file).and_then(|s| s.bytes.as_deref()).and_then(|b| parse(b).ok());
         let mut v = match now.as_deref().map(parse) {
             Some(Ok(s)) => serde_json::to_value(s).expect("settings are JSON"),
-            // A file that can't be read is replaced by the user's change on the defaults; the chat's
-            // broken write is in the reply as `unreadable` until then.
-            Some(Err(_)) | None => serde_json::to_value(Settings::default()).expect("settings are JSON"),
+            // No file: the clip as it was made, unless the app had a good one that was removed
+            // since; then the change goes on that, and the reply says so.
+            None => match last_good() {
+                Some(s) => {
+                    mended = Some("the file was removed".to_owned());
+                    serde_json::to_value(s).expect("settings are JSON")
+                }
+                None => serde_json::to_value(Settings::default()).expect("settings are JSON"),
+            },
+            Some(Err(why)) => {
+                let base = match last_good() {
+                    Some(s) => serde_json::to_value(s).expect("settings are JSON"),
+                    None if whole => serde_json::to_value(Settings::default()).expect("settings are JSON"),
+                    None => {
+                        return Err(StudioError::new(
+                            "unreadable",
+                            "The clip's settings file can't be read",
+                            format!("{} isn't settings ({why}), and the app has no earlier copy of it, so nothing was written.", shown(&file)),
+                            "Your values are still in the docks; the app writes them all.",
+                        ));
+                    }
+                };
+                mended = Some(why);
+                base
+            }
         };
         for (path, value) in changes {
             put(&mut v, path, value.clone())?;
@@ -411,7 +474,7 @@ pub fn set(film: &Path, clip: &str, changes: &Map<String, Value>, add: &[String]
         match write_over(&file, &bytes, now.as_deref()) {
             Ok(()) => {
                 remember(&mut seen, &file, Some(bytes.clone()));
-                return Ok(state(Some(&bytes), said));
+                return Ok(State { mended, ..state(Some(&bytes), said) });
             }
             Err(None) => continue,
             Err(Some(e)) => return Err(e),
@@ -473,18 +536,18 @@ mod tests {
         let d = film();
         let (f, clip) = (d.path(), "out/intro.mp4");
         assert_eq!(load(f, clip).unwrap(), State::default(), "no file yet");
-        let s = set(f, clip, &map(json!({ "exposure": 0.4, "audio.cleanup": 0.6, "start": 1.5 })), &["audio.cleanup".into(), "exposure".into()], &[]).unwrap();
+        let s = set(f, clip, &map(json!({ "exposure": 0.4, "audio.cleanup": 0.6, "start": 1.5 })), &["audio.cleanup".into(), "exposure".into()], &[], false).unwrap();
         let v = on_disk(f, clip);
         assert_eq!(s.settings.as_ref(), Some(&v));
         assert_eq!((v["exposure"].clone(), v["audio"]["cleanup"].clone(), v["start"].clone()), (json!(0.4), json!(0.6), json!(1.5)));
         assert_eq!(v[BY_HAND], json!(["audio.cleanup", "exposure"]));
         // Let the AI set it: off the list, the value stays.
-        set(f, clip, &Map::new(), &[], &["exposure".into()]).unwrap();
+        set(f, clip, &Map::new(), &[], &["exposure".into()], false).unwrap();
         assert_eq!((on_disk(f, clip)["exposure"].clone(), on_disk(f, clip)[BY_HAND].clone()), (json!(0.4), json!(["audio.cleanup"])));
         // Its own write is not an outside change.
         assert_eq!(outside_change(f, clip), None);
-        assert!(set(f, clip, &map(json!({ "format": "gif" })), &[], &[]).is_err(), "a value the setting doesn't take");
-        assert!(set(f, clip, &map(json!({ "set_by_hand": [] })), &[], &[]).is_err(), "the list is changed by add and drop");
+        assert!(set(f, clip, &map(json!({ "format": "gif" })), &[], &[], false).is_err(), "a value the setting doesn't take");
+        assert!(set(f, clip, &map(json!({ "set_by_hand": [] })), &[], &[], false).is_err(), "the list is changed by add and drop");
     }
 
     /// Ben's rule on Finish: the chat sets a value, the user overrides it, and the override survives
@@ -500,7 +563,7 @@ mod tests {
         assert_eq!(seen.settings.as_ref().unwrap()["exposure"], json!(0.3));
         assert!(seen.by_hand.is_empty());
         // The user overrides Exposure and Mute.
-        set(f, clip, &map(json!({ "exposure": -0.2, "mute": true })), &["exposure".into(), "item.muted".into()], &[]).unwrap();
+        set(f, clip, &map(json!({ "exposure": -0.2, "mute": true })), &["exposure".into(), "item.muted".into()], &[], false).unwrap();
         // The chat writes again from what it read before: Exposure, Contrast and Mute changed, the list as it was.
         let mut chat = on_disk(f, clip);
         chat["exposure"] = json!(0.5);
@@ -526,17 +589,145 @@ mod tests {
         assert!(r.by_hand.kept.is_empty());
     }
 
+    /// A chat's short file (only the keys it set, no `set_by_hand`) releases nothing: the user's
+    /// values stay and the list is written back. Only a list it writes without a path releases it.
+    #[test]
+    fn a_short_chat_write_without_the_list_keeps_every_pin() {
+        let d = film();
+        let (f, clip) = (d.path(), "out/intro.mp4");
+        set(f, clip, &map(json!({ "contrast": 0.3, "audio.cleanup": 0.7, "mute": true })), &["audio.cleanup".into(), "contrast".into(), "item.muted".into()], &[], false).unwrap();
+        chat_writes(f, clip, json!({ "exposure": 0.6 }));
+        let r = outside_change(f, clip).expect("seen");
+        let v = on_disk(f, clip);
+        assert_eq!((v["exposure"].clone(), v["contrast"].clone(), v["audio"]["cleanup"].clone(), v["mute"].clone()), (json!(0.6), json!(0.3), json!(0.7), json!(true)), "a pin fell to its default");
+        assert_eq!(v[BY_HAND], json!(["audio.cleanup", "contrast", "item.muted"]), "the list wasn't written back");
+        assert!(r.by_hand.released.is_empty(), "released by leaving the list out: {:?}", r.by_hand.released);
+        assert_eq!(r.by_hand.kept.len(), 3);
+        // Even with no value changed, a write that leaves the list out gets it back.
+        chat_writes(f, clip, { let mut c = on_disk(f, clip); c.as_object_mut().unwrap().remove(BY_HAND); c });
+        outside_change(f, clip).expect("seen");
+        assert_eq!(on_disk(f, clip)[BY_HAND], json!(["audio.cleanup", "contrast", "item.muted"]));
+        // The user asked the chat: it writes the list without the path, and that path is the chat's.
+        chat_writes(f, clip, json!({ "contrast": 0.0, "audio": { "cleanup": 0.7 }, "mute": true, "set_by_hand": ["audio.cleanup", "item.muted"] }));
+        let r = outside_change(f, clip).expect("seen");
+        assert_eq!((on_disk(f, clip)["contrast"].clone(), r.by_hand.released.len()), (json!(0.0), 1));
+        // An empty list it writes is its list too.
+        chat_writes(f, clip, json!({ "audio": { "cleanup": 0.7 }, "mute": true, "set_by_hand": [] }));
+        let r = outside_change(f, clip).expect("seen");
+        assert_eq!((r.by_hand.released.len(), r.by_hand.kept.len(), on_disk(f, clip)[BY_HAND].clone()), (2, 0, json!([])));
+    }
+
+    /// 0.9.0 review: a clip name of 251 characters made a file name past 255, and a settings path
+    /// past 260 characters failed as "not there any more". Both are saved and read now.
+    #[test]
+    fn a_clip_with_a_very_long_name_or_path_has_a_settings_file() {
+        let d = film();
+        let f = d.path();
+        let clip = format!("out/{}.mp4", "n".repeat(247));
+        let p = path_of(f, &clip).unwrap();
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.len() <= 255 && name.starts_with(&"n".repeat(100)) && name.contains('~') && name.ends_with(".json"), "{name}");
+        assert!(p.parent().unwrap().ends_with("edit/finish/out"));
+        assert_ne!(p, path_of(f, &format!("out/{}x.mp4", "n".repeat(246))).unwrap(), "two long names share a file");
+        assert_eq!(path_of(f, "out/intro.mp4").unwrap().file_name().unwrap(), "intro.mp4.json");
+        set(f, &clip, &map(json!({ "exposure": 0.4 })), &["exposure".into()], &[], false).expect("a long name is saved");
+        assert_eq!(load(f, &clip).unwrap().settings.unwrap()["exposure"], json!(0.4));
+        let mut deep = String::from("assets");
+        while f.join(DIR).join(&deep).as_os_str().len() < 270 {
+            deep.push_str("/a-folder-with-a-long-name");
+        }
+        let clip = format!("{deep}/clip.mov");
+        assert!(path_of(f, &clip).unwrap().as_os_str().len() > 261);
+        set(f, &clip, &map(json!({ "warmth": 0.2 })), &["warmth".into()], &[], false).expect("a long path is saved");
+        assert_eq!(load(f, &clip).unwrap().settings.unwrap()["warmth"], json!(0.2));
+    }
+
+    /// 0.9.0 review: the chat holding the file open (a reader that doesn't let it be replaced) made
+    /// the user's change fail as "could not use a folder", with no second try.
+    #[cfg(windows)]
+    #[test]
+    fn a_settings_file_held_open_is_saved_once_let_go_and_said_plainly_if_not() {
+        let d = film();
+        let (f, clip) = (d.path(), "out/intro.mp4");
+        set(f, clip, &map(json!({ "exposure": 0.4 })), &["exposure".into()], &[], false).unwrap();
+        let file = path_of(f, clip).unwrap();
+        let held = crate::replace::tests::hold(&file);
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        });
+        set(f, clip, &map(json!({ "warmth": 0.2 })), &["warmth".into()], &[], false).expect("saved once let go");
+        release.join().unwrap();
+        assert_eq!((on_disk(f, clip)["warmth"].clone(), on_disk(f, clip)["exposure"].clone()), (json!(0.2), json!(0.4)));
+        let _held = crate::replace::tests::hold(&file);
+        let e = set(f, clip, &map(json!({ "contrast": 0.1 })), &[], &[], false).unwrap_err();
+        assert_eq!(e.kind, "held", "{e:?}");
+        assert!(!e.title.contains("folder") && e.detail.contains("edit/finish/out/intro.mp4.json"), "{e:?}");
+    }
+
+    /// The review's case: the user set exposure 0.4 and warmth 0.2; the chat writes only
+    /// {"contrast":0.2}. Both of the user's values stay, and so does the list.
+    #[test]
+    fn the_chats_contrast_only_file_keeps_the_users_exposure_and_warmth() {
+        let d = film();
+        let (f, clip) = (d.path(), "out/intro.mp4");
+        set(f, clip, &map(json!({ "exposure": 0.4, "warmth": 0.2 })), &["exposure".into(), "warmth".into()], &[], false).unwrap();
+        chat_writes(f, clip, json!({ "contrast": 0.2 }));
+        let r = outside_change(f, clip).expect("seen");
+        let v = on_disk(f, clip);
+        assert_eq!((v["exposure"].clone(), v["warmth"].clone(), v["contrast"].clone(), v[BY_HAND].clone()), (json!(0.4), json!(0.2), json!(0.2), json!(["exposure", "warmth"])));
+        assert!(r.by_hand.released.is_empty(), "{:?}", r.by_hand.released);
+    }
+
+    /// A dock change saved while the chat's broken file is on disk (before the watcher saw it) goes
+    /// on the last good values, never the defaults; with none known, nothing is written unless the
+    /// docks send every value.
+    #[test]
+    fn a_change_over_a_file_that_cant_be_read_keeps_the_last_good_values() {
+        let d = film();
+        let (f, clip) = (d.path(), "out/intro.mp4");
+        set(f, clip, &map(json!({ "contrast": 0.3, "exposure": 0.2, "format": "prores_hq" })), &["contrast".into(), "format".into()], &[], false).unwrap();
+        chat_writes(f, clip, json!("not settings"));
+        let s = set(f, clip, &map(json!({ "saturation": 0.5 })), &["saturation".into()], &[], false).unwrap();
+        let v = on_disk(f, clip);
+        assert_eq!((v["contrast"].clone(), v["exposure"].clone(), v["format"].clone(), v["saturation"].clone()), (json!(0.3), json!(0.2), json!("prores_hq"), json!(0.5)), "the other values fell to their defaults");
+        assert_eq!(v[BY_HAND], json!(["contrast", "format", "saturation"]));
+        assert!(s.mended.is_some(), "the reply doesn't say the file couldn't be read");
+        // A broken file the app never saw good: nothing is written from the defaults.
+        let other = "out/other.mp4";
+        chat_writes(f, other, json!("not settings"));
+        let before = std::fs::read(path_of(f, other).unwrap()).unwrap();
+        let e = set(f, other, &map(json!({ "saturation": 0.5 })), &["saturation".into()], &[], false).unwrap_err();
+        assert_eq!(e.kind, "unreadable");
+        assert_eq!(std::fs::read(path_of(f, other).unwrap()).unwrap(), before, "written from the defaults");
+        // A good file the chat removed: the next change goes on the last good values too.
+        std::fs::remove_file(path_of(f, clip).unwrap()).unwrap();
+        assert!(outside_change(f, clip).is_some_and(|r| r.settings.is_none()), "the removal is seen");
+        let s = set(f, clip, &map(json!({ "warmth": 0.1 })), &[], &[], false).unwrap();
+        let v = on_disk(f, clip);
+        assert_eq!((v["contrast"].clone(), v["saturation"].clone(), v["warmth"].clone()), (json!(0.3), json!(0.5), json!(0.1)), "a removed file reset the rest");
+        assert!(s.mended.is_some());
+        // Opened again with no file, the docks show the clip as made: a change goes on that.
+        std::fs::remove_file(path_of(f, clip).unwrap()).unwrap();
+        assert!(load(f, clip).unwrap().settings.is_none());
+        let s = set(f, clip, &map(json!({ "warmth": 0.1 })), &[], &[], false).unwrap();
+        assert_eq!((on_disk(f, clip)["contrast"].clone(), s.mended), (json!(0.0), None));
+        // The docks then send every value they have: that's the file.
+        let s = set(f, other, &map(json!({ "saturation": 0.5, "exposure": 0.1 })), &["saturation".into()], &[], true).unwrap();
+        assert_eq!((on_disk(f, other)["saturation"].clone(), s.mended.is_some()), (json!(0.5), true));
+    }
+
     #[test]
     fn a_change_the_dock_makes_right_after_the_chats_write_keeps_both() {
         let d = film();
         let (f, clip) = (d.path(), "assets/A.mov");
-        set(f, clip, &map(json!({ "warmth": 0.2 })), &["warmth".into()], &[]).unwrap();
+        set(f, clip, &map(json!({ "warmth": 0.2 })), &["warmth".into()], &[], false).unwrap();
         let mut chat = on_disk(f, clip);
         chat["warmth"] = json!(-0.5);
         chat["saturation"] = json!(0.3);
         chat_writes(f, clip, chat);
         // The watcher hasn't looked yet; the dock's next change goes over the chat's write.
-        let s = set(f, clip, &map(json!({ "gain_db": -3 })), &["gain_db".into()], &[]).unwrap();
+        let s = set(f, clip, &map(json!({ "gain_db": -3 })), &["gain_db".into()], &[], false).unwrap();
         let v = on_disk(f, clip);
         assert_eq!((v["warmth"].clone(), v["saturation"].clone(), v["gain_db"].clone()), (json!(0.2), json!(0.3), json!(-3.0)));
         assert_eq!(s.by_hand.kept.len(), 1, "the kept Warmth is said with the dock's change");
@@ -547,7 +738,7 @@ mod tests {
     fn a_file_the_chat_broke_is_said_and_the_users_values_stay_protected() {
         let d = film();
         let (f, clip) = (d.path(), "out/a.mp4");
-        set(f, clip, &map(json!({ "exposure": 0.4 })), &["exposure".into()], &[]).unwrap();
+        set(f, clip, &map(json!({ "exposure": 0.4 })), &["exposure".into()], &[], false).unwrap();
         chat_writes(f, clip, json!("not settings"));
         let r = outside_change(f, clip).expect("seen");
         assert!(r.unreadable.is_some() && r.settings.is_none());
