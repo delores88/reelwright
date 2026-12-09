@@ -146,11 +146,11 @@ pub(super) fn execute(
     Ok(changes)
 }
 
-/// `stop` is checked before each film moves: set it (from any thread) and the batch ends
-/// after the film being moved, as a `Stopped` failure naming the films that went.
 pub fn library_recycle_batch_confirmed(
     root: &Path,
     confirmations: &[RecycleConfirmation],
+    // Checked before each film moves: set it (from any thread) and the batch ends after the
+    // film being moved, as a `Stopped` failure naming the films that went.
     stop: &AtomicBool,
 ) -> std::result::Result<Vec<FilmChange>, RecycleBatchFailure> {
     if confirmations.is_empty() {
@@ -167,11 +167,11 @@ pub fn library_recycle_batch_confirmed(
 pub fn recycle_kept_words(done: usize, total: usize) -> String {
     let rest = total.saturating_sub(done);
     match (done, rest) {
-        (0, _) => "It stopped before the first film moved: nothing went to the Recycle Bin.".to_owned(),
+        (0, _) => "Nothing went to the Recycle Bin.".to_owned(),
         (_, 0) => format!("All {total} films went to the Recycle Bin."),
-        (1, 1) => "1 of 2 films went to the Recycle Bin before it stopped. The other one stays in the Library.".to_owned(),
-        (_, 1) => format!("{done} of {total} films went to the Recycle Bin before it stopped. The last one stays in the Library."),
-        _ => format!("{done} of {total} films went to the Recycle Bin before it stopped. The other {rest} stay in the Library."),
+        (1, 1) => "1 of 2 films went to the Recycle Bin. The other one stays in the Library.".to_owned(),
+        (_, 1) => format!("{done} of {total} films went to the Recycle Bin. The last one stays in the Library."),
+        _ => format!("{done} of {total} films went to the Recycle Bin. The other {rest} stay in the Library."),
     }
 }
 
@@ -204,8 +204,9 @@ mod words {
 
     #[test]
     fn a_batch_the_user_stopped_says_what_went_and_that_the_rest_stay() {
-        assert_eq!(super::recycle_kept_words(1, 4), "1 of 4 films went to the Recycle Bin before it stopped. The other 3 stay in the Library.");
-        assert_eq!(super::recycle_kept_words(3, 4), "3 of 4 films went to the Recycle Bin before it stopped. The last one stays in the Library.");
-        assert!(super::recycle_kept_words(0, 4).contains("nothing went to the Recycle Bin"));
+        assert_eq!(super::recycle_kept_words(1, 4), "1 of 4 films went to the Recycle Bin. The other 3 stay in the Library.");
+        assert_eq!(super::recycle_kept_words(3, 4), "3 of 4 films went to the Recycle Bin. The last one stays in the Library.");
+        assert_eq!(super::recycle_kept_words(1, 2), "1 of 2 films went to the Recycle Bin. The other one stays in the Library.");
+        assert_eq!(super::recycle_kept_words(0, 4), "Nothing went to the Recycle Bin.");
     }
 }

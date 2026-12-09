@@ -369,7 +369,7 @@ fn a_stop_from_another_thread_ends_the_batch_after_the_film_being_moved() -> Res
     let mut index = Library::open(&root, &temp.path().join("settings"))?;
     let stop = AtomicBool::new(false);
     let first = paths[0].clone();
-    let result = std::thread::scope(|s| {
+    let failure = std::thread::scope(|s| {
         s.spawn(|| {
             // Keep it, pressed once the first film has left its folder.
             let until = Instant::now() + Duration::from_secs(60);
@@ -381,8 +381,9 @@ fn a_stop_from_another_thread_ends_the_batch_after_the_film_being_moved() -> Res
         recycle_batch::execute(&mut index, &confirmations, &stop, |index, row| {
             apply_row(index, &root, row, Edit::Recycle)
         })
-    });
-    let failure = result.err().context("the batch moved every film though it was stopped")?;
+        .err()
+    })
+    .context("the batch moved every film though it was stopped")?;
     assert_eq!(failure.phase, RecycleBatchPhase::Stopped);
     let gone = failure.completed.len();
     assert!((1..4).contains(&gone), "{gone} of 4 films went");
