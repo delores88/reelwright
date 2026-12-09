@@ -229,6 +229,43 @@ check("after the reload the cut goes through on the chat's edit", !!cut5.result 
 check("no console errors (light)", errors.length === 0, errors.join(" | "));
 await page.close();
 
+// pp-082-kept-before-chat (0.8.2): a cut whose edit before it can't be kept as an earlier version (Windows refuses
+// new files in edit\.versions) says so in the panel's notice, whole (the notice wraps; it was one line with an
+// ellipsis), and the panel's Undo is offered.
+const NOT_KEPT_CUT = "Your edit from before this change couldn't be kept in edit\\.versions: Windows did not allow it. Undo still goes back to it until you close Reelwright.";
+for (const theme of ["light", "dark"]) {
+  const { page, errors } = await open(theme);
+  const path = (await storeCalls(page)).filter((c) => c.cmd === "timeline_get").at(-1)?.args.path;
+  await page.evaluate((path) => window.__rwPreview.versionsRefused(true, path), path);
+  const ws = await shown(page);
+  const k = ws.indexOf("aisle");
+  const pa = await page.locator(`[data-transcript] .tw[data-i="${k}"]`).boundingBox();
+  const pb = await page.locator(`[data-transcript] .tw[data-i="${k + 1}"]`).boundingBox();
+  await page.mouse.move(pa.x + 3, pa.y + pa.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(pa.x + 30, pa.y + pa.height / 2, { steps: 3 });
+  await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.press("Delete");
+  await page.waitForSelector("[data-cut-notice]", { timeout: 5000 }).catch(() => {});
+  const notice = ((await page.textContent("[data-cut-notice]").catch(() => "")) ?? "").replace(/\s*Undo\s*$/, "").trim();
+  check(`${theme}: a cut whose earlier edit can't be kept says so in the panel's notice, all the engine's words`, /^Cut 2 words: [\d.]+ s shorter\. /.test(notice) && notice.endsWith(NOT_KEPT_CUT), JSON.stringify(notice));
+  const fit = await page.evaluate(() => {
+    const n = document.querySelector("[data-cut-notice]");
+    const span = n?.querySelector("span");
+    if (!n || !span) return null;
+    const a = span.getBoundingClientRect();
+    const b = n.getBoundingClientRect();
+    return { clipped: span.scrollWidth > span.clientWidth + 1 || span.scrollHeight > span.clientHeight + 1, inside: a.left >= b.left - 1 && a.right <= b.right + 1 && a.bottom <= b.bottom + 1 };
+  });
+  check(`${theme}: the panel's notice shows those words whole, not cut off`, !!fit && !fit.clipped && fit.inside, JSON.stringify(fit));
+  check(`${theme}: the panel offers Undo after that cut`, (await page.locator("[data-cut-notice] button").count()) === 1);
+  await page.locator('[data-dock="transcript"]').screenshot({ path: `${out}/10-not-kept-${theme}.png` });
+  await layout(page, `not kept ${theme}`);
+  check(`no console errors (not kept, ${theme})`, errors.length === 0, errors.join(" | "));
+  await page.close();
+}
+
 // Dark theme, a narrow window, and the empty states.
 {
   const { page, errors } = await open("dark", 1280, 800);

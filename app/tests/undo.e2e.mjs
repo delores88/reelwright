@@ -4,6 +4,8 @@
 //   - a film opened with an earlier edit kept from before (?edit=kept): Undo is on before any change, and its click
 //     puts that edit back; then Undo is off, and Ctrl+Z says Nothing to undo and changes nothing; Redo is on, and
 //     Ctrl+Y brings the edit back, after which Redo is off;
+//   - Nothing to undo, then Redo (its button) or a change by hand: the dock stops saying Nothing to undo (0.8.2; it
+//     kept saying it with Undo on); a note Undo didn't make (the chat's) stays through a change;
 //   - the chat writes a film's first edit (?edit=none): Undo stays off, and Ctrl+Z says Nothing to undo and
 //     changes nothing; a change by hand turns Undo on, and its Undo turns it off again;
 //   - Undo is on but the film's kept edits went behind the app's back: Ctrl+Z says Nothing to undo, and Undo
@@ -16,6 +18,9 @@
 //     (the dock takes the engine's answer from the panel's saves, not "another writer saved, so Undo");
 //   - another program has the newest kept edit open: Undo changes nothing, and the dock says all the engine said,
 //     "close it, then press Undo again" too; once it is closed, Undo goes back.
+//   - the edit before a change can't be kept as an earlier version (Windows refuses new files in edit\.versions, 0.8.2):
+//     the dock says so, whole, after the chat's change, after your own change, and with a refused change; Undo is on, and
+//     after the chat's change Ctrl+Z goes back to your own last change.
 // Before this, the Undo button stayed off on opening a film with kept edits (Ctrl+Z went back), stayed on after
 // Nothing to undo, and came on after the chat wrote a film's first edit.
 // Screenshots go to RW_SHOTS.
@@ -146,6 +151,48 @@ for (const theme of ["light", "dark"]) {
       await buttonsAre(page, { undo: true, redo: false }, "after Redo");
       assert(errors.length === 0, errors.join(" | "));
       return "Undo on at open, its click put back \"Shelf Reset, first cut\"; then Undo off with Nothing to undo; Redo brought the edit back and went off, Undo on again";
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await check(`${theme}: Nothing to undo, then Redo (its button) or a change by hand: the dock stops saying Nothing to undo; a note Undo didn't make stays through a change`, async () => {
+    const { page, ctx, errors } = await open(theme, "?edit=kept");
+    try {
+      await page.waitForSelector('[data-item="clip-1"]', { timeout: 10000 });
+      const back = async (what) => {
+        await page.locator(UNDO).click({ timeout: 3000 });
+        await page.waitForFunction(() => window.__rwPreview.timeline()?.tracks.flatMap((t) => t.items).find((i) => i.id === "title-1")?.text === "Shelf Reset, first cut", null, { timeout: 3000 });
+        await nothingToUndo(page, what);
+      };
+      await back("with the kept edit put back");
+      let r = await rev(page);
+      await page.locator(REDO).click({ timeout: 3000 });
+      await changed(page, r);
+      assert((await titleText(page)) === "Shelf Reset Basics", `Redo left title-1 reading ${JSON.stringify(await titleText(page))}`);
+      await buttonsAre(page, { undo: true, redo: false }, "after Redo");
+      await page.waitForTimeout(300);
+      assert(!/Nothing to undo/.test(await said(page)), `after Redo brought the edit back, the dock still says ${JSON.stringify(await said(page))}`);
+      await page.screenshot({ path: join(SHOTS, `undo-note-after-redo-${theme}.png`) });
+      await back("after Undo again");
+      const id = await page.evaluate(() => window.__rwPreview.timeline()?.tracks.flatMap((t) => t.items).find((i) => i.kind === "clip")?.id);
+      assert(id, "the kept edit has no clip to delete");
+      await deleteItem(page, id);
+      await buttonsAre(page, { undo: true }, "after a change by hand");
+      await page.waitForTimeout(300);
+      assert(!/Nothing to undo/.test(await said(page)), `after a change by hand, the dock still says ${JSON.stringify(await said(page))}`);
+      // The chat's note isn't Undo's: a change by hand leaves it.
+      const tl = await page.evaluate(() => window.__rwPreview.timeline());
+      tl.tracks.flatMap((t) => t.items).find((i) => i.id === "title-1").text = "Shelf Reset, by the chat";
+      await page.evaluate((tl) => window.__rwPreview.chatWritesTimeline(tl), tl);
+      await page.waitForFunction(() => /^The chat changed the edit/.test(document.querySelector('[data-dock="edit"] .ednote')?.textContent?.trim() ?? ""), null, { timeout: 3000 });
+      const chatSaid = await said(page);
+      const next = await page.evaluate(() => window.__rwPreview.timeline()?.tracks.flatMap((t) => t.items).find((i) => i.kind === "clip")?.id);
+      await deleteItem(page, next);
+      await page.waitForTimeout(300);
+      assert((await said(page)) === chatSaid, `a change by hand took away the chat's note: the dock says ${JSON.stringify(await said(page))}`);
+      assert(errors.length === 0, errors.join(" | "));
+      return "Nothing to undo went once Redo brought the edit back, and again once a clip was deleted by hand; the chat's note stayed through the next change";
     } finally {
       await ctx.close();
     }
@@ -302,6 +349,93 @@ for (const theme of ["light", "dark"]) {
       await buttonsAre(page, { undo: false, redo: true }, "after Undo, the other program closed");
       assert(errors.length === 0, errors.join(" | "));
       return "the dock said why and what to do, whole; Undo went back once the edit was closed";
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+// pp-082-kept-before-chat (0.8.2): when the edit before a change should be kept as an earlier version and Windows
+// refuses new files in edit\.versions, the engine holds it (Undo still goes back to it) and the dock says so.
+const NOT_KEPT_CHAT =
+  "Your edit from before the chat's change couldn't be kept in edit\\.versions: Windows did not allow it. Undo still goes back to it until you close Reelwright.";
+const NOT_KEPT_SAVE =
+  "Your edit from before this change couldn't be kept in edit\\.versions: Windows did not allow it. Undo still goes back to it until you close Reelwright.";
+/** The dock's note, once it starts with `start`. */
+async function noteStarting(page, start) {
+  await page.waitForFunction((s) => (document.querySelector('[data-dock="edit"] .ednote')?.textContent?.trim() ?? "").startsWith(s), start, { timeout: 3000 }).catch(() => {});
+  await page.waitForTimeout(300);
+  return said(page);
+}
+/** Whether the dock's note is cut short (it must show whole). */
+const noteCut = (page) =>
+  page.evaluate(() => {
+    const g = document.querySelector('[data-dock="edit"] .ednote .grow');
+    return !g || g.scrollWidth > g.clientWidth + 1 || g.scrollHeight > g.clientHeight + 1;
+  });
+const titles = (page) => page.evaluate(() => window.__rwPreview.timeline()?.tracks.flatMap((t) => t.items).filter((i) => i.kind === "title").map((i) => i.id) ?? []);
+
+for (const theme of ["light", "dark"]) {
+  await check(`${theme}: the chat changes the edit and the edit before it can't be kept: the dock says so, whole, and Undo takes the chat's change back to your own last change`, async () => {
+    const { page, ctx, errors } = await open(theme);
+    try {
+      await page.waitForSelector('[data-item="title-2"]', { timeout: 10000 });
+      await deleteItem(page, "title-2");
+      const mine = await titles(page);
+      await page.evaluate(() => window.__rwPreview.versionsRefused(true));
+      const r = await rev(page);
+      await page.evaluate(() => window.__rwPreview.chatEditsTimeline());
+      await changed(page, r);
+      const s = await noteStarting(page, "The chat changed the edit");
+      assert(s === `The chat changed the edit. It now shows that version; your selection is kept. ${NOT_KEPT_CHAT}`, `the dock says ${JSON.stringify(s)}`);
+      assert(!(await noteCut(page)), "the dock's note is cut short");
+      await buttonsAre(page, { undo: true, redo: false }, "after the chat's change");
+      const dock = await page.locator('[data-dock="edit"]').boundingBox();
+      await page.screenshot({ path: join(SHOTS, `undo-not-kept-chat-${theme}.png`), clip: { x: dock.x, y: dock.y, width: dock.width, height: Math.min(200, dock.height) } });
+      const r2 = await rev(page);
+      await key(page, "Control+z");
+      await changed(page, r2);
+      const back = await titles(page);
+      assert(JSON.stringify(back) === JSON.stringify(mine), `after Ctrl+Z the edit has titles ${back.join(", ")}, not your own last change's ${mine.join(", ")}`);
+      assert(errors.length === 0, errors.join(" | "));
+      return `said whole; Ctrl+Z went back to ${mine.join(", ")}`;
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await check(`${theme}: your change whose earlier edit can't be kept: the dock says so, and Undo is on`, async () => {
+    const { page, ctx, errors } = await open(theme);
+    try {
+      await page.waitForSelector('[data-item="title-2"]', { timeout: 10000 });
+      await page.evaluate(() => window.__rwPreview.versionsRefused(true));
+      await deleteItem(page, "title-2");
+      const s = await noteStarting(page, "Your edit from before");
+      assert(s === NOT_KEPT_SAVE, `the dock says ${JSON.stringify(s)}`);
+      assert(!(await noteCut(page)), "the dock's note is cut short");
+      await buttonsAre(page, { undo: true, redo: false }, "after your change");
+      assert(errors.length === 0, errors.join(" | "));
+      return "said";
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await check(`${theme}: your change is refused because the chat changed the edit first, and the edit before the chat's change couldn't be kept: the dock says both`, async () => {
+    const { page, ctx, errors } = await open(theme);
+    try {
+      await page.waitForSelector('[data-item="title-2"]', { timeout: 10000 });
+      await page.evaluate(() => window.__rwPreview.versionsRefused(true));
+      // The chat writes, and the watcher hasn't looked yet: your next change carries the old revision.
+      await page.evaluate(() => window.__rwPreview.chatEditsTimeline(undefined, "Added by the chat", true));
+      await page.locator('[data-item="title-2"]').click();
+      await page.keyboard.press("Delete");
+      const s = await noteStarting(page, "The edit changed since you opened it");
+      assert(s === `The edit changed since you opened it, so your last change was not saved. It now shows the newest version. ${NOT_KEPT_CHAT}`, `the dock says ${JSON.stringify(s)}`);
+      assert(!(await noteCut(page)), "the dock's note is cut short");
+      assert((await titles(page)).includes("title-chat"), "the dock's edit isn't the chat's");
+      assert(errors.length === 0, errors.join(" | "));
+      return "both said";
     } finally {
       await ctx.close();
     }
