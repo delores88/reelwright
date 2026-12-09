@@ -1528,4 +1528,59 @@ mod real {
             std::fs::remove_file(out).unwrap();
         }
     }
+
+    /// A clip from a source at another rate than the edit (25, 23.976 and 60 fps in a 29.97
+    /// edit) shows, on each edit frame, the source frame on screen at its time: from +
+    /// floor(k x speed x edit frame x source fps), at 1x, 2x and 1.5x, from MP4 (exact timestamps)
+    /// and Matroska (millisecond ones). Each source frame's brightness is 4 x its number.
+    #[test]
+    #[ignore]
+    fn real_render_clips_from_other_rates_show_the_frame_on_screen() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        let mut wrong = Vec::new();
+        for (rate, src_fps) in [("25", 25.0), ("24000/1001", 24000.0 / 1001.0), ("60", 60.0)] {
+            let numbered = format!("color=c=black:s=64x36:r={rate}:d=20,format=gray,geq=lum='mod(N*4,256)'");
+            for (ext, codec) in [("mkv", vec!["-c:v", "ffv1"]), ("mp4", vec!["-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"])] {
+                let name = format!("assets/n{}.{ext}", rate.replace('/', "_"));
+                let mut args = vec!["-f", "lavfi", "-i", &numbered];
+                args.extend(codec);
+                make(&ff, &film.join(&name), &args);
+                // (speed, from source frame, edit frames): each clip's source frames stay under 64,
+                // so its brightness names each one.
+                let clips: [(f64, i64, i64); 3] = [(1.0, 3, 12), (2.0, 40, 10), (1.5, 101, 12)];
+                let mut t = Timeline { fps: 29.97, width: 64, height: 36, ..Timeline::default() };
+                let mut at = 0;
+                for (k, (speed, from, frames)) in clips.iter().enumerate() {
+                    let src = |f: f64| f / src_fps;
+                    let mut c = clip(&format!("c{k}"), &name, src(*from as f64), src(*from as f64) + *frames as f64 * 1001.0 / 30000.0 * speed, at as f64 * 1001.0 / 30000.0);
+                    c.speed = *speed;
+                    t.tracks[0].items.push(Item::Clip(c));
+                    at += frames;
+                }
+                validate(&t).unwrap();
+                let rel = render::render(&ff, film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
+                let colors = frame_colors(&ff, &film.join(&rel));
+                assert_eq!(colors.len() as i64, at, "{name}");
+                let mut k = 0usize;
+                for (speed, from, frames) in clips {
+                    let (mut bad, mut line) = (Vec::new(), String::new());
+                    for n in 0..frames {
+                        let want = (from + (n as f64 * speed * 1001.0 / 30000.0 * src_fps + 1e-6).floor() as i64) % 64;
+                        let got = ((colors[k][1] as f64 / 4.0).round() as i64) % 64;
+                        line.push_str(&format!("{got} "));
+                        if got != want {
+                            bad.push(format!("{n}: {got} for {want}"));
+                        }
+                        k += 1;
+                    }
+                    println!("{name} {speed}x from {from}: {} of {frames} off the frame on screen {bad:?}; shows {line}", bad.len());
+                    wrong.extend(bad.into_iter().map(|b| format!("{name} {speed}x frame {b}")));
+                }
+                std::fs::remove_file(film.join(rel)).unwrap();
+            }
+        }
+        assert!(wrong.is_empty(), "{} off: {wrong:?}", wrong.len());
+    }
 }
