@@ -9,7 +9,8 @@ import { studio, type FilmChat, type LibFilm } from "../engine";
 import { lib, scan } from "../state/library";
 import { film } from "../state/film";
 import { busyIn } from "../state/busy";
-import { lastLeft } from "../state/places";
+import { goProject as openProjectFilm } from "../shell/nav";
+import { MidName } from "../ui/MidName";
 import { aiName, archiveChat, chat, currentChat, loadArchived, newChat, openChat, pickChat, refreshChats } from "../state/chat";
 import { openLibFilm, setConfirm, setPrompt, tell } from "../shell/actions";
 import { menuAt } from "../shell/overlay";
@@ -180,9 +181,10 @@ function FilmNode(props: { f: LibFilm }) {
         <button type="button" class="nv2-tw" aria-label={expanded() ? "Fold" : "Unfold"} onClick={() => toggle(f().path)}>
           <I n={expanded() ? "cd" : "cr"} s="xs" />
         </button>
-        <button type="button" class="nv2-name" title={f().path} onClick={() => void openFilmChat(f())}>
+        <button type="button" class="nv2-name" title={`${f().name}
+${f().path}`} onClick={() => void openFilmChat(f())}>
           <I n="studio" s="xs" />
-          <span class="ell">{f().name}</span>
+          <MidName text={f().name} class="ell" />
         </button>
         <Show when={running()}>
           {(words) => <span class="nv2-run" role="img" aria-label={words()} title={words()} />}
@@ -242,7 +244,7 @@ function FilmNode(props: { f: LibFilm }) {
           </For>
           <Show when={clips().length > 5}>
             <button type="button" class="nv2-row nv2-m more" onClick={() => setDock("scenes", true)}>
-              <span class="ell">All {clips().length} in the Scenes dock</span>
+              <span class="ell">All {clips().length} in the Scenes panel</span>
             </button>
           </Show>
         </Show>
@@ -274,16 +276,12 @@ export default function Navigator() {
   const films = () =>
     (lib.data?.films ?? []).filter((f) => (f.project ?? null) === (shown() ?? null) && !f.archived).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
   /**
-   * Choosing a project goes to it (0.9.0): its film used last this run, else its newest, opens as it
-   * was left. A project with no films yet keeps the film on screen, and the panel says where that is.
+   * Choosing a project goes to it (0.9.0): its film used last, else its newest, opens as it was left.
+   * A project with no films yet keeps the film on screen, and the panel says where that is.
    */
   const goProject = (id: string | null) => {
     pickProject(id);
-    const inIt = (lib.data?.films ?? []).filter((f) => (f.project ?? null) === id && !f.archived);
-    if (!inIt.length || inIt.some((f) => f.path === film.path)) return;
-    const last = lastLeft(inIt.map((f) => f.path));
-    const next = inIt.find((f) => f.path === last) ?? [...inIt].sort((a, b) => (b.edited_ms ?? 0) - (a.edited_ms ?? 0))[0];
-    void openLibFilm(next);
+    openProjectFilm(id);
   };
   const elsewhere = () => {
     if (!film.path || films().some((f) => f.path === film.path)) return null;

@@ -2,10 +2,8 @@
 // (Studio, Library, Machines or Socials) in the body, the status bar, and the one
 // menu or popover that may be open. Light by default; charcoal dark is one
 // click away and remembered (state/ui.ts).
-import { createEffect, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
-import { COMMANDS, runShortcut } from "./shell/commands";
-import { closeOverlay, openOverlay } from "./shell/overlay";
-import { IB } from "./ui/icons";
+import { createEffect, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import { runShortcut } from "./shell/commands";
 import { OverlayHost } from "./shell/overlay";
 import { PreviewHost } from "./studio/Preview";
 import { PhoneHost } from "./studio/Phone";
@@ -36,29 +34,6 @@ import { watchOpinions } from "./state/opinion";
 import { opinionAfterScript } from "./shell/actions";
 import { checkAi, onboardingOpen, setOnboardingOpen } from "./state/onboarding";
 
-function Shortcuts() {
-  const rows = Object.values(COMMANDS).filter((c) => c.accel);
-  return (
-    <div class="keys">
-      <div class="ph">
-        Keyboard shortcuts
-        <span class="grow" />
-        <IB n="x" title="Close (Esc)" onClick={closeOverlay} />
-      </div>
-      <div class="kgrid">
-        <For each={rows}>
-          {(c) => (
-            <>
-              <span>{c.label}</span>
-              <span class="kbd">{c.accel}</span>
-            </>
-          )}
-        </For>
-      </div>
-    </div>
-  );
-}
-
 export default function App() {
   let heldSince = 0;
   const onKey = (e: KeyboardEvent) => {
@@ -85,7 +60,6 @@ export default function App() {
     const t = e.target as HTMLElement;
     if (!(t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement)) e.preventDefault();
   };
-  COMMANDS["help.keys"].run = () => openOverlay({ x: window.innerWidth / 2 - 260, y: 60, width: 520, render: () => <Shortcuts /> });
 
   // A job for the open film ended: show what it made, and open the script
   // review when it stopped there (BRIEF item 4: review is part of the flow).

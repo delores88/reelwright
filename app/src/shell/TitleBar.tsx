@@ -10,16 +10,25 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { inTauri } from "../engine";
 import { film } from "../state/film";
-import { busyIn } from "../state/busy";
-import { activeFilms, lib, scan, select } from "../state/library";
+import { activeFilms, lib } from "../state/library";
 import { setUi, ui, VIEW_NAMES } from "../state/ui";
 import { I } from "../ui/icons";
 import markLight from "../assets/mark-light-40.png";
 import markDark from "../assets/mark-dark-40.png";
-import { openFromLibrary, windowDo } from "./actions";
+import { windowDo } from "./actions";
 import { COMMANDS, MENUS, menuItems } from "./commands";
-import { closeOverlay, menuAt, overlay, type MenuItem } from "./overlay";
+import { openPalette, openSwitcher } from "./finder";
+import { closeOverlay, menuAt, overlay } from "./overlay";
+import { MidName, midCut } from "../ui/MidName";
 import { atEdit, goEdit, goView, VIEWS } from "./nav";
+
+/** What each workspace is for, in its tooltip (0.9.0: "Machines" alone said nothing to a newcomer). */
+const VIEW_TIPS: Record<string, string> = {
+  studio: "the open film, with its player, Edit timeline and chat",
+  library: "every film and project, to open, move or delete",
+  machines: "the computers that make your films, this one and any you add",
+  socials: "the accounts your films are published to",
+};
 
 /** The maximize button: where it is goes to the host; whether the window is maximized and the host's hover come back. */
 function MaximizeButton() {
@@ -129,30 +138,6 @@ export default function TitleBar() {
     return { b: film.name, rest: film.cut ? ` · ${film.cut}` : "" };
   };
 
-  const switcher = (el: Element) => {
-    if (!lib.data) void scan();
-    menuAt(
-      el,
-      (): MenuItem[] => [
-        { head: "Recent films" },
-        ...(lib.data?.films ?? []).slice(0, 8).map((f) => ({
-          label: f.name,
-          icon: "studio",
-          // Busy while not on screen: its chat, a job or its edit's render goes on (0.9.0).
-          detail: busyIn(f.path) ?? undefined,
-          checked: f.path === film.path,
-          run: () => {
-            select(f.id, "plain");
-            void openFromLibrary();
-          },
-        })),
-        { sep: true },
-        { label: "Open the Library", icon: "library", accel: "Ctrl+L", run: () => goView("library") },
-      ],
-      { width: 300 },
-    );
-  };
-
   return (
     <header class="mb" data-tauri-drag-region ref={bar}>
       <img class="mark" src={ui.theme === "dark" ? markDark : markLight} alt="" draggable={false} />
@@ -191,7 +176,7 @@ export default function TitleBar() {
               aria-selected={ui.view === v.id}
               aria-label={VIEW_NAMES[v.id]}
               classList={{ on: ui.view === v.id }}
-              title={`${VIEW_NAMES[v.id]} (${COMMANDS[v.command].accel})${v.id === "studio" && !atEdit() ? ": back to the film" : ""}`}
+              title={`${VIEW_NAMES[v.id]}: ${VIEW_TIPS[v.id]} (${COMMANDS[v.command].accel})${v.id === "studio" && !atEdit() ? ". Back to the film" : ""}`}
               onClick={() => goView(v.id)}
             >
               <I n={v.icon} s="s" />
@@ -204,23 +189,35 @@ export default function TitleBar() {
         <Show
           when={film.path && !atEdit()}
           fallback={
-            <button type="button" class="wt-film" title="Switch film (Ctrl+L for the Library)" onClick={(e) => switcher(e.currentTarget)}>
-              <b>{title().b}</b>
-              {title().rest}
+            <button type="button" class="wt-film" data-owner="finder" title={`${ui.view === "studio" && film.path ? `${film.name}
+` : ""}Switch film or project (${COMMANDS["film.open"].accel})`} aria-haspopup="dialog" onClick={openSwitcher}>
+              {/* A name too long for the bar is cut in the middle, so its end shows (0.9.0). */}
+              <b>
+                <MidName text={title().b} />
+              </b>
+              {/* Its own box keeps the space before " · Final" (a flex item drops a leading space). */}
+              <span class="wt-rest">{title().rest}</span>
+              <I n="cd" s="xs" />
             </button>
           }
         >
           {/* Anywhere but the edit view, the open film's name takes you back to it. */}
-          <button type="button" class="wt-film wt-back" data-back title="Back to the film (Ctrl+1)" onClick={goEdit}>
+          <button type="button" class="wt-film wt-back" data-back title={`Back to ${film.name} (Ctrl+1)`} onClick={goEdit}>
             <I n="cl" s="s" />
-            Back to <b>{film.name}</b>
+            Back to <b>{midCut(film.name, 36)}</b>
+          </button>
+          <button type="button" class="wt-sw" data-owner="finder" title={`Switch film or project (${COMMANDS["film.open"].accel})`} aria-label="Switch film or project" aria-haspopup="dialog" onClick={openSwitcher}>
+            <I n="cd" s="xs" />
           </button>
         </Show>
         <span data-tauri-drag-region> - Reelwright</span>
       </div>
       <div class="r" data-tauri-drag-region>
-        <button type="button" class="ib" title={`Command palette (${COMMANDS["edit.palette"].accel})`} onClick={() => COMMANDS["edit.palette"].run()}>
-          <I n="search" />
+        {/* Find anything by name: every command, panel, setting and film. */}
+        <button type="button" class="find" data-owner="finder" title={`Find a command, panel, setting or film (${COMMANDS["edit.palette"].accel})`} aria-label="Find" onClick={openPalette}>
+          <I n="search" s="s" />
+          <span>Find</span>
+          <span class="kbd">{COMMANDS["edit.palette"].accel}</span>
         </button>
         <div class="theme" role="radiogroup" aria-label="Theme">
           <button type="button" role="radio" aria-checked={ui.theme === "light"} classList={{ on: ui.theme === "light" }} title="Light (Ctrl+Shift+L)" onClick={() => setUi("theme", "light")}>

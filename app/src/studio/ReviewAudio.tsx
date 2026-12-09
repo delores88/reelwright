@@ -293,7 +293,7 @@ function FixCard() {
           <I n="play" s="xs" />
         </button>
         <span class="muted ell">
-          {f().clip ? (f().clip!.path.split("\\").pop() ?? "") : recorder.state !== "idle" ? "Recording in the Recorder dock…" : "No clip yet: record one, or use a clip you have."}
+          {f().clip ? (f().clip!.path.split("\\").pop() ?? "") : recorder.state !== "idle" ? "Recording in the Recorder panel…" : "No clip yet: record one, or use a clip you have."}
         </span>
         <span class="row" style={{ gap: "4px" }}>
           <button type="button" class="tbn" onClick={() => recordWord(f().word)}>

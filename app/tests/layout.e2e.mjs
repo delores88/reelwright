@@ -280,7 +280,7 @@ const reach = (page, sel) =>
     }, sel),
   );
 async function pickDock(page, name) {
-  await page.locator('button[data-menu="Docks"]').click();
+  await page.locator('button[data-menu="Panels"]').click();
   await page.locator(".pop.menu-dd button, .pop.menu-dd [role=menuitem]", { hasText: name }).first().click();
   await page.waitForTimeout(300);
 }
@@ -722,7 +722,7 @@ for (const theme of THEMES) {
     const { page, context } = await open(theme, state, { width: 1600, height: 1000 });
     await check(`${theme}: a menu from the Edit band's header that doesn't fit under its button opens above it`, async () => {
       const notes = [];
-      for (const m of ["Render", "Export"]) {
+      for (const m of ["Send to another editor", "Open from another editor"]) {
         const button = page.locator(".edhb button", { hasText: m }).first();
         const b = await button.boundingBox();
         await button.click();

@@ -314,7 +314,7 @@ export default function Studio() {
             </div>
           </Show>
           <Show when={rowDocks().length}>
-            <Gutter dir="h" split={rowBar()} name="row" title="Drag to resize the docks" />
+            <Gutter dir="h" split={rowBar()} name="row" title="Drag to resize the panels" />
             <div
               class="dockrow"
               classList={{ folded: rowFolded() }}
@@ -325,7 +325,7 @@ export default function Studio() {
               // On a window too short for all of .under, the row gives way down to its least height (or the
               // smaller height it was dragged to), then .under scrolls: it isn't squeezed to its headers.
               style={{ height: `${heights().row ?? ROW.min}px`, "min-height": `${Math.min(ROW.min, heights().row ?? ROW.min)}px` }}
-              title={rowFolded() ? "Click a dock's name, or drag the bar above, to open the docks" : undefined}
+              title={rowFolded() ? "Click a panel's name, or drag the bar above, to open the panels" : undefined}
               onClick={openRow}
             >
               <For each={rowDocks()}>

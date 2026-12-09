@@ -713,6 +713,8 @@ function Part(props: { p: ChatPart; thread: string }) {
 
 /** Where each conversation was scrolled to when it was left; none is the bottom. */
 const chatScroll = new Map<string, number | undefined>();
+/** The Director in plain words (0.9.0: newcomers didn't know the name). */
+const DIRECTOR_TIP = "Director: the film's AI chat. Ask it to write, change or explain the film (Ctrl+J)";
 export function Chat(props: { thread: string }) {
   let box: HTMLDivElement | undefined;
   const unsavedReview = () => unsavedReviewFor(props.thread);
@@ -926,8 +928,8 @@ export default function DirectorDock(props: { width: number }) {
   return (
     <div class="surf dock director" style={{ width: `${props.width}px` }}>
       <div class="dh">
-        <Show when={tabbed()} fallback={<><span>Director</span><span class="sub">{sub()}</span></>}>
-          <button type="button" class="t" classList={{ on: ui.directorTab === "director" }} onClick={() => setUi("directorTab", "director")}>
+        <Show when={tabbed()} fallback={<><span title={DIRECTOR_TIP}>Director</span><span class="sub">{sub()}</span></>}>
+          <button type="button" class="t" title={DIRECTOR_TIP} classList={{ on: ui.directorTab === "director" }} onClick={() => setUi("directorTab", "director")}>
             Director
           </button>
           <Show when={isOpen("notes")}>

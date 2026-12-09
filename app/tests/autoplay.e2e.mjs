@@ -178,7 +178,7 @@ const frames = (tc) => {
 };
 async function editDock(page) {
   if (await page.locator(".edtl").count()) return;
-  await page.locator('button[data-menu="Docks"]').click();
+  await page.locator('button[data-menu="Panels"]').click();
   await page.locator(".pop.menu-dd button, .pop.menu-dd [role=menuitem]", { hasText: "Edit timeline" }).first().click();
   await page.waitForSelector(".edtl", { timeout: 10000 });
 }

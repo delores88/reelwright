@@ -1,0 +1,72 @@
+/* Starting a film (0.9.0): New film's two ways, and an empty film's first steps on the stage. */
+.nfway { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
+.nfway > button { display: grid; grid-template-columns: auto 1fr; column-gap: var(--sp-3); row-gap: 2px; align-items: start; text-align: left; padding: var(--sp-3); border-radius: var(--r-card); border: 1px solid var(--hair); color: var(--text); background: transparent; }
+.nfway > button:hover { background: var(--fill-hover); }
+.nfway > button.on { border-color: var(--accent-fill); box-shadow: inset 0 0 0 1px var(--accent-fill); }
+.nfway > button > .i { grid-row: 1 / span 2; color: var(--muted); margin-top: 2px; }
+.nfway > button.on > .i { color: var(--accent); }
+.nfway > button small { color: var(--muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.frame.empty .ph-in .ph-acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; justify-content: center; margin-top: var(--sp-2); }
+/* The stage is dark in both looks, so its outline button has a face of its own there (the window's
+   light-look face under these light words read 1.2:1). */
+.frame.empty .ph-in .ph-acts .tbn.ol { color: #e9e9e6; background: rgba(255, 255, 255, .08); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22); }
+.frame.empty .ph-in .ph-acts .tbn.ol:hover:not(:disabled) { background: rgba(255, 255, 255, .14); }
+/* The first steps take the stage's width, not the 16:9 frame's, so a short player doesn't stand them in a
+   narrow column; under 240 px high the line below the heading goes (the buttons say the same). */
+.frame.empty .ph-in:has(> [data-first-steps]) { flex: none; width: min(100cqw - 28px, 560px); max-width: none; }
+@container (max-height: 240px) {
+  .frame.empty .ph-in:has(> [data-first-steps]) { padding: var(--sp-2); gap: var(--sp-1); }
+  .frame.empty .ph-in:has(> [data-first-steps]) > span:not(.ph-acts) { display: none; }
+}
+.tb2 .aadd { gap: 4px; }
+
+/* Export video (studio/ExportSheet.tsx): the sheet and the Export panel. */
+.xform { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.xwhat { display: flex; gap: var(--sp-2); align-items: flex-start; color: var(--muted); line-height: var(--lh-body); }
+.xwhat > .i { flex: none; margin-top: 3px; color: var(--accent); }
+.xwhat b { color: var(--text); font-weight: var(--fw-strong); }
+.xfield { display: flex; flex-direction: column; gap: 2px; }
+.xl { font-size: var(--fs-caption); color: var(--muted); }
+.xfield > .xl { margin-bottom: var(--sp-1); }
+.xopt { display: flex; gap: var(--sp-2); align-items: flex-start; padding: var(--sp-2); border-radius: var(--r-ctl); cursor: default; }
+.xopt:hover { background: var(--fill-hover); }
+.xopt.on { background: var(--fill-hover); }
+.xopt input { margin-top: 3px; accent-color: var(--accent-fill); }
+.xopt span, .xcheck span { display: flex; flex-direction: column; min-width: 0; }
+.xopt small, .xcheck small { color: var(--faint); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.xcheck { display: flex; gap: var(--sp-2); align-items: flex-start; }
+.xcheck input { margin-top: 3px; accent-color: var(--accent-fill); }
+.xrow { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.xrow > .xl { flex: none; width: 72px; }
+.xrow select { flex: 1 1 auto; min-width: 0; }
+.xwhere .xpath { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.xwhere .lnk { flex: none; }
+.xgo { display: flex; align-items: center; gap: var(--sp-2); justify-content: flex-end; margin-top: var(--sp-2); }
+.xgo .faint { flex: 1 1 auto; font-size: var(--fs-caption); }
+.dlg .dft .xwhy { font-size: var(--fs-caption); }
+/* A narrow Export panel: each label over its field, so values show whole ("Landscape 16:9 (YouTube)", not "Landscape…"). */
+.xform { container: xform / inline-size; }
+@container xform (max-width: 380px) {
+  .xrow { flex-wrap: wrap; row-gap: 4px; }
+  .xrow > .xl { width: 100%; }
+  .xrow select { flex-basis: 100%; }
+  .xwhere .xpath { flex-basis: 100%; direction: ltr; white-space: normal; overflow-wrap: anywhere; }
+}
+.midn { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
+.sset[data-settings="theme"] .seg button { display: inline-flex; align-items: center; gap: 6px; }
+.sset[data-settings="theme"] .seg { margin: var(--sp-1) 0 var(--sp-2); }
+/* Help > Getting started. */
+.gs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+.gs li { display: flex; align-items: flex-start; gap: var(--sp-3); }
+.gs .gsn { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--step); color: var(--accent); font-weight: var(--fw-strong); font-size: 12px; }
+.gs .gst { flex: 1; min-width: 0; }
+.gs .gst p { margin: 2px 0 0; }
+.gs .tbn { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.gs .tbn kbd { margin-left: 2px; font-size: 11px; color: var(--faint); }
+/* The title bar's film name: the button gives way to the bar, the name inside it is cut in the middle. */
+.mb .wt-film:not(.wt-back) { display: inline-flex; align-items: center; vertical-align: middle; }
+.mb .wt-film:not(.wt-back) > b { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.mb .wt-film:not(.wt-back) > b > .midn { display: block; }
+.mb .wt-film > .wt-rest { white-space: pre; }
+.xsub { font-size: var(--fs-caption); margin: -4px 0 0 calc(72px + var(--sp-3)); }
+@container xform (max-width: 380px) { .xsub { margin-left: 0; } }

@@ -84,7 +84,7 @@ async function menu(page, name, item) {
 }
 async function dock(page, label, shown) {
   if (await page.locator(shown).count()) return;
-  await menu(page, "Docks", label);
+  await menu(page, "Panels", label);
   await page.waitForSelector(shown, { timeout: 10000 });
 }
 /** The player's clock (what it reads before " / "). */

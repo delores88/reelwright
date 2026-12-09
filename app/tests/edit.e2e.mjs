@@ -131,13 +131,13 @@ const { page, errors } = await open();
 await page.waitForSelector('[data-item="clip-1"]');
 const start = await disk(page);
 
-await check("the Docks menu names both timelines", async () => {
-  await page.locator('button[data-menu="Docks"]').click();
+await check("the Panels menu names both timelines", async () => {
+  await page.locator('button[data-menu="Panels"]').click();
   const text = await page.locator(".pop.menu-dd").first().innerText();
   await page.keyboard.press("Escape");
-  assert(text.includes("Animation timeline"), "no 'Animation timeline' in the Docks menu");
-  assert(text.includes("Edit timeline"), "no 'Edit timeline' in the Docks menu");
-  return "Docks menu has Edit timeline and Animation timeline";
+  assert(text.includes("Animation timeline"), "no 'Animation timeline' in the Panels menu");
+  assert(text.includes("Edit timeline"), "no 'Edit timeline' in the Panels menu");
+  return "Panels menu has Edit timeline and Animation timeline";
 });
 
 await check("the fixture is drawn: tracks, clips with poster frames, waveforms, titles", async () => {
@@ -743,43 +743,54 @@ await check("one playhead: after the film is left and opened again, the player's
   return seen.join("; ");
 });
 
-await check("Render final uses Finish's format list (ProRes 422 HQ)", async () => {
-  await page.locator(".edhb button", { hasText: "Render" }).click();
-  const labels = await page.locator(".pop").first().innerText();
-  for (const f of ["H.264 (MP4)", "HEVC 10-bit (MP4)", "ProRes 422 HQ master (MOV)", "ProRes 4444 master (MOV)", "DNxHR HQX master (MOV)"]) assert(labels.includes(f), `no ${f} in the Render menu`);
-  await page.locator(".pop >> text=ProRes 422 HQ master (MOV)").click();
+// 0.9.0: the header's Render menu became Export video, a sheet: the format, where it's saved, Start.
+const exportSheet = async (pg = page) => {
+  await pg.locator(".edhb button", { hasText: "Export video" }).click();
+  await pg.locator(".dlg [data-export-form]").waitFor({ timeout: 3000 });
+};
+const exportAs = async (pg, format) => {
+  await exportSheet(pg);
+  await pg.locator(`.dlg [data-format="${format}"]`).click();
+  await pg.locator(".dlg [data-export-start]").click();
+};
+const cardBox = (pg = page) => pg.locator(".dlg [data-export-card] input[type=checkbox]");
+
+await check("Export video uses Finish's format list (ProRes 422 HQ)", async () => {
+  await exportSheet();
+  const labels = await page.locator(".dlg").first().innerText();
+  for (const f of ["H.264 (MP4)", "HEVC 10-bit (MP4)", "ProRes 422 HQ master (MOV)", "ProRes 4444 master (MOV)", "DNxHR HQX master (MOV)"]) assert(labels.includes(f), `no ${f} in Export video`);
+  await page.locator('.dlg [data-format="prores_hq"]').click();
+  await page.locator(".dlg [data-export-start]").click();
   await page.waitForFunction(() => /Rendered to out\//.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: 5000 });
   const call = (await calls(page)).filter((c) => c.cmd === "timeline_render").at(-1);
   assert(call.args.quality === "final" && call.args.format === "prores_hq", JSON.stringify(call.args));
   return (await page.locator(".ednote").innerText()).trim();
 });
 
-await check("Render menu: Use the graphics card is ticked there and sent as gpu with the final", async () => {
-  const row = () => page.locator('.pop [role="menuitem"]', { hasText: "Use the graphics card" });
+await check("Export video: Use the graphics card is ticked there and sent as gpu with the final", async () => {
   const renders = async () => (await calls(page)).filter((c) => c.cmd === "timeline_render");
   const renderH264 = async () => {
     const n = (await renders()).length;
-    await page.locator(".edhb button", { hasText: "Render" }).click();
-    await page.locator(".pop >> text=H.264 (MP4)").first().click();
+    await exportAs(page, "h264");
     await page.waitForFunction((n) => window.__rwPreview.timelineCalls().filter((c) => c.cmd === "timeline_render").length > n, n, { timeout: 5000 });
     await page.waitForFunction(() => !document.querySelector(".edhb button[disabled]") && /Rendered to out\//.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: 5000 });
     return (await renders()).at(-1).args;
   };
   const kept = () => page.evaluate(() => localStorage.getItem("rw.useCard"));
   // A fresh profile: not ticked, and a final goes without the card.
-  await page.locator(".edhb button", { hasText: "Render" }).click();
-  await row().waitFor({ timeout: 3000 });
-  assert((await row().locator(".ck").count()) === 0, "ticked on a fresh profile");
+  await exportSheet();
+  await cardBox().waitFor({ timeout: 3000 });
+  assert(!(await cardBox().isChecked()), "ticked on a fresh profile");
   await page.keyboard.press("Escape");
   const off = await renderH264();
   assert(off.gpu === false, `unticked final: ${JSON.stringify(off)}`);
-  // Ticked in the menu: kept between runs, shown ticked, and the next final asks for the card.
-  await page.locator(".edhb button", { hasText: "Render" }).click();
-  await row().click();
+  // Ticked in the sheet: kept between runs, shown ticked, and the next final asks for the card.
+  await exportSheet();
+  await cardBox().check();
   assert((await kept()) === "1", `rw.useCard is ${await kept()}`);
-  await page.locator(".edhb button", { hasText: "Render" }).click();
-  await row().waitFor();
-  assert((await row().locator(".ck").count()) === 1, "not shown ticked after ticking");
+  await page.keyboard.press("Escape");
+  await exportSheet();
+  assert(await cardBox().isChecked(), "not shown ticked after ticking");
   await page.screenshot({ path: join(SHOTS, "edit-render-card.png") });
   await page.keyboard.press("Escape");
   const on = await renderH264();
@@ -792,27 +803,28 @@ await check("Render menu: Use the graphics card is ticked there and sent as gpu 
   assert(pre.quality === "preview" && pre.gpu === false, `preview: ${JSON.stringify(pre)}`);
   await page.waitForFunction(() => !document.querySelector(".edhb button[disabled]"), null, { timeout: 5000 });
   // Unticked again.
-  await page.locator(".edhb button", { hasText: "Render" }).click();
-  await row().click();
+  await exportSheet();
+  await cardBox().uncheck();
   assert((await kept()) === "0", `rw.useCard is ${await kept()} after unticking`);
+  await page.keyboard.press("Escape");
   const again = await renderH264();
   assert(again.gpu === false, `unticked again: ${JSON.stringify(again)}`);
   return `gpu ${off.gpu} -> ${on.gpu} -> ${again.gpu}; preview ${pre.gpu}; ${join(SHOTS, "edit-render-card.png")}`;
 });
 
-await check("Render menu: no card option where the card doesn't work (?gpu=0)", async () => {
+await check("Export video: no card option where the card doesn't work (?gpu=0)", async () => {
   const { page: g, errors: e5 } = await open("?gpu=0");
   await g.waitForSelector('[data-item="clip-1"]');
-  await g.locator(".edhb button", { hasText: "Render" }).click();
-  await g.locator(".pop >> text=H.264 (MP4)").first().waitFor();
+  await exportSheet(g);
+  await g.locator('.dlg [data-format="h264"]').waitFor();
   await g.waitForTimeout(600);
-  const n = await g.locator('.pop [role="menuitem"]', { hasText: "Use the graphics card" }).count();
+  const n = await g.locator(".dlg [data-export-card]").count();
   await g.close();
   assert(e5.length === 0, e5.join(" | "));
   assert(n === 0, "the option is shown without a working card");
 });
 
-await check("Finish's Use the graphics card and the Render menu are one choice", async () => {
+await check("Finish's Use the graphics card and Export video's are one choice", async () => {
   const f = await browser.newPage({ viewport: { width: 1700, height: 1100 } });
   const e6 = [];
   f.on("pageerror", (e) => e6.push(String(e)));
@@ -831,27 +843,28 @@ await check("Finish's Use the graphics card and the Render menu are one choice",
   assert(await box.isChecked(), "Finish's box isn't ticked with the choice on");
   await box.uncheck();
   assert((await f.evaluate(() => localStorage.getItem("rw.useCard"))) === "0", "unticking in Finish wasn't kept");
-  await f.locator(".edhb button", { hasText: "Render" }).click();
-  const row = f.locator('.pop [role="menuitem"]', { hasText: "Use the graphics card" });
+  await exportSheet(f);
+  const row = cardBox(f);
   await row.waitFor({ timeout: 3000 });
-  assert((await row.locator(".ck").count()) === 0, "the Render menu still shows it ticked after Finish unticked it");
-  await row.click();
-  assert(await box.isChecked(), "ticking in the Render menu didn't tick Finish's box");
+  assert(!(await row.isChecked()), "Export video still shows it ticked after Finish unticked it");
+  await row.check();
+  await f.keyboard.press("Escape");
+  assert(await box.isChecked(), "ticking in Export video didn't tick Finish's box");
   await f.close();
   assert(e6.length === 0, e6.join(" | "));
-  return "Finish unticked -> menu unticked; menu ticked -> Finish ticked";
+  return "Finish unticked -> Export video unticked; Export video ticked -> Finish ticked";
 });
 
-await check("Export OTIO, FCPXML, Premiere XML and EDL; Import the OTIO back", async () => {
+await check("Send to another editor: OTIO, FCPXML, Premiere XML and EDL; Open from another editor: the OTIO back", async () => {
   for (const label of ["OpenTimelineIO", "FCPXML for Final Cut Pro", "XML for Premiere Pro", "EDL (CMX 3600"]) {
-    await page.locator(".edhb button", { hasText: "Export" }).click();
+    await page.locator(".edhb button", { hasText: "Send to another editor" }).click();
     await page.locator(".pop >> text=" + label).first().click();
     await page.waitForFunction(() => /Exported to out\//.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: 5000 });
   }
   const exp = (await calls(page)).filter((c) => c.cmd === "timeline_export").map((c) => c.args.to);
   assert(["otio", "fcpxml", "xml", "edl"].every((x) => exp.includes(x)), `exports ${exp}`);
   const before = await disk(page);
-  await page.locator(".edhb button", { hasText: "Import" }).click();
+  await page.locator(".edhb button", { hasText: "Open from another editor" }).click();
   await page.locator(".pop >> text=.otio").first().click();
   await page.waitForFunction(() => window.__rwPreview.timelineCalls().some((c) => c.cmd === "timeline_import"), null, { timeout: 5000 });
   const imp = (await calls(page)).find((c) => c.cmd === "timeline_import");
@@ -1159,7 +1172,7 @@ async function openSized(query, size) {
   return opened;
 }
 
-await check("at 960 px every Edit header control is clickable, and Preview, Render, Export, Import and New each open with a real click", async () => {
+await check("at 960 px every Edit header control is clickable, and Preview, Export video, Send to and Open from another editor, and New each open with a real click", async () => {
   const { page: p, errors: e5 } = await openSized("", SMALL);
   await p.waitForSelector('[data-item="clip-1"]');
   const head = '[data-dock="edit"] .dh';
@@ -1173,9 +1186,9 @@ await check("at 960 px every Edit header control is clickable, and Preview, Rend
   await p.screenshot({ path: join(SHOTS, `edit-960-${THEME}.png`) });
   // Each action: its own header button when it fits, else the More menu's row; then the menu it opens.
   const ACTIONS = [
-    { name: "Render", row: "Render…", menu: "Render the edit to out/" },
-    { name: "Export", row: "Export…", menu: "Export for another editor" },
-    { name: "Import", row: "Import a timeline…", menu: /Import a timeline from the film|No \.otio/ },
+    { name: "Export video", row: "Export video…", menu: "The edit on the Edit timeline", sheet: true },
+    { name: "Send to another editor", row: "Send to another editor…", menu: "Send to another editor" },
+    { name: "Open from another editor", row: "Open from another editor…", menu: /Open a timeline from another editor|No \.otio/ },
     { name: "New", row: "New edit…", menu: "From the film's clips" },
   ];
   const more = p.locator(".edhb button", { hasText: /^More/ });
@@ -1193,15 +1206,15 @@ await check("at 960 px every Edit header control is clickable, and Preview, Rend
   };
   for (const a of ACTIONS) {
     via.push(`${a.name} via ${await reach(a.name, a.row)}`);
-    const pop = p.locator(".pop").first();
+    const pop = p.locator(a.sheet ? ".dlg" : ".pop").first();
     await pop.waitFor({ timeout: 3000 });
     const text = await pop.innerText();
     assert(typeof a.menu === "string" ? text.includes(a.menu) : a.menu.test(text), `${a.name} opened ${JSON.stringify(text.slice(0, 80))}`);
     await p.keyboard.press("Escape");
-    await p.waitForFunction(() => !document.querySelector(".pop"), null, { timeout: 2000 });
+    await p.waitForFunction(() => !document.querySelector(".pop, .dlg"), null, { timeout: 2000 });
   }
   // Two actions all the way through: an OTIO export, and a preview render.
-  await reach("Export", "Export…");
+  await reach("Send to another editor", "Send to another editor…");
   await p.locator(".pop .pr", { hasText: "OpenTimelineIO" }).first().click({ timeout: 3000 });
   await p.waitForFunction(() => window.__rwPreview.timelineCalls().some((c) => c.cmd === "timeline_export" && c.args.to === "otio"), null, { timeout: 5000 });
   via.push(`Preview via ${await reach("Preview", "Preview")}`);
@@ -1250,16 +1263,16 @@ await check("no edit yet, the shortest band at 960 px: every button of the empty
     if (why) bad.push(`${names[i].trim()}: under ${why}`);
   }
   assert(!bad.length, `buttons a click can't reach: ${bad.join("; ")}`);
-  await p.locator(".edempty button", { hasText: "Import a timeline" }).click({ timeout: 3000 });
+  await p.locator(".edempty button", { hasText: "Open from another editor" }).click({ timeout: 3000 });
   const text = await p.locator(".pop").first().innerText({ timeout: 3000 });
-  assert(/Import a timeline from the film|No \.otio/.test(text), `Import opened ${JSON.stringify(text.slice(0, 80))}`);
+  assert(/Open a timeline from another editor|No \.otio/.test(text), `Open from another editor opened ${JSON.stringify(text.slice(0, 80))}`);
   await p.keyboard.press("Escape");
   await p.screenshot({ path: join(SHOTS, `edit-empty-short-${THEME}.png`) });
   await p.locator(".edempty button", { hasText: "From its assets" }).click({ timeout: 3000 });
   await p.waitForFunction(() => window.__rwPreview.timelineCalls().some((c) => c.cmd === "timeline_new" && c.args.from === "assets"), null, { timeout: 5000 });
   await p.close();
   assert(e7.length === 0, e7.join(" | "));
-  return `${names.map((n) => n.trim()).join(", ")}: all reachable; Import opens its menu; From its assets makes the edit`;
+  return `${names.map((n) => n.trim()).join(", ")}: all reachable; Open from another editor opens its menu; From its assets makes the edit`;
 });
 
 /* ------------------------------------------------------------ the player bar beside the Director */

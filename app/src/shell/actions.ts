@@ -8,7 +8,7 @@ import type { RecycleAsk } from "../engine";
 import { closeFilm, film, openFilm, reloadFilm, sceneAt, seek, selected as selectedScenes, setFilm, setSelected as setSelectedScenes } from "../state/film";
 import { lib, scan, selectedFilms, setLib } from "../state/library";
 import { loadPrefs, stripPreamble } from "../state/prefs";
-import { isOpen, MANUAL_DOCKS, setDock, setUi, ui, type DockId, type View } from "../state/ui";
+import { isOpen, MANUAL_DOCKS, setDock, setUi, toggleCollapsed, ui, type DockId, type View } from "../state/ui";
 import { pinnedIds, release } from "../state/settings";
 import { handCount, releaseAllHand } from "../state/pins";
 import { captionsFor } from "../state/film02";
@@ -21,6 +21,7 @@ import { frameFrom, play, playing as playerPlays, shuttle, stop as stopPlayer, t
 import { act } from "../state/updates";
 import { lineLabel, loadOpinion, nameOf, opinion, otherOf, secondOpinionOn, setOpinion } from "../state/opinion";
 import { editHooks } from "../state/edit";
+import { addMedia, mediaHooks } from "../state/media";
 import { placeArea } from "../state/places";
 
 /* ------------------------------------------------------------ status line */
@@ -174,6 +175,22 @@ export function manualFor(dock: DockId) {
   setMode("manual");
   setDock(dock, true);
 }
+/**
+ * Open a panel and show it: unfolded, scrolled into view and marked for a moment (0.9.0). Publish...
+ * toggled its panel, so on a window where it was already open it closed it, and where it opened out of
+ * sight nothing seemed to happen.
+ */
+export function showPanel(d: DockId) {
+  setDock(d, true);
+  if (ui.collapsed.includes(d)) toggleCollapsed(d);
+  setTimeout(() => {
+    const el = document.querySelector<HTMLElement>(`[data-dock="${d}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    el.classList.add("fnd-hit");
+    setTimeout(() => el.classList.remove("fnd-hit"), 1600);
+  }, 120);
+}
 export function openManualDocks() {
   for (const d of MANUAL_DOCKS) setDock(d, true);
 }
@@ -254,7 +271,7 @@ export const scriptProvider = chosenProvider;
  */
 export async function makeFilm(path: string | null = film.path, files?: Attachment[], provider: "claude" | "codex" = scriptProvider(), opts: { writer?: Writer } = {}) {
   if (!path) return;
-  if (jobFor(path)) return tell("This film is already being made. Its progress is in the Jobs dock.");
+  if (jobFor(path)) return tell("This film is already being made. Its progress is in the Jobs panel.");
   const sending = files ?? [];
   try {
     // `opts.writer`: exactly these choices instead of the composer's (a request carrying on).
@@ -276,7 +293,7 @@ export async function makeFilm(path: string | null = film.path, files?: Attachme
  */
 export async function resumeWriter(path: string, request: string, provider: "claude" | "codex"): Promise<"started" | "moved_on" | "failed"> {
   if (jobFor(path)) {
-    tell("This film is already being made. Its progress is in the Jobs dock.");
+    tell("This film is already being made. Its progress is in the Jobs panel.");
     return "failed";
   }
   try {
@@ -424,7 +441,7 @@ export async function applyFinding(index: number) {
   const report = opinion.result;
   const finding = report?.findings[index];
   if (!path || !report || !finding?.suggested_text || opinion.stale) return;
-  if (jobFor(path)) return tell("The film is being made right now. Stop it in the Jobs dock to change a line.");
+  if (jobFor(path)) return tell("The film is being made right now. Stop it in the Jobs panel to change a line.");
   const where = lineLabel(review.data, finding.line);
   setOpinion("applying", index);
   setReview("busy", true);
@@ -553,7 +570,7 @@ export async function approveStage(stage: StageId, revision?: string) {
 /** The sign-in card's Switch provider: the stopped request goes to the other provider, as a job. */
 export async function switchWriter(path: string, request: string, provider: "claude" | "codex") {
   if (jobFor(path)) {
-    tell("This film is busy. Its progress is in the Jobs dock.");
+    tell("This film is busy. Its progress is in the Jobs panel.");
     return false;
   }
   try {
@@ -719,6 +736,7 @@ export async function pickTake(line: AudioLine, take: Take, n: number) {
 /* The chat's routes into the film (state/chat.ts hooks). */
 hooks.tell = (text) => tell(text);
 editHooks.tell = (text) => tell(text);
+mediaHooks.tell = (text) => tell(text);
 hooks.draftNow = async (path) => {
   // Read from the engine again; Script review shows the draft as it is now.
   await loadReview(path);
@@ -785,7 +803,7 @@ export function newFilm() {
   setNewFilmOpen(true);
 }
 /** Make the folder with its brief, open it in the Studio, and start making it. */
-export async function createFilm(name: string, project: string | null, brief: string, start: boolean, shape: AspectRatio = "16:9") {
+export async function createFilm(name: string, project: string | null, brief: string, start: boolean, shape: AspectRatio = "16:9", then?: "media") {
   try {
     const made = await studio.newFilm(project, name, brief);
     // The shape chosen in New film is the film's own, before anything is made.
@@ -797,7 +815,10 @@ export async function createFilm(name: string, project: string | null, brief: st
     setUi("view", "studio");
     setFocusTick((n) => n + 1);
     if (start && brief.trim()) await makeFilm(made.path);
-    else tell(`Made "${made.name}" in ${shortRoot()}. Say what the film is for.`);
+    else if (then === "media") {
+      tell(`Made "${made.name}" in ${shortRoot()}. Pick the footage to edit.`);
+      void addMedia({ startEdit: true });
+    } else tell(`Made "${made.name}" in ${shortRoot()}. Add your footage (Ctrl+I), or say in the Director what the film is for.`);
     return null;
   } catch (e) {
     return why(e, "The film could not be made.");
@@ -922,7 +943,7 @@ export function renameFilm(f: LibFilm | undefined) {
 export async function moveFilms(films: LibFilm[], project: string | null) {
   const todo = films.filter((f) => f.project !== project);
   if (!todo.length) return;
-  if (todo.some((f) => jobFor(f.path))) return tell("A film being made cannot move. Wait for it, or stop it in the Jobs dock.");
+  if (todo.some((f) => jobFor(f.path))) return tell("A film being made cannot move. Wait for it, or stop it in the Jobs panel.");
   try {
     // The destination is the project row shown, with its own native identity.
     const to = project ? lib.data?.projects.find((p) => p.id === project) : null;
@@ -958,7 +979,7 @@ function inLibrary(path: string): string {
  */
 export async function recycleFilms(films: LibFilm[]) {
   if (!films.length) return;
-  if (films.some((f) => jobFor(f.path))) return tell("A film being made cannot be deleted. Stop it in the Jobs dock first.");
+  if (films.some((f) => jobFor(f.path))) return tell("A film being made cannot be deleted. Stop it in the Jobs panel first.");
   let ask: RecycleAsk;
   try {
     ask = await studio.prepareRecycle(films.map((f) => ({ selection_id: f.selection_id, path: f.path })));

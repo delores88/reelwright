@@ -80,7 +80,7 @@ export function EditHead(props: { part: "pic" | "snd" }) {
 export function EditNote() {
   return (
     <div class="fbar" data-edit-note>
-      <div class="faint fask">{previewStale() ? "Saved in the edit. Preview it again to see everything." : "Changes are saved in the edit as you make them. Undo in the Edit dock takes them back."}</div>
+      <div class="faint fask">{previewStale() ? "Saved in the edit. Preview it again to see everything." : "Changes are saved in the edit as you make them. Undo on the Edit timeline takes them back."}</div>
       <div class="faint fask">For anything else, ask the chat.</div>
     </div>
   );

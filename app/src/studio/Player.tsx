@@ -23,13 +23,19 @@ import { frameArt } from "../ui/art";
 import { I, IB } from "../ui/icons";
 import { attachVideo, clock, playing, refreshSource, sessionClip, shuttle, source, speed, toggle } from "./player-state";
 import { autoClip } from "./SessionClips";
-import { ed, playerOnEdit, previewStale, renderEdit } from "../state/edit";
+import { committed, ed, playerOnEdit, previewStale, renderEdit } from "../state/edit";
+import { bins } from "../state/assets";
+import "../styles/start.css";
+import { addMedia } from "../state/media";
+import { exportWhat } from "./ExportSheet";
 import { bindPreview, ClipStrip, Lanes, LayerPreview, Ruler, WarmFilter } from "./Finish";
 
 const pad = (n: number, of: number) => (of >= 10 ? String(n).padStart(2, "0") : String(n));
 
 function Placeholder() {
   const scene = () => film.scenes[sceneAt(film.playhead)];
+  /** No script, no edit and no media yet. */
+  const nothingYet = () => !(ed.path === film.path && committed()) && !(film.path && bins[film.path]?.index?.assets.length);
   const job = () => jobFor(film.path);
   return (
     <div class="frame empty">
@@ -38,7 +44,25 @@ function Placeholder() {
           <Show
             when={job()}
             fallback={
-              <Show when={scene()} fallback={<span>No script yet. Make the film (Ctrl+Shift+D), or say what it is for in the Director, and the writer starts from the brief.</span>}>
+              <Show
+                when={scene()}
+                fallback={
+                  // A film with nothing in it yet says what to do first (0.9.0).
+                  <Show when={nothingYet()} fallback={<span>Press Preview on the Edit timeline to watch the edit here, or ask the Director to make something.</span>}>
+                    <b>Nothing in this film yet</b>
+                    <span>Add your footage to edit it, or say in the Director what the film is for and the AI writes it.</span>
+                    <span class="ph-acts" data-first-steps>
+                      <button type="button" class="pbn" title="Pick videos, pictures and sound: they go on the Edit timeline (Ctrl+I)" onClick={() => void addMedia({ startEdit: true })}>
+                        <I n="plus" s="s" />
+                        Add media…
+                      </button>
+                      <button type="button" class="tbn ol" title={`Ask the Director (${COMMANDS["edit.ask"].accel})`} onClick={() => COMMANDS["edit.ask"].run()}>
+                        Ask the Director
+                      </button>
+                    </span>
+                  </Show>
+                }
+              >
                 <b>{scene()!.onScreen[0] ?? scene()!.name}</b>
                 <Show when={scene()!.onScreen[1]}>
                   <span>{scene()!.onScreen[1]}</span>
@@ -295,20 +319,26 @@ export function ModeSwitch() {
   return (
     <div class="mode" role="radiogroup" aria-label="Auto or Manual">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" innerHTML={dial(ui.mode === "manual")} />
-      <button type="button" role="radio" aria-checked={ui.mode === "auto"} classList={{ on: ui.mode === "auto", a: ui.mode === "auto" }} title="Auto: the studio chooses every setting (Ctrl+M)" onClick={() => setMode("auto")}>
+      <button type="button" role="radio" aria-checked={ui.mode === "auto"} classList={{ on: ui.mode === "auto", a: ui.mode === "auto" }} title="Auto: the AI chooses every setting; change any of them and yours stays (Ctrl+M)" onClick={() => setMode("auto")}>
         AUTO
       </button>
-      <button type="button" role="radio" aria-checked={ui.mode === "manual"} classList={{ on: ui.mode === "manual", m: ui.mode === "manual" }} title="Manual: set things yourself; what you set is locked (Ctrl+M)" onClick={() => setMode("manual")}>
+      <button type="button" role="radio" aria-checked={ui.mode === "manual"} classList={{ on: ui.mode === "manual", m: ui.mode === "manual" }} title="Manual: the panels open and you set things yourself; what you set is locked (Ctrl+M)" onClick={() => setMode("manual")}>
         MANUAL
       </button>
     </div>
   );
 }
 
+/**
+ * Whether a panel has the control for one of Auto's values: the Export panel's Shape, for a film made from
+ * its script (0.9.0: the panels keep no fields that save nowhere). Otherwise the chat changes it.
+ */
+const inPanel = (id: string) => id === "size" && exportWhat() === "film";
+
 function explain(el: HTMLElement, id: string) {
   const s = settings[id];
   const r = el.getBoundingClientRect();
-  const dockName: Record<string, string> = { export: "the Export dock", look: "the Look dock", mixer: "the Audio mixer" };
+  const dockName: Record<string, string> = { export: "the Export panel", look: "the Look panel", mixer: "the Audio mixer" };
   openOverlay({
     x: r.left - 30,
     y: r.top - 8,
@@ -339,20 +369,22 @@ function explain(el: HTMLElement, id: string) {
             Change it in chat<small>Starts a request in the composer</small>
           </span>
         </div>
-        <div
-          class="pr"
-          onClick={() => {
-            closeOverlay();
-            manualFor(s.dock);
-          }}
-        >
-          <span class="mi">
-            <I n="unlock" s="s" />
-          </span>
-          <span class="ml-l">
-            Switch to Manual<small>Opens {dockName[s.dock] ?? "its dock"} with this control</small>
-          </span>
-        </div>
+        <Show when={inPanel(id)}>
+          <div
+            class="pr"
+            onClick={() => {
+              closeOverlay();
+              manualFor(s.dock);
+            }}
+          >
+            <span class="mi">
+              <I n="unlock" s="s" />
+            </span>
+            <span class="ml-l">
+              Switch to Manual<small>Opens {dockName[s.dock] ?? "its dock"} with this control</small>
+            </span>
+          </div>
+        </Show>
       </div>
     ),
   });
@@ -380,7 +412,7 @@ function Readout(props: { narrow: boolean }) {
       }
     >
       <div class="ro">
-        <Show when={pinnedWords().length + handCount()} fallback={<span class="faint">Nothing set by hand yet: change a control in a dock and it is locked</span>}>
+        <Show when={pinnedWords().length + handCount()} fallback={<span class="faint">Nothing set by hand yet: change a control in a panel and it is locked</span>}>
           <span class="lk">
             <I n="lock" s="xs" />
             {pinnedWords().length + handCount()} set by you

@@ -1,0 +1,38 @@
+/* Finding anything by name (shell/finder.tsx): the command palette (Ctrl+K), the keyboard
+   shortcuts (Ctrl+/), the film switcher (Ctrl+O) and the Ctrl+Tab list; and the title bar's Find. */
+.pop.fnd-pop { padding: 0; overflow: hidden; }
+.fnd { display: flex; flex-direction: column; max-height: min(70vh, 620px); }
+.fnd-q { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--hair); color: var(--muted); }
+.fnd-q input { flex: 1 1 auto; min-width: 0; height: var(--ctl-h); border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: var(--fs-body-lg); }
+.fnd-q input::placeholder { color: var(--faint); }
+.fnd-list { overflow: auto; padding: var(--sp-1); }
+.fnd-h { font-size: var(--fs-caption); color: var(--faint); padding: var(--sp-2) var(--sp-3) var(--sp-1); }
+.fnd-r { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--ctl-h); padding: var(--sp-1) var(--sp-3); border-radius: var(--r-ctl); cursor: default; }
+.fnd-r.on { background: var(--fill-hover); }
+.fnd-r.dis { color: var(--faint); }
+.fnd-i { width: 16px; flex: none; display: flex; justify-content: center; color: var(--muted); }
+.fnd-i .ptag { width: 8px; height: 8px; border-radius: 2px; }
+.fnd-l { flex: 1 1 auto; min-width: 0; }
+.fnd-n { display: flex; align-items: center; gap: var(--sp-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fnd-n .i { color: var(--accent); flex: none; }
+.fnd-l small { display: flex; align-items: center; gap: 6px; font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fnd-l small.busy { color: var(--muted); }
+.fnd-run { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--accent); animation: fndpulse 1.2s ease-in-out infinite; }
+@keyframes fndpulse { 50% { opacity: .35; } }
+.fnd-tag { flex: none; font-size: var(--fs-badge); color: var(--muted); border: 1px solid var(--hair); border-radius: var(--r-ctl); padding: 0 var(--sp-1); }
+.fnd-r .kbd { flex: none; }
+.fnd-none { padding: var(--sp-4) var(--sp-3); color: var(--muted); }
+.fnd-cycle { padding: var(--sp-1); }
+
+/* A setting found by name: marked in its panel for a moment. */
+.fnd-hit { outline: 2px solid var(--accent-fill); outline-offset: 2px; border-radius: var(--r-ctl); transition: outline-color .4s; }
+
+/* The title bar: Find, with its word and key; the film name opens the switcher. */
+.mb .r .find { display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-h-compact); padding: 0 var(--sp-2); border-radius: var(--r-ctl); color: var(--muted); white-space: nowrap; }
+.mb .r .find:hover { color: var(--text); background: var(--fill-hover); }
+.mb .r .find .kbd { margin-left: 2px; }
+@media (max-width: 1320px) { .mb .r .find > span:not(.kbd) { display: none; } }
+.mb .wt-film > .i { margin-left: 4px; vertical-align: -1px; color: var(--faint); }
+.mb .wt-sw { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: var(--ctl-h-compact); border-radius: var(--r-ctl); color: var(--faint); }
+.mb .wt-sw:hover { color: var(--text); background: var(--fill-hover); }
+.fnd-q .ib { flex: none; }

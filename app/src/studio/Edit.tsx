@@ -8,8 +8,6 @@
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { mediaUrl, studio } from "../engine";
 import { timeline as tlApi, type Made, type Timeline, type TlClip, type TlItem, type TlTrack } from "../engine/timeline";
-import { FORMATS } from "../state/finish";
-import { cardWorks, checkCard, setUseCard, useCard } from "../state/card";
 import { film, setFilm } from "../state/film";
 import { bins, loadAssets, loadMade, made } from "../state/assets";
 import { isCollapsed, isOpen } from "../state/ui";
@@ -43,6 +41,8 @@ import {
   undo,
   view,
 } from "../state/edit";
+import { addMedia, addMediaTip } from "../state/media";
+import { openExport } from "./ExportSheet";
 import * as ops from "../state/editops";
 import { dur, endOf, EPS, tc } from "../state/editops";
 import { closeOverlay, contextMenu, menuAt, openOverlay, type MenuItem } from "../shell/overlay";
@@ -722,7 +722,7 @@ function importMenu(el: HTMLElement) {
     [...new Set([...ed.exports, ...(made[path] ?? []).map((a) => a.path), ...(bins[path]?.index?.assets ?? []).map((a) => a.file)])].filter((f) => IMPORTABLE.test(f));
   menuAt(el, (): MenuItem[] =>
     files().length
-      ? [{ head: "Import a timeline from the film" }, ...files().map((f) => ({ label: f, icon: "file", run: () => void importEdit(f) })), { sep: true }, { label: "Show the film's folder", icon: "folder", run: () => void revealFilm() }]
+      ? [{ head: "Open a timeline from another editor" }, ...files().map((f) => ({ label: f, icon: "file", run: () => void importEdit(f) })), { sep: true }, { label: "Show the film's folder", icon: "folder", run: () => void revealFilm() }]
       : [
           { still: true, label: "No .otio, .fcpxml, .xml or .edl file in this film yet. Put one in the film's folder (or export one), then import it here." },
           { label: "Show the film's folder", icon: "folder", run: () => void revealFilm() },
@@ -743,24 +743,8 @@ function newMenu(el: HTMLElement) {
     { width: 320 },
   );
 }
-function renderMenu(el: HTMLElement) {
-  const path = ed.path ?? film.path;
-  checkCard(path);
-  menuAt(
-    el,
-    (): MenuItem[] => [
-      { head: "Render the edit to out/" },
-      ...FORMATS.map((f) => ({ label: f.label, detail: f.note, run: () => void renderEdit("final", f.id) })),
-      // The same choice as Finish's checkbox; shown once the card has encoded here.
-      ...(cardWorks(path)
-        ? [{ sep: true }, { label: "Use the graphics card", detail: "H.264 and HEVC on the NVIDIA card; masters and 10-bit H.264 stay on the processor", icon: "chip", checked: useCard(), run: () => setUseCard(!useCard()) }]
-        : []),
-    ],
-    { width: 380 },
-  );
-}
 function exportMenu(el: HTMLElement) {
-  menuAt(el, () => [{ head: "Export for another editor (to out/)" }, ...EXPORTS.map((x) => ({ label: x.label, detail: x.note, run: () => void exportEdit(x.to) }))], { width: 360 });
+  menuAt(el, () => [{ head: "Send to another editor (saved in out/)" }, ...EXPORTS.map((x) => ({ label: x.label, detail: x.note, run: () => void exportEdit(x.to) }))], { width: 360 });
 }
 /** A narrow dock's header keeps one More button: each row opens what its own button opens (Preview runs). */
 function moreMenu(el: HTMLElement, withPreview: boolean) {
@@ -771,9 +755,9 @@ function moreMenu(el: HTMLElement, withPreview: boolean) {
       ...(withPreview
         ? [{ label: previewStale() ? "Preview again" : "Preview", detail: "A quick 960 px render, played in the player", disabled: !has || !!ed.rendering, run: () => void renderEdit("preview") }]
         : []),
-      { label: "Render…", detail: "The finished edit, into the film's out folder", disabled: !has || !!ed.rendering, run: () => renderMenu(el) },
-      { label: "Export…", detail: "For DaVinci Resolve, Final Cut Pro or Premiere Pro", disabled: !has, run: () => exportMenu(el) },
-      { label: "Import a timeline…", detail: ".otio, .fcpxml, .xml or .edl from the film's folder", disabled: !film.path, run: () => importMenu(el) },
+      { label: "Export video…", detail: "The finished edit as a video file, into the film's out folder", accel: "Ctrl+E", disabled: !has || !!ed.rendering, run: openExport },
+      { label: "Send to another editor…", detail: "For DaVinci Resolve, Final Cut Pro or Premiere Pro", disabled: !has, run: () => exportMenu(el) },
+      { label: "Open from another editor…", detail: ".otio, .fcpxml, .xml or .edl from the film's folder", disabled: !film.path, run: () => importMenu(el) },
       { label: "New edit…", detail: "From the film's clips or assets, or empty", disabled: !film.path, run: () => newMenu(el) },
     ],
     { width: 320 },
@@ -1343,6 +1327,29 @@ function Inspector() {
   );
 }
 
+/**
+ * The header's buttons fold into More a step at a time while the panel's bar has no room for them
+ * (data-fold 1: Send to and Open from another editor and New; 2: Export video too; 3: Preview too).
+ * edit.css folds them at set widths for the usual header; this also fits a longer one (the AI switch
+ * beside them, a render's percent), measured when the panel's width or the header's words change.
+ */
+function foldToFit(row: HTMLElement) {
+  const bar = row.closest<HTMLElement>(".dh");
+  if (!bar) return;
+  const fit = () => {
+    for (let n = 0; n <= 3; n++) {
+      row.dataset.fold = String(n);
+      if (bar.scrollWidth <= bar.clientWidth + 1) break;
+    }
+  };
+  fit();
+  const size = new ResizeObserver(fit);
+  size.observe(bar);
+  const words = new MutationObserver(fit);
+  words.observe(bar, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["aria-pressed", "class"] });
+  onCleanup(() => (size.disconnect(), words.disconnect()));
+}
+
 /* ------------------------------------------------------------ the dock */
 
 function Empty() {
@@ -1354,10 +1361,14 @@ function Empty() {
       >
         <Show when={!ed.loading} fallback={<p>Reading the film's edit…</p>}>
           <p>
-            <b>This film has no edit yet.</b> Start one from what is already in the film; the chat can edit it too.
+            <b>This film has no edit yet.</b> Add your footage, or start one from what is already in the film; the chat can edit it too.
           </p>
           <div class="edemptyb">
-            <button type="button" class="pbn" onClick={() => void createEdit("clips")}>
+            <button type="button" class="pbn" title={addMediaTip()} onClick={() => void addMedia({ startEdit: true })}>
+              <I n="plus" s="s" />
+              Add media…
+            </button>
+            <button type="button" class="tbn ol" onClick={() => void createEdit("clips")}>
               <I n="video" s="s" />
               New edit from the film's clips
             </button>
@@ -1368,7 +1379,7 @@ function Empty() {
               Empty edit
             </button>
             <button type="button" class="tbn ol" onClick={(e) => importMenu(e.currentTarget)}>
-              Import a timeline…
+              Open from another editor…
             </button>
           </div>
         </Show>
@@ -1404,14 +1415,16 @@ function Toolbar() {
 
 
 /**
- * The dock header's buttons: preview, render, export, import and a new edit. In a narrow dock (edit.css's
- * container queries) Render, Export, Import and New fold into More, then Preview too.
+ * The dock header's buttons: preview, export video, send to and open from another editor, and a new edit.
+ * In a narrow dock (edit.css's container queries) all but Preview fold into More, then Preview too.
  */
 function HeadButtons() {
   const has = () => !!view.tl;
   let preview: HTMLButtonElement | undefined;
+  let row: HTMLDivElement | undefined;
+  onMount(() => foldToFit(row!));
   return (
-    <div class="edhb" onDblClick={(e) => e.stopPropagation()}>
+    <div class="edhb" ref={row} onDblClick={(e) => e.stopPropagation()}>
       <button
         type="button"
         ref={preview}
@@ -1423,19 +1436,18 @@ function HeadButtons() {
         <I n="play" s="xs" />
         <span>{ed.rendering === "preview" ? `Rendering ${Math.round(ed.pct)}%` : previewStale() ? "Preview again" : "Preview"}</span>
       </button>
-      <button type="button" class="tbn ol edrb edfold" disabled={!has() || !!ed.rendering} title="Render the finished edit into the film's out folder" onClick={(e) => renderMenu(e.currentTarget)}>
-        <span>{ed.rendering === "final" ? `Rendering ${Math.round(ed.pct)}%` : "Render"}</span>
+      <button type="button" class="tbn ol edrb edfold" disabled={!has() || !!ed.rendering} title="Export the finished edit as a video file: format, where it's saved, Start (Ctrl+E)" onClick={openExport}>
+        <span>{ed.rendering === "final" ? `Rendering ${Math.round(ed.pct)}%` : "Export video"}</span>
+      </button>
+      <button type="button" class="tbn ol edrb edfold2" disabled={!has()} title="Send the edit to DaVinci Resolve, Final Cut Pro or Premiere Pro (OTIO, FCPXML, XML or EDL)" onClick={(e) => exportMenu(e.currentTarget)}>
+        <span>Send to another editor</span>
         <I n="cd" s="xs" />
       </button>
-      <button type="button" class="tbn ol edrb edfold" disabled={!has()} title="Export the edit for DaVinci Resolve, Final Cut Pro or Premiere Pro" onClick={(e) => exportMenu(e.currentTarget)}>
-        <span>Export</span>
+      <button type="button" class="tbn ol edrb edfold2" disabled={!film.path} title="Open a timeline from another editor (.otio, .fcpxml, .xml or .edl in the film's folder)" onClick={(e) => importMenu(e.currentTarget)}>
+        <span>Open from another editor</span>
         <I n="cd" s="xs" />
       </button>
-      <button type="button" class="tbn ol edrb edfold" disabled={!film.path} title="Import a timeline (.otio, .fcpxml, .xml or .edl) from the film's folder" onClick={(e) => importMenu(e.currentTarget)}>
-        <span>Import</span>
-        <I n="cd" s="xs" />
-      </button>
-      <button type="button" class="tbn ol edrb edfold" disabled={!film.path} title="Start a new edit from the film's clips or assets" onClick={(e) => newMenu(e.currentTarget)}>
+      <button type="button" class="tbn ol edrb edfold2" disabled={!film.path} title="Start a new edit from the film's clips or assets" onClick={(e) => newMenu(e.currentTarget)}>
         <span>New</span>
         <I n="cd" s="xs" />
       </button>
@@ -1443,7 +1455,7 @@ function HeadButtons() {
         type="button"
         class="tbn ol edrb edmore"
         disabled={!film.path}
-        title="Render, export, import or start a new edit"
+        title="Export video, send to or open from another editor, or start a new edit"
         onClick={(e) => moreMenu(e.currentTarget, !preview?.checkVisibility())}
       >
         <span>More</span>

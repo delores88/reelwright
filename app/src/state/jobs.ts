@@ -229,7 +229,7 @@ export function applyJob(j: JobView) {
   if (j.state !== "running") {
     const parts = chatFor(j);
     if (j.caption_save_error) {
-      parts.push({ kind: "reply", text: `**The captions choice could not be saved for future runs.** ${j.caption_save_error.detail} Choose captions again in the Look dock.` });
+      parts.push({ kind: "reply", text: `**The captions choice could not be saved for future runs.** ${j.caption_save_error.detail} Choose captions again in the Look panel or in Export video.` });
     }
     addParts(j.film, ...parts);
     setFinishedTick({ film: j.film, job: j });

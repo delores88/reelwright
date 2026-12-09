@@ -61,15 +61,15 @@ export function release(id: string) {
 }
 export const pinnedIds = () => Object.values(settings).filter((s) => s.pinned).map((s) => s.id);
 
-/** Auto's one-line readout: [text, the setting a click explains]. */
+/**
+ * Auto's one-line readout: [text, the setting a click explains]. 0.9.0: the format, loudness and look
+ * are not in it; no panel sets them (Export video chooses the format).
+ */
 export function readout(): [string, string][] {
   const fps = settings.frames.value.split(" ")[0];
   const shape = formatByName(settings.size.value) ?? FORMATS[0];
   return [
     [`${shape.width}×${shape.height} · ${fps}`, "size"],
-    [`${settings.format.value.split(",")[0]} ${settings.color.value}`, "format"],
-    [settings.loudness.value.startsWith("-") ? `Loudness ${settings.loudness.value}` : "Loudness by hand", "loudness"],
-    [`${settings.look.value.replace(" stage", "")} look`, "look"],
     [settings.music.value === "No music" ? "No music" : `Music: ${settings.music.value}`, "music"],
   ];
 }

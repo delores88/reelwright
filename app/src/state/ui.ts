@@ -53,8 +53,13 @@ export const DOCK_NAMES: Record<DockId, string> = {
 
 /** Docks that sit in the row under the player, in their default order. */
 export const ROW_DOCKS: DockId[] = ["scenes", "contents", "effects", "mixer", "look", "scopes", "export", "assets", "transcript", "jobs", "recorder", "accounts"];
-/** Docks Manual opens; Auto starts with them closed. */
-export const MANUAL_DOCKS: DockId[] = ["scenes", "contents", "effects", "mixer", "look", "scopes", "export", "assets", "notes", "issues"];
+/**
+ * Docks Manual opens; Auto starts with them closed. 0.9.0: two under the player (the picture and the
+ * sound you set by hand), not seven, so the row doesn't scroll sideways in a 1280 px window; Scenes,
+ * Assets, Layers, Effects and Export open from the Panels menu (and Export video is Ctrl+E, Add media
+ * Ctrl+I).
+ */
+export const MANUAL_DOCKS: DockId[] = ["look", "mixer", "notes", "issues"];
 
 interface UiState {
   theme: "light" | "dark";

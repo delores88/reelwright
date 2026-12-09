@@ -17,6 +17,9 @@ import { ClaudeCodePanel, OnboardingHost } from "./onboarding";
 import { ReportHost } from "./report";
 import { SoundHost } from "../studio/Sound";
 import { RecoverHost } from "../studio/CaptureRecover";
+import { ExportSheet, exportOpen } from "../studio/ExportSheet";
+import { GettingStarted, startOpen } from "./GettingStarted";
+import "../styles/start.css";
 import {
   chooseLocation,
   confirm,
@@ -64,6 +67,8 @@ export function Modal(props: { title: string; sub?: string; width: number; onClo
   );
 }
 
+/** The way New film offered last (Edit my footage, or Let AI write it). */
+const WAY_KEY = "reelwright.newfilm.way";
 const today = () => `Untitled film ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
 
 function NewFilm() {
@@ -75,10 +80,17 @@ function NewFilm() {
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
   let briefBox: HTMLTextAreaElement | undefined;
-  onMount(() => queueMicrotask(() => briefBox?.focus()));
-  const go = async (start: boolean) => {
+  onMount(() => queueMicrotask(() => (way() === "ai" ? briefBox?.focus() : document.querySelector<HTMLElement>(".nfway [aria-checked=true]")?.focus())));
+  // Two ways to start (0.9.0): edit your own footage, or let the AI write the film from a brief.
+  const [way, setWay] = createSignal<"footage" | "ai">(localStorage.getItem(WAY_KEY) === "ai" ? "ai" : "footage");
+  const pickWay = (w: "footage" | "ai") => {
+    setWay(w);
+    localStorage.setItem(WAY_KEY, w);
+    if (w === "ai") queueMicrotask(() => briefBox?.focus());
+  };
+  const go = async (start: boolean, then?: "media") => {
     setBusy(true);
-    setError(await createFilm(name().trim(), project() || null, brief(), start, shape()));
+    setError(await createFilm(name().trim(), project() || null, way() === "ai" ? brief() : "", start, shape(), then));
     setBusy(false);
   };
   const who = () => (scriptProvider() === "codex" ? "Codex" : "Claude");
@@ -99,16 +111,38 @@ function NewFilm() {
           <button type="button" class="tbn big pl" onClick={() => setNewFilmOpen(false)}>
             Cancel
           </button>
-          <button type="button" class="tbn big" disabled={busy() || !name().trim()} onClick={() => void go(false)}>
-            Just make the folder
+          <button type="button" class="tbn big" disabled={busy() || !name().trim()} title="The film's folder, with nothing in it yet: add media or write the brief later" onClick={() => void go(false)}>
+            Make an empty film
           </button>
-          <button type="button" class="pbn big" disabled={busy() || !name().trim() || !brief().trim()} onClick={() => void go(true)}>
-            <I n="playc" s="s" />
-            Make the film
-          </button>
+          <Show
+            when={way() === "ai"}
+            fallback={
+              <button type="button" class="pbn big" disabled={busy() || !name().trim()} onClick={() => void go(false, "media")}>
+                <I n="plus" s="s" />
+                Make it and add media…
+              </button>
+            }
+          >
+            <button type="button" class="pbn big" disabled={busy() || !name().trim() || !brief().trim()} title={brief().trim() ? "The AI writes the script from the brief, then the film is made (Ctrl+Enter)" : "Say what the film is for first"} onClick={() => void go(true)}>
+              <I n="playc" s="s" />
+              Make the film
+            </button>
+          </Show>
         </>
       }
     >
+      <div class="nfway" role="radiogroup" aria-label="How to start">
+        <button type="button" role="radio" aria-checked={way() === "footage"} classList={{ on: way() === "footage" }} data-way="footage" onClick={() => pickWay("footage")}>
+          <I n="video" />
+          <b>Edit my footage</b>
+          <small>Pick your videos, pictures and sound: they go on the Edit timeline. The AI can help you edit.</small>
+        </button>
+        <button type="button" role="radio" aria-checked={way() === "ai"} classList={{ on: way() === "ai" }} data-way="ai" onClick={() => pickWay("ai")}>
+          <I n="script" />
+          <b>Let AI write it</b>
+          <small>Say what the film is for: the AI writes the script, then voices and makes the film.</small>
+        </button>
+      </div>
       <div class="nfrow">
         <label class="nfl">
           <span>Name</span>
@@ -128,6 +162,7 @@ function NewFilm() {
           </select>
         </label>
       </div>
+      <Show when={way() === "ai"}>
       <label class="nfl">
         <span>Brief: what the film is for, who watches it, and what it should say</span>
         <textarea
@@ -147,8 +182,15 @@ function NewFilm() {
       </label>
       <div class="faint nfh">
         Saved as brief.md in {shortRoot()}\{project() ? `${project()}\\` : ""}
-        {name().trim() || "…"}. Ctrl+Enter makes the film.
+        {name().trim() || "…"}. {brief().trim() ? "Ctrl+Enter makes the film." : "Say what the film is for, then Make the film."}
       </div>
+      </Show>
+      <Show when={way() === "footage"}>
+        <div class="faint nfh" data-way-note>
+          Made in {shortRoot()}\{project() ? `${project()}\\` : ""}
+          {name().trim() || "…"}. The picker opens next; you can add more any time with File &gt; Add media (Ctrl+I) or by dropping files on the window.
+        </div>
+      </Show>
       <Show when={error()}>
         <div class="nferr">
           <I n="quest" s="s" />
@@ -573,6 +615,21 @@ function SettingsDialog() {
       }
     >
       <ClaudeCodeSection />
+      {/* 0.9.0: the theme where newcomers look for it, as well as View > Light / Dark and the title bar's switch. */}
+      <div class="sset" data-settings="theme">
+        <h4>Look of the app</h4>
+        <div class="seg" role="radiogroup" aria-label="Look of the app">
+          <button type="button" role="radio" aria-checked={ui.theme === "dark"} classList={{ on: ui.theme === "dark" }} onClick={() => setUi("theme", "dark")}>
+            <I n="moon" s="s" />
+            Dark
+          </button>
+          <button type="button" role="radio" aria-checked={ui.theme === "light"} classList={{ on: ui.theme === "light" }} onClick={() => setUi("theme", "light")}>
+            <I n="sun" s="s" />
+            Light
+          </button>
+        </div>
+        <p class="faint">Also View &gt; Light or Dark, and Ctrl+Shift+L.</p>
+      </div>
       <div class="sset">
         <h4>Library location</h4>
         <p class="muted">Every film is a plain folder here. Reelwright keeps it in Videos by default, which stays on this computer.</p>
@@ -623,6 +680,12 @@ export function Dialogs() {
       </Show>
       <Show when={settingsOpen()}>
         <SettingsDialog />
+      </Show>
+      <Show when={exportOpen()}>
+        <ExportSheet />
+      </Show>
+      <Show when={startOpen()}>
+        <GettingStarted />
       </Show>
       <OnboardingHost />
       <ReportHost />
