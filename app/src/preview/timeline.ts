@@ -244,7 +244,7 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
         refuse(
           "Undo can't open the earlier edit",
           `The earlier edit (edit\\.versions\\timeline-${f.versions.length}.json) is there, but another program has it open.`,
-          "If another program has it open, close it, then press Undo again. Undo doesn't skip it, so your edits stay in order.",
+          "Close the program that has it open, then press Undo again. Undo doesn't skip it, so your edits stay in order.",
           "timeline",
         );
       const prev = f.versions.pop();

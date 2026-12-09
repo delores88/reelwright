@@ -271,7 +271,7 @@ for (const theme of ["light", "dark"]) {
 // Another program has the newest kept edit open (rw_studio::timeline stops Undo there rather than skip it): the
 // dock says all the engine said, the fix too, so the user knows to close it and press Undo again.
 const HELD_WHY = "The earlier edit (edit\\.versions\\timeline-1.json) is there, but another program has it open.";
-const HELD_FIX = "If another program has it open, close it, then press Undo again. Undo doesn't skip it, so your edits stay in order.";
+const HELD_FIX = "Close the program that has it open, then press Undo again. Undo doesn't skip it, so your edits stay in order.";
 for (const theme of ["light", "dark"]) {
   await check(`${theme}: another program has the newest kept edit open: Undo changes nothing, and the dock says why and to close it and press Undo again, all of it showing; once it is closed, Undo goes back`, async () => {
     const { page, ctx, errors } = await open(theme, "?edit=kept");

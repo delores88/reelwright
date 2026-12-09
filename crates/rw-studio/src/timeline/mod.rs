@@ -846,7 +846,7 @@ fn cant_open_version(n: u64, f: &Path, e: &std::io::Error) -> StudioError {
     }
     // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION: another program has the file open.
     let (why, fix) = if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)) {
-        ("another program has it open", "If another program has it open, close it, then press Undo again.")
+        ("another program has it open", "Close the program that has it open, then press Undo again.")
     } else if e.kind() == std::io::ErrorKind::PermissionDenied {
         ("Windows did not allow reading it", "Check that your Windows account can open that file, then press Undo again.")
     } else {
