@@ -102,7 +102,9 @@ function place(path: string, at: number, saved: Saved[], corner: string) {
         a = { id: fresh("A"), kind: "audio", name: s.source === "camera" ? "Camera voice" : s.sound === "system" ? "Screen sound" : "Screen voice", items: [] } as unknown as TlTrack;
         t.tracks.push(a);
       }
-      a.items.push({ ...clip, id: aid, link: vid, x: undefined, y: undefined, w: undefined, h: undefined } as TlClip);
+      // Its own effects: shared with the picture, the inspector's view would lose the picture's set_by_hand
+      // (the engine's answer is JSON, so the app never shares them).
+      a.items.push({ ...clip, id: aid, link: vid, x: undefined, y: undefined, w: undefined, h: undefined, effects: {} } as TlClip);
       clips.push(aid);
       tracks.push(a.id);
     }

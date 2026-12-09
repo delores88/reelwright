@@ -3,7 +3,7 @@
 import { For, Show } from "solid-js";
 import { menuAt } from "../shell/overlay";
 import { describe } from "../state/byhand";
-import { handNow, itemHand, keptNotes, letAI, letAIOn, type Kept } from "../state/pins";
+import { handNow, itemPinned, keptNotes, letAI, letAIOn, type Kept } from "../state/pins";
 import type { TlItem } from "../engine/timeline";
 import { I } from "../ui/icons";
 import "../styles/pins.css";
@@ -29,7 +29,7 @@ function Pin(props: { on: boolean; path: string; release: () => void }) {
 export const DockPin = (props: { path: string }) => <Pin on={handNow().has(props.path)} path={props.path} release={() => letAI(props.path)} />;
 
 /** On an Edit inspector field of an item. */
-export const ItemPin = (props: { item: TlItem; path: string }) => <Pin on={itemHand(props.item).has(props.path)} path={props.path} release={() => letAIOn(props.item.id, props.path)} />;
+export const ItemPin = (props: { item: TlItem; path: string }) => <Pin on={itemPinned(props.item, props.path)} path={props.path} release={() => letAIOn(props.item.id, props.path)} />;
 
 /** What the app kept when the chat changed a value set by hand: one quiet line each, no card, in
  *  one block so a dock's lines stay together at its top. */
