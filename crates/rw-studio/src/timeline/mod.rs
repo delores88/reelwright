@@ -647,6 +647,11 @@ pub fn versions(film: &Path) -> Vec<(u64, PathBuf)> {
 }
 
 fn keep_version(film: &Path, bytes: &[u8]) -> Result<()> {
+    // The same edit as the newest version (a chat that saved its own copy there first) is no new
+    // Undo step: a second one would make an Undo that changes nothing.
+    if versions(film).pop().and_then(|(_, newest)| std::fs::read(newest).ok()).as_deref() == Some(bytes) {
+        return Ok(());
+    }
     add_version(film, version_file(film, bytes)?)
 }
 

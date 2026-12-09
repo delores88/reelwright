@@ -383,6 +383,29 @@ fn the_watcher_keeps_hand_set_values_the_chat_changed_unasked() {
     assert_eq!(std::fs::read(&path).unwrap(), before, "Undo brings the items back");
 }
 
+/// A chat that saves its own copy of the edit in edit/.versions before it writes (a real Codex
+/// film chat did) leaves one Undo step, not two: the watcher doesn't keep the same edit again.
+#[test]
+fn a_chat_that_keeps_its_own_copy_of_the_edit_leaves_one_undo_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let path = film.join(FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, SAMPLE).unwrap();
+    load(film).unwrap();
+    let user = std::fs::read(&path).unwrap();
+    std::fs::create_dir_all(versions_dir(film)).unwrap();
+    std::fs::write(versions_dir(film).join("timeline-1.json"), &user).unwrap();
+    let mut v: Value = serde_json::from_slice(&user).unwrap();
+    v["fps"] = json!(25);
+    std::fs::write(&path, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+    assert!(outside_change(film).is_some());
+    assert_eq!(versions(film).len(), 1, "the same edit was kept twice");
+    undo(film).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), user, "Undo didn't land on the edit before the chat's");
+    assert!(undo(film).is_err(), "a second Undo found the same edit again");
+}
+
 /// docs/SETTINGS.md, the film chat's reference for every setting: each control the docks pin
 /// (app/src/state/byhand.ts: SPOTS and the Edit inspector's fields) has an entry; each entry is a
 /// field the files really have (Finish's `Edits` for effects paths, a clip, title or picture for
