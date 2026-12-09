@@ -121,18 +121,24 @@ fn sweep_stopped(project: &Project) {
             };
         }
     };
-    swept(&project.dir, &|name| name.starts_with(STAGED));
+    swept(project.root.path(), &|name| name.starts_with(STAGED));
     let scratch = |name: &str| {
         name.strip_prefix(".tmp").is_some_and(|rest| {
             let rest = rest.split('.').next().unwrap_or(rest);
             rest.len() == 6 && rest.bytes().all(|b| b.is_ascii_alphanumeric())
         })
     };
-    if let Ok(list) = fs::read_dir(project.dir.join("asset-cache")) {
-        for entry in list.flatten() {
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                swept(&entry.path(), &scratch);
-            }
+    // Opened as the rest of rw opens a film's folders (timeline-ui's review 4): an asset-cache that is a link (a
+    // junction to a folder elsewhere), or a file's folder in it that is one, is refused and left alone, so the sweep
+    // never reaches outside the film. The read then refuses the linked asset-cache itself ("unsafe directory").
+    let Ok(cache) = project.root.sub(Path::new("asset-cache"), false) else { return };
+    let Ok(list) = fs::read_dir(cache.path()) else { return };
+    for entry in list.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        if let Ok(id) = cache.sub(Path::new(&entry.file_name()), false) {
+            swept(id.path(), &scratch);
         }
     }
 }

@@ -311,6 +311,46 @@ fn said(lines: &[Value], step: &str) -> Vec<(Option<u64>, Option<u64>)> {
         .collect()
 }
 
+/// A step's lines after its first (the step announced), as amounts read of a file of `bytes`; None if one of them
+/// isn't a progress line of that file.
+fn amounts(said: &[(Option<u64>, Option<u64>)], bytes: u64) -> Option<Vec<u64>> {
+    said.iter().skip(1).map(|&(done, of)| done.filter(|_| of == Some(bytes))).collect()
+}
+
+/// Whether `done`, one step's progress lines in order, reads as `passes` reads of a file of `bytes`, each saying how
+/// far it had got at least every GiB: within a read the amounts rise, the first comes within a GiB of the start,
+/// each within a GiB of the one before, and the last within a GiB of the end. A read also says so every 30 s, so how
+/// many lines it says depends on how busy the machine is (timeline-ui's review 5); this holds however many.
+fn reads(done: &[u64], bytes: u64, passes: usize) -> bool {
+    const GIB: u64 = 1 << 30;
+    // A read says so once it has read a GiB more, so a line may come up to one read's buffer past the GiB.
+    const SLACK: u64 = 1 << 20;
+    let one = |r: &[u64]| {
+        r.first().is_some_and(|&first| first > 0 && first <= GIB + SLACK)
+            && r.windows(2).all(|w| w[0] < w[1] && w[1] - w[0] <= GIB + SLACK)
+            && r.last().is_some_and(|&last| last <= bytes && bytes - last < GIB)
+    };
+    match passes {
+        0 => done.is_empty(),
+        1 => one(done),
+        _ => (1..done.len()).any(|i| one(&done[..i]) && reads(&done[i..], bytes, passes - 1)),
+    }
+}
+
+/// The check above, on lines a 1.25 GiB file's three reads can say: one line each on an idle machine; on a busy one,
+/// the 30 s rule firing first (timeline-ui's run said 1,040,752,640 bytes first), or several lines in one read.
+#[test]
+fn reads_are_told_apart_however_many_lines_each_says() {
+    let (gib, bytes) = (1u64 << 30, 5u64 << 28);
+    assert!(reads(&[gib, gib, gib], bytes, 3));
+    assert!(reads(&[1_040_752_640, gib, gib], bytes, 3));
+    assert!(reads(&[gib / 3, gib, gib, gib / 2, gib, bytes], bytes, 3));
+    // A read that said nothing, or a gap of more than a GiB, is not three reads that each said how far they had got.
+    assert!(!reads(&[gib, gib], bytes, 3));
+    assert!(!reads(&[gib, gib, gib], bytes, 4));
+    assert!(!reads(&[bytes, bytes, bytes], 3 * gib, 3));
+}
+
 /// Timeline-core's review M1: a large file's hash and copy say how far they've got (every GiB, or 30 s), so the
 /// Studio, which stops an engine silent for 10 min outside a step with its own limit, never stops a large file on a
 /// slow disk that is still being read. Adding a 1.25 GiB file reads it three times (the source, the copy, the copy
@@ -327,11 +367,84 @@ fn a_large_files_hash_and_copy_say_how_far_they_have_got() -> Result<()> {
     let lines = assets_with_steps(&project, "add", &[source.to_str().unwrap()])?;
     let reply = lines.last().context("no reply")?;
     assert_eq!(reply["index"]["assets"][0]["size"], bytes, "{reply}");
-    let gib = (Some(1u64 << 30), Some(bytes));
-    assert_eq!(said(&lines, "copy"), [(None, None), gib, gib, gib], "{lines:?}");
-    assert_eq!(said(&lines, "file"), [(None, None), gib], "{lines:?}");
+    let (copy, file) = (said(&lines, "copy"), said(&lines, "file"));
+    assert_eq!((copy[0], file[0]), ((None, None), (None, None)), "{lines:?}");
+    assert!(amounts(&copy, bytes).is_some_and(|d| reads(&d, bytes, 3)), "{lines:?}");
+    assert!(amounts(&file, bytes).is_some_and(|d| reads(&d, bytes, 1)), "{lines:?}");
     // Every step that names a file names this one (speech setup names none).
     assert!(lines.iter().all(|l| l["file"].is_null() || l["file"] == "assets/long-take.mov"), "{lines:?}");
+    Ok(())
+}
+
+/// Timeline-ui's review 6: a large file deleted outside the app and added again. Its earlier original is still kept
+/// under its name, so the add hashes that too, to tell whether these are the same bytes again; that hash says how far
+/// it has got like the others, so the add reads the file four times (the source, the copy, the kept original, the copy
+/// checked), each saying so.
+#[test]
+#[ignore = "reads about 10 GB and writes 2.5 GB"]
+fn a_file_added_again_after_it_was_deleted_says_how_far_the_kept_originals_hash_has_got() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let project = dir.path().join("film");
+    fs::create_dir(&project)?;
+    let bytes = 5u64 << 28;
+    let source = dir.path().join("long-take.mov");
+    large(&source, bytes)?;
+    assets(&project, "add", &[source.to_str().unwrap()], true)?;
+    // Deleted outside the app: the film's copy is read-only, and its original stays kept under a second name.
+    let added = project.join("assets/long-take.mov");
+    let mut writable = fs::metadata(&added)?.permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    writable.set_readonly(false);
+    fs::set_permissions(&added, writable)?;
+    fs::remove_file(&added)?;
+    let lines = assets_with_steps(&project, "add", &[source.to_str().unwrap()])?;
+    let reply = lines.last().context("no reply")?;
+    assert_eq!(reply["index"]["assets"][0]["size"], bytes, "{reply}");
+    let copy = said(&lines, "copy");
+    assert_eq!(copy[0], (None, None), "{lines:?}");
+    assert!(amounts(&copy, bytes).is_some_and(|d| reads(&d, bytes, 4)), "{lines:?}");
+    Ok(())
+}
+
+/// A directory junction at `link` to `target`, both relative to `at`.
+fn junction(at: &Path, link: &str, target: &str) -> Result<()> {
+    let made = Command::new("cmd.exe").current_dir(at).args(["/d", "/c", "mklink", "/j", link, target]).output()?;
+    ensure!(made.status.success(), "could not make the junction {link}");
+    Ok(())
+}
+
+/// Timeline-ui's review 4: a read clears what a stopped call left only inside the film. Each of the three places the
+/// sweep looks, made a junction to a folder outside the film holding a file with a scratch name: that file stays.
+/// A linked asset-cache is refused, as before; the sweep before that refusal no longer reaches through it.
+#[test]
+fn a_read_never_clears_anything_outside_the_film_through_a_linked_folder() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let film = dir.path().join("film");
+    fs::create_dir(&film)?;
+    assets(&film, "index", &[], true)?;
+    let theirs = dir.path().join("outside/keep/.tmpAbC123");
+    fs::create_dir_all(theirs.parent().unwrap())?;
+    fs::write(&theirs, b"not the film's")?;
+    let read = || Command::new(env!("CARGO_BIN_EXE_rw")).args(["assets", "index"]).arg(&film).output();
+
+    // The film's asset-cache is a link to the folder outside.
+    fs::remove_dir_all(film.join("asset-cache"))?;
+    junction(dir.path(), "film\\asset-cache", "outside")?;
+    let refused = assets(&film, "index", &[], false)?;
+    assert!(theirs.is_file(), "the read deleted a file outside the film, through the linked asset-cache");
+    assert!(refused.to_string().contains("unsafe directory"), "{refused}");
+
+    // A file's folder in the film's own asset-cache is a link to it.
+    fs::remove_dir(film.join("asset-cache"))?;
+    fs::create_dir(film.join("asset-cache"))?;
+    junction(dir.path(), "film\\asset-cache\\0123456789abcdef", "outside\\keep")?;
+    read()?;
+    assert!(theirs.is_file(), "the read deleted a file outside the film, through a linked folder in asset-cache");
+
+    // A staged copy's name in the film's folder is a link to it.
+    junction(dir.path(), "film\\.rw-asset-copy-linked", "outside\\keep")?;
+    read()?;
+    assert!(theirs.is_file(), "the read deleted a file outside the film, through a link named as a staged copy");
     Ok(())
 }
 

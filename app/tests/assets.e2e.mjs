@@ -407,6 +407,30 @@ await check("Remove behind a long read says Removing… until it's done, and Kee
   }
 });
 
+await check("Add stopped while a picked file is copied in says it wasn't added and to copy it onto this computer's own drive", async () => {
+  await page.evaluate(() =>
+    window.__rwPreview.assetLock({ holdAddMs: 1500, stopAdds: 1, steps: [{ doing: "copying picked-photo.jpg into the film", limit_ms: null }] }),
+  );
+  try {
+    await page.locator(`button:is([data-tip="Add files to the film's assets"], [title="Add files to the film's assets"])`).first().click();
+    // A pick's card goes to the notice in the dock's foot.
+    const said = await page
+      .waitForFunction(() => {
+        const t = document.querySelector("footer.sb .notice")?.textContent?.trim() ?? "";
+        return t.includes("picked-photo.jpg") ? t : null;
+      }, null, { timeout: 6000 })
+      .then((h) => h.jsonValue());
+    assert(
+      said ===
+        "The film engine stopped answering. It was copying picked-photo.jpg into the film and said nothing more for 10 min, so Reelwright stopped it. picked-photo.jpg was not added. Try again. If it stops again, copy the file onto this computer's own drive, then add it from there.",
+      `the notice said ${JSON.stringify(said)}`,
+    );
+    return `"${said.slice(0, 40)}…${said.slice(-70)}"`;
+  } finally {
+    await page.evaluate(() => window.__rwPreview.assetLock({ holdAddMs: 0, stopAdds: 0, steps: [] }));
+  }
+});
+
 await check("Add says Working… in the dock's foot while the picked files are copied in", async () => {
   const foot = () => page.evaluate(() => document.querySelector(".dock:has([data-asset-bin]) .tb2 .inf")?.textContent ?? null);
   await page
@@ -471,6 +495,44 @@ await check("a read that runs a while says what the engine is on, its clock, and
   }
 });
 
+await check("a step that keeps saying how far it has got keeps its clock, counted from when the step began", async () => {
+  await footSays("Drop files here", 10000);
+  await page.evaluate(() => {
+    window.__rwSteps = [];
+    window.__rwHeard = (e) => window.__rwSteps.push(e.detail);
+    window.addEventListener("rw-assets-step", window.__rwHeard);
+    window.__rwPreview.assetLock({ holdReadMs: 7000, steps: [{ doing: "reading long-take.mov", limit_ms: null }] });
+  });
+  try {
+    await refresh();
+    const t0 = Date.now();
+    // 2.5 s in, the engine says how far its hash of long-take.mov has got: the same step, still going.
+    await page.waitForTimeout(2500);
+    const again = await page.evaluate(() => {
+      const s = window.__rwSteps.at(-1);
+      if (s) window.dispatchEvent(new CustomEvent("rw-assets-step", { detail: { ...s } }));
+      return s ?? null;
+    });
+    await page.waitForTimeout(Math.max(0, 5000 - (Date.now() - t0)));
+    const note = (await page.locator("[data-asset-reading]").textContent({ timeout: 300 }).catch(() => null))?.trim() ?? "";
+    const at = (Date.now() - t0) / 1000;
+    const m = note.match(/\((\d+):(\d\d)\)/);
+    const clock = m ? Number(m[1]) * 60 + Number(m[2]) : null;
+    assert(again, "the engine's step was never heard");
+    assert(
+      /^Still reading long-take\.mov /.test(note) && clock != null && clock >= 4,
+      `${at.toFixed(1)} s into the step, 2.5 s after it said how far it had got, the note said ${JSON.stringify(note)}`,
+    );
+    return `${at.toFixed(1)} s in: "${note.slice(0, 40)}…"`;
+  } finally {
+    await page.evaluate(() => {
+      window.removeEventListener("rw-assets-step", window.__rwHeard);
+      window.__rwPreview.assetLock({ holdReadMs: 0, steps: [] });
+    });
+    await footSays("Drop files here", 8000).catch(() => {});
+  }
+});
+
 await check("a read the engine goes quiet on is stopped: the bin says where, and a file dropped behind it then lands", async () => {
   const before = await lockOf();
   await page.evaluate(() =>
@@ -491,7 +553,8 @@ await check("a read the engine goes quiet on is stopped: the bin says where, and
     const order = after.calls.slice(before.calls.length).filter((c) => c.cmd.startsWith("assets_")).map((c) => c.cmd);
     assert(adding && /Adding behind\.png/.test(adding), `behind the read, the bin said ${JSON.stringify(adding)}`);
     assert(
-      said === "The film engine stopped answering. It was listening for speech in stuck.mp4 and said nothing more for 1 min 1 s, so Reelwright stopped it.",
+      said ===
+        "The film engine stopped answering. It was listening for speech in stuck.mp4 and said nothing more for 1 min 1 s, so Reelwright stopped it. Try again. If it stops at the same file again, move that file out of the film's assets folder.",
       `the bin said ${JSON.stringify(said)}`,
     );
     assert(stillAdding, "the bin stopped naming behind.png before it was added");
@@ -524,7 +587,8 @@ await check("an add the engine goes quiet on is stopped, and the bin keeps sayin
     const kept = (await errorText())?.trim() ?? "";
     const names = await binNames();
     assert(
-      said === "quiet.wav was not added. The film engine stopped answering. It was copying quiet.wav into the film and said nothing more for 10 min, so Reelwright stopped it. quiet.wav was not copied into the film.",
+      said ===
+        "quiet.wav was not added. The film engine stopped answering. It was copying quiet.wav into the film and said nothing more for 10 min, so Reelwright stopped it. Try again. If the film is on an external or network drive, check it's connected.",
       `the bin said ${JSON.stringify(said)}`,
     );
     assert(kept === said, `${noticeGone.toFixed(1)} s later, when the notice had gone, the bin said ${JSON.stringify(kept)}`);
@@ -551,7 +615,8 @@ await check("an add stopped after its copy reached the film says the file is in,
     await err.waitFor({ timeout: 5000 });
     const said = (await err.textContent())?.trim() ?? "";
     assert(
-      said === "The film engine stopped answering. It was listening for speech in landed.wav and said nothing more for 1 min 1 s, so Reelwright stopped it. landed.wav is in the film's assets folder; the bin lists it when the folder is read again.",
+      said ===
+        "The film engine stopped answering. It was listening for speech in landed.wav and said nothing more for 1 min 1 s, so Reelwright stopped it. landed.wav is in the film's assets folder. Look at the assets folder again to list it. If reading stops at landed.wav again, move it out of the film's assets folder.",
       `the bin said ${JSON.stringify(said)}`,
     );
     assert(!/not added/i.test(said), "the bin says the file wasn't added");

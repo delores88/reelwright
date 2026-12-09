@@ -44,7 +44,9 @@ export function assetLock(o: { holdReadMs?: number; holdAddMs?: number; refuseAd
 }
 /** Hold the film for `ms` while reporting the steps, then answer, or end as stopped (rw_studio::assets::run_watched and
  *  stopped): `adding` names an add's file, and `land` puts it in the folder when its copy got there before the stop. */
-function held<T>(path: string, ms: number, stop: boolean, answer: () => T, adding?: { name: string; land: () => void }): Promise<T> {
+function held<T>(path: string, ms: number, stop: boolean, answer: () => T, adding?: { name: string; staged: boolean; land: () => void }): Promise<T> {
+  // As the host: whether the name was taken in the film's assets folder before the add began.
+  const taken = !!adding && listOf(path).some((a) => a.file === `assets/${adding.name}`);
   lock.held.add(path);
   for (const st of lock.steps) window.dispatchEvent(new CustomEvent("rw-assets-step", { detail: { path, ...st } }));
   const last = lock.steps.at(-1);
@@ -57,17 +59,32 @@ function held<T>(path: string, ms: number, stop: boolean, answer: () => T, addin
       const after = quiet < 60 ? `${quiet} s` : quiet % 60 ? `${Math.floor(quiet / 60)} min ${quiet % 60} s` : `${quiet / 60} min`;
       const said = `It was ${last?.doing ?? "reading the film's assets"} and said nothing more for ${after}, so Reelwright stopped it.`;
       const title = "The film engine stopped answering";
+      if (adding && taken)
+        return fail({
+          kind: "assets",
+          title,
+          detail: `${said} A file named ${adding.name} was already in the film's assets folder before this add.`,
+          fix: "Look at the assets folder again. If that's a different file, rename yours and add it again.",
+        });
       if (adding && lock.stopLanded) {
         adding.land();
         return fail({
           kind: "assets_added",
           title,
-          detail: `${said} ${adding.name} is in the film's assets folder; the bin lists it when the folder is read again.`,
-          fix: "Look at the bin again. If reading stops at the same file again, move that file out of the film's assets folder.",
+          detail: `${said} ${adding.name} is in the film's assets folder.`,
+          fix: `Look at the assets folder again to list it. If reading stops at ${adding.name} again, move it out of the film's assets folder.`,
         });
       }
+      // A drop was copied from the app's inbox on this computer's own drive; a picked file can be on another drive.
+      if (adding?.staged)
+        return fail({ kind: "assets", title, detail: said, fix: "Try again. If the film is on an external or network drive, check it's connected." });
       if (adding)
-        return fail({ kind: "assets", title, detail: `${said} ${adding.name} was not copied into the film.`, fix: "Try again. If it stops again, copy the file onto this computer's own drive, then add it from there." });
+        return fail({
+          kind: "assets",
+          title,
+          detail: `${said} ${adding.name} was not added.`,
+          fix: "Try again. If it stops again, copy the file onto this computer's own drive, then add it from there.",
+        });
       fail({
         kind: "assets",
         title,
@@ -274,7 +291,12 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
       return index(path);
     case "assets_add_pick":
       // The Windows picker is the app's; the preview picks this file (held like an add: the copy and the rescan).
-      if (lock.holdAddMs > 0) return held(path, lock.holdAddMs, lock.stopAdds > 0 && lock.stopAdds-- > 0, () => add(path, "picked-photo.jpg", 254000));
+      if (lock.holdAddMs > 0)
+        return held(path, lock.holdAddMs, lock.stopAdds > 0 && lock.stopAdds-- > 0, () => add(path, "picked-photo.jpg", 254000), {
+          name: "picked-photo.jpg",
+          staged: false,
+          land: () => void add(path, "picked-photo.jpg", 254000),
+        });
       return add(path, "picked-photo.jpg", 254000);
     case "assets_add_staged": {
       const staged = String(args.staged ?? "");
@@ -287,6 +309,7 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
       if (lock.holdAddMs > 0)
         return held(path, lock.holdAddMs, lock.stopAdds > 0 && lock.stopAdds-- > 0, () => add(path, name, 1000 + staged.length), {
           name,
+          staged: true,
           land: () => void add(path, name, 1000 + staged.length),
         });
       return add(path, staged.split("\\").pop() ?? "file", 1000 + staged.length);

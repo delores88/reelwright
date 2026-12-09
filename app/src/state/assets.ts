@@ -29,9 +29,10 @@ export const [bins, setBins] = createStore<Record<string, Bin>>({});
 export const ASSET_WORD: Record<AssetKind, string> = { video: "Video", photo: "Photo", audio: "Audio", music: "Music", logo: "Logo", document: "Document", font: "Font", lut: "Color LUT", other: "File" };
 export const ASSET_ICON: Record<AssetKind, string> = { video: "video", photo: "image", audio: "mic2", music: "sound", logo: "image", document: "brief", font: "text", lut: "gear", other: "file" };
 
+/** A card in words: what went wrong, what happened, and what to try (the card's fix, timeline-ui's review 1). */
 const why = (e: unknown, fallback: string) => {
-  const err = e as { title?: string; detail?: string };
-  return err.title ? `${err.title}. ${err.detail ?? ""}`.trim() : fallback;
+  const err = e as { title?: string; detail?: string; fix?: string } | null;
+  return err?.title ? [`${err.title}.`, err.detail, err.fix].filter((s) => s?.trim()).join(" ") : fallback;
 };
 const EMPTY: Bin = { index: null, busy: false, error: null, adding: [], notAdded: [], step: null };
 const set = (path: string, b: Partial<Bin>) => setBins(path, (old) => ({ ...EMPTY, ...old, ...b }));
