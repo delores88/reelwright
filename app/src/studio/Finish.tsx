@@ -14,6 +14,8 @@ import { DockPin } from "./Pin";
 import { inClip, liveLook, onEdit, renderedLook, target } from "../state/clipfx";
 import { previewStale } from "../state/edit";
 import { sessionClip } from "./player-state";
+import { finishKept, finishUnreadable, type FinishPart } from "../state/finishfile";
+import { finishFileOf } from "../engine/finishfile";
 import { I } from "../ui/icons";
 
 const mmss = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
@@ -92,7 +94,9 @@ export function FinishBar() {
       <div class="ftrim">
         <span class="faint">Trim</span>
         <span>
-          In <b>{fin.edits.start !== null ? mmss(fin.edits.start) : "start"}</b> · Out <b>{fin.edits.end !== null ? mmss(fin.edits.end) : "end"}</b>
+          In <b>{fin.edits.start !== null ? mmss(fin.edits.start) : "start"}</b>
+          <DockPin path="start" /> · Out <b>{fin.edits.end !== null ? mmss(fin.edits.end) : "end"}</b>
+          <DockPin path="end" />
         </span>
         <span class="grow" />
         <button type="button" class="tbn sm" title="Set In at the playhead (I)" onClick={() => setIn(film.playhead)}>
@@ -112,6 +116,7 @@ export function FinishBar() {
         <select value={fin.format} disabled={fin.busy} onChange={(e) => setFin("format", e.currentTarget.value as Format)} aria-label="Format of the new version">
           <For each={FORMATS}>{(f) => <option value={f.id}>{f.label}</option>}</For>
         </select>
+        <DockPin path="format" />
       </label>
       <GpuOption />
       <button type="button" class="pbn fsave" disabled={!anyChange() || fin.busy} onClick={() => void saveVersion()}>
@@ -126,6 +131,34 @@ export function FinishBar() {
   );
 }
 
+/**
+ * At the top of a Finish dock, in sight while it scrolls: what the app kept of the user's values in
+ * this dock when the chat wrote the clip's settings file, and a file it can't read.
+ */
+function FinishFileNotes(props: { part: FinishPart }) {
+  const mine = () => finishKept().filter((k) => k.part === props.part);
+  return (
+    <Show when={!onEdit() && (mine().length || finishUnreadable())}>
+      <div class="kepts" data-finish-kept={props.part}>
+        <For each={mine()}>
+          {(t) => (
+            <div class="faint kept" role="status">
+              <I n="pin" s="xs" />
+              <span>{t.text}</span>
+            </div>
+          )}
+        </For>
+        <Show when={finishUnreadable()}>
+          <div class="faint kept" role="status" data-finish-unreadable>
+            <I n="file" s="xs" />
+            <span title={finishFileOf(sessionClip()?.path ?? "")}>The chat's settings file for this clip can't be read, so the values from before stay. Your next change saves a good one.</span>
+          </div>
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
 /** The Look dock for a film made by its chat. */
 export function SessionLook() {
   return (
@@ -134,6 +167,7 @@ export function SessionLook() {
         <Show when={onEdit()}>
           <EditHead part="pic" />
         </Show>
+        <FinishFileNotes part="pic" />
         <fieldset class="pp-fs" disabled={onEdit() && !!target().picWhy}>
           <label class="flog" title="Log footage looks flat and grey until it's converted to normal color. Reelwright recognises Sony S-Log3 from the camera's XML file beside the clip; pick it here if the XML wasn't copied. The player already shows recognised log clips in normal color; the conversion is applied when you save.">
             <span>Log footage</span>
@@ -172,6 +206,7 @@ export function SessionMixer() {
         <Show when={onEdit()}>
           <EditHead part="snd" />
         </Show>
+        <FinishFileNotes part="snd" />
         <fieldset class="pp-fs" disabled={onEdit() && !!target().sndWhy}>
           <div class="fch">
             <div class="fch-h">
@@ -423,8 +458,10 @@ export function SessionLayers() {
         when={sessionClip() && !onEdit()}
         fallback={<div class="faint fempty">{onEdit() ? "The player shows the edit: put titles and logos on the Edit timeline." : "Play one of the film's clips to add titles, text or a logo over it."}</div>}
       >
+        <FinishFileNotes part="layers" />
         <div class="frow">
           <span class="faint">{fin.layers.length ? `${fin.layers.length} layer${fin.layers.length === 1 ? "" : "s"} over the clip` : "Nothing over the clip yet"}</span>
+          <DockPin path="layers" />
           <span class="grow" />
           <button type="button" class="tbn sm" onClick={add}>
             <I n="plus" s="xs" />

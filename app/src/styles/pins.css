@@ -24,3 +24,11 @@ label.flog > select { grid-row: 2; grid-column: 1 / -1; max-width: none; }
 .kepts { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .fdock > .kepts { position: sticky; top: 0; z-index: 2; margin: -4px -10px 0; padding: 4px 10px; background: var(--surf); }
 .edins > .kepts { margin-left: auto; padding-left: var(--sp-3); white-space: normal; }
+
+/* A value the AI set (studio/Pin.tsx, 0.9.0): a small quiet "AI" beside the control, where the pin
+   goes once the user sets it. Its menu puts the original back. */
+.byai { flex: none; display: inline-grid; place-items: center; min-width: 18px; height: 16px; margin: 0; padding: 0 3px; border: 1px solid var(--hair); border-radius: var(--r-ctl); background: transparent; color: var(--faint); font: 600 9px/1 var(--font-ui); letter-spacing: 0.02em; cursor: pointer; vertical-align: middle; }
+.byai:hover { color: var(--text); background: var(--fill-hover); }
+label.lyf:has(> .byai) { grid-template-columns: 74px 1fr auto; }
+.pp-wl .byai { margin-left: 2px; }
+label.flog:has(> .byai) { grid-template-columns: minmax(0, 1fr) auto; }

@@ -25,6 +25,7 @@ import * as trayp from "./tray";
 import * as txp from "./transcript";
 import * as f02 from "./film02";
 import * as tlp from "./timeline";
+import * as ffp from "./finishfile";
 import { e3Audio, e3Board, e3Film, e3Open, isE3, loadE3 } from "./e3";
 import { draftReview, isDraftGate } from "./draft";
 import { e2eChat, e2eFilm, e2eJob, e2eMedia, e2eNotes, e2eOpen, e2eReview, isE2E, loadReceipt } from "./e2e";
@@ -538,6 +539,8 @@ export function installPreview() {
   (window as { __rwPreview?: unknown }).__rwPreview = {
     /** The edit timeline's pretend disk and calls (preview/timeline.ts). */
     ...tlp.hooks,
+    /** Finish's settings files and the chat's writes to them (preview/finishfile.ts). */
+    ...ffp.hooks,
     /** Another editor changes a line of the script on disk; the review on screen still shows the old one. */
     editScriptElsewhere: async (text: string, path = lastReviewed) => {
       const r = await reviewOf(path);
@@ -689,6 +692,8 @@ export function installPreview() {
       // The edit timeline (0.7.0, preview/timeline.ts), before the clip media and levels below.
       const edit = await tlp.answer(cmd, args);
       if (edit !== undefined) return edit;
+      const finishSettings = ffp.answer(cmd, args);
+      if (finishSettings !== undefined) return finishSettings;
       const two = await f02.answer(cmd, args);
       if (two !== undefined) return two;
       const four = await s4p.answer(cmd, args);

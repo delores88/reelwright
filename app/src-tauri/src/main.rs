@@ -21,6 +21,7 @@ mod artifacts;
 mod assets;
 mod director;
 mod film02;
+mod finish_file;
 mod finishing;
 mod harness;
 mod jobs;
@@ -761,12 +762,14 @@ fn main() {
         .manage(opinion::Opinions::default())
         .manage(report::Reports::default())
         .manage(timeline::Timelines::default())
+        .manage(finish_file::FinishWatch::default())
         .setup(|app| {
             update_helper::confirm_launch();
             // The window is made hidden: placed where it was left (or proportional to the monitor), then shown.
             window::open(app.handle());
             updates::background(app.handle().clone());
             timeline::watch(app.handle().clone());
+            finish_file::watch(app.handle().clone());
             Ok(())
         })
         .on_window_event(window::follow)
@@ -814,6 +817,9 @@ fn main() {
             timeline::timeline_import,
             timeline::timeline_undo,
             timeline::timeline_made,
+            finish_file::finish_settings_get,
+            finish_file::finish_settings_set,
+            finish_file::finish_settings_close,
             this_computer,
             list_helpers,
             helper_preview,

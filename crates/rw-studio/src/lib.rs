@@ -41,6 +41,8 @@ pub mod finishing;
 pub mod hardware;
 pub mod harness;
 pub mod finish;
+/// A clip's Finish settings in a file the film's chat can read and change (0.9.0).
+pub mod finish_file;
 pub mod timeline;
 pub mod logfootage;
 pub mod playable;
