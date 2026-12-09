@@ -251,7 +251,10 @@ export const MAIN_CHAT: ChatPart[] = LISTING ? LISTING_MAIN : DEFAULT_MAIN;
  * Shelf Reset Basics' conversation with ?issues: questions that are done never wait for you.
  *  - issues=1: an earlier writer question answered with one of its options, and a Director question
  *    whose message ended before an answer came; the open cost question stays last.
- *  - issues=typed: the open question is the writer's typed one (TYPED_QID, no options).
+ *  - issues=typed: the open question is the writer's typed one (TYPED_QID, no options), and the
+ *    conversation went on below it (the Director changed two scenes meanwhile), so its card is
+ *    out of view at the bottom of the chat.
+ *  - issues=choice: the open question is the Director's, answered by its options only.
  */
 export function issuesChat(which: string | null): ChatPart[] {
   if (LISTING || !which) return MAIN_CHAT;
@@ -262,6 +265,27 @@ export function issuesChat(which: string | null): ChatPart[] {
       kind: "question", origin: "writer", who: "The writer asks", where: "Scene 25 · End card",
       text: "What should the end card say under the store's name?", options: [], allowText: true, qid: TYPED_QID,
       foot: "The script is paused until you answer",
+    },
+    { kind: "user", text: "While that waits: make the restock scene two seconds shorter." },
+    { kind: "acts", acts: [{ text: "**Changed scene 11** · 2 seconds shorter, narration unchanged" }] },
+    { kind: "reply", text: "Scene 11 now runs 0:14. Its narration still fits; only its pictures are redone when you make the film. Edit > Undo takes it back." },
+    { kind: "user", text: "And slow the shelf pan in scene 12 a little." },
+    { kind: "acts", acts: [{ text: "**Changed scene 12** · the shelf pan 20% slower" }] },
+    { kind: "reply", text: "The pan in scene 12 now takes 3.6 seconds instead of 3. Edit > Undo takes it back." },
+    { kind: "user", text: "Make the cold open's title a little bigger." },
+    { kind: "acts", acts: [{ text: "**Changed scene 01** · the title 10% larger" }] },
+    { kind: "reply", text: "The cold open's title is 10% larger. Edit > Undo takes it back." },
+    { kind: "user", text: "Is the music too loud under the narration in scene 07?" },
+    { kind: "reply", text: "Scene 07's music sits 14 dB under the narration, the same as the other scenes. I would leave it." },
+    { kind: "user", text: "How long is the film now?" },
+    { kind: "reply", text: "10:10, two seconds shorter than Review cut v3." },
+    { kind: "user", text: "Good. Keep the captions as they are." },
+    { kind: "reply", text: "The captions stay as they are." }];
+  if (which === "choice")
+    return [...before, {
+      kind: "question", origin: "director", who: "The Director asks", where: "Scene 11 · Restock",
+      text: "Should the restock scene keep its music?", options: ["Keep it", "Take it out"], allowText: false,
+      qid: "d-1764100000000-2", rid: "1764100000001",
     }];
   return [
     before[0],

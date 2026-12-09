@@ -2,7 +2,7 @@
 // (BRIEF round 2). What is rendering and when it finishes, what needs you,
 // and notices such as a command that is not built yet.
 import { Show } from "solid-js";
-import { chat, usage } from "../state/chat";
+import { chat, usage, waitsForAnswer } from "../state/chat";
 import { film } from "../state/film";
 import { activeFilms, activeProjects, lib } from "../state/library";
 import { ui } from "../state/ui";
@@ -21,7 +21,7 @@ export const needsYou = () => {
   const latest = new Map<string, string>();
   for (const j of [...jobs.list].sort((a, b) => a.started_ms - b.started_ms)) latest.set(j.film, j.state);
   const waiting = [...latest.values()].filter((s) => s === "awaiting_review" || s === "awaiting_user" || s === "needs_sign_in" || s === "provider_limit").length;
-  return thread.filter((p) => p.kind === "question" && p.answered == null && (p.qid || p.options?.length)).length + waiting;
+  return thread.filter(waitsForAnswer).length + waiting;
 };
 
 /** The Director's provider-reported usage for the open film: "5,038 tokens", with turns that reported none. */

@@ -609,6 +609,13 @@ export function addParts(key: string, ...parts: ChatPart[]) {
 
 /** A Director question whose message ended before it was answered. */
 const NOT_ANSWERED = "Not answered: the message ended";
+
+/**
+ * A question still waiting for you: not answered (nor ended), and one you can answer, by its id
+ * (every writer and Director question has one, options or typed words) or by its options. The
+ * Issues list, the number on its tab and the status bar's "Needs you" all count exactly these.
+ */
+export const waitsForAnswer = (p: ChatPart) => p.kind === "question" && p.answered == null && !!(p.qid || p.options?.length);
 /** Retire a message's unanswered Director questions once it has ended, so no later message goes to them. */
 function retireQuestions(key: string, rid: string) {
   setChat("threads", key, (t) => (t ?? []).map((p) => (p.kind === "question" && p.origin === "director" && p.rid === rid && p.answered == null ? { ...p, answered: NOT_ANSWERED } : p)));

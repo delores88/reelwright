@@ -90,7 +90,7 @@ function ConfirmCard(props: { p: ChatPart; thread: string }) {
     }
   };
   return (
-    <div class="qcard confirm" classList={{ answered: done() }} data-origin="director" data-command={c().target.command} data-call={c().call}>
+    <div class="qcard confirm" classList={{ answered: done() }} data-origin="director" data-qid={props.p.qid} data-command={c().target.command} data-call={c().call}>
       <div class="qh">
         <I n="shield" s="s" />
         {props.p.who}
@@ -237,7 +237,7 @@ function CommandCard(props: { p: ChatPart; thread: string }) {
         </div>
       }
     >
-      <div class="cmdcard" data-cmd>
+      <div class="cmdcard" data-cmd data-qid={props.p.qid}>
         <div class="cmdhead">
           <span class="cmdicon">
             <I n="keyboard" s="s" />
@@ -280,7 +280,7 @@ function QuestionCard(props: { p: ChatPart; thread: string }) {
   const ended = () => !!props.p.answered?.startsWith("Not answered");
   const go = (text: string) => void answerQuestion(props.thread, props.p, text);
   return (
-    <div class="qcard" classList={{ answered: done() }} data-origin={props.p.origin ?? "writer"}>
+    <div class="qcard" classList={{ answered: done() }} data-origin={props.p.origin ?? "writer"} data-qid={props.p.qid}>
       <div class="qh">
         <span class="qi">
           <I n={props.p.who === "Reelwright asks" ? "shield" : "quest"} s="xs" />
