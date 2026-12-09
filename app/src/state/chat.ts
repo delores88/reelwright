@@ -1029,6 +1029,9 @@ export async function send(key: string, text?: string) {
   // An open question takes the message as its answer (not an Ask for changes request, which is about the draft).
   const q = target ? null : openQuestion(key);
   if (q && body) {
+    // A question answered only by its options takes no typed words: rw-agents refuses them, and a
+    // command card would read anything but "Allow" as Don't run. The words stay in the composer.
+    if (choiceOnly(q)) return hooks.tell(`${pickHint(q)}. It takes no typed answer, so your words stay in the box.`);
     clearComposer();
     addParts(key, { kind: "user", text: body });
     return answerQuestion(key, q, body, true);

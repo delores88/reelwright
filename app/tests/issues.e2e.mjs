@@ -15,6 +15,8 @@
 //     three; "Answer in the chat" focuses the card itself, so Enter chooses nothing and Tab reaches
 //     the first option. The composer points to the options ("Pick one of the Director's options
 //     above"), where a question that takes typed words says "Type your answer to the writer".
+//     Words sent from the composer then are not taken as the answer (rw-agents would refuse them):
+//     they stay in the box, the status bar says why, and the question still waits.
 // Screenshots of each state go to RW_SHOTS.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -304,6 +306,36 @@ for (const theme of ["light", "dark"]) {
       assert(still.tab === 1 && still.needs === 1, `still waiting: ${show(still)}`);
       assert(!errors.length, errors.join(" | "));
       return `${show(c)}; composer "${ph}"; card in view and focused; Tab -> "${next}"`;
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+for (const theme of ["light", "dark"]) {
+  await check(`${theme}: words sent from the composer while the Director waits for an option stay in the box, are not taken as the answer, and the status bar says why`, async () => {
+    const { page, ctx, errors } = await open(theme, "choice", CHOICE_Q);
+    try {
+      const words = "Keep the music, but quieter";
+      const box = page.locator('.comp textarea[aria-label="Ask the Director"]');
+      await box.click();
+      await page.keyboard.type(words);
+      await page.keyboard.press("Enter");
+      await page.waitForSelector(".notice", { timeout: 3000 }).catch(() => {});
+      const notice = ((await page.locator(".notice").allInnerTexts()).join(" ")).replace(/\s+/g, " ").trim();
+      const left = await box.inputValue();
+      // A message you send shows as your bubble (.um) in the chat.
+      const sent = await page.locator(".director .um").filter({ hasText: words }).count();
+      const card = page.locator(".qcard", { hasText: CHOICE_Q });
+      assert(left === words, `the words are still in the box: "${left}"`);
+      assert(notice.includes(PICK_DIRECTOR) && notice.includes("your words stay in the box"), `the status bar says why: "${notice}"`);
+      assert(sent === 0, "the words were posted in the chat as your message");
+      assert((await card.locator(".qdone").count()) === 0, "the question was taken as answered");
+      await page.screenshot({ path: join(SHOTS, `issues-choice-typed-${theme}.png`) });
+      const c = await counts(page);
+      assert(c.tab === 1 && c.rows.length === 1 && c.needs === 1, `the question still waits in all three: ${show(c)}`);
+      assert(!errors.length, errors.join(" | "));
+      return `box keeps "${left}"; status bar: "${notice}"; ${show(c)}`;
     } finally {
       await ctx.close();
     }
