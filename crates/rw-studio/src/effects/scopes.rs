@@ -1,9 +1,11 @@
 //! Scopes (0.8.0): the waveform (brightness across the picture), the RGB parade (red, green and
 //! blue side by side), the vectorscope (color: hue round the circle, saturation out from the
 //! middle) and the RGB histogram for one frame, with the look applied as it would be saved.
-//! ffmpeg's `waveform`, `vectorscope` and `histogram` draw only the traces, on black, at the size
-//! the app shows them in device pixels; the app draws the scales and labels over them in its own
-//! type and colors.
+//! ffmpeg's `waveform` and `vectorscope` draw only the traces, on black, at the size the app shows
+//! them in device pixels; the app draws the scales and labels over them in its own type and
+//! colors. The histogram is the frame's count of pixels at each level, which the app draws: 8-bit
+//! video turned into RGB leaves every few levels empty, and only counts can be binned smooth (a
+//! picture of the comb can't).
 use super::{Picture, base64};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -16,9 +18,30 @@ pub struct Scopes {
     pub waveform: Picture,
     pub parade: Picture,
     pub vectorscope: Picture,
-    pub histogram: Picture,
+    pub histogram: Levels,
     /// Where the six 75% color bars land on the vectorscope, for its target marks.
     pub targets: Vec<Target>,
+}
+
+/// How many of the frame's pixels sit at each level, 0 to 255, in red, green and blue (of the
+/// copy the scopes read, at most 640 pixels wide).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Levels {
+    pub red: Vec<u32>,
+    pub green: Vec<u32>,
+    pub blue: Vec<u32>,
+}
+
+/// Count the levels of RGB bytes, three to a pixel.
+pub fn levels(rgb: &[u8]) -> Result<Levels> {
+    ensure!(!rgb.is_empty() && rgb.len() % 3 == 0, "the frame's levels are {} bytes, not whole pixels", rgb.len());
+    let mut l = Levels { red: vec![0; 256], green: vec![0; 256], blue: vec![0; 256] };
+    for px in rgb.chunks_exact(3) {
+        l.red[px[0] as usize] += 1;
+        l.green[px[1] as usize] += 1;
+        l.blue[px[2] as usize] += 1;
+    }
+    Ok(l)
 }
 
 /// A color bar's place on the vectorscope, from 0 to 1 across and down its square.
@@ -30,8 +53,8 @@ pub struct Target {
     pub y: f64,
 }
 
-/// The size the app shows a scope at, in device pixels. The waveform, the parade and the
-/// histogram are `width` by `height`; the vectorscope is `height` square.
+/// The size the app shows a scope at, in device pixels. The waveform and the parade are `width`
+/// by `height`; the vectorscope is `height` square. (The app draws the histogram at any size.)
 #[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq)]
 pub struct Size {
     pub width: u32,
@@ -52,14 +75,15 @@ impl Size {
     }
 }
 
-/// The colors of the red, green and blue traces: each channel lifted towards white a little, so
-/// blue reads on black. Red, green and blue alone become (255, 90, 90), (90, 230, 110) and
-/// (90, 140, 255); where they overlap they add up towards white.
+/// The colors of the parade's red, green and blue traces: each channel lifted towards white a
+/// little, so blue reads on black. Red, green and blue alone become (255, 90, 90), (90, 230, 110)
+/// and (90, 140, 255), the colors the app draws the histogram in.
 const TINT: &str = "colorchannelmixer=rr=1:rg=0.35:rb=0.35:gr=0.35:gg=0.9:gb=0.55:br=0.35:bg=0.43:bb=1";
 
-/// The scopes' filter graph from `[0:v]` to `[wave]`, `[parade]`, `[vec]` and `[hist]`, after
-/// `look`. No graticule and no ffmpeg text: the app draws those. Brightness and color are read as
-/// BT.709 video levels, which the vectorscope's targets are worked out for.
+/// The scopes' filter graph from `[0:v]` to `[wave]`, `[parade]`, `[vec]` and `[lvl]` (the RGB
+/// frame the histogram is counted from), after `look`. No graticule and no ffmpeg text: the app
+/// draws those. Brightness and color are read as BT.709 video levels, which the vectorscope's
+/// targets are worked out for.
 pub fn graph(look: Option<&str>, size: Size) -> String {
     let look = look.map(|l| format!("{l},")).unwrap_or_default();
     let Size { width: w, height: h } = size.clamped();
@@ -78,7 +102,7 @@ pub fn graph(look: Option<&str>, size: Size) -> String {
         channel("b", "r=0:g=0"),
         format!("[wr][wg][wb]hstack=inputs=3,{TINT},scale={w}:{h}:flags=bicubic,format=rgb24[parade]"),
         format!("[y1]vectorscope=mode=color3:intensity=0.03:graticule=none:flags=0:bgopacity=0,scale={h}:{h}:flags=bicubic,format=rgb24[vec]"),
-        format!("[rgb]histogram=components=7:display_mode=overlay:level_height={h}:scale_height=0:bgopacity=0,format=gbrp,format=rgb24,{TINT},scale={w}:{h}:flags=bicubic,format=rgb24[hist]"),
+        "[rgb]format=rgb24[lvl]".into(),
     ]
     .join(";")
 }
@@ -96,9 +120,11 @@ pub fn targets() -> Vec<Target> {
         .collect()
 }
 
-const PICTURES: [(&str, &str); 4] = [("wave", "waveform"), ("parade", "parade"), ("vec", "vectorscope"), ("hist", "histogram")];
+const PICTURES: [(&str, &str); 3] = [("wave", "waveform"), ("parade", "parade"), ("vec", "vectorscope")];
+/// The RGB frame the histogram is counted from, raw, next to the pictures.
+const LEVELS: &str = "levels.rgb";
 
-/// The ffmpeg arguments: one frame at `at`, four pictures into `dir`. The time is cut down to
+/// The ffmpeg arguments: one frame at `at`, three pictures and the raw frame into `dir`. The time is cut down to
 /// the millisecond, never rounded up: ffmpeg starts at the first frame at or after it, so a frame's
 /// own time (1.96667 s) rounded up (1.967) would skip that frame, and past the last one read none.
 pub fn arguments(input: &Path, at: f64, look: Option<&str>, size: Size, dir: &Path) -> Vec<String> {
@@ -107,7 +133,7 @@ pub fn arguments(input: &Path, at: f64, look: Option<&str>, size: Size, dir: &Pa
     with_seek(input, seek, look, size, dir, true)
 }
 
-/// The ffmpeg arguments for the clip's last frame: from a second before its end, each picture
+/// The ffmpeg arguments for the clip's last frame: from a second before its end, each file
 /// written over frame by frame (`-update 1`), so the last frame's stays.
 pub fn last_frame_arguments(input: &Path, look: Option<&str>, size: Size, dir: &Path) -> Vec<String> {
     with_seek(input, vec!["-sseof".into(), "-1".into()], look, size, dir, false)
@@ -124,6 +150,12 @@ fn with_seek(input: &Path, seek: Vec<String>, look: Option<&str>, size: Size, di
         }
         a.extend(["-update".into(), "1".into(), dir.join(format!("{name}.png")).to_string_lossy().into_owned()]);
     }
+    a.extend(["-map".into(), "[lvl]".into()]);
+    if one_frame {
+        a.extend(["-frames:v".into(), "1".into()]);
+    }
+    a.extend(["-c:v", "rawvideo", "-pix_fmt", "rgb24", "-f", "image2", "-update", "1"].map(String::from));
+    a.push(dir.join(LEVELS).to_string_lossy().into_owned());
     a
 }
 
@@ -153,7 +185,8 @@ pub fn read(ffmpeg: &Path, input: &Path, at: f64, look: Option<&str>, size: Size
         let (width, height) = png_size(&png).with_context(|| format!("the {name} is not a picture"))?;
         Ok(Picture { png: format!("data:image/png;base64,{}", base64(&png)), width, height })
     };
-    Ok(Scopes { at, waveform: pic("waveform")?, parade: pic("parade")?, vectorscope: pic("vectorscope")?, histogram: pic("histogram")?, targets: targets() })
+    let rgb = std::fs::read(dir.path().join(LEVELS)).context("ffmpeg made no frame to count the histogram from")?;
+    Ok(Scopes { at, waveform: pic("waveform")?, parade: pic("parade")?, vectorscope: pic("vectorscope")?, histogram: levels(&rgb)?, targets: targets() })
 }
 
 #[cfg(test)]
@@ -161,13 +194,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_frame_four_pictures() {
+    fn one_frame_three_pictures_and_the_levels() {
         let size = Size { width: 336, height: 256 };
         let a = arguments(Path::new("in.mov"), 2.5, Some("eq=contrast=1.2"), size, Path::new("t")).join(" ");
         assert!(a.starts_with("-hide_banner -nostdin -y -v error -ss 2.500 -i in.mov -filter_complex [0:v]scale=w='min(640,iw)':h=-2:flags=bicubic,eq=contrast=1.2,format=gbrp,split=3"), "{a}");
         for (l, n) in PICTURES {
             assert!(a.contains(&format!("-map [{l}] -frames:v 1 -update 1 {}", Path::new("t").join(format!("{n}.png")).display())), "{a}");
         }
+        assert!(a.ends_with(&format!("-map [lvl] -frames:v 1 -c:v rawvideo -pix_fmt rgb24 -f image2 -update 1 {}", Path::new("t").join("levels.rgb").display())), "{a}");
         // A frame's own time is cut down, not rounded up past it; whole milliseconds stay.
         let at = |t: f64| arguments(Path::new("in.mov"), t, None, size, Path::new("t")).join(" ");
         assert!(at(59.0 / 30.0).contains("-ss 1.966 -i"), "{}", at(59.0 / 30.0));
@@ -176,6 +210,7 @@ mod tests {
         let l = last_frame_arguments(Path::new("in.mov"), None, size, Path::new("t")).join(" ");
         assert!(l.starts_with("-hide_banner -nostdin -y -v error -sseof -1 -i in.mov -filter_complex") && !l.contains("-frames:v"), "{l}");
         assert!(l.contains(&format!("-map [wave] -update 1 {}", Path::new("t").join("waveform.png").display())), "{l}");
+        assert!(l.ends_with(&format!("-map [lvl] -c:v rawvideo -pix_fmt rgb24 -f image2 -update 1 {}", Path::new("t").join("levels.rgb").display())), "{l}");
         assert_eq!(png_size(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x01\0\0\0\0\xa0rest"), Some((256, 160)));
         assert_eq!(png_size(b"GIF89a"), None);
     }
@@ -189,13 +224,14 @@ mod tests {
         let scopes: Vec<&&str> = filters.iter().filter(|f| f.contains("waveform=") || f.contains("vectorscope=")).collect();
         // The waveform, the parade's three channels and the vectorscope.
         assert_eq!(scopes.len(), 5, "{g}");
+        assert!(!g.contains("histogram="), "the app draws the histogram from the levels: {g}");
         for f in scopes {
             assert!(f.contains("graticule=none") && f.contains(":flags=0"), "{f}");
         }
-        for text in ["graticule=green", "graticule=color", "graticule=orange", "graticule=invert", "numbers", "dots", "flags=name", "drawtext", "scale_height=12"] {
+        for text in ["graticule=green", "graticule=color", "graticule=orange", "graticule=invert", "numbers", "dots", "flags=name", "drawtext", "scale_height="] {
             assert!(!g.contains(text), "{text} in {g}");
         }
-        assert!(g.contains("histogram=components=7:display_mode=overlay") && g.contains("scale_height=0") && g.contains("vectorscope=mode=color3"), "{g}");
+        assert!(g.contains("vectorscope=mode=color3") && g.contains("[rgb]format=rgb24[lvl]"), "{g}");
     }
 
     /// Every picture is scaled to the asked size; the vectorscope is square at the asked height.
@@ -203,11 +239,22 @@ mod tests {
     fn pictures_come_at_the_asked_size() {
         let g = graph(None, Size { width: 501, height: 255 });
         // Odd sizes as asked: 501 by 255.
-        for label in ["wave", "parade", "hist"] {
+        for label in ["wave", "parade"] {
             assert!(g.contains(&format!("scale=501:255:flags=bicubic,format=rgb24[{label}]")), "{label}: {g}");
         }
         assert!(g.contains("scale=255:255:flags=bicubic,format=rgb24[vec]") && g.contains("scale=167:256:flags=area,format=gbrp,extractplanes"), "{g}");
         assert_eq!(Size { width: 10, height: 5000 }.clamped(), Size { width: 96, height: 1024 });
+    }
+
+    /// The histogram counts every pixel once in each channel, at its level; a frame that is not
+    /// whole pixels is refused.
+    #[test]
+    fn levels_count_each_pixel_in_each_channel() {
+        let l = levels(&[191, 64, 32, 191, 0, 255, 0, 64, 255]).unwrap();
+        assert_eq!((l.red[191], l.red[0], l.green[64], l.green[0], l.blue[255], l.blue[32]), (2, 1, 2, 1, 2, 1));
+        assert!(l.red.len() == 256 && l.green.len() == 256 && l.blue.len() == 256);
+        assert_eq!(l.red.iter().sum::<u32>(), 3);
+        assert!(levels(&[1, 2]).is_err() && levels(&[]).is_err());
     }
 
     /// The six targets sit where ffmpeg puts BT.709's 75% bars: measured on its vectorscope at

@@ -360,8 +360,12 @@ fn scopes_are_pictures_of_the_graded_frame() {
     let (film, clip) = film_with("bars.mp4", &["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=2", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p"]);
     let t = std::time::Instant::now();
     let s = finish::scopes(&ff(), film.path(), &clip, 1.0, &Edits::default(), Size::default()).unwrap();
-    println!("scopes in {:.2}s: waveform {}x{}, parade {}x{}, vectorscope {}x{}, histogram {}x{}", t.elapsed().as_secs_f64(), s.waveform.width, s.waveform.height, s.parade.width, s.parade.height, s.vectorscope.width, s.vectorscope.height, s.histogram.width, s.histogram.height);
-    for p in [&s.waveform, &s.parade, &s.vectorscope, &s.histogram] {
+    println!("scopes in {:.2}s: waveform {}x{}, parade {}x{}, vectorscope {}x{}, histogram of {} pixels", t.elapsed().as_secs_f64(), s.waveform.width, s.waveform.height, s.parade.width, s.parade.height, s.vectorscope.width, s.vectorscope.height, s.histogram.red.iter().sum::<u32>());
+    // The histogram counts the 640x360 copy the scopes read, every pixel once in each channel.
+    for l in [&s.histogram.red, &s.histogram.green, &s.histogram.blue] {
+        assert!(l.len() == 256 && l.iter().sum::<u32>() == 640 * 360, "{} levels, {} pixels", l.len(), l.iter().sum::<u32>());
+    }
+    for p in [&s.waveform, &s.parade, &s.vectorscope] {
         assert!(p.png.starts_with("data:image/png;base64,iVBORw0KGgo") && p.png.len() > 1000 && p.width >= 256 && p.height >= 160, "{}x{} {}", p.width, p.height, p.png.len());
     }
     // Darker on the Look, darker on the waveform: its trace moves down the picture.
@@ -403,7 +407,7 @@ fn scopes_at_the_end_of_a_clip_read_its_last_frame() {
     for at in [2.0, 2.5, 30.0] {
         match read(at) {
             Ok(s) => {
-                let same = [(&s.waveform, &last.waveform), (&s.parade, &last.parade), (&s.vectorscope, &last.vectorscope), (&s.histogram, &last.histogram)].iter().all(|(a, b)| a.png == b.png);
+                let same = [(&s.waveform, &last.waveform), (&s.parade, &last.parade), (&s.vectorscope, &last.vectorscope)].iter().all(|(a, b)| a.png == b.png) && s.histogram == last.histogram;
                 println!("at {at:.3} s: waveform {}x{}, the last frame's pictures: {same}", s.waveform.width, s.waveform.height);
                 if !same {
                     failed.push(format!("at {at} s the scopes are not the last frame's"));
@@ -443,26 +447,31 @@ fn scopes_come_at_the_size_asked() {
     for ((aw, ah), (w, h)) in [((203, 156), (203, 156)), ((406, 312), (406, 312)), ((337, 155), (337, 155)), ((480, 256), (480, 256)), ((1366, 340), (1366, 340)), ((40, 4000), (96, 1024))] {
         let s = finish::scopes(&ff(), film.path(), &clip, 1.0, &Edits::default(), Size { width: aw, height: ah }).unwrap();
         let mut said = vec![];
-        for (name, p, (pw, ph)) in [("waveform", &s.waveform, (w, h)), ("parade", &s.parade, (w, h)), ("histogram", &s.histogram, (w, h)), ("vectorscope", &s.vectorscope, (h, h))] {
+        for (name, p, (pw, ph)) in [("waveform", &s.waveform, (w, h)), ("parade", &s.parade, (w, h)), ("vectorscope", &s.vectorscope, (h, h))] {
             assert_eq!((p.width, p.height), (pw, ph), "{name}, asked for {aw}x{ah}");
             let px = rgb_of(film.path(), p, name);
             let on = px.chunks_exact(3).filter(|c| lit(c)).count();
             said.push(format!("{name} {pw}x{ph} {:.1}% lit", 100.0 * on as f64 / (pw * ph) as f64));
             assert!(on * 200 > (pw * ph) as usize, "{name} at {pw}x{ph} is nearly blank: {on} pixels lit");
         }
+        // The histogram is counts, the same whatever the size: every pixel of the 640x360 copy.
+        let spread = s.histogram.red.iter().filter(|&&n| n > 0).count();
+        assert!([&s.histogram.red, &s.histogram.green, &s.histogram.blue].iter().all(|l| l.len() == 256 && l.iter().sum::<u32>() == 640 * 360) && spread > 50, "the histogram: {spread} red levels used");
+        said.push(format!("histogram {} pixels over {spread} red levels", 640 * 360));
         println!("asked {aw}x{ah}: {}", said.join(", "));
     }
 }
 
-/// ffmpeg draws only the traces, on black: no scale lines, no labels, no gradient bar (the app
-/// draws those in its own type). On one flat colour, 75% red with a little green and blue, each
-/// scope is its trace where BT.709 puts that colour and black everywhere else; the parade's
-/// thirds are red, green and blue, each tinted its own colour.
+/// ffmpeg draws only the traces, on black: no scale lines and no labels (the app draws those in
+/// its own type). On one flat colour, 75% red with a little green and blue, each scope is its
+/// trace where BT.709 puts that colour and black everywhere else, within a row and a half of the
+/// app's scale; the parade's thirds are red, green and blue, each tinted its own colour; the
+/// histogram counts every pixel at the colour's three levels.
 #[test]
 #[ignore]
 fn scopes_of_one_flat_colour_are_its_traces_on_black() {
-    // Lossless RGB, so the levels are exact: R 191, G 64, B 32.
-    let (film, clip) = film_with("flat.mkv", &["-f", "lavfi", "-i", "color=c=0xBF4020:s=640x360:r=30:d=1", "-vf", "format=gbrp", "-c:v", "ffv1"]);
+    // Lossless RGB made in RGB (not through YUV), so the levels are exact: R 191, G 64, B 32.
+    let (film, clip) = film_with("flat.mkv", &["-f", "lavfi", "-i", "color=c=0xBF4020:s=640x360:r=30:d=1,format=gbrp", "-c:v", "ffv1"]);
     let (w, h) = (420usize, 210usize);
     let s = finish::scopes(&ff(), film.path(), &clip, 0.5, &Edits::default(), Size { width: w as u32, height: h as u32 }).unwrap();
     let (r, g, b) = (191.0 / 255.0, 64.0 / 255.0, 32.0 / 255.0);
@@ -488,7 +497,7 @@ fn scopes_of_one_flat_colour_are_its_traces_on_black() {
         }
     }
     said.push(format!("waveform line at row {:.1} (BT.709 Y puts it at {want:.1}), {stray} stray pixels", sum / n.max(1.0)));
-    assert!(n as usize >= w / 2 && ((sum / n.max(1.0)) - want).abs() <= 0.02 * h as f64 && stray == 0, "{}", said.join("; "));
+    assert!(n as usize >= w / 2 && ((sum / n.max(1.0)) - want).abs() <= 1.5 && stray == 0, "{}", said.join("; "));
 
     // The parade: in each third, a line at that channel's level, in that channel's colour.
     let px = rgb_of(film.path(), &s.parade, "parade");
@@ -515,7 +524,7 @@ fn scopes_of_one_flat_colour_are_its_traces_on_black() {
         let at = sum / n.max(1.0);
         let own = tint[k] / tint.iter().cloned().fold(1.0, f64::max).max(1.0);
         said.push(format!("parade {name} at row {at:.1} (want {want:.1}), tint {:.0}/{:.0}/{:.0}", tint[0] / n.max(1.0), tint[1] / n.max(1.0), tint[2] / n.max(1.0)));
-        assert!(n as usize >= (x1 - x0) / 2 && (at - want).abs() <= 0.02 * h as f64, "{}", said.join("; "));
+        assert!(n as usize >= (x1 - x0) / 2 && (at - want).abs() <= 1.5, "{}", said.join("; "));
         assert!(own >= 0.999 && (0..3).filter(|&j| j != k).all(|j| tint[j] < 0.75 * tint[k]), "the parade's {name} third is not tinted {name}: {}", said.join("; "));
     }
     assert_eq!(stray, 0, "the parade has {stray} lit pixels off its three lines: {}", said.join("; "));
@@ -537,24 +546,12 @@ fn scopes_of_one_flat_colour_are_its_traces_on_black() {
     said.push(format!("vectorscope dot at {:.1},{:.1} (want {wx:.1},{wy:.1}), {n} pixels, farthest {far:.1} px", sx / n.max(1.0), sy / n.max(1.0)));
     assert!(n >= 1.0 && far <= 0.03 * h as f64, "{}", said.join("; "));
 
-    // The histogram: a bar at each channel's level, all else black (no gradient under it).
-    let px = rgb_of(film.path(), &s.histogram, "histogram");
-    let col = |level: f64| (level + 0.5) / 256.0 * w as f64;
-    let wants = [col(191.0), col(64.0), col(32.0)];
-    let mut stray = 0;
-    let mut bars = [0usize; 3];
-    for (i, c) in px.chunks_exact(3).enumerate() {
-        if lit(c) {
-            let x = (i % w) as f64 + 0.5;
-            match wants.iter().position(|&cx| (x - cx).abs() <= 0.02 * w as f64) {
-                Some(k) => bars[k] += 1,
-                None => stray += 1,
-            }
-        }
-    }
-    said.push(format!("histogram bars {bars:?} pixels at columns {:.0}, {:.0}, {:.0}, {stray} stray", wants[0], wants[1], wants[2]));
+    // The histogram: every pixel counted at the colour's own level in each channel, none elsewhere.
+    let all = 640 * 360;
+    let l = &s.histogram;
+    said.push(format!("histogram red {} at 191, green {} at 64, blue {} at 32, of {all}", l.red[191], l.green[64], l.blue[32]));
     println!("{}", said.join("\n"));
-    assert!(bars.iter().all(|&n| n >= h / 2) && stray == 0, "{}", said.join("; "));
+    assert!(l.red[191] == all && l.green[64] == all && l.blue[32] == all, "{}", said.join("; "));
 }
 
 /// The vectorscope's target marks are where ffmpeg draws BT.709's 75% bars: six stripes of
@@ -565,7 +562,7 @@ fn the_vectorscope_targets_are_where_the_bars_land() {
     let bars = ["0xBFBF00", "0x00BF00", "0x00BFBF", "0xBF0000", "0x0000BF", "0xBF00BF"];
     let mut make: Vec<String> = vec![];
     for c in bars {
-        make.extend(["-f".into(), "lavfi".into(), "-i".into(), format!("color=c={c}:s=96x96:r=30:d=1")]);
+        make.extend(["-f".into(), "lavfi".into(), "-i".into(), format!("color=c={c}:s=96x96:r=30:d=1,format=gbrp")]);
     }
     let stack = format!("{}hstack=inputs=6,format=gbrp", (0..6).map(|i| format!("[{i}]")).collect::<String>());
     make.extend(["-filter_complex".into(), stack, "-c:v".into(), "ffv1".into()]);
