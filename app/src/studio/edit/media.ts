@@ -176,25 +176,78 @@ export function levelsOf(film: string, source: string): number[] | null {
   return levels.get(source) ?? null;
 }
 
-/**
- * A waveform as one SVG path of columns in a 0..cols by 0..100 box: the levels from `in` to `out`
- * of the source, `cols` columns, each the loudest level it covers, raised or lowered by volume_db.
- */
-export function wavePath(lv: number[], from: number, to: number, cols: number, gainDb: number): { d: string; n: number } {
-  const a = Math.max(0, Math.floor(from / 0.05));
-  const b = Math.max(a + 1, Math.ceil(to / 0.05));
-  const n = Math.max(1, Math.min(cols, b - a));
-  const step = (b - a) / n;
-  const gain = (gainDb / 60) * 100;
-  let d = "";
-  for (let k = 0; k < n; k++) {
-    let v = 0;
-    const s = Math.floor(a + k * step);
-    const e = Math.max(s + 1, Math.floor(a + (k + 1) * step));
-    for (let i = s; i < e; i++) v = Math.max(v, lv[i] ?? 0);
-    if (!v) continue;
-    const h = Math.max(2, Math.min(96, v + gain));
-    d += `M${k + 0.15} ${(50 - h / 2).toFixed(1)}h0.7v${h.toFixed(1)}h-0.7z`;
-  }
-  return { d: d || "M0 50h0", n };
+/** A level (0 = -60 dBFS, 100 = 0 dBFS) raised or lowered by `gainDb`, as a fraction of full scale (linear). */
+const amp = (v: number, gainDb: number) => (v > 0 ? Math.min(1, 10 ** (((v - 100) * 60) / 100 / 20 + gainDb / 20)) : 0);
+
+/** A waveform to draw: `n` columns (one a device pixel), and how loud the sound is at points across them. */
+export interface Wave {
+  n: number;
+  /** Where each point is, in columns from the left (0..n), left to right. */
+  x: number[];
+  /** How loud the sound is there: its peak as a fraction of full scale (linear). */
+  a: number[];
 }
+
+/**
+ * The sound from `from` to `to` seconds of the source across `cols` columns: how loud it gets,
+ * linear rather than in dB (0.8.2: the dB levels drew speech near full height), raised or lowered
+ * by `gainDb`. The levels come every 0.05 s. A column as wide as that or wider gets one point, the
+ * peak of the levels it covers. Zoomed in further, a point at the middle of each level's 0.05 s,
+ * with straight lines between: the same outline as a point every column would draw, with far
+ * fewer points.
+ */
+export function waveAmps(lv: number[], from: number, to: number, cols: number, gainDb: number): Wave {
+  const n = Math.max(1, Math.round(cols));
+  const span = Math.max(1e-6, to - from) / n;
+  const x: number[] = [];
+  const a: number[] = [];
+  if (span >= 0.05) {
+    for (let k = 0; k < n; k++) {
+      const t0 = from + k * span;
+      let v = 0;
+      const e = Math.max(Math.floor(t0 / 0.05) + 1, Math.ceil((t0 + span) / 0.05));
+      for (let i = Math.max(0, Math.floor(t0 / 0.05)); i < e; i++) v = Math.max(v, lv[i] ?? 0);
+      x.push(k + 0.5);
+      a.push(amp(v, gainDb));
+    }
+    return { n, x, a };
+  }
+  // A level is the peak of its 0.05 s: its point is at the middle of that time.
+  const at = (t: number) => {
+    const p = Math.max(0, t / 0.05 - 0.5);
+    const i = Math.floor(p);
+    const f = p - i;
+    return amp(lv[i] ?? 0, gainDb) * (1 - f) + amp(lv[i + 1] ?? lv[i] ?? 0, gainDb) * f;
+  };
+  x.push(0);
+  a.push(at(from));
+  for (let i = Math.max(0, Math.ceil(from / 0.05 - 0.5)); (i + 0.5) * 0.05 < to; i++) {
+    const t = (i + 0.5) * 0.05;
+    if (t <= from) continue;
+    x.push((t - from) / span);
+    a.push(amp(lv[i] ?? 0, gainDb));
+  }
+  x.push(n);
+  a.push(at(to));
+  return { n, x, a };
+}
+
+/**
+ * The waveform's outline as one closed SVG path in a 0..w.n by 0..100 box: the peak above the
+ * centre line `mid` and its mirror below (the levels are peaks, so the low side mirrors the high
+ * side), `half` at full scale. Silence draws as the centre line.
+ */
+export function outlinePath(w: Wave, mid: number, half: number): string {
+  const m = w.x.length;
+  const y = (k: number, s: number) => (mid + s * Math.max(0.35, w.a[k] * half)).toFixed(1);
+  const x = (k: number) => +w.x[k].toFixed(2);
+  let up = `M0 ${y(0, -1)}`;
+  for (let k = 0; k < m; k++) up += `L${x(k)} ${y(k, -1)}`;
+  up += `L${w.n} ${y(m - 1, -1)}`;
+  let down = `L${w.n} ${y(m - 1, 1)}`;
+  for (let k = m - 1; k >= 0; k--) down += `L${x(k)} ${y(k, 1)}`;
+  return `${up}${down}L0 ${y(0, 1)}Z`;
+}
+
+/** Device pixels per CSS pixel: a waveform draws one column a device pixel. */
+export const dpr = () => (typeof window === "undefined" ? 1 : window.devicePixelRatio || 1);

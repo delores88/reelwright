@@ -1,13 +1,17 @@
 // Headless checks for getting around (0.7.0), driven through the browser preview: from every
 // workspace, review area, the animation editor and the dialogs, one click or Escape lands back on
 // the edit view; the window remembers the view, the open film and the docks across a restart.
+// Leaving a film and coming back (0.9.0): a film opened again is as it was left (playhead, the
+// edit's zoom, scroll, playhead and selection, docks, chat scroll), each film keeps its own unsent
+// message, another film's running message, job or render goes on there and marks it busy, the
+// films list keeps its order, choosing a project opens one of its films, and the Look's scopes go.
 // Screenshots of the title bar's switcher in light and dark are written for a person to look at.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/nav.e2e.mjs
 // Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER, RW_THEME as in tests/edit.e2e.mjs.
 import { createRequire } from "node:module";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41,21 +45,47 @@ const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "m
  * A window as a returning user left it. The saved state is written once per context, so a reload is
  * a restart that reads what the app itself remembered.
  */
-async function open({ theme = process.env.RW_THEME || "light", view = "studio", lastFilm = null, width = 1600 } = {}) {
+/**
+ * The test clip by byte range, as the app's rwmedia protocol answers (src-tauri main.rs): the player can
+ * seek in it before it has all of it. A whole-file answer can't be seeked into until it is all read, which
+ * is not how the app behaves.
+ */
+let clipBytes = null;
+function serveClip(route) {
+  clipBytes ??= readFileSync(join(here, "fixtures", "preview-clip.mp4"));
+  const size = clipBytes.length;
+  const r = /bytes=(\d+)-(\d*)/.exec(route.request().headers()["range"] ?? "");
+  if (!r) return route.fulfill({ status: 200, body: clipBytes, contentType: "video/mp4", headers: { "Accept-Ranges": "bytes" } });
+  const start = Number(r[1]);
+  const end = r[2] ? Math.min(Number(r[2]), size - 1) : size - 1;
+  return route.fulfill({ status: 206, body: clipBytes.subarray(start, end + 1), contentType: "video/mp4", headers: { "Accept-Ranges": "bytes", "Content-Range": `bytes ${start}-${end}/${size}` } });
+}
+
+async function open({ theme = process.env.RW_THEME || "light", view = "studio", lastFilm = null, width = 1600, query = "", docks = ["director", "edit"], clip = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 1000 } });
   await ctx.addInitScript(
     ([key, state]) => {
       if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(state));
     },
-    [STATE_ITEM, { theme, view, mode: "auto", open: { auto: ["director", "edit"], manual: ["director", "edit"] }, onboarded: true, lastFilm }],
+    [STATE_ITEM, { theme, view, mode: "auto", open: { auto: docks, manual: docks }, onboarded: true, lastFilm }],
   );
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto(URL0);
+  // The preview plays every clip as /preview-clip.mp4, which app/public doesn't carry: the test clip.
+  if (clip) await page.route("**/preview-clip.mp4", serveClip);
+  await page.goto(URL0 + query);
   await page.waitForSelector(".vsw");
+  // The first page after a source change can be reloaded by vite once its dependencies are read
+  // again; let that happen before a check clicks anything.
+  if (!warmed) {
+    warmed = true;
+    await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
+    await page.waitForSelector(".vsw");
+  }
   return { page, ctx, errors };
 }
+let warmed = false;
 
 /** What is showing, read from the page itself. */
 const where = (page) =>
@@ -324,6 +354,240 @@ await check("a first run opens in dark; a theme picked before stays", async () =
   await c2.close();
   assert(!kept, "a saved light theme turned dark");
   return `first run dark (--win ${first.win}, title bar marks '${first.picked}'); saved light stays light; ${f}`;
+});
+
+/* ------------------------------------------------------------ leaving a film and coming back (0.9.0) */
+
+const THEME = process.env.RW_THEME || "light";
+const row = (p, name) => p.locator(".nv2-f", { has: p.locator(".nv2-name", { hasText: name }) });
+/** Open a film from the films list, and wait until the window shows it (its edit too, when that dock is open). */
+async function toFilm(p, name) {
+  await row(p, name).locator(".nv2-name").click();
+  await p.waitForFunction((n) => document.querySelector(".wt-film b")?.textContent === n, name, { timeout: 5000 });
+  await p.waitForFunction(() => !document.querySelector(".edcontent") || document.querySelectorAll(".edit[data-item]").length > 0, null, { timeout: 5000 });
+  await p.waitForTimeout(500);
+}
+/** Where the window is: the player's clock, the Edit dock's view, the docks, the composer and the chat. */
+const place = (p, key = STATE_ITEM) =>
+  p.evaluate((key) => {
+    const sc = document.querySelector(".edscroll");
+    const content = document.querySelector(".edcontent");
+    const box = document.querySelector(".director .chat");
+    return {
+      film: document.querySelector(".wt-film b")?.textContent ?? null,
+      clock: document.querySelector(".pbar .tc")?.textContent?.trim() ?? null,
+      editPlayhead: document.querySelector(".edcorner .num")?.textContent ?? null,
+      zoom: content ? Math.round(parseFloat(content.style.width)) : null,
+      scroll: sc ? Math.round(sc.scrollLeft) : null,
+      selected: [...document.querySelectorAll('.edit[aria-pressed="true"]')].map((e) => e.dataset.item).sort(),
+      docks: [...JSON.parse(localStorage.getItem(key)).open.auto].sort(),
+      draft: document.querySelector(".comp textarea")?.value ?? null,
+      chatScroll: box ? Math.round(box.scrollTop) : null,
+    };
+  }, key);
+
+await check(`a film left and opened again comes back as it was: playhead, edit zoom, scroll, playhead and selection, docks, chat scroll (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1" });
+  await p.waitForSelector('[data-item="clip-1"]');
+  await p.waitForTimeout(500);
+  // Move everything off where the film opens: the player to 30%, the edit's playhead, a clip
+  // selected, zoomed in twice and scrolled, the Mixer opened, the chat scrolled up.
+  const trk = await p.locator(".pbar .scrub .trk").boundingBox();
+  await p.mouse.click(trk.x + trk.width * 0.3, trk.y + trk.height / 2);
+  const ruler = await p.locator(".edruler").boundingBox();
+  await p.mouse.click(ruler.x + 260, ruler.y + ruler.height / 2);
+  await p.locator('[data-item="clip-3"]').click();
+  await p.keyboard.press("=");
+  await p.keyboard.press("=");
+  await p.waitForTimeout(200);
+  await p.evaluate(() => {
+    const sc = document.querySelector(".edscroll");
+    sc.scrollLeft = 333;
+    sc.dispatchEvent(new Event("scroll"));
+    const b = document.querySelector(".director .chat");
+    b.scrollTop = 60;
+    b.dispatchEvent(new Event("scroll"));
+  });
+  await p.keyboard.press("Control+Alt+a");
+  await p.waitForTimeout(400);
+  const left = await place(p);
+  assert(left.clock !== "00:01:48:06 / 00:10:11:55" && left.editPlayhead !== "00:00:00:00" && left.selected.length && left.scroll === 333 && left.docks.includes("mixer") && left.chatScroll === 60, `the film was not moved first: ${JSON.stringify(left)}`);
+  await p.screenshot({ path: join(SHOTS, `nav-place-left-${THEME}.png`) });
+  // Another film, where the Mixer is closed again.
+  await toFilm(p, "Front Desk Tour");
+  await p.keyboard.press("Control+Alt+a");
+  await p.waitForTimeout(300);
+  await p.screenshot({ path: join(SHOTS, `nav-place-other-${THEME}.png`) });
+  await toFilm(p, "Shelf Reset Basics");
+  await p.waitForTimeout(500);
+  const back = await place(p);
+  await p.screenshot({ path: join(SHOTS, `nav-place-back-${THEME}.png`) });
+  const lost = Object.keys(left).filter((k) => JSON.stringify(left[k]) !== JSON.stringify(back[k]));
+  await c.close();
+  assert(!lost.length, `lost on the way back: ${lost.map((k) => `${k} ${JSON.stringify(left[k])} -> ${JSON.stringify(back[k])}`).join("; ")}`);
+  assert(e.length === 0, e.join(" | "));
+  return `kept ${Object.keys(left).join(", ")}`;
+});
+
+await check(`a message typed for one film stays with that film: another film's composer is empty (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1" });
+  await p.waitForSelector('[data-item="clip-1"]');
+  const box = p.locator(".comp textarea");
+  await box.fill("Only for Shelf Reset Basics");
+  await toFilm(p, "Front Desk Tour");
+  const there = await box.inputValue();
+  await p.screenshot({ path: join(SHOTS, `nav-draft-other-${THEME}.png`) });
+  await box.fill("Only for Front Desk Tour");
+  await toFilm(p, "Shelf Reset Basics");
+  const back = await box.inputValue();
+  await toFilm(p, "Front Desk Tour");
+  const again = await box.inputValue();
+  await c.close();
+  assert(there === "", `Front Desk Tour's composer showed "${there}", typed for Shelf Reset Basics (Enter would send it to Front Desk Tour's chat)`);
+  assert(back === "Only for Shelf Reset Basics", `back in Shelf Reset Basics the composer has "${back}"`);
+  assert(again === "Only for Front Desk Tour", `back in Front Desk Tour the composer has "${again}"`);
+  assert(e.length === 0, e.join(" | "));
+  return "each film's composer keeps its own words";
+});
+
+await check(`another film's running message: no Stop here, its film is marked busy in the films list and the switcher, Stop there ends it (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour" });
+  await p.waitForSelector('[data-item="clip-1"]');
+  // A Director message that waits for an answer: it runs until answered or stopped.
+  await p.locator(".comp textarea").fill("Which length should it be?");
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => document.querySelector(".comp .send")?.getAttribute("aria-label") === "Stop", null, { timeout: 5000 });
+  await toFilm(p, "Shelf Reset Basics");
+  const send = await p.locator(".comp .send").getAttribute("aria-label");
+  const marks = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll(".nv2-f")].map((r) => [r.querySelector(".nv2-name")?.textContent, r.querySelector(".nv2-run")?.getAttribute("aria-label") ?? null])));
+  await p.locator(".wt-film").click();
+  await p.waitForSelector(".pop [role=menuitem]");
+  const switcher = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll(".pop [role=menuitem]")].map((r) => [r.querySelector(".ml-l")?.childNodes[0]?.textContent ?? "", r.querySelector("small")?.textContent ?? null])));
+  await p.screenshot({ path: join(SHOTS, `nav-busy-switcher-${THEME}.png`) });
+  await p.keyboard.press("Escape");
+  await toFilm(p, "Front Desk Tour");
+  const stopHere = await p.locator(".comp .send").getAttribute("aria-label");
+  await p.locator(".comp .send").click();
+  await p.waitForFunction(() => document.querySelector(".comp .send")?.getAttribute("aria-label") === "Send", null, { timeout: 5000 });
+  const after = await row(p, "Front Desk Tour").locator(".nv2-run").count();
+  await c.close();
+  assert(send === "Send", `Shelf Reset Basics' composer offers "${send}": it would stop Front Desk Tour's message`);
+  assert(marks["Front Desk Tour"], `the films list doesn't mark Front Desk Tour: ${JSON.stringify(marks)}`);
+  assert(marks["Shelf Reset Basics"], `the films list doesn't mark Shelf Reset Basics, whose render job is running: ${JSON.stringify(marks)}`);
+  assert(switcher["Front Desk Tour"] && switcher["Shelf Reset Basics"], `the switcher marks: ${JSON.stringify(switcher)}`);
+  assert(stopHere === "Stop" && after === 0, `in Front Desk Tour: ${stopHere}, still marked ${after}`);
+  assert(e.length === 0, e.join(" | "));
+  return `films list ${JSON.stringify(marks)}; switcher "${switcher["Front Desk Tour"]}"`;
+});
+
+await check(`an edit render goes on when its film is left: not shown in the other film's Edit dock, its preview plays on return (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ clip: true, query: "?film=Front%20Desk%20Tour" });
+  await p.waitForSelector('[data-item="clip-1"]');
+  // The Edit dock's playhead off 0 (the ruler, about 5 s in, inside the mock's 12 s preview): the preview finished away plays from there.
+  const ruler = await p.locator(".edruler").boundingBox();
+  await p.mouse.click(ruler.x + 70, ruler.y + ruler.height / 2);
+  await p.waitForTimeout(200);
+  const leftAt = await p.evaluate(() => document.querySelector(".edcorner .num")?.textContent ?? null);
+  // Hold the render until the test lets it finish.
+  await p.evaluate(() => {
+    const t = window.__TAURI_INTERNALS__;
+    const inner = t.invoke;
+    t.invoke = function (cmd, args, opts) {
+      if (cmd === "timeline_render") return new Promise((go) => (window.__finishRender = () => go(inner.call(this, cmd, args, opts))));
+      return inner.call(this, cmd, args, opts);
+    };
+  });
+  await p.locator(".edhb button", { hasText: "Preview" }).click();
+  await p.waitForFunction(() => /Rendering/.test(document.querySelector(".edhb")?.textContent ?? ""));
+  await toFilm(p, "Shelf Reset Basics");
+  const other = await p.evaluate(() => ({ head: document.querySelector(".edhb")?.textContent ?? "", note: document.querySelector(".editband")?.innerText.includes("Rendering a preview") ?? false }));
+  const mark = await row(p, "Front Desk Tour").locator(".nv2-run").getAttribute("aria-label", { timeout: 2000 }).catch(() => null);
+  await p.screenshot({ path: join(SHOTS, `nav-render-other-${THEME}.png`) });
+  await p.evaluate(() => window.__finishRender());
+  await p.waitForTimeout(800);
+  // A preview file slower to open than playIn's 350 ms wait before play (a big file, a busy disk):
+  // its first answer comes after 900 ms.
+  let slow = true;
+  await p.route("**/preview-clip.mp4", async (route) => {
+    if (slow) {
+      slow = false;
+      await new Promise((go) => setTimeout(go, 900));
+    }
+    return serveClip(route);
+  });
+  await toFilm(p, "Front Desk Tour");
+  await p.waitForFunction(() => /Edit preview/.test(document.querySelector(".srcov")?.textContent ?? ""), null, { timeout: 4000 }).catch(() => {});
+  // Once the preview really plays, where it plays from.
+  await p.waitForFunction(() => {
+    const v = document.querySelector(".stage video");
+    return !!v && v.readyState >= 2 && !v.paused;
+  }, null, { timeout: 8000 }).catch(() => {});
+  await p.waitForTimeout(500);
+  const shown = await p.evaluate(() => document.querySelector(".srcov")?.textContent ?? null);
+  const backAt = await p.evaluate(() => ({ edit: document.querySelector(".edcorner .num")?.textContent ?? null, clock: document.querySelector(".pbar .tc")?.textContent?.trim() ?? null }));
+  await p.screenshot({ path: join(SHOTS, `nav-render-back-${THEME}.png`) });
+  await c.close();
+  // hh:mm:ss:ff, as frames at 30 a second is enough to order two of them.
+  const tcAt = (tc) => {
+    const m = /(\d+):(\d+):(\d+):(\d+)/.exec(tc ?? "");
+    return m ? ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * 100 + +m[4] : -1;
+  };
+  assert(tcAt(leftAt) >= 300, `the Edit dock's playhead was not moved off the start first: ${leftAt}`);
+  assert(tcAt(backAt.edit) >= tcAt(leftAt) && tcAt(backAt.clock) >= tcAt(leftAt), `left at ${leftAt}, the preview played from the start on return: the Edit dock shows ${backAt.edit}, the clock ${backAt.clock}`);
+  assert(!/Rendering/.test(other.head) && !other.note, `Shelf Reset Basics' Edit dock shows Front Desk Tour's render: ${JSON.stringify(other)}`);
+  assert(mark && /Rendering a preview/.test(mark), `the films list marks Front Desk Tour: ${mark}`);
+  assert(shown && /Edit preview/.test(shown), `back in Front Desk Tour the player shows "${shown}", not the preview`);
+  assert(e.length === 0, e.join(" | "));
+  return `marked "${mark}"; left at ${leftAt}, on return the player shows "${shown}" at ${backAt.clock}, the Edit dock at ${backAt.edit}`;
+});
+
+await check(`the films list keeps its order when a film is clicked (${THEME})`, async () => {
+  const { page: p, ctx: c } = await open();
+  await p.waitForSelector('[data-item="clip-1"]');
+  const order = () => p.locator(".nv2-f .nv2-name").allTextContents();
+  const before = await order();
+  await toFilm(p, before.at(-1) === "Budget Walkthrough" ? before.at(-2) : before.at(-1));
+  const after = await order();
+  await c.close();
+  assert(JSON.stringify(before) === JSON.stringify(after), `${before.join(", ")} -> ${after.join(", ")}`);
+  return after.join(", ");
+});
+
+await check(`choosing a project opens a film in it (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open();
+  await p.waitForSelector('[data-item="clip-1"]');
+  await p.locator(".nv2-proj").click();
+  await p.locator(".pop [role=menuitem]", { hasText: "Planning" }).click();
+  await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent !== "Shelf Reset Basics", null, { timeout: 5000 }).catch(() => {});
+  const w = await place(p);
+  const listed = await p.locator(".nv2-f .nv2-name").allTextContents();
+  await p.screenshot({ path: join(SHOTS, `nav-project-${THEME}.png`) });
+  await c.close();
+  assert(listed.includes(w.film), `the panel lists ${listed.join(", ")} while ${w.film} is open`);
+  assert(e.length === 0, e.join(" | "));
+  return `Planning: ${w.film} opened`;
+});
+
+await check(`the Look dock's scopes go when another film opens (${THEME})`, async () => {
+  // The newcomer's case: a film made by its chat, its clip's scopes showing, then a new film with no clip yet.
+  const { page: p, ctx: c, errors: e } = await open({ query: "?clip=1&chats=1", docks: ["director", "look"], clip: true });
+  await p.waitForSelector('[data-dock="look"] [data-pro-look]', { timeout: 30000 });
+  const g = p.locator('[data-dock="look"] [data-group="scopes"]');
+  await g.scrollIntoViewIfNeeded();
+  if (!(await g.evaluate((el) => el.open))) await g.locator("> summary").click();
+  await p.waitForSelector('[data-dock="look"] [data-scope-picture]', { timeout: 20000 });
+  await p.keyboard.press("Control+n");
+  await p.locator('.dlg input[aria-label="Film name"]').fill("Scopes check");
+  await p.locator(".dlg button", { hasText: "Just make the folder" }).click();
+  await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent === "Scopes check", null, { timeout: 5000 });
+  await p.waitForSelector('[data-dock="look"] [data-pro-look]', { timeout: 5000 });
+  await p.waitForTimeout(1500);
+  const left = await p.evaluate(() => ({ picture: !!document.querySelector('[data-dock="look"] [data-scope-picture]'), at: document.querySelector('[data-dock="look"] [data-group="scopes"]')?.textContent?.match(/At [0-9:.]+/)?.[0] ?? null }));
+  await p.screenshot({ path: join(SHOTS, `nav-scopes-new-film-${THEME}.png`) });
+  await c.close();
+  assert(!left.picture, `the new film's Look dock shows the last film's scope: ${JSON.stringify(left)}`);
+  assert(e.length === 0, e.join(" | "));
+  return "no scope until the new film has a clip";
 });
 
 await check("no page errors", async () => {

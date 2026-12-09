@@ -621,7 +621,7 @@ pub fn cut(film: &Path, item: &str, remove: &[[f64; 2]], base: Option<&str>) -> 
     let done = cut_timeline(&mut edit, item, remove, fps)?;
     let after: timeline::Timeline = serde_json::from_value(edit).map_err(unreadable)?;
     let saved = timeline::save(film, &after, base.unwrap_or(&opened.revision))?;
-    Ok(json!({ "timeline": after, "revision": saved.revision, "can_undo": saved.can_undo, "removed": done.removed, "pieces": done.pieces }))
+    Ok(json!({ "timeline": after, "revision": saved.revision, "can_undo": saved.can_undo, "not_kept": saved.not_kept, "removed": done.removed, "pieces": done.pieces }))
 }
 
 #[cfg(test)]

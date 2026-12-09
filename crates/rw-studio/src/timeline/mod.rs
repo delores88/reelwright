@@ -562,6 +562,26 @@ pub struct Opened {
     pub revision: String,
     /// Undo has an earlier edit to put back now (`can_undo`), so the Edit dock offers it only then.
     pub can_undo: bool,
+    /// Said when the edit as it was before a change (the chat's, or the new edit's that made this
+    /// one) should have been kept as an earlier version and couldn't be: what happened, in the
+    /// dock's words. Undo still goes back to it (0.8.2: nothing said so, and Undo went past it).
+    pub not_kept: Option<String>,
+}
+
+/// Undo's answer: the edit it put back, as `timeline_get` returns one, and the edit it took back,
+/// which is what Redo puts back again.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Undone {
+    pub timeline: Option<Timeline>,
+    pub revision: String,
+    pub can_undo: bool,
+    /// The edit as the file held it just before this Undo; None when that wasn't an edit this
+    /// version can read. A change someone else made (the chat) that the Studio hasn't shown yet is
+    /// in it: Undo takes that change back, and only this answer still has it (0.8.2).
+    pub took_back: Option<Timeline>,
+    /// That file's revision ("" when there was no file). The Edit dock compares it with the one it
+    /// last had: a different one is a change Undo took back before the dock showed it.
+    pub took_back_revision: String,
 }
 
 /// A save's result.
@@ -570,9 +590,47 @@ pub struct Saved {
     pub revision: String,
     /// As `Opened::can_undo`, after the save.
     pub can_undo: bool,
+    /// As `Opened::not_kept`, for the edit this save replaced.
+    pub not_kept: Option<String>,
 }
 
+/// An edit's revision: what the edit says, not how its file is laid out (0.8.2). An edit this
+/// Reelwright can read is hashed as its model writes it (`as_json`: every key it knows, maps in key
+/// order), so the chat writing the edit as it already is, compact or with its fields in another
+/// order, is the same revision: the watcher reports nothing, no Undo step that changes nothing is
+/// kept, the preview isn't marked as an older edit, and the dock's next save is taken (it compared
+/// the file's bytes). A whole number counts as one however it is written (`1`, `1.0`, `1e0`), in the
+/// values the model keeps as they are too (effects, keys and item kinds it doesn't know). Anything
+/// else (torn, not an edit) is hashed as its bytes.
 pub fn revision_of(bytes: &[u8]) -> String {
+    match as_json(bytes).map(whole_numbers).and_then(|v| serde_json::to_vec(&v).ok()) {
+        Some(said) => digest(&said),
+        None => digest(bytes),
+    }
+}
+
+/// `v` with every number that is a whole one written with a fraction (`1.0`, as a writer that
+/// keeps numbers as floats puts it) as the integer, so it hashes as `1` does. Only below 2^53,
+/// where a float holds every whole number exactly.
+fn whole_numbers(mut v: Value) -> Value {
+    fn walk(v: &mut Value) {
+        match v {
+            Value::Number(n) => {
+                if let Some(f) = n.as_f64().filter(|f| n.is_f64() && f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0) {
+                    *v = Value::from(f as i64);
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(walk),
+            Value::Object(m) => m.values_mut().for_each(walk),
+            _ => {}
+        }
+    }
+    walk(&mut v);
+    v
+}
+
+/// SHA-256 of `bytes`, in hex.
+pub(crate) fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -619,6 +677,11 @@ struct Seen {
     stamp: Option<(u64, SystemTime)>,
     revision: String,
     bytes: Option<Vec<u8>>,
+    /// Earlier edits that should be kept as versions and couldn't be (a write in edit\.versions
+    /// failed), oldest first. Each is newer than every kept version, since none is kept while one
+    /// is held: they are Undo's newest steps, and the next keep puts them first. Only this process
+    /// has them, so the dock says so when one is held (0.8.2).
+    held: Vec<Vec<u8>>,
 }
 static SEEN: LazyLock<Mutex<HashMap<PathBuf, Seen>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -633,27 +696,52 @@ fn stamp(film: &Path) -> Option<(u64, SystemTime)> {
 
 fn remember(seen: &mut HashMap<PathBuf, Seen>, film: &Path, bytes: Option<Vec<u8>>) {
     let revision = bytes.as_deref().map(revision_of).unwrap_or_default();
-    seen.insert(film.to_path_buf(), Seen { stamp: stamp(film), revision, bytes });
+    let held = seen.remove(film).map(|s| s.held).unwrap_or_default();
+    seen.insert(film.to_path_buf(), Seen { stamp: stamp(film), revision, bytes, held });
+}
+
+/// Keep `prev` as the newest version, after any edits held because they couldn't be kept, oldest
+/// first, so the versions stay in order. What can't be kept now stays held, as Undo's newest
+/// steps, and the error says why: a version that should be kept is never dropped (0.8.2).
+fn keep_in_order(seen: &mut HashMap<PathBuf, Seen>, film: &Path, prev: Vec<u8>) -> Result<()> {
+    let held = &mut seen.entry(film.to_path_buf()).or_default().held;
+    held.push(prev);
+    flush_held(film, held)
+}
+
+/// Keep the held edits as versions, oldest first, as far as they can be kept now.
+fn flush_held(film: &Path, held: &mut Vec<Vec<u8>>) -> Result<()> {
+    while !held.is_empty() {
+        keep_version(film, &held[0])?;
+        held.remove(0);
+    }
+    Ok(())
+}
+
+/// What the dock says when the edit as it was before a change (`whose`: the chat's, or this save's)
+/// couldn't be kept as a version and is held instead.
+fn not_kept_words(whose: &str, e: &StudioError) -> String {
+    let why = e.detail.strip_prefix("Keeping the earlier edit: ").unwrap_or(&e.detail);
+    format!("Your edit from before {whose} couldn't be kept in edit\\.versions: {why} Undo still goes back to it until you close Reelwright.")
+}
+
+/// Whether Undo has a step to take: an edit held here, or a kept version (`can_undo`).
+fn can_undo_here(seen: &HashMap<PathBuf, Seen>, film: &Path) -> bool {
+    seen.get(film).is_some_and(|s| !s.held.is_empty()) || can_undo(film)
 }
 
 /// When the edit is no longer what this process last read or wrote (someone else, the chat,
-/// changed it), keep what it was as a version, so Undo takes their change back. True on a change.
-fn keep_before_outside_change(seen: &HashMap<PathBuf, Seen>, film: &Path, now: Option<&[u8]>) -> bool {
-    let Some(known) = seen.get(film) else {
-        return false;
-    };
+/// changed it), keep what it was as a version, so Undo takes their change back. One that can't be
+/// kept is held: the answer is then the dock's words for it.
+fn keep_before_outside_change(seen: &mut HashMap<PathBuf, Seen>, film: &Path, now: Option<&[u8]>) -> Option<String> {
+    let known = seen.get(film)?;
     if known.revision == now.map(revision_of).unwrap_or_default() {
-        return false;
+        return None;
     }
     // Only an edit that can be opened again is worth an Undo step (not a half-written file the
     // watcher happened to see).
-    if let Some(prev) = &known.bytes
-        && now.is_some()
-        && parse(prev).is_ok()
-    {
-        let _ = keep_version(film, prev);
-    }
-    true
+    let prev = known.bytes.clone().filter(|prev| now.is_some() && parse(prev).is_ok())?;
+    keep_in_order(seen, film, prev).err().map(|e| not_kept_words("the chat's change", &e))
 }
 
 /// The film's edit and its revision.
@@ -664,14 +752,14 @@ pub fn load(film: &Path) -> Result<Opened> {
         None => (None, String::new()),
         Some(b) => (Some(parse(b)?), revision_of(b)),
     };
-    keep_before_outside_change(&seen, film, bytes.as_deref());
+    let not_kept = keep_before_outside_change(&mut seen, film, bytes.as_deref());
     remember(&mut seen, film, bytes);
-    Ok(Opened { timeline, revision, can_undo: can_undo(film) })
+    Ok(Opened { timeline, revision, can_undo: can_undo_here(&seen, film), not_kept })
 }
 
 /// Whether Undo has a step to take, judged as Undo goes, newest kept version first. One this
-/// Reelwright can read is a step back. One it can't make sense of (Undo sets it aside) or that has
-/// gone is none, and the look goes on. One that is there but can't be opened (another program has
+/// Reelwright can read is a step back. One it can't make sense of (Undo sets it aside, or passes it
+/// by where Windows won't let it be moved) or that has gone is none, and the look goes on. One that is there but can't be opened (another program has
 /// it open) stops Undo, which says so rather than skip it: that counts too, so Undo is offered and
 /// Ctrl+Z says why instead of "Nothing to undo". (Both read the versions with `read_kept`.)
 pub fn can_undo(film: &Path) -> bool {
@@ -720,7 +808,7 @@ pub fn versions(film: &Path) -> Vec<(u64, PathBuf)> {
 fn keep_version(film: &Path, bytes: &[u8]) -> Result<()> {
     // The same edit as the newest version (a chat that saved its own copy there first) is no new
     // Undo step: a second one would make an Undo that changes nothing.
-    if versions(film).pop().and_then(|(_, newest)| std::fs::read(newest).ok()).as_deref() == Some(bytes) {
+    if versions(film).pop().and_then(|(_, newest)| std::fs::read(newest).ok()).is_some_and(|newest| revision_of(&newest) == revision_of(bytes)) {
         return Ok(());
     }
     add_version(film, version_file(film, bytes)?)
@@ -782,9 +870,10 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
     if base != current_rev {
         return Err(stale());
     }
-    if current.as_deref() == Some(bytes.as_slice()) {
+    // The same edit (laid out its own way, perhaps: the chat's) is no change and no Undo step.
+    if current.is_some() && revision_of(&bytes) == current_rev {
         remember(&mut seen, film, current);
-        return Ok(Saved { revision: current_rev, can_undo: can_undo(film) });
+        return Ok(Saved { revision: current_rev, can_undo: can_undo_here(&seen, film), not_kept: None });
     }
     // Both files are written first; the earlier edit becomes a version only once the new one
     // has replaced it, so a save that fails leaves no Undo step that changes nothing.
@@ -797,17 +886,57 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
     next.persist(file(film)).map_err(|e| StudioError::io("Saving the edit", &e.error))?;
     let revision = revision_of(&bytes);
     remember(&mut seen, film, Some(bytes));
-    if let Some(earlier) = earlier {
-        add_version(film, earlier)?;
+    // The edit this save replaced becomes the newest version, after any held ones. One that can't
+    // be is held and said (0.8.2: the save failed after replacing the edit, and Undo lost it).
+    let not_kept = match (earlier, current) {
+        (Some(earlier), Some(prev)) => keep_written(&mut seen, film, earlier, prev).err().map(|e| not_kept_words("this change", &e)),
+        _ => None,
+    };
+    Ok(Saved { revision, can_undo: can_undo_here(&seen, film), not_kept })
+}
+
+/// `keep_in_order` for an earlier edit (`prev`) already written beside the versions (`earlier`).
+fn keep_written(seen: &mut HashMap<PathBuf, Seen>, film: &Path, earlier: tempfile::NamedTempFile, prev: Vec<u8>) -> Result<()> {
+    let held = &mut seen.entry(film.to_path_buf()).or_default().held;
+    let kept = flush_held(film, held).and_then(|()| add_version(film, earlier));
+    if kept.is_err() {
+        held.push(prev);
     }
-    Ok(Saved { revision, can_undo: can_undo(film) })
+    kept
 }
 
 /// Put the newest kept version back (it leaves the versions), so Undo again goes further back.
-pub fn undo(film: &Path) -> Result<Opened> {
+pub fn undo(film: &Path) -> Result<Undone> {
     let mut seen = seen_lock();
-    // A change made outside since (and not yet seen) is what this Undo takes back.
-    keep_before_outside_change(&seen, film, read(film)?.as_deref());
+    // A change made outside since (and not yet seen) is what this Undo takes back. The answer
+    // carries the file as it was, so Redo can put that change back: no version keeps it.
+    let before = read(film)?;
+    let took_back_revision = before.as_deref().map(revision_of).unwrap_or_default();
+    // Redo puts that change back as the watcher would have taken it in: with the user's hand-set
+    // values it changed put back while their paths are listed, and a list it left out put back
+    // (0.8.2: Redo saved the chat's write as it was, so the chat's value replaced the user's and
+    // kept the pin; 0.8.3: a write without the list lost every pin on the clip). Not written here:
+    // the file is about to be the earlier edit. The revision stays the file's, which the dock compares.
+    let took_back = match seen.get(film).filter(|s| s.revision != took_back_revision) {
+        Some(known) => merge_by_hand(known.bytes.as_deref(), before.as_deref()).filter(|(_, by_hand)| !by_hand.kept.is_empty() || !by_hand.relisted.is_empty()).and_then(|(merged, _)| serde_json::from_value::<Timeline>(merged).ok()),
+        None => None,
+    }
+    .or_else(|| before.as_deref().and_then(|b| parse(b).ok()));
+    keep_before_outside_change(&mut seen, film, before.as_deref());
+    // An earlier edit held because it couldn't be kept as a version is the newest step: Undo puts
+    // it back first, never going past it (0.8.2). One this version can't read is no step, as an
+    // unreadable version isn't; held only here, it has nowhere to be set aside, so it goes.
+    while let Some(bytes) = seen.get(film).and_then(|s| s.held.last().cloned()) {
+        let Ok(timeline) = parse(&bytes) else {
+            seen.get_mut(film).expect("an edit is held").held.pop();
+            continue;
+        };
+        write_atomic(film, &bytes)?;
+        seen.get_mut(film).expect("an edit is held").held.pop();
+        let revision = revision_of(&bytes);
+        remember(&mut seen, film, Some(bytes));
+        return Ok(Undone { timeline: Some(timeline), revision, can_undo: can_undo_here(&seen, film), took_back, took_back_revision });
+    }
     // The newest version this Reelwright can read; any it can't (torn, hand-edited, or from a
     // newer Reelwright) is set aside as `unreadable-timeline-<n>.json`, out of Undo's way. One
     // listing, newest first, each version looked at once: Undo always comes to an end (0.8.1; it
@@ -826,7 +955,15 @@ pub fn undo(film: &Path) -> Result<Opened> {
                 found = Some((newest, bytes, t));
                 break;
             }
-            Err(_) => std::fs::rename(&newest, versions_dir(film).join(format!("unreadable-timeline-{n}.json"))).map_err(io("Setting aside an unreadable earlier edit"))?,
+            Err(_) => {
+                // One Windows won't let it move (another program has it open, and lets it be read but
+                // not moved) is passed by where it is, as can_undo passes it by (0.8.2: Undo stopped
+                // there with the move's error while the button stayed on). It holds nothing Undo can
+                // put back, and in this one listing it is looked at once.
+                if std::fs::rename(&newest, versions_dir(film).join(format!("unreadable-timeline-{n}.json"))).is_err() {
+                    continue;
+                }
+            }
         }
     }
     let Some((newest, bytes, timeline)) = found else {
@@ -836,7 +973,7 @@ pub fn undo(film: &Path) -> Result<Opened> {
     let revision = revision_of(&bytes);
     remember(&mut seen, film, Some(bytes));
     std::fs::remove_file(&newest).map_err(io("Tidying the earlier edit"))?;
-    Ok(Opened { timeline: Some(timeline), revision, can_undo: can_undo(film) })
+    Ok(Undone { timeline: Some(timeline), revision, can_undo: can_undo_here(&seen, film), took_back, took_back_revision })
 }
 
 /// Undo's answer when the newest kept version is there but can't be opened.
@@ -882,6 +1019,8 @@ pub struct Outside {
     pub revision: String,
     /// The user's hand-set values the app put back, and the items with such values that went.
     pub by_hand: byhand::ByHand,
+    /// As `Opened::not_kept`: the edit before this change couldn't be kept as a version.
+    pub not_kept: Option<String>,
 }
 
 /// `changed_outside`, with what was kept of the values the user set by hand: one the write changed
@@ -910,7 +1049,7 @@ pub fn outside_change(film: &Path) -> Option<Outside> {
         // Written again meanwhile: the next look starts from what was known before both writes.
         return None;
     };
-    keep_before_outside_change(&seen, film, bytes.as_deref());
+    let not_kept = keep_before_outside_change(&mut seen, film, bytes.as_deref());
     let revision = on_disk.as_deref().map(revision_of).unwrap_or_default();
     // A file this version can't read (torn, bad JSON the chat fixes a moment later) or that's gone
     // is no base to compare the next write with: that stays the last edit it could read, so the
@@ -923,7 +1062,7 @@ pub fn outside_change(film: &Path) -> Option<Outside> {
     } else {
         remember(&mut seen, film, on_disk);
     }
-    Some(Outside { revision, by_hand })
+    Some(Outside { revision, by_hand, not_kept })
 }
 
 /// An edit's file as JSON, with every key its model knows filled in, so two edits compare by
@@ -932,20 +1071,31 @@ fn as_json(bytes: &[u8]) -> Option<Value> {
     serde_json::to_value(parse(bytes).ok()?).ok()
 }
 
-/// Put back the user's hand-set values that `now` (the chat's write) changed while their paths
-/// are still listed, and write the edit so. Returns the edit as it now is on disk and what was
-/// kept; None when a value was to be put back but the file was written again meanwhile.
-fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Option<(Option<Vec<u8>>, byhand::ByHand)> {
-    let as_written = now.map(<[u8]>::to_vec);
+/// `now` (the chat's write) with the user's hand-set values of `before` that it changed put back
+/// while their paths are still listed, as JSON, and what was kept; nothing is written. None when
+/// either isn't an edit this version can read: there is nothing to put back.
+fn merge_by_hand(before: Option<&[u8]>, now: Option<&[u8]>) -> Option<(Value, byhand::ByHand)> {
     let (Some(old), Some(mut new)) = (before.and_then(as_json), now.and_then(as_json)) else {
-        return Some((as_written, byhand::ByHand::default()));
+        return None;
     };
     let fits = |v: &Value| match serde_json::from_value::<Timeline>(v.clone()) {
         Ok(t) => validate_in_dock_words(&t).map_err(|e| e.detail),
         Err(e) => Err(e.to_string()),
     };
     let kept = byhand::keep(&old, &mut new, fits);
-    if kept.kept.is_empty() {
+    Some((new, kept))
+}
+
+/// Put back the user's hand-set values that `now` (the chat's write) changed while their paths
+/// are still listed (`merge_by_hand`), and write the edit so. Returns the edit as it now is on
+/// disk and what was kept; None when a value was to be put back but the file was written again
+/// meanwhile.
+fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Option<(Option<Vec<u8>>, byhand::ByHand)> {
+    let as_written = now.map(<[u8]>::to_vec);
+    let Some((new, kept)) = merge_by_hand(before, now) else {
+        return Some((as_written, byhand::ByHand::default()));
+    };
+    if kept.kept.is_empty() && kept.relisted.is_empty() {
         return Some((as_written, kept));
     }
     // Only over the very write that was read: a newer one is looked at next time.
@@ -1318,7 +1468,7 @@ pub fn new(film: &Path, from: Start, probe: impl Fn(&Path) -> Option<Media>) -> 
 pub fn replace(film: &Path, t: Timeline) -> Result<Opened> {
     let base = read(film)?.as_deref().map(revision_of).unwrap_or_default();
     let saved = save(film, &t, &base)?;
-    Ok(Opened { timeline: Some(t), revision: saved.revision, can_undo: saved.can_undo })
+    Ok(Opened { timeline: Some(t), revision: saved.revision, can_undo: saved.can_undo, not_kept: saved.not_kept })
 }
 
 /// A path without Windows' verbatim prefix, as other editors and people write it: `\\?\C:\x` is

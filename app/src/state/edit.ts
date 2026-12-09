@@ -1,14 +1,15 @@
 // The Edit dock's state (0.7.0): the film's timeline (edit/timeline.json) as the Studio edits it.
 // Every change is applied here at once and saved behind it, one save at a time, each carrying the
 // revision it started from; a refused save (the chat changed the file) reloads the newest version.
-// Undo is the engine's (timeline_undo, from edit/.versions); Redo saves the undone timeline again.
+// Undo is the engine's (timeline_undo, from edit/.versions); Redo saves again what Undo took back, as its
+// answer says (a change of the chat's it took back before the dock showed it too).
 // Undo's button is on when the engine's last answer said Undo can go back (can_undo, in every
 // answer), so it offers exactly what Ctrl+Z does; Redo's is on while Redo has a step to save.
 // The chat's own edits arrive as `timeline-changed` and reload without losing the selection.
 import { createEffect, createRoot, createSignal, on } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { inTauri, isPreview, mediaUrl, studio } from "../engine";
-import { timeline as api, isStale, type Interchange, type NewFrom, type Revision, type Timeline } from "../engine/timeline";
+import { timeline as api, isStale, type Interchange, type NewFrom, type Revision, type Timeline, type TimelineDoc } from "../engine/timeline";
 import type { Format } from "./finish";
 import { useCard } from "./card";
 import { film, seek as seekPlayer } from "./film";
@@ -52,6 +53,33 @@ export const [sel, setSel] = createSignal<string[]>([]);
 /** The edit's playhead, in timeline seconds. */
 export const [ph, setPh] = createSignal(0);
 
+/**
+ * Leaving a film and coming back (0.9.0). What each film's edit had that the window would otherwise
+ * forget when another film opens: its newest preview render and this session's exports. And the one
+ * render running, with the film that started it: it keeps going when that film is left, another
+ * film's dock does not show it as its own, and what it made waits for its film.
+ */
+const keptOf = new Map<string, { preview: string | null; previewRev: Revision | null; exports: string[] }>();
+export const [rendering, setRendering] = createSignal<{ path: string; name: string; quality: "preview" | "final"; pct: number } | null>(null);
+/** Where the dock was looking (Studio/Edit.tsx tells its zoom and scroll), and views waiting to be put back, by film. */
+export interface EditPlace {
+  pps: number;
+  scrollX: number;
+  ph: number;
+  sel: string[];
+}
+export const editPlace = {
+  view: (): { pps: number; scrollX: number } | null => null,
+  waiting: new Map<string, EditPlace>(),
+};
+/** Films whose preview finished while another film was on screen: it plays when the film's edit is read again. */
+const unseen = new Set<string>();
+/** The shell's status line, for a render of a film that is no longer on screen (set by shell/actions.ts). */
+export const editHooks = { tell: (_text: string) => {} };
+function keep() {
+  if (ed.path) keptOf.set(ed.path, { preview: ed.preview, previewRev: ed.previewRev, exports: [...ed.exports] });
+}
+
 /** Redo's steps (the timelines Undo took back), newest last; `redoCount` lets the Redo button follow them. */
 let redoStack: Timeline[] = [];
 const [redoCount, setRedoCount] = createSignal(0);
@@ -69,6 +97,14 @@ const why = (e: unknown, fallback: string) => {
   return err?.title ? [`${err.title}.`, err.detail, err.fix].filter(Boolean).join(" ") : fallback;
 };
 export const say = (note: string | null) => setEd("note", note);
+/** What the last Undo said ("Nothing to undo…", "Undo took back a change the chat had just made…"): words about that
+ * step, which the next change makes untrue. */
+let undoSaid: string | null = null;
+/** The edit changed (by hand, Redo, the Transcript panel): what Undo said is done with, and goes. Other notes stay. */
+function changedSinceUndo() {
+  if (undoSaid !== null && ed.note === undoSaid) say(null);
+  undoSaid = null;
+}
 
 /** Draw a timeline (a drag's preview, or the committed one again). */
 export function show(tl: Timeline | null) {
@@ -88,18 +124,32 @@ function setCurrent(tl: Timeline | null) {
   } else setSel([]);
 }
 
-/** Read the film's edit (on opening the dock or the film, after a refused save, or when the chat changed it). */
-export async function load(path: string | null, keepNote = false) {
+/**
+ * Read the film's edit (on opening the dock or the film, after a refused save, or when the chat changed it).
+ * The edit as read when the dock now shows it; null when something newer (an Undo) came first, or the read failed.
+ * When the edit before someone else's change couldn't be kept as a version, the dock says so, after any note it keeps.
+ */
+export async function load(path: string | null, keepNote = false): Promise<TimelineDoc | null> {
   if (!path) {
     gen++;
-    setEd({ path: null, loaded: false, revision: null, preview: null, previewRev: null, exports: [], note: null, canUndo: false });
+    keep();
+    setEd({ path: null, loaded: false, revision: null, preview: null, previewRev: null, exports: [], note: null, canUndo: false, rendering: null, pct: 0 });
     setRedo([]);
     setCurrent(null);
-    return;
+    return null;
   }
   const g = ++gen;
   const fresh = ed.path !== path;
-  setEd({ path, loading: true, ...(fresh ? { loaded: false, preview: null, previewRev: null, exports: [], canUndo: false } : {}), ...(keepNote ? {} : { note: null }) });
+  if (fresh) keep();
+  const kept = keptOf.get(path);
+  const run = rendering();
+  const mine = run?.path === path ? run : null;
+  setEd({
+    path,
+    loading: true,
+    ...(fresh ? { loaded: false, preview: kept?.preview ?? null, previewRev: kept?.previewRev ?? null, exports: kept?.exports ?? [], canUndo: false, rendering: mine?.quality ?? null, pct: mine?.pct ?? 0 } : {}),
+    ...(keepNote ? {} : { note: null }),
+  });
   if (fresh) {
     setRedo([]);
     setCurrent(null);
@@ -107,13 +157,22 @@ export async function load(path: string | null, keepNote = false) {
   }
   try {
     const doc = await api.get(path);
-    if (g !== gen || ed.path !== path) return;
+    if (g !== gen || ed.path !== path) return null;
+    // The playhead the film was left at, read before setCurrent: that runs the Edit dock's fit-once
+    // effect, which takes the kept place (and its playhead) out of editPlace.waiting.
+    const backPh = fresh ? editPlace.waiting.get(path)?.ph : undefined;
     setEd({ revision: doc.revision, loaded: true, canUndo: doc.can_undo });
     setCurrent(doc.timeline);
+    if (doc.not_kept) say(keepNote && ed.note ? `${ed.note} ${doc.not_kept}` : doc.not_kept);
+    // A preview that finished while the film was not on screen plays now, as it would have then,
+    // from where the film was left, when the edit is still the one it shows.
+    if (fresh && unseen.delete(path) && ed.preview && ed.previewRev === doc.revision) void playIn(path, ed.preview, backPh ?? 0);
+    return doc;
   } catch (e) {
-    if (g !== gen) return;
+    if (g !== gen) return null;
     setEd({ loaded: true });
     say(why(e, "The film's edit could not be read."));
+    return null;
   } finally {
     if (g === gen) setEd("loading", false);
   }
@@ -123,6 +182,7 @@ export async function load(path: string | null, keepNote = false) {
 export function commit(next: Timeline, keepRedo = false) {
   if (!ed.path || !current || next === current) return;
   if (!keepRedo) setRedo([]);
+  changedSinceUndo();
   setCurrent(next);
   save(next);
 }
@@ -146,8 +206,11 @@ function save(tl: Timeline) {
       if (g !== gen || ed.path !== path || ed.revision === null) return;
       const r = await api.save(path, tl, ed.revision);
       if (g === gen) {
+        tookBack = null;
         setEd({ revision: r.revision, canUndo: r.can_undo });
         announce(path, tl, r.revision, r.can_undo);
+        // The edit this save replaced couldn't be kept as a version: the engine holds it, and the dock says so.
+        if (r.not_kept) say(r.not_kept);
       }
     } catch (e) {
       if (g !== gen) return;
@@ -162,24 +225,38 @@ function save(tl: Timeline) {
   });
 }
 
+/**
+ * The revision of the change the last Undo took back, until the next save: the watcher can report that change
+ * after Undo took it back (it looked just before), and the report then changes nothing.
+ */
+let tookBack: Revision | null = null;
+
 /** Undo the newest saved change (the engine's version history, so the chat's edits undo too). */
 export async function undo() {
   const path = ed.path;
   if (!path || !current) return;
   await settled();
-  const before = current;
+  const had = ed.revision;
   try {
     const doc = await api.undo(path);
     if (ed.path !== path) return;
     gen++;
-    setRedo([...redoStack, before]);
+    // Redo saves what Undo took back, as the file held it: the chat's change too, when Undo took that back
+    // before the watcher told the dock (0.8.2; Redo used to save what the dock showed, and the chat's change was lost).
+    if (doc.took_back) setRedo([...redoStack, doc.took_back]);
+    tookBack = doc.took_back_revision;
     setEd({ revision: doc.revision, canUndo: doc.can_undo });
     setCurrent(doc.timeline);
     announce(path, doc.timeline, doc.revision, doc.can_undo);
-    say(null);
+    // A revision the dock never had: the change Undo took back is one it never showed.
+    const unseen = doc.took_back_revision !== had;
+    undoSaid = unseen ? `Undo took back a change the chat had just made, before it showed here.${doc.took_back ? " Redo puts it back." : ""}` : null;
+    say(undoSaid);
   } catch (e) {
     if (ed.path !== path) return;
-    say(why(e, "Nothing to undo."));
+    // 0.8.2: a Redo or a change by hand clears these words (they stayed, and said "Nothing to undo" with Undo on).
+    undoSaid = why(e, "Nothing to undo.");
+    say(undoSaid);
     // The engine said no (its kept versions went, or none could be read): read the edit again, so
     // the button takes the engine's answer rather than offering Undo again.
     await load(path, true);
@@ -188,10 +265,14 @@ export async function undo() {
 export const canRedo = () => redoCount() > 0;
 /** Redo: save the timeline the last Undo took back. */
 export async function redo() {
+  if (!redoStack.length || !ed.path) return;
+  // Saves on their way go first, and the step is taken after them: a save the chat's change refuses drops Redo's
+  // steps, this one's too (0.8.2; it was taken before, so a second Redo saved over the chat's change).
+  await settled();
   const next = redoStack.at(-1);
   if (!next || !ed.path) return;
   setRedo(redoStack.slice(0, -1));
-  await settled();
+  // commit() clears what Undo said ("Redo puts it back", "Nothing to undo"); other notes stay.
   commit(next, true);
   setVersion((v) => v + 1);
 }
@@ -206,7 +287,7 @@ export async function createEdit(from: NewFrom) {
     if (film.path !== path) return;
     gen++;
     setRedo([]);
-    setEd({ path, revision: doc.revision, loaded: true, canUndo: doc.can_undo, note: null });
+    setEd({ path, revision: doc.revision, loaded: true, canUndo: doc.can_undo, note: doc.not_kept ?? null });
     setCurrent(doc.timeline);
     announce(path, doc.timeline, doc.revision, doc.can_undo);
     setSel([]);
@@ -243,21 +324,36 @@ export function seekEdit(t: number) {
 export async function renderEdit(quality: "preview" | "final", format: Format = "h264") {
   const path = ed.path;
   if (!path || !current || ed.rendering) return;
+  // One render at a time: another film's goes on while that film is not on screen.
+  const other = rendering();
+  if (other) return say(`${other.name}'s edit is still rendering (${Math.round(other.pct)}%). Render this one when it finishes.`);
   await settled();
   const rev = ed.revision;
+  const name = film.path === path ? film.name : path.split(/[\\/]/).pop() ?? "";
+  setRendering({ path, name, quality, pct: 0 });
   setEd({ rendering: quality, pct: 0 });
   say(null);
+  // The film may have been left meanwhile: what it made waits for it, and the status line says so.
+  const here = () => ed.path === path;
   try {
     const rel = await api.render(path, quality, format, quality === "final" && useCard());
-    if (ed.path !== path) return;
     if (quality === "preview") {
-      setEd({ preview: rel, previewRev: rev });
-      await playIn(path, rel, ph());
-    } else say(`Rendered to ${rel}.`);
+      if (here()) {
+        setEd({ preview: rel, previewRev: rev });
+        await playIn(path, rel, ph());
+      } else {
+        keptOf.set(path, { ...(keptOf.get(path) ?? { exports: [] }), preview: rel, previewRev: rev });
+        unseen.add(path);
+        editHooks.tell(`${name}'s preview is ready. It plays when you go back to ${name}.`);
+      }
+    } else if (here()) say(`Rendered to ${rel}.`);
+    else editHooks.tell(`${name}'s edit is rendered, to ${rel}.`);
   } catch (e) {
-    say(why(e, "The edit could not be rendered."));
+    if (here()) say(why(e, "The edit could not be rendered."));
+    else editHooks.tell(`${name}: ${why(e, "the edit could not be rendered.")}`);
   } finally {
-    setEd({ rendering: null, pct: 0 });
+    setRendering(null);
+    if (here()) setEd({ rendering: null, pct: 0 });
   }
 }
 
@@ -291,7 +387,7 @@ export async function importEdit(file: string) {
     setCurrent(doc.timeline);
     announce(path, doc.timeline, doc.revision, doc.can_undo);
     setSel([]);
-    say(doc.can_undo ? `Imported ${file}. Undo puts the previous edit back.` : `Imported ${file}.`);
+    say([doc.can_undo ? `Imported ${file}. Undo puts the previous edit back.` : `Imported ${file}.`, doc.not_kept].filter(Boolean).join(" "));
   } catch (e) {
     say(why(e, "That file could not be imported."));
   }
@@ -356,17 +452,29 @@ createRoot(() => {
     ),
   );
   if (inTauri() || isPreview()) {
-    void api.onProgress((p) => ed.rendering && setEd("pct", p));
+    void api.onProgress((p) => {
+      const run = rendering();
+      if (!run) return;
+      setRendering({ ...run, pct: p });
+      if (ed.path === run.path && ed.rendering) setEd("pct", p);
+    });
     // The chat (or anyone else) wrote the file: read it again, keeping the selection and the playhead.
     void api.onChanged(async (e) => {
       if (!ed.path || e.path !== ed.path) return;
       await settled();
       if (e.revision === ed.revision) return;
+      // A change Undo has already taken back (the watcher looked just before): Redo has it, and nothing changed since.
+      if (e.revision === tookBack) {
+        tookBack = null;
+        return;
+      }
       setRedo([]);
       // The engine kept the edit from before the chat's change as a version (none when the film had no edit),
       // and its answer to this read says so: Undo, the button too, takes the change back only when it can.
-      await load(ed.path, true);
-      say("The chat changed the edit. It now shows that version; your selection is kept.");
+      // An Undo that answered while this read was on its way said what happened; the read then shows nothing.
+      // When the edit before the chat's change couldn't be kept as a version, the report or the read says so, and so does the dock.
+      const doc = await load(ed.path, true);
+      if (doc) say(["The chat changed the edit. It now shows that version; your selection is kept.", e.not_kept ?? doc.not_kept].filter(Boolean).join(" "));
     });
   }
   // The Transcript panel cut words (transcript_cut saved the file): take its timeline as it is.
@@ -376,6 +484,7 @@ createRoot(() => {
     void settled().then(() => {
       if (ed.path !== d.path) return;
       setRedo([]);
+      changedSinceUndo();
       setEd({ revision: d.revision, canUndo: d.canUndo });
       setCurrent(d.timeline);
     });

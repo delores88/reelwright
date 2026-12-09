@@ -10,7 +10,7 @@
 //! the end it trimmed are one change in the dock, on the clip and on its linked half, so they go back
 //! together or not at all: the app never leaves a clip at one party's speed with the other's end.
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 /// The key of an item's (and Finish's) list of hand-set paths.
 pub const BY_HAND: &str = "set_by_hand";
@@ -67,11 +67,15 @@ pub struct ByHand {
     pub not_kept: Vec<NotKept>,
     pub released: Vec<Released>,
     pub replaced: Vec<Replaced>,
+    /// The items whose list the chat's write left out: the app put it back as it was (a write
+    /// that leaves the list out releases nothing; 0.8.3). The file needs writing for those too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub relisted: Vec<String>,
 }
 
 impl ByHand {
     pub fn is_empty(&self) -> bool {
-        self.kept.is_empty() && self.not_kept.is_empty() && self.released.is_empty() && self.replaced.is_empty()
+        self.kept.is_empty() && self.not_kept.is_empty() && self.released.is_empty() && self.replaced.is_empty() && self.relisted.is_empty()
     }
 }
 
@@ -198,6 +202,16 @@ pub fn keep(before: &Value, after: &mut Value, fits: impl Fn(&Value) -> Result<(
             out.replaced.push(Replaced { item: id.to_owned(), kind, fields: hand });
             continue;
         };
+        // A write that leaves the list out (no `set_by_hand`, or something that isn't a list) releases
+        // nothing: only taking a path off a list it writes does. The list goes back as it was, and
+        // its values below.
+        if now.get("effects").and_then(|e| e.get(BY_HAND)).and_then(Value::as_array).is_none() {
+            if !now.get("effects").is_some_and(Value::is_object) {
+                now["effects"] = json!({});
+            }
+            now["effects"][BY_HAND] = json!(hand);
+            out.relisted.push(id.to_owned());
+        }
         let still = hand_of(now);
         let mut item_back = Vec::new();
         for path in &hand {
@@ -292,6 +306,37 @@ mod tests {
         assert!(same(Some(&json!(1)), Some(&json!(1.0))) && same(None, Some(&Value::Null)) && !same(Some(&json!(0)), None));
     }
 
+    /// 0.8.3: a write that leaves an item's list out (no `set_by_hand`, or no effects at all)
+    /// releases nothing; the list and its values go back. A list written without a path releases it.
+    #[test]
+    fn a_write_that_leaves_the_list_out_releases_nothing() {
+        let before = edit(json!([{ "id": "c1", "kind": "clip", "speed": 2.0, "effects": { "exposure": 0.4, "set_by_hand": ["exposure", "item.speed"] } }]));
+        for now in [json!({ "id": "c1", "kind": "clip", "effects": { "exposure": 0.9 } }), json!({ "id": "c1", "kind": "clip" })] {
+            let mut after = edit(json!([now]));
+            let r = keep(&before, &mut after, |_| Ok(()));
+            assert!(r.released.is_empty(), "{:?}", r.released);
+            assert_eq!(r.relisted, ["c1"]);
+            assert_eq!(after["tracks"][0]["items"][0]["effects"], json!({ "exposure": 0.4, "set_by_hand": ["exposure", "item.speed"] }));
+            assert_eq!(after["tracks"][0]["items"][0]["speed"], json!(2.0));
+        }
+        let mut after = edit(json!([{ "id": "c1", "kind": "clip", "speed": 2.0, "effects": { "exposure": 0.9, "set_by_hand": ["item.speed"] } }]));
+        let r = keep(&before, &mut after, |_| Ok(()));
+        assert_eq!((r.released.len(), r.relisted.len(), after["tracks"][0]["items"][0]["effects"]["exposure"].clone()), (1, 0, json!(0.9)));
+    }
+
+    /// 0.8.3 (K7): a `set_by_hand` that isn't a list (null, a string) is a list left out, not an
+    /// empty one: nothing is released.
+    #[test]
+    fn a_list_that_isnt_a_list_releases_nothing() {
+        let before = edit(json!([{ "id": "c1", "kind": "clip", "effects": { "exposure": 0.4, "set_by_hand": ["exposure"] } }]));
+        for odd in [Value::Null, json!("exposure"), json!({}), json!(1)] {
+            let mut after = edit(json!([{ "id": "c1", "kind": "clip", "effects": { "exposure": 0.9, "set_by_hand": odd } }]));
+            let r = keep(&before, &mut after, |_| Ok(()));
+            assert!(r.released.is_empty(), "{odd}: {:?}", r.released);
+            assert_eq!(after["tracks"][0]["items"][0]["effects"], json!({ "exposure": 0.4, "set_by_hand": ["exposure"] }), "{odd}");
+        }
+    }
+
     #[test]
     fn a_hand_set_value_changed_unasked_is_put_back_and_one_released_stays() {
         let before = edit(json!([
@@ -303,7 +348,7 @@ mod tests {
             // Cleanup and speed changed while listed: put back. Exposure left alone. Saturation not hand-set.
             { "id": "c1", "kind": "clip", "speed": 2.0, "effects": { "exposure": 0.4, "saturation": 0.3, "audio": { "cleanup": 0.35 }, "set_by_hand": ["audio.cleanup", "exposure", "item.speed"] } },
             // The user asked the chat: it took the path off the list, so its value stays.
-            { "id": "c2", "kind": "clip", "effects": { "warmth": 0.6 } },
+            { "id": "c2", "kind": "clip", "effects": { "warmth": 0.6, "set_by_hand": [] } },
             { "id": "c3", "kind": "clip", "effects": { "warmth": 0.9 } }
         ]));
         let r = keep(&before, &mut after, |_| Ok(()));

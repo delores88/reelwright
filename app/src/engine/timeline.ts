@@ -84,6 +84,24 @@ export interface TimelineDoc {
   revision: Revision;
   /** Undo has an earlier edit to put back now, as the engine says (a kept version it can read). */
   can_undo: boolean;
+  /**
+   * The dock's words when the edit before this change (the chat's, or the save that made this one) should have been kept
+   * as an earlier version and couldn't be: the engine holds it, so Undo still goes back to it (0.8.2).
+   */
+  not_kept?: string | null;
+}
+/** Undo's answer: the edit it put back, and the edit it took back, which Redo saves again (0.8.2). */
+export interface UndoneDoc extends TimelineDoc {
+  /** The edit as the file held it just before this Undo; null when that wasn't an edit (a torn write). */
+  took_back: Timeline | null;
+  /** That file's revision. One the dock never had is a change (the chat's) Undo took back before the dock showed it. */
+  took_back_revision: Revision;
+}
+/** The watcher's report that someone else (the chat) changed the edit. */
+export interface Changed {
+  path: string;
+  revision: Revision;
+  not_kept?: string | null;
 }
 export type NewFrom = "clips" | "assets" | "empty";
 export type Interchange = "otio" | "fcpxml" | "xml" | "edl";
@@ -99,7 +117,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 export const timeline = {
   get: (path: string) => call<TimelineDoc>("timeline_get", { path }),
   /** Refused with "The edit changed since you opened it" when `base` is no longer the file's revision. */
-  save: (path: string, timeline: Timeline, base: Revision) => call<{ revision: Revision; can_undo: boolean }>("timeline_save", { path, timeline, base }),
+  save: (path: string, timeline: Timeline, base: Revision) => call<{ revision: Revision; can_undo: boolean; not_kept?: string | null }>("timeline_save", { path, timeline, base }),
   create: (path: string, from: NewFrom) => call<TimelineDoc>("timeline_new", { path, from }),
   /** The output path, film-relative; progress arrives as `timeline-progress`. */
   /** `gpu`: save a final on the graphics card where it keeps the picture (Use the graphics card). Previews use the card on their own. */
@@ -108,10 +126,11 @@ export const timeline = {
   export: (path: string, to: Interchange) => call<string>("timeline_export", { path, to }),
   /** `file` is a .otio, .fcpxml, .xml or .edl inside the film. */
   import: (path: string, file: string) => call<TimelineDoc>("timeline_import", { path, file }),
-  undo: (path: string) => call<TimelineDoc>("timeline_undo", { path }),
+  undo: (path: string) => call<UndoneDoc>("timeline_undo", { path }),
   /** What the film's chat recorded about a file it made from an original (`<file>.made.json`), or null. */
   made: (path: string, source: string) => call<Made | null>("timeline_made", { path, source }),
-  onChanged: (handler: (e: { path: string; revision: Revision }) => void): Promise<UnlistenFn> => listen<{ path: string; revision: Revision }>("timeline-changed", (m) => handler(m.payload)),
+  /** `not_kept`: as TimelineDoc's, for the edit before this change (0.8.2). */
+  onChanged: (handler: (e: Changed) => void): Promise<UnlistenFn> => listen<Changed>("timeline-changed", (m) => handler(m.payload)),
   onProgress: (handler: (pct: number) => void): Promise<UnlistenFn> => listen<{ pct: number }>("timeline-progress", (m) => handler(m.payload.pct)),
   /** The app kept values the user set by hand when the film's chat changed them unasked (te-ai-settings). */
   onKept: (handler: (e: KeptByHand) => void): Promise<UnlistenFn> => listen<KeptByHand>("rw-kept-by-hand", (m) => handler(m.payload)),

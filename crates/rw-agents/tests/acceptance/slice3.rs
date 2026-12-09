@@ -221,7 +221,8 @@ pub(super) fn acceptance() -> Result<()> {
         busy["message"]
             .as_str()
             .unwrap()
-            .contains("already running")
+            .contains("already running"),
+        "busy said {busy}"
     );
     drop(held);
     let state = film.path.join(".rw-script-session.json");

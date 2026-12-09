@@ -327,7 +327,8 @@ export function TranscriptDock(props: { width: number }) {
         <Show when={tx.notice && !tx.cutError}>
           <div class="txmsg txnote" data-cut-notice>
             <I n="check" s="s" />
-            <span class="ell">{tx.notice}</span>
+            {/* Wraps: the notice can carry the engine's words about an edit it couldn't keep (0.8.2), said whole. */}
+            <span class="grow">{tx.notice}</span>
             <Show when={tx.canUndo}>
               <button type="button" class="tbn sm" disabled={tx.busy} onClick={() => void undoCut()}>
                 <I n="undo" s="s" />
