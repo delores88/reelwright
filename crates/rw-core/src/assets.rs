@@ -30,6 +30,29 @@ use windows_sys::Win32::{
 const INDEX: &str = "asset-index.json";
 const EXTRACTOR_VERSION: u32 = 3;
 const ANCHOR: &str = "!directory-anchor";
+/// A file with a step that was stopped at its time limit (media::Limits) isn't read again for this long, unless it
+/// or the tools change: every bin call reads the folder, and each would wait out the limit again.
+const STOPPED_KEPT_S: u64 = 60 * 60;
+
+static STEPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `rw assets … --steps` (0.8.1): before each file and each step of reading it, print
+/// `{"event":"asset_step","step":…,"file"?:…,"limit_ms"?:…}` on stdout, so the Studio can say what is being read and
+/// stop an engine that says nothing for longer than the step's limit. The reply is still the last line.
+pub fn report_steps() {
+    STEPS.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn step(mut event: Value) {
+    if STEPS.load(std::sync::atomic::Ordering::Relaxed) {
+        event["event"] = json!("asset_step");
+        let _ = crate::child::progress(&event);
+    }
+}
+
+fn now_s() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
 
 struct Source {
     parent: disk::ProjectDir,
@@ -156,9 +179,11 @@ fn read_cache(cache: &disk::ProjectDir, receipt: &Path, revision: &Value) -> Res
         Err(e) => return Err(e),
     };
     let result = &saved["result"];
+    // A result with a stopped step is kept a while as it is (STOPPED_KEPT_S); other failed results are read again.
+    let kept = saved["stopped_at"].as_u64().is_some_and(|at| now_s().saturating_sub(at) < STOPPED_KEPT_S);
     if saved["revision"] != *revision
-        || !result["warnings"].as_array().is_some_and(Vec::is_empty)
-        || result["transcript"]["status"] == "unavailable"
+        || (!kept && !result["warnings"].as_array().is_some_and(Vec::is_empty))
+        || (!kept && result["transcript"]["status"] == "unavailable")
         || result["transcript"]["words"].as_array().is_none()
         || saved["result_hash"].as_str() != Some(project::digest(result)?.as_str())
     {
@@ -223,10 +248,14 @@ fn analysis(
         _ => anyhow::bail!("The asset extractor returned an invalid poster name."),
     };
     check_file_if_present(&receipt)?;
+    let stopped = result["warnings"]
+        .as_array()
+        .is_some_and(|w| w.iter().any(|w| w.as_str().is_some_and(media::was_stopped)));
     project::write(
         &receipt,
         &json!({
-            "revision":revision, "result_hash": project::digest(&result)?, "result":result, "poster_hash":poster_hash
+            "revision":revision, "result_hash": project::digest(&result)?, "result":result, "poster_hash":poster_hash,
+            "stopped_at": stopped.then(now_s)
         }),
     )?;
     Ok(result)
@@ -254,6 +283,7 @@ fn scan(project: &Project, ffmpeg: Option<&Path>) -> Result<Vec<Entry>> {
     let mut memo = HashMap::<(String, &str), Value>::new();
     let mut entries = Vec::with_capacity(sources.len());
     for source in sources {
+        step(json!({"step":"file","file":source.relative}));
         let path = source.path();
         let (file, id) = project::pin_hashed(&path)?;
         let kind = source_kind(&source.name);
@@ -355,6 +385,7 @@ fn import_file(project:&Project,name:&str,mut file:File,expected:&str,ffmpeg:Opt
             false
         }
         Err(e) if missing(&e) => {
+            step(json!({"step":"copy","file":format!("assets/{name}")}));
             // Stage in the film root. A partial copy cannot be indexed as a dropped asset.
             let mut temp = tempfile::NamedTempFile::new_in(&project.dir)?;
             file.rewind()?;
