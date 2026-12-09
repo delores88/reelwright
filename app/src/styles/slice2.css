@@ -6,15 +6,19 @@
 .frame.vid { background: #000; }
 .frame.vid video { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: contain; background: #000; }
 /* The stage's top row, over the picture: the scene's name on the left, the running job (or what plays) on the right,
-   each shortening with an ellipsis. In a narrow stage they stack, the chip under the name, and the job's bar goes
+   each shortening with an ellipsis, the name first (the chip keeps its words up to 70% of the row). The name is in
+   its own direction, so a right-to-left one keeps its first words. In a narrow stage they stack, the chip under the
+   name, and the job's bar goes
    (its finish time and Stop stay). A pinned note keeps below the row (--stagetop, read by .onpin). All three sit on
    the same nearly opaque backing, so their words stay 4.5:1 over a white frame as over the stage. */
 .stagetop { position: absolute; left: var(--sp-3); right: var(--sp-3); top: var(--sp-2); z-index: 3; display: flex; align-items: center; gap: var(--sp-3); pointer-events: none; }
 .stagetop > * { pointer-events: auto; }
 .stagetop > .ov, .stagetop > .jchip { border-radius: var(--r-ctl); background: rgba(28, 29, 33, .92); }
 .stage .stagetop > .ov { position: static; height: var(--ctl-h-compact); line-height: var(--ctl-h-compact); padding: 0 var(--sp-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stagetop > .scn { flex: 0 1 auto; }
-.stagetop > .srcov, .stagetop > .jchip { flex: 0 1 auto; margin-left: auto; max-width: min(70%, 520px); }
+.stagetop > .scn { flex: 0 1 auto; display: flex; gap: .25em; }
+.stagetop > .scn > span { flex: none; }
+.stagetop > .scn > .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.stagetop > .srcov, .stagetop > .jchip { flex: 0 0 auto; margin-left: auto; max-width: min(70%, 520px); }
 @container (max-width: 480px) {
   .stagetop { flex-direction: column; align-items: stretch; gap: var(--sp-1); }
   .stagetop > .scn { flex: none; align-self: flex-start; max-width: 100%; }
