@@ -47,7 +47,14 @@ const SECONDS_PER_SENTENCE = 3;
 const EMPTY: FilmState = { path: null, name: "", cut: "", scenes: [], chapters: [], total: 0, playhead: 0, notes: [], estimated: false, media: null };
 export const [film, setFilm] = createStore<FilmState>({ ...EMPTY });
 export const [selected, setSelected] = createSignal<string[]>([]);
+/**
+ * A film is opening: from the moment openFilm starts until the new film and its own settings
+ * (film.json) are read. Per-film controls are off meanwhile, so none acts on the film being left
+ * or shows the defaults for the one arriving (0.9.0 real-app run: "AI sets each clip" pressed right
+ * after New film went to the film open before).
+ */
 export const [loading, setLoading] = createSignal(false);
+let opening = 0;
 
 /** Build the Studio's film from film_open's answer. */
 export function fromView(path: string, name: string, scenes: (SceneView & { chapter?: string })[], cut = "", keepPlayhead = false): void {
@@ -87,7 +94,7 @@ function leaving(next: string | null) {
 
 export async function openFilm(path: string, name: string, cut = ""): Promise<void> {
   leaving(path);
-  setLoading(true);
+  setLoading(++opening > 0);
   try {
     const view = await studio.filmOpen(path);
     fromView(view.path, view.name || name, view.scenes, cut);
@@ -100,10 +107,12 @@ export async function openFilm(path: string, name: string, cut = ""): Promise<vo
       }),
     );
     setSelected(film.scenes[sceneAt(film.playhead)] ? [film.scenes[sceneAt(film.playhead)].id] : []);
-    void loadLook(view.path);
+    const looked = loadLook(view.path);
     for (const h of arriveHooks) h(view.path);
+    // Open once its own settings are read (loadLook never throws).
+    await looked;
   } finally {
-    setLoading(false);
+    setLoading(--opening > 0);
   }
 }
 

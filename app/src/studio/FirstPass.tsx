@@ -3,7 +3,7 @@
 import { createEffect, on, Show } from "solid-js";
 import { askNow, aiSetsNewClips, fp } from "../state/firstpass";
 import { lookNote, setAiSetsNewClips } from "../state/film02";
-import { film } from "../state/film";
+import { film, loading } from "../state/film";
 import { ed, say } from "../state/edit";
 import { I } from "../ui/icons";
 import "../styles/firstpass.css";
@@ -24,7 +24,7 @@ export function FirstPass() {
         class="tbn ol edrb fpass-sw"
         aria-label="AI sets each clip"
         aria-pressed={aiSetsNewClips()}
-        disabled={!film.path}
+        disabled={!film.path || loading()}
         title={TIP}
         onClick={() => void setAiSetsNewClips(!aiSetsNewClips())}
       >
@@ -51,7 +51,7 @@ export function FirstPassFinish() {
   return (
     <>
       <label class="fpass-check" title={TIP}>
-        <input type="checkbox" checked={aiSetsNewClips()} disabled={!film.path} onChange={(e) => void setAiSetsNewClips(e.currentTarget.checked)} />
+        <input type="checkbox" checked={aiSetsNewClips()} disabled={!film.path || loading()} onChange={(e) => void setAiSetsNewClips(e.currentTarget.checked)} />
         AI sets the look and sound of new clips
       </label>
       <Show when={waiting() && !aiSetsNewClips()}>

@@ -808,11 +808,17 @@ export async function createFilm(name: string, project: string | null, brief: st
     const made = await studio.newFilm(project, name, brief);
     // The shape chosen in New film is the film's own, before anything is made.
     if (shape !== "16:9") await film02.setFormat(made.path, shape).catch((e) => tell(why(e, "The film's shape could not be saved; it is 16:9.")));
-    setNewFilmOpen(false);
-    await scan();
-    closeReview();
-    await openFilm(made.path, made.name);
-    setUi("view", "studio");
+    // The dialog closes once the new film is open, its name in the title bar. Closed before, the
+    // window behind it still had the last film open for a moment, and a per-film control used at
+    // once ("AI sets each clip") changed that film instead (0.9.0 real-app run).
+    try {
+      await scan();
+      closeReview();
+      await openFilm(made.path, made.name);
+      setUi("view", "studio");
+    } finally {
+      setNewFilmOpen(false);
+    }
     setFocusTick((n) => n + 1);
     if (start && brief.trim()) await makeFilm(made.path);
     else if (then === "media") {

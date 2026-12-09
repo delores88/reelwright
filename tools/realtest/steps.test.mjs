@@ -2,14 +2,16 @@
 // that step and no other, words skip every step whose name has them. The rule the runs used before,
 // planted here, fails the first check (it matched numbers inside names too).
 // And each run turns "AI sets each clip" off in its New film step, before anything goes on the film
-// (0.9.0: on by default, the run's clips would go to the film's real chat).
+// (0.9.0: on by default, the run's clips would go to the film's real chat), waiting for film.json:
+// 0.9.0 writes it only at the first value set by hand, so a new film has none at first.
 //   node --test tools/realtest/steps.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { skips } from "./steps.mjs";
+import os from "node:os";
+import { aiSetsEachClipOff, readFilmJson, skips } from "./steps.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 /** A run's step names in order, as its source gives them (a template keeps its ${...} as written). */
@@ -77,8 +79,40 @@ function stepSource(file, name) {
 
 test('each run turns "AI sets each clip" off in its New film step (or, realtest090-aiset, the next), before anything goes on the film', () => {
   for (const { file, names, offAt, off } of RUNS) {
-    const i = names.indexOf("New film > Just make the folder");
+    // 0.9.0 calls the button "Make an empty film" (it was "Just make the folder").
+    const i = names.indexOf("New film > Make an empty film");
     assert.ok(i >= 0, `${file} makes no new film`);
     assert.match(stepSource(file, names[i + offAt]), off, `${file}: step ${i + offAt + 1} leaves "AI sets each clip" on`);
   }
+});
+
+/** A page with the switch, as aiSetsEachClipOff uses it: the click turns it off. */
+function fakePage() {
+  let pressed = "true";
+  const sw = { waitFor: async () => {}, getAttribute: async () => pressed, click: async () => void (pressed = "false") };
+  return { locator: () => ({ first: () => sw }), waitForTimeout: (ms) => new Promise((r) => setTimeout(r, ms)) };
+}
+
+test("a new film's film.json that isn't there yet reads as {}; one that is reads as it is", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rw-steps-"));
+  try {
+    const file = path.join(dir, "film.json");
+    assert.deepEqual(await readFilmJson(file), {});
+    fs.writeFileSync(file, JSON.stringify({ ai_sets_new_clips: false, set_by_hand: ["ai_sets_new_clips"] }));
+    assert.deepEqual(await readFilmJson(file), { ai_sets_new_clips: false, set_by_hand: ["ai_sets_new_clips"] });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('turning "AI sets each clip" off waits for film.json: a reader that throws at once (no file yet) is read again', async () => {
+  let reads = 0;
+  const reader = () => {
+    // As realtest070 and realtest080 read it before: readFileSync throws ENOENT before any promise.
+    if (++reads < 3) throw Object.assign(new Error("ENOENT: no such file or directory, open 'film.json'"), { code: "ENOENT" });
+    return Promise.resolve({ ai_sets_new_clips: false, set_by_hand: ["ai_sets_new_clips"] });
+  };
+  const said = await aiSetsEachClipOff(fakePage(), async () => {}, reader);
+  assert.match(said, /ai_sets_new_clips false/);
+  assert.equal(reads, 3);
 });

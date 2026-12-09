@@ -94,11 +94,14 @@ function NewFilm() {
     setBusy(false);
   };
   const who = () => (scriptProvider() === "codex" ? "Codex" : "Claude");
+  // While the film is made and opened the dialog stays: it closes by itself on the new film.
+  const close = () => !busy() && setNewFilmOpen(false);
   return (
     <Modal
       title="New film"
       width={600}
-      onClose={() => setNewFilmOpen(false)}
+      onClose={close}
+      closeDisabled={busy()}
       foot={
         <>
           <span class="nfm">
@@ -108,7 +111,7 @@ function NewFilm() {
             {ui.reviews.cut === "stop" ? ", and before the film is done" : ""}
           </span>
           <span class="grow" />
-          <button type="button" class="tbn big pl" onClick={() => setNewFilmOpen(false)}>
+          <button type="button" class="tbn big pl" disabled={busy()} onClick={close}>
             Cancel
           </button>
           <button type="button" class="tbn big" disabled={busy() || !name().trim()} title="The film's folder, with nothing in it yet: add media or write the brief later" onClick={() => void go(false)}>

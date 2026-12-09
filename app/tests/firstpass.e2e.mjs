@@ -4,7 +4,9 @@
 // own; clips the chat put there itself ask nothing; a request waits while a message runs, then goes;
 // turned off ("AI sets each clip", kept in film.json), the same request waits behind one click and
 // leaves out a clip the user set by hand; a clip the chat made plays with nothing set and its
-// request names its Finish file, once. Run in both themes:
+// request names its Finish file, once; the switch pressed as New film's dialog closes is the new
+// film's (before, for a moment the window still had the last film open and turned it off there).
+// Run in both themes:
 //   RW_PREVIEW_URL=http://127.0.0.1:1517/ RW_THEME=dark node tests/firstpass.e2e.mjs
 //   RW_PREVIEW_URL=http://127.0.0.1:1517/ RW_THEME=light node tests/firstpass.e2e.mjs
 import { createRequire } from "node:module";
@@ -189,6 +191,38 @@ await check("7. a clip the chat made plays with nothing set: its request waits f
   await page.waitForTimeout(3000);
   assert((await sends(page)).length === 0, "asked again when it played again");
   await page.close();
+});
+
+await check("8. a film made with New film: the switch pressed the moment the dialog closes turns the AI off for that film, the one the title bar names, and leaves the film open before alone", async () => {
+  const page = await open("?chats=1", { answer: false });
+  const NAME = "Switch right away";
+  const before = await page.evaluate(() => window.__rwPreview.filmOpened());
+  const was = await page.evaluate((p) => window.__rwPreview.filmJson(p), before);
+  // A Library folder that takes a second to read, as a real one can: the scan after the film is made waits.
+  await page.evaluate(() => window.__rwPreview.holdScan());
+  await page.keyboard.press("Control+n");
+  const dlg = page.locator('.dlg[aria-label="New film"]');
+  await dlg.locator('input[aria-label="Film name"]').fill(NAME);
+  await page.evaluate(() => setTimeout(() => window.__rwPreview.finishScan(), 1200));
+  await dlg.locator("button", { hasText: "Make an empty film" }).click();
+  await page.waitForFunction(() => !document.querySelector('.dlg[aria-label="New film"]'), null, { timeout: 10000 });
+  // As the user does: at once, with no wait for anything else.
+  const bar = await page.evaluate(() => document.querySelector(".mb .wt-film b")?.textContent ?? null);
+  await page.locator("[data-firstpass] .fpass-sw").click({ timeout: 5000 });
+  await page.evaluate(() => window.__rwPreview.finishScan());
+  await page.waitForFunction((b) => window.__rwPreview.filmOpened() !== b, before, { timeout: 5000 });
+  const made = await page.evaluate(() => window.__rwPreview.filmOpened());
+  await page.waitForTimeout(800);
+  const [mine, old] = await page.evaluate(([m, b]) => [window.__rwPreview.filmJson(m), window.__rwPreview.filmJson(b)], [made, before]);
+  const pressed = await page.locator("[data-firstpass] .fpass-sw").getAttribute("aria-pressed");
+  await page.locator("[data-firstpass]").screenshot({ path: join(SHOTS, `firstpass-new-film-${THEME}.png`) });
+  await page.close();
+  assert(made.endsWith(NAME), `the film open is ${made}`);
+  assert(mine.ai_sets_new_clips === false && mine.set_by_hand.includes("ai_sets_new_clips"), `the new film's film.json: ai_sets_new_clips ${mine.ai_sets_new_clips}, set_by_hand ${JSON.stringify(mine.set_by_hand)}; the film open before: ${old.ai_sets_new_clips}, ${JSON.stringify(old.set_by_hand)}`);
+  assert(old.ai_sets_new_clips === was.ai_sets_new_clips && JSON.stringify(old.set_by_hand) === JSON.stringify(was.set_by_hand), `the film open before changed: ai_sets_new_clips ${old.ai_sets_new_clips}, set_by_hand ${JSON.stringify(old.set_by_hand)}`);
+  assert(pressed === "false", `the switch shows ${pressed === "true" ? "on" : pressed}`);
+  assert(bar === NAME, `the dialog closed with the title bar on "${bar}", not the new film`);
+  return `title bar "${bar}" as the dialog closed; ${NAME}: off, set by hand; the film before: as it was`;
 });
 
 function window_files(tl) {

@@ -1,5 +1,6 @@
 // Which steps a real-app test (realtest070, realtest080) leaves out for its --skip arguments, and
 // the step every run takes on a new film before anything goes on it.
+import fs from "node:fs";
 
 /**
  * Whether the --skip list (each lower-cased) leaves out step `n`, named `name`. A number skips that
@@ -13,10 +14,26 @@ export function skips(list, n, name) {
 }
 
 /**
+ * A film's film.json as it is on disk: {} while there is none. 0.9.0 writes it only when a value is
+ * first set by hand, so a new film has none until then. A file caught mid-write throws; read again.
+ */
+export async function readFilmJson(file) {
+  let text;
+  try {
+    text = await fs.promises.readFile(file, "utf8");
+  } catch (e) {
+    if (e?.code === "ENOENT") return {};
+    throw e;
+  }
+  return JSON.parse(text);
+}
+
+/**
  * Turns "AI sets each clip" off in a new film's Edit dock and waits until film.json keeps it off.
  * On by default (0.9.0), a new edit's clips would go to the film's real chat as a request with full
  * tools; off, they wait behind one click the runs never make. `openEditDock` shows the Edit dock;
- * `filmJson` reads the film's film.json (null when it can't). Returns what film.json says.
+ * `filmJson` reads the film's film.json (readFilmJson; a read that fails is tried again). Returns
+ * what film.json says.
  */
 export async function aiSetsEachClipOff(page, openEditDock, filmJson) {
   await openEditDock();
@@ -26,7 +43,8 @@ export async function aiSetsEachClipOff(page, openEditDock, filmJson) {
   const end = Date.now() + 10000;
   let f = null;
   while (Date.now() < end) {
-    f = await filmJson().catch(() => null);
+    // A reader that throws at once (no film.json yet) waits like one whose promise fails.
+    f = await Promise.resolve().then(filmJson).catch(() => null);
     if (f?.ai_sets_new_clips === false && (await sw.getAttribute("aria-pressed")) === "false") {
       return `"AI sets each clip" off: film.json ai_sets_new_clips false, set_by_hand ${JSON.stringify(f.set_by_hand ?? [])}`;
     }

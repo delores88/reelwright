@@ -108,7 +108,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as chk from "./checks080.mjs";
-import { aiSetsEachClipOff, skips } from "./steps.mjs";
+import { aiSetsEachClipOff, readFilmJson, skips } from "./steps.mjs";
 import { checkFrameCount, checkPeakMemory, checkUprightPortrait, gb, makePhoneClip, videoFps, watchMemory } from "./checks.mjs";
 
 /* ------------------------------------------------------------ arguments */
@@ -773,7 +773,7 @@ await step("New film > Make an empty film", async () => {
       await toStudio();
       await dock("Edit timeline", ".edtl, .edempty");
     },
-    () => (REAL ? Promise.resolve(JSON.parse(fs.readFileSync(path.join(filmPath, "film.json"), "utf8"))) : page.evaluate((p) => window.__rwPreview.filmJson(p), filmPath)),
+    () => (REAL ? readFilmJson(path.join(filmPath, "film.json")) : page.evaluate((p) => window.__rwPreview.filmJson(p), filmPath)),
   );
   return `${filmPath}; ${off}`;
 });
