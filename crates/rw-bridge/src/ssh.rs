@@ -529,11 +529,13 @@ pub fn exchange(
 ) -> std::result::Result<Reply, DialError> {
     exchange_with(make, input, timeout, &run_process, &thread::sleep)
 }
+/// Runs one ssh command with its input and time limit (the process, or a test's stand-in).
+type Runner<'a> = dyn Fn(Command, &[u8], Duration) -> std::io::Result<Ran> + 'a;
 pub(crate) fn exchange_with(
     make: &dyn Fn() -> Command,
     input: &[u8],
     timeout: Duration,
-    run: &dyn Fn(Command, &[u8], Duration) -> std::io::Result<Ran>,
+    run: &Runner<'_>,
     pause: &dyn Fn(Duration),
 ) -> std::result::Result<Reply, DialError> {
     let started = Instant::now();
