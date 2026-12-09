@@ -806,7 +806,7 @@ const NEWS = {
     "Footage you add to a film arrives read-only in its assets folder, so a chat or a tool can't write over it. An original that is deleted or replaced outside Reelwright is listed in the Assets dock with Put back and Let it go. Keeping originals takes no extra disk space while they're in place.",
     "A Codex film chat can hand work to helper agents: a helper the film's chat starts works inside the same turn, its commands show in the chat and its approvals ask you. Work from a session the film's chat didn't start is still refused.",
     "A long edit renders its sound in batches of up to 32 clips, so the sound takes about the same memory however many clips the edit has: about 0.1 GB where 600 clips took about 1.5 GB, and in about a third of the time.",
-    "Fixed: on the Edit timeline, a clip at another speed (2x, 1.5x or 3x, for example) from footage at the edit's frame rate could show the source frame after the right one, so a 2x clip's first frame never showed and its picture ran a frame ahead of its sound. Each frame of the edit now shows the clip's frame at that moment.",
+    "Fixed: on the Edit timeline, a clip could show the source frame after the right one: at another speed (2x, 1.5x or 3x, for example), so a 2x clip's first frame never showed and its picture ran a frame ahead of its sound, and at any speed from footage at another frame rate than the edit's (25 or 60 fps in a 29.97 fps edit, for example). Each frame of the edit now shows the clip's frame at that moment.",
   ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
