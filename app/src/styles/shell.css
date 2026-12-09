@@ -309,6 +309,8 @@ input.cwords::placeholder { color: var(--faint); }
 .captake b, .captake small { display: block; }
 .captake small { color: var(--muted); font-size: var(--fs-caption); }
 .captake[data-gone] b { color: var(--muted); text-decoration: line-through; }
+.capcut { display: flex; flex-direction: column; gap: var(--sp-2); }
+.capcut p { margin: 0; }
 .pop .pr .badge { font-style: normal; font-weight: 400; font-size: var(--fs-badge); color: var(--accent); background: var(--accent-soft); border-radius: var(--r-ctl); padding: 0 var(--sp-1); line-height: var(--lh-caption); margin-left: var(--sp-2); }
 
 /* ---------------- status bar ---------------- */

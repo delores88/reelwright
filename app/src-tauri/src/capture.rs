@@ -1,8 +1,9 @@
 //! Recording from a camera and the screen (0.9.0) over `rw_studio::capture`: a take's start,
 //! its pieces as the window's MediaRecorder writes them (raw bytes), Stop and Cancel, placing the
 //! finished takes on the edit, Windows' privacy switches, the Recorder's settings file the film's
-//! chat reads and writes (`edit/recorder.json`), and a watcher that tells the window when the
-//! chat changed that file or a recording's own files.
+//! chat reads and writes (`edit/recorder.json`), a watcher that tells the window when the
+//! chat changed that file or a recording's own files, and the takes a closed or crashed app cut
+//! off, offered back when their film opens.
 //!
 //! The camera and microphone are opened by the window, on the user's Record or preview, or on the
 //! chat's `"record": "start"`; the main window allows them for the app's own page only
@@ -14,7 +15,7 @@ use crate::update_storage::{ADMISSION, Permit, work};
 use rw_studio::{
     StudioError,
     capture::{
-        Begin, Placed, Saved, Takes, control,
+        Begin, CutOff, Placed, Saved, Takes, control,
         place::Corner,
         privacy::{self, Access, Device},
     },
@@ -99,6 +100,29 @@ pub async fn capture_cancel(app: tauri::AppHandle, capture: tauri::State<'_, Cap
     let result = blocking(move || takes.cancel(&id)).await;
     app.state::<Capture>().permits.lock().unwrap_or_else(|p| p.into_inner()).remove(&take);
     result
+}
+
+/// The takes in the film the app never finished (it closed or crashed while they recorded), for
+/// the window to offer back when the film opens.
+#[tauri::command]
+pub async fn capture_cut_off(app: tauri::AppHandle, capture: tauri::State<'_, Capture>, path: String) -> StudioResult<Vec<CutOff>> {
+    let root = library_root(&app)?;
+    let takes = Arc::clone(&capture.takes);
+    blocking(move || Ok(takes.cut_off(&intake::film_dir(&root, &path)?))).await
+}
+
+/// Make a cut-off take into its video in assets/recordings, as Stop would have.
+#[tauri::command]
+pub async fn capture_recover(app: tauri::AppHandle, capture: tauri::State<'_, Capture>, path: String, take: String) -> StudioResult<Saved> {
+    let root = library_root(&app)?;
+    let takes = Arc::clone(&capture.takes);
+    let a = app.clone();
+    crate::studio::admitted(work::TAKE_RECOVER, move || {
+        let film = intake::film_dir(&root, &path)?;
+        let ffmpeg = ffmpeg_for(&a, &film)?;
+        takes.recover(&film, &ffmpeg, &take)
+    })
+    .await
 }
 
 /// Put finished takes on the film's edit at `at` seconds, each on a new pair of tracks.

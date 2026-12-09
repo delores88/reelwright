@@ -224,6 +224,36 @@ fn placing_saves_the_edit_and_keeps_the_one_before_for_undo() {
     assert_eq!(back.tracks.iter().flat_map(|t| &t.items).count(), 2, "Undo took back the second take only");
 }
 
+/// 6 s at a rate that wanders (25 to 35 fps), with sound, as fragmented MP4: what the webview's
+/// MediaRecorder writes.
+fn recorded(ffmpeg: &Path, dir: &Path) -> Vec<u8> {
+    let src = dir.join("recorded.mp4");
+    let ok = crate::finish::command(ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=6", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=6"])
+        .args(["-vf", "setpts='PTS+0.004*sin(N)/TB'", "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-g", "15"])
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(ok.success());
+    let bytes = std::fs::read(&src).unwrap();
+    std::fs::remove_file(&src).unwrap();
+    bytes
+}
+
+/// Every frame of a made take on the 30 fps grid (frame n at n/30 s), at least `frames` of them,
+/// H.264 High and AAC at 48 kHz: ffmpeg's words about it.
+fn on_the_grid(ffmpeg: &Path, file: &Path, frames: usize) -> String {
+    let out = crate::finish::command(ffmpeg).args(["-hide_banner", "-i"]).arg(file).args(["-map", "0:v:0", "-vf", "showinfo", "-f", "null", "-"]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    let times: Vec<f64> = text.split("pts_time:").skip(1).filter_map(|s| s.split_whitespace().next()?.parse().ok()).collect();
+    assert!(times.len() >= frames, "{} frames", times.len());
+    for (n, t) in times.iter().enumerate() {
+        assert!((t - n as f64 / 30.0).abs() < 0.0005, "frame {n} at {t}");
+    }
+    assert!(text.contains("Video: h264 (High)") && text.contains("Audio: aac") && text.contains("48000 Hz"), "{text}");
+    text
+}
+
 /// A real take through ffmpeg (RW_FFMPEG=<ffmpeg.exe>): a fragmented MP4 like the webview's
 /// MediaRecorder writes (H.264 at an uneven rate, AAC), fed in pieces; the finished file is a
 /// constant 30 fps, H.264 and AAC, as long as the take, in assets/recordings.
@@ -234,16 +264,7 @@ fn real_a_recorders_pieces_become_a_constant_rate_mp4() {
     let ffmpeg = PathBuf::from(std::env::var("RW_FFMPEG").expect("RW_FFMPEG names an ffmpeg.exe"));
     let dir = tempfile::tempdir().unwrap();
     let film = dir.path();
-    // 6 s at a rate that wanders (25 to 35 fps), with sound, as fragmented MP4.
-    let src = film.join("recorded.mp4");
-    let ok = crate::finish::command(&ffmpeg)
-        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=6", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=6"])
-        .args(["-vf", "setpts='PTS+0.004*sin(N)/TB'", "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-g", "15"])
-        .arg(&src)
-        .status()
-        .unwrap();
-    assert!(ok.success());
-    let bytes = std::fs::read(&src).unwrap();
+    let bytes = recorded(&ffmpeg, film);
     let takes = Takes::default();
     let begin = Begin { source: Source::Camera, mime: "video/mp4;codecs=avc1,mp4a.40.2".into(), width: 640, height: 360, fps: 30.0, stamp: "2026-12-09-140512".into(), sound: "mic".into() };
     let id = takes.begin(film, &ffmpeg, begin).unwrap();
@@ -257,15 +278,7 @@ fn real_a_recorders_pieces_become_a_constant_rate_mp4() {
     assert!((saved.seconds - 6.0).abs() < 0.1, "{}", saved.seconds);
     assert_eq!((saved.width, saved.height, saved.fps, saved.audio), (640, 360, 30.0, true));
     assert!(!film.join(PARTS_DIR).exists(), "the part file was left");
-    // Every frame on the 30 fps grid: frame n at n/30 s.
-    let out = crate::finish::command(&ffmpeg).args(["-hide_banner", "-i"]).arg(film.join(&saved.file)).args(["-map", "0:v:0", "-vf", "showinfo", "-f", "null", "-"]).output().unwrap();
-    let text = String::from_utf8_lossy(&out.stderr);
-    let times: Vec<f64> = text.split("pts_time:").skip(1).filter_map(|s| s.split_whitespace().next()?.parse().ok()).collect();
-    assert!(times.len() >= 179, "{} frames", times.len());
-    for (n, t) in times.iter().enumerate() {
-        assert!((t - n as f64 / 30.0).abs() < 0.0005, "frame {n} at {t}");
-    }
-    assert!(text.contains("Video: h264 (High)") && text.contains("Audio: aac") && text.contains("48000 Hz"), "{text}");
+    on_the_grid(&ffmpeg, &film.join(&saved.file), 179);
     // The part file made at Stop gives the same when the live ffmpeg is gone.
     let id = takes.begin(film, &ffmpeg, Begin { source: Source::Screen, mime: "video/mp4".into(), width: 641, height: 361, fps: 30.0, stamp: "2026-12-09-140600".into(), sound: "none".into() }).unwrap();
     takes.takes.lock().unwrap()[&id].lock().unwrap().live.take().unwrap().stop();
@@ -353,4 +366,228 @@ fn real_render_shows_the_boxed_clip_in_its_box() {
     assert!(red(color(20, 20, 100, 60)), "top left: {:?}", color(20, 20, 100, 60));
     assert!(red(color(204, 60, 70, 30)), "just above the box: {:?}", color(204, 60, 70, 30));
     assert!(red(color(150, 110, 40, 40)), "just left of the box: {:?}", color(150, 110, 40, 40));
+}
+
+/* ------------------------------------------------------------ a take cut off by a crash */
+
+fn camera_take(stamp: &str) -> Begin {
+    Begin { source: Source::Camera, mime: "video/mp4;codecs=avc1,mp4a.40.2".into(), width: 640, height: 360, fps: 30.0, stamp: stamp.into(), sound: "mic".into() }
+}
+
+/// The app closes while a take records (here its takes are dropped, as a killed app's are): the
+/// next run's take started in the same second gets a name of its own, so the cut-off take's part
+/// file is never emptied to make room.
+#[test]
+fn a_new_take_never_writes_over_a_cut_off_takes_part_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let missing = film.join("no-ffmpeg.exe");
+    let first = Takes::default();
+    let id = first.begin(film, &missing, camera_take("2026-12-09-140512")).unwrap();
+    first.piece(&id, b"the first take's pieces").unwrap();
+    drop(first);
+    let part = film.join(PARTS_DIR).join(format!("{id}.part"));
+    let next = Takes::default();
+    let again = next.begin(film, &missing, camera_take("2026-12-09-140512")).unwrap();
+    next.piece(&again, b"the next take").unwrap();
+    assert_eq!(std::fs::read(&part).unwrap(), b"the first take's pieces", "the cut-off take was written over by {again}");
+    next.cancel(&again).unwrap();
+    assert!(part.is_file(), "Cancel of the next take removed the cut-off one");
+}
+
+/// What the next open of the film finds: the cut-off take, with its settings beside it; not a take
+/// recording now (in this app, or with its part file open in another), not an empty one, and not
+/// one whose file couldn't be made into a video before.
+#[test]
+fn a_cut_off_take_is_found_and_a_take_recording_now_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let missing = film.join("no-ffmpeg.exe");
+    let crashed = Takes::default();
+    let id = crashed.begin(film, &missing, camera_take("2026-12-09-140512")).unwrap();
+    crashed.piece(&id, b"12345").unwrap();
+    // Still recording: in this app, and (its part file open) to another copy of the app.
+    assert!(crashed.cut_off(film).is_empty());
+    assert!(Takes::default().cut_off(film).is_empty(), "a take another copy of the app is recording was offered");
+    drop(crashed);
+    let next = Takes::default();
+    assert_eq!(next.cut_off(film), [CutOff { id: id.clone(), source: Source::Camera, stamp: "2026-12-09-140512".into(), bytes: 5 }]);
+    let saved: Begin = serde_json::from_slice(&std::fs::read(film.join(PARTS_DIR).join(format!("{id}.json"))).unwrap()).unwrap();
+    assert_eq!(saved, camera_take("2026-12-09-140512"), "its settings beside it");
+    // A take starting now (nothing in it yet) isn't one.
+    let now = next.begin(film, &missing, Begin { source: Source::Screen, ..camera_take("2026-12-09-141000") }).unwrap();
+    assert_eq!(next.cut_off(film).len(), 1);
+    next.cancel(&now).unwrap();
+    // Names Reelwright doesn't write are left alone, and refused.
+    std::fs::write(film.join(PARTS_DIR).join("notes.part"), b"x").unwrap();
+    assert_eq!(next.cut_off(film).len(), 1);
+    for bad in ["notes", "take-..-camera-1", "take-2026-12-09-140512-camera-1\\..\\x", "take-2026-12-09-140512-mic-1"] {
+        assert!(next.recover(film, &missing, bad).is_err(), "{bad}");
+    }
+    // Once its file couldn't be made into a video (the user was told where it is), it isn't offered again.
+    std::fs::write(film.join(PARTS_DIR).join(format!("{id}.kept")), b"").unwrap();
+    assert!(next.cut_off(film).is_empty());
+}
+
+/// The app being killed mid-take (RW_FFMPEG): the app is this test binary in a child process
+/// that starts a camera take with the real ffmpeg and records 4 s of it, and is killed. Its live
+/// ffmpeg, a process of its own, carries on to the end of what it was sent. The next open of the
+/// film finds the take, and Recover makes it into the MP4 Stop would have made: in
+/// assets/recordings, every frame on the 30 fps grid, with its sound; nothing left in
+/// recordings/.takes.
+#[test]
+#[ignore = "needs RW_FFMPEG"]
+fn real_a_take_cut_off_by_a_killed_app_is_recovered() {
+    let ffmpeg = PathBuf::from(std::env::var("RW_FFMPEG").expect("RW_FFMPEG names an ffmpeg.exe"));
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let bytes = recorded(&ffmpeg, film);
+    std::fs::write(film.join("recorded.bin"), &bytes).unwrap();
+    let mut app = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "capture::tests::a_recording_app", "--ignored", "--nocapture", "--test-threads=1"])
+        .env("RW_RECORDING_APP", film)
+        .env("RW_FFMPEG", &ffmpeg)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let ready = film.join("recording");
+    let until = Instant::now() + Duration::from_secs(60);
+    while !ready.is_file() {
+        assert!(Instant::now() < until && app.try_wait().unwrap().is_none(), "the app didn't start its take");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    app.kill().unwrap();
+    app.wait().unwrap();
+    // The live ffmpeg gets the end of its input and finishes on its own; the film opens again later.
+    let live = std::fs::read_to_string(&ready).unwrap();
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let out = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {live}"), "/NH", "/FO", "CSV"]).output().unwrap();
+        if !String::from_utf8_lossy(&out.stdout).contains(&format!("\"{live}\"")) {
+            break;
+        }
+        assert!(Instant::now() < until, "the live ffmpeg {live} never ended");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(std::fs::read_dir(film.join(TAKES_DIR)).map_or(true, |mut d| d.next().is_none()), "a take was saved without Stop");
+    // A copy without its settings beside it, as a take an earlier build cut off: ffmpeg's look at it says what it was.
+    let parts = film.join(PARTS_DIR);
+    let id = std::fs::read_dir(&parts).unwrap().flatten().find_map(|e| e.file_name().to_string_lossy().strip_suffix(".part").map(str::to_owned)).unwrap();
+    std::fs::copy(parts.join(format!("{id}.part")), parts.join("take-2026-12-09-150100-camera-1.part")).unwrap();
+    let takes = Takes::default();
+    let cut = takes.cut_off(film);
+    assert_eq!(cut.iter().map(|c| (c.id.as_str(), c.source, c.stamp.as_str())).collect::<Vec<_>>(), [(id.as_str(), Source::Camera, "2026-12-09-150000"), ("take-2026-12-09-150100-camera-1", Source::Camera, "2026-12-09-150100")]);
+    for (c, name) in cut.iter().zip(["camera-2026-12-09-150000.mp4", "camera-2026-12-09-150100.mp4"]) {
+        let saved = takes.recover(film, &ffmpeg, &c.id).unwrap();
+        println!("{saved:?}");
+        assert_eq!(saved.file, format!("assets/recordings/{name}"));
+        assert!(saved.remade && saved.audio && saved.sound == "mic");
+        assert_eq!((saved.width, saved.height, saved.fps), (640, 360, 30.0));
+        // 4 of the 6 s were recorded before the kill; the last piece was cut off part way.
+        assert!(saved.seconds > 3.0 && saved.seconds < 5.0, "{} s", saved.seconds);
+        on_the_grid(&ffmpeg, &film.join(&saved.file), 90);
+    }
+    assert!(!parts.exists(), "files were left in recordings/.takes");
+    assert!(takes.cut_off(film).is_empty());
+}
+
+/// The app for the test above (RW_RECORDING_APP names its film): a camera take with the real
+/// ffmpeg, about 4 s of a recorder's pieces sent, the live ffmpeg's process id written to
+/// `recording`, then it waits to be killed.
+#[test]
+#[ignore = "run by real_a_take_cut_off_by_a_killed_app_is_recovered"]
+fn a_recording_app() {
+    let Ok(film) = std::env::var("RW_RECORDING_APP") else { return };
+    let film = PathBuf::from(film);
+    let ffmpeg = PathBuf::from(std::env::var("RW_FFMPEG").unwrap());
+    let bytes = std::fs::read(film.join("recorded.bin")).unwrap();
+    let takes = Takes::default();
+    let id = takes.begin(&film, &ffmpeg, camera_take("2026-12-09-150000")).unwrap();
+    for piece in bytes[..bytes.len() * 2 / 3].chunks(37_000) {
+        takes.piece(&id, piece).unwrap();
+    }
+    let live = takes.takes.lock().unwrap()[&id].lock().unwrap().live.as_ref().map(|l| l.child.id()).unwrap();
+    std::fs::write(film.join("recording.tmp"), live.to_string()).unwrap();
+    std::fs::rename(film.join("recording.tmp"), film.join("recording")).unwrap();
+    std::thread::sleep(Duration::from_secs(120));
+}
+
+/// A part file ffmpeg can't read (RW_FFMPEG): Stop says where the recording is kept, and the next
+/// open doesn't offer it back as cut off; a cut-off one Recover can't make into a video says where
+/// it is, and isn't offered again.
+#[test]
+#[ignore = "needs RW_FFMPEG"]
+fn real_a_recording_ffmpeg_cant_read_is_kept_and_said_where() {
+    let ffmpeg = PathBuf::from(std::env::var("RW_FFMPEG").expect("RW_FFMPEG names an ffmpeg.exe"));
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let takes = Takes::default();
+    let id = takes.begin(film, &ffmpeg, camera_take("2026-12-09-160000")).unwrap();
+    takes.piece(&id, &[7u8; 4096]).unwrap();
+    let e = takes.end(&id).unwrap_err();
+    assert_eq!(e.title, "The take could not be made into a video");
+    assert!(e.detail.contains(&format!("kept as recordings\\.takes\\{id}.part in the film folder")), "{}", e.detail);
+    assert!(film.join(PARTS_DIR).join(format!("{id}.part")).is_file());
+    assert!(Takes::default().cut_off(film).is_empty(), "a take Stop already spoke about was offered as cut off");
+    // Cut off, and not a video either.
+    let crashed = Takes::default();
+    let id = crashed.begin(film, &ffmpeg, camera_take("2026-12-09-160500")).unwrap();
+    crashed.piece(&id, &[7u8; 4096]).unwrap();
+    drop(crashed);
+    let next = Takes::default();
+    assert_eq!(next.cut_off(film).len(), 1);
+    let e = next.recover(film, &ffmpeg, &id).unwrap_err();
+    assert_eq!(e.title, "The cut-off recording could not be made into a video");
+    assert!(e.detail.contains(&format!("kept as recordings\\.takes\\{id}.part in the film folder")) && e.fix.contains("won't ask about it again"), "{e:?}");
+    assert!(film.join(PARTS_DIR).join(format!("{id}.part")).is_file(), "the recording was removed");
+    assert!(next.cut_off(film).is_empty());
+    assert!(std::fs::read_dir(film.join(PARTS_DIR)).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".mp4")), "a made file was left");
+}
+
+/* ------------------------------------------------------------ Stop's wait */
+
+/// A live ffmpeg that stops reading its input (and never ends) holds Stop no longer than its
+/// limit: the pieces it hadn't read are not waited for past it, it is stopped, and Stop goes on
+/// to make the file from the part file. Here it is this test binary in a child process that
+/// never reads, with 8 MiB sent to it.
+#[test]
+fn stops_wait_for_a_live_ffmpeg_that_stopped_reading_is_bounded() {
+    for (limit, stall) in [(Duration::from_secs(2), Duration::from_secs(600)), (Duration::from_secs(600), Duration::from_secs(2))] {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "capture::tests::a_program_that_never_reads", "--ignored", "--nocapture", "--test-threads=1"])
+            .env("RW_NEVER_READS", "60")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let live = feed(child).unwrap();
+        let sent = live.feed.as_ref().unwrap().clone();
+        for _ in 0..8 {
+            live.backlog.fetch_add(1 << 20, Ordering::AcqRel);
+            sent.send(vec![0u8; 1 << 20]).unwrap();
+        }
+        drop(sent);
+        let started = Instant::now();
+        let (done, waited) = mpsc::channel();
+        std::thread::spawn(move || done.send(finish_live(live, limit, stall)));
+        let finished = waited.recv_timeout(Duration::from_secs(15));
+        let took = started.elapsed();
+        if finished.is_err() {
+            let _ = std::process::Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).output();
+        }
+        assert_eq!(finished, Ok(false), "Stop still waited after {took:?} (limit {limit:?}, stall {stall:?})");
+        assert!(took < Duration::from_secs(10), "{took:?}");
+    }
+}
+
+/// The child for the test above: runs `RW_NEVER_READS` seconds and reads nothing.
+#[test]
+#[ignore = "run by stops_wait_for_a_live_ffmpeg_that_stopped_reading_is_bounded"]
+fn a_program_that_never_reads() {
+    if let Some(secs) = std::env::var("RW_NEVER_READS").ok().and_then(|s| s.parse().ok()) {
+        std::thread::sleep(Duration::from_secs(secs));
+    }
 }

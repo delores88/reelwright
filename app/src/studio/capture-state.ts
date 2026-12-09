@@ -561,6 +561,13 @@ export async function stopTake() {
   void report();
 }
 
+/** Takes a cut-off recording was made into (CaptureRecover.tsx): their cards, and the words, as Stop leaves them. */
+export function recovered(path: string, saved: Saved[], said: string) {
+  if (film.path !== path || busy()) return;
+  setCap({ last: saved.map((s) => ({ ...s, film: path, gone: false })), problem: null, said });
+  void report();
+}
+
 /** Cancel: stop and keep nothing of the take. */
 export async function cancelTake() {
   if (cap.phase !== "recording" && cap.phase !== "starting") return;

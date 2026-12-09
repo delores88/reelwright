@@ -783,6 +783,8 @@ fn main() {
             capture::capture_piece,
             capture::capture_end,
             capture::capture_cancel,
+            capture::capture_cut_off,
+            capture::capture_recover,
             capture::capture_place,
             capture::capture_look,
             capture::capture_privacy,

@@ -177,6 +177,7 @@ pub mod work {
     pub const RECORDER: &str = "the Recorder is capturing a clip";
     /// A camera or screen take (0.9.0), from its start to Stop or Cancel.
     pub const CAPTURE: &str = "the Recorder is recording the camera or the screen";
+    pub const TAKE_RECOVER: &str = "a recording that was cut off is being made into a video";
     pub const COMPONENTS: &str = "the film engine's components are downloading";
     pub const HELPER: &str = "a render helper is being set up, repaired or removed";
     pub const RENDER: &str = "a test render is running on a render helper";
