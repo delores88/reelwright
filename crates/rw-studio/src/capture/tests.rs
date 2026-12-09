@@ -620,3 +620,42 @@ fn a_program_that_never_reads() {
         std::thread::sleep(Duration::from_secs(secs));
     }
 }
+
+/// While Stop finishes a take (its live ffmpeg still busy with a long take's backlog), the take
+/// isn't offered as cut off, in this app or in another copy of it, and Recover refuses it: before,
+/// Stop closed the part file at once, so a film opened again meanwhile offered the take, and
+/// Recover made a second video of it.
+#[test]
+fn a_take_stop_is_finishing_is_not_offered_as_cut_off_here_or_in_another_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path().to_path_buf();
+    let missing = film.join("no-ffmpeg.exe");
+    let takes = Arc::new(Takes::default());
+    let id = takes.begin(&film, &missing, camera_take("2026-12-09-140512")).unwrap();
+    takes.piece(&id, b"the take's pieces").unwrap();
+    // Its live ffmpeg: busy for 8 s, as a real one finishing a long take's file is.
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "capture::tests::a_program_that_never_reads", "--ignored", "--nocapture", "--test-threads=1"])
+        .env("RW_NEVER_READS", "8")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    takes.takes.lock().unwrap().get(&id).unwrap().lock().unwrap().live = Some(feed(child).unwrap());
+    let (t, i) = (Arc::clone(&takes), id.clone());
+    let stop = std::thread::spawn(move || t.end(&i).map(|s| s.file).map_err(|e| e.title));
+    std::thread::sleep(Duration::from_secs(2));
+    let here = takes.cut_off(&film);
+    let other = Takes::default().cut_off(&film);
+    let recovered = Takes::default().recover(&film, &missing, &id).map(|s| s.file).map_err(|e| e.title);
+    let kept_marker = take_file(&film, &id, "kept").exists();
+    let done = stop.join().unwrap();
+    assert!(here.is_empty(), "this app offered the take Stop was finishing as cut off: {here:?}");
+    assert!(other.is_empty(), "another copy offered the take Stop was finishing as cut off: {other:?}");
+    assert_eq!(recovered, Err("That take is still recording".to_owned()), "Recover didn't refuse the take Stop was finishing");
+    assert!(!kept_marker, "Recover marked the take Stop was finishing as one that couldn't be made into a video");
+    // Stop gave up (no ffmpeg here) and let go of the part file: now the take is offered back.
+    assert!(done.is_err(), "Stop ended {done:?} with no ffmpeg");
+    assert_eq!(takes.cut_off(&film).iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [id.as_str()], "once Stop gave up, its take wasn't offered back");
+}
