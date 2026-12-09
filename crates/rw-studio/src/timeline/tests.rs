@@ -387,6 +387,91 @@ fn an_edit_a_save_replaced_that_cant_be_kept_is_said_and_undo_still_goes_back_to
     assert_eq!(undo(film).unwrap().revision, first.revision);
 }
 
+/// Two chat changes in a row while edit\.versions takes no new files: both earlier edits are
+/// held, and Undo goes back one step at a time, newest first, never bringing back a chat change it
+/// already went past (pro-post's review of cc94bbe: Undo taking the oldest held edit passed every
+/// other test).
+#[cfg(windows)]
+#[test]
+fn two_held_edits_undo_goes_back_newest_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let mut t = parse(SAMPLE.as_bytes()).unwrap();
+    let first = save(film, &t, "").unwrap();
+    t.markers[0].name = "Mine".into();
+    let mine = save(film, &t, &first.revision).unwrap();
+    let mut c1 = t.clone();
+    c1.markers[0].name = "Chat 1".into();
+    let mut c2 = t.clone();
+    c2.markers[0].name = "The chat's second".into();
+    let blocked = NoNewFiles::on(&versions_dir(film));
+    std::fs::write(file(film), to_bytes(&c1).unwrap()).unwrap();
+    let o1 = outside_change(film).expect("the watcher didn't see the chat's first change");
+    assert!(o1.not_kept.is_some(), "the first change didn't say its earlier edit wasn't kept");
+    std::fs::write(file(film), to_bytes(&c2).unwrap()).unwrap();
+    let o2 = outside_change(film).expect("the watcher didn't see the chat's second change");
+    assert!(o2.not_kept.is_some(), "the second change didn't say its earlier edit wasn't kept");
+    let back: Vec<String> = (0..3).map(|_| undo(film).unwrap().revision).collect();
+    assert_eq!(back, vec![o1.revision.clone(), mine.revision.clone(), first.revision.clone()], "Undo didn't go back one step at a time, newest first");
+    drop(blocked);
+}
+
+/// The same two held edits, then Windows lets files be made again and your next change keeps
+/// them, oldest first, before the edit it replaced: Undo then goes back through all four in order
+/// (pro-post's review of cc94bbe: held edits kept newest first passed every other test).
+#[cfg(windows)]
+#[test]
+fn two_held_edits_are_kept_in_order_once_files_can_be_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let mut t = parse(SAMPLE.as_bytes()).unwrap();
+    let first = save(film, &t, "").unwrap();
+    t.markers[0].name = "Mine".into();
+    let mine = save(film, &t, &first.revision).unwrap();
+    let mut c1 = t.clone();
+    c1.markers[0].name = "Chat 1".into();
+    let mut c2 = t.clone();
+    c2.markers[0].name = "The chat's second".into();
+    let blocked = NoNewFiles::on(&versions_dir(film));
+    std::fs::write(file(film), to_bytes(&c1).unwrap()).unwrap();
+    let o1 = outside_change(film).expect("the watcher didn't see the chat's first change");
+    std::fs::write(file(film), to_bytes(&c2).unwrap()).unwrap();
+    let o2 = outside_change(film).expect("the watcher didn't see the chat's second change");
+    drop(blocked);
+    let mut next = c2.clone();
+    next.markers[0].name = "Next".into();
+    let saved = save(film, &next, &o2.revision).unwrap();
+    assert_eq!(saved.not_kept, None);
+    assert_eq!(versions(film).len(), 4, "the held edits weren't all kept");
+    let back: Vec<String> = (0..4).map(|_| undo(film).unwrap().revision).collect();
+    assert_eq!(back, vec![o2.revision.clone(), o1.revision.clone(), mine.revision.clone(), first.revision.clone()], "the held edits weren't kept in order");
+}
+
+/// A film with no kept version yet, whose first chat change can't keep the edit before it: the
+/// held edit is Undo's only step. can_undo says so (the dock's Undo button follows it), Undo puts
+/// it back, and then there is nothing left (pro-post's review of cc94bbe: can_undo ignoring held
+/// edits passed every other test).
+#[cfg(windows)]
+#[test]
+fn a_held_edit_alone_is_an_undo_step_and_can_undo_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let mut t = parse(SAMPLE.as_bytes()).unwrap();
+    let first = save(film, &t, "").unwrap();
+    assert!(versions(film).is_empty());
+    std::fs::create_dir_all(versions_dir(film)).unwrap();
+    let blocked = NoNewFiles::on(&versions_dir(film));
+    t.markers[0].name = "The chat's".into();
+    std::fs::write(file(film), to_bytes(&t).unwrap()).unwrap();
+    let opened = load(film).unwrap();
+    assert!(opened.not_kept.is_some(), "reading the edit didn't say the edit before the chat's change wasn't kept");
+    assert!(opened.can_undo, "Undo has the held edit to put back, but can_undo said no");
+    let u = undo(film).unwrap();
+    assert_eq!(u.revision, first.revision);
+    assert!(!u.can_undo);
+    drop(blocked);
+}
+
 /// An earlier edit Undo can't read as an edit, which Windows won't let it move aside (another
 /// program has it open, letting it be read but not moved), with a readable one behind it: Undo
 /// passes it by where it is and puts back the one behind, and can_undo agrees at every step (before
