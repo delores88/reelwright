@@ -19,7 +19,7 @@ pub use crate::library_ops::{
     FilmChange, library_archive, library_duplicate, library_make_short, library_move,
     library_recents, library_recycle, library_recycle_confirmed, library_prepare_recycle, RecycleConfirmation,
     library_rename, library_restore, library_search, library_move_selected, library_rename_selected,
-    library_archive_selected, library_restore_selected, library_recycle_batch_confirmed, RecycleBatchFailure, RecycleBatchPhase, recycle_kept_words, recycle_stopped_words,
+    library_archive_selected, library_restore_selected, library_recycle_batch_confirmed, library_recycle_batch_confirmed_each, RecycleBatchFailure, RecycleBatchPhase, recycle_kept_words, recycle_not_closed_words, recycle_stopped_words,
 };
 pub use studio_library::Filter as SearchFilter;
 

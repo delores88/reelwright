@@ -898,6 +898,7 @@ fn main() {
             studio::library_prepare_recycle,
             studio::library_recycle_confirmed,
             studio::library_recycle_cancel,
+            studio::library_recycle_closed,
             studio::library_search,
             studio::library_recents,
             studio::film_board,

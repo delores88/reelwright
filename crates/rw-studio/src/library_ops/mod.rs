@@ -4,7 +4,7 @@
 pub(crate) mod disk;
 mod operations;
 mod recycle_batch;
-pub use recycle_batch::{RecycleBatchFailure, RecycleBatchPhase, library_recycle_batch_confirmed, recycle_kept_words, recycle_stopped_words};
+pub use recycle_batch::{RecycleBatchFailure, RecycleBatchPhase, library_recycle_batch_confirmed, library_recycle_batch_confirmed_each, recycle_kept_words, recycle_not_closed_words, recycle_stopped_words};
 mod windows_mutations;
 
 use crate::{Result as StudioResult, StudioError};
@@ -26,6 +26,14 @@ pub struct RecycleConfirmation {
     pub selection_id: String,
     pub path: PathBuf,
     pub name: String,
+}
+
+impl RecycleConfirmation {
+    /// Whether this is the film the app knows by `selection` (a Library selection id, as the
+    /// scan gave it). The app names the film it has open this way (0.8.2).
+    pub fn is(&self, selection: &str) -> bool {
+        selected_id(selection).is_ok_and(|id| id == self.selection_id)
+    }
 }
 
 enum Edit<'a> {

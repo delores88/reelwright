@@ -795,10 +795,16 @@ export const studio = {
   archive: (films: Selected[], restore: boolean) => call<(string | null)[]>("library_archive", { films, restore }),
   /** Delete, step one, when the user asks: each selected row's selection_id and path, checked now. */
   prepareRecycle: (films: { selection_id: string; path: string }[]) => call<RecycleAsk>("library_prepare_recycle", { films }),
-  /** Delete, step two, from the confirmation's affirmative button only. */
-  recycleConfirmed: (token: string) => call<number>("library_recycle_confirmed", { token }),
+  /** Delete, step two, from the confirmation's affirmative button only. `open`: the film open here, by its
+   *  selection_id, if it is one of them: the delete asks for it to be closed when it gets to it (onRecycleClosing). */
+  recycleConfirmed: (token: string, open: string | null = null) => call<number>("library_recycle_confirmed", { token, open }),
   /** Keep it: forgets an unanswered confirmation, or stops a running delete before its next film (true then). */
   recycleCancel: (token: string) => call<boolean>("library_recycle_cancel", { token }),
+  /** The film open here is closed, as the running delete asked: it moves it now (true while that delete runs). */
+  recycleClosed: (token: string) => call<boolean>("library_recycle_closed", { token }),
+  /** A running delete has got to the film open here and waits for it to be closed (0.8.2). */
+  onRecycleClosing: (handler: (e: { token: string; path: string }) => void): Promise<UnlistenFn> =>
+    listen<{ token: string; path: string }>("library-recycle-closing", (m) => handler(m.payload)),
   search: (query: string | null, view: string | null = null) => call<string[]>("library_search", { query, view }),
   recents: () => call<string[]>("library_recents"),
   // Review areas and pronunciation
