@@ -5,7 +5,7 @@
 // Undo's button is on when the engine's last answer said Undo can go back (can_undo, in every
 // answer), so it offers exactly what Ctrl+Z does; Redo's is on while Redo has a step to save.
 // The chat's own edits arrive as `timeline-changed` and reload without losing the selection.
-import { createEffect, createRoot, createSignal, on } from "solid-js";
+import { batch, createEffect, createRoot, createSignal, on } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { inTauri, isPreview, mediaUrl, studio } from "../engine";
 import { timeline as api, isStale, type Interchange, type NewFrom, type Revision, type Timeline } from "../engine/timeline";
@@ -270,13 +270,22 @@ export function bindPlayer(clip: typeof playerClip, play: typeof playIn) {
 }
 /** The preview render is older than the edit. */
 export const previewStale = () => !!ed.preview && ed.previewRev !== ed.revision;
+/** Where the Edit dock last put its playhead past the end of a shorter preview in the player, if it is still there. */
+let pastEnd: number | null = null;
+export const heldPastPreview = () => pastEnd !== null && Math.abs(ph() - pastEnd) < 1e-6;
 
 /** Move the edit's playhead (and the player's, when it shows this edit's preview). */
 export function seekEdit(t: number) {
   const end = current ? ops.total(current) : 0;
   const to = Math.max(0, Math.min(Math.max(end, 0), t));
-  setPh(to);
-  if (playerOnEdit()) seekPlayer(to);
+  const onEdit = playerOnEdit();
+  // The player stops at a shorter preview's last frame; the edit's playhead stays where it was put.
+  pastEnd = onEdit && film.total > 0 && to > film.total ? to : null;
+  // Both at once, so the player's playhead isn't read half-way (the edit's moved, the player's not yet).
+  batch(() => {
+    setPh(to);
+    if (onEdit) seekPlayer(to);
+  });
 }
 
 /** Render the edit: a preview plays in the player; a final goes to the film's out folder. */

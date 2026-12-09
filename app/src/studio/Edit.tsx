@@ -26,6 +26,7 @@ import {
   edVersion,
   EXPORTS,
   exportEdit,
+  heldPastPreview,
   importEdit,
   knowLength,
   ph,
@@ -1433,12 +1434,15 @@ function Body() {
     const w = viewW() - HEAD;
     if (x < scrollX() || x > scrollX() + w - 20) scroller.scrollLeft = Math.max(0, x - w * 0.1);
   });
-  // The player shows this edit's preview: the playhead follows it, up to the edit's end. A preview of
-  // a longer version still playing (the chat shortened the edit) doesn't take it past the end.
+  // The player shows this edit's preview: one playhead, so the edit's follows the player's, up to the
+  // edit's end. A preview of a longer version still playing (the chat shortened the edit) doesn't take
+  // it past the end; one of a shorter version, held at its last frame because the playhead was put
+  // past it here, doesn't pull it back.
   createEffect(() => {
     if (playerOnEdit()) {
       const t = Math.min(film.playhead, totalT());
-      if (Math.abs(t - ph()) > 1e-3) seekEditQuiet(t);
+      const held = heldPastPreview() && film.playhead >= film.total - 1e-3;
+      if (Math.abs(t - ph()) > 1e-3 && !held) seekEditQuiet(t);
     }
   });
   // The source lengths the asset index knows.
