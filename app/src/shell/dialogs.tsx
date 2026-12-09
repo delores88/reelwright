@@ -34,7 +34,8 @@ import {
   shortRoot,
 } from "./actions";
 
-export function Modal(props: { title: string; sub?: string; width: number; onClose: () => void; children: JSX.Element; foot: JSX.Element }) {
+/** `closeDisabled`: the dialog can't be closed now (its action is going ahead), so its × shows it can't be pressed. */
+export function Modal(props: { title: string; sub?: string; width: number; onClose: () => void; closeDisabled?: boolean; children: JSX.Element; foot: JSX.Element }) {
   const key = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
       e.stopPropagation();
@@ -53,7 +54,7 @@ export function Modal(props: { title: string; sub?: string; width: number; onClo
             <span>· {props.sub}</span>
           </Show>
           <span class="grow" />
-          <IB n="x" title="Close (Esc)" onClick={props.onClose} />
+          <IB n="x" title="Close (Esc)" disabled={props.closeDisabled} onClick={props.onClose} />
         </div>
         <div class="dbd">{props.children}</div>
         <div class="dft">{props.foot}</div>
@@ -370,6 +371,7 @@ function ConfirmDialog() {
       title={c.title}
       width={440}
       onClose={keep}
+      closeDisabled={busy()}
       foot={
         <>
           <span class="grow" />
