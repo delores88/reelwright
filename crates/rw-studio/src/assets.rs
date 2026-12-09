@@ -627,11 +627,14 @@ mod tests {
         std::fs::create_dir_all(film.join("assets")).unwrap();
         let source = temp.path().join("clip.mov");
         std::fs::write(&source, b"0123456789").unwrap();
-        let watch = Watch { quiet: Duration::from_secs(1), grace: Duration::from_secs(60) };
+        // The stop is 1 s of quiet after the stand-in's first line: that line carries the 1 s as its step's own limit
+        // (with no grace), so it counts from the line. Before it, the watch's quiet applies, 60 s, so a stand-in slow to
+        // start on a busy PC isn't stopped before it has said what it is doing (it was in 1 of 25 whole-lib runs).
+        let watch = Watch { quiet: Duration::from_secs(60), grace: Duration::ZERO };
         // The stand-in engine announces the copy, publishes it if `lands` (as rw does, under the name that was free),
         // then says nothing more.
         let quiet = |lands: bool| {
-            let mut acts = vec![say(r#"{"event":"asset_step","step":"copy","file":"assets/clip.mov"}"#)];
+            let mut acts = vec![say(r#"{"event":"asset_step","step":"copy","file":"assets/clip.mov","limit_ms":1000}"#)];
             if lands {
                 acts.push(serde_json::json!({ "write": film.join("assets").join("clip.mov"), "text": "0123456789" }));
             }
@@ -671,7 +674,7 @@ mod tests {
         assert_eq!(err.fix, "Look at the assets folder again. If that's a different file, rename yours and add it again.");
 
         // Not an add, with a file named: that file is the one to move out.
-        let read = [say(r#"{"event":"asset_step","step":"file","file":"assets/clip.mov"}"#), wait(30_000)];
+        let read = [say(r#"{"event":"asset_step","step":"file","file":"assets/clip.mov","limit_ms":1000}"#), wait(30_000)];
         let err = run_watched(&mut engine(&read), Path::new("rw.exe"), &film, "x", None, watch, &mut |_| ()).expect_err("stopped");
         assert_eq!(err.fix, "Try again. If it stops at the same file again, move that file out of the film's assets folder.");
         assert_eq!(words(Some("remove"), Some("assets/clip.mov")), "checking clip.mov before removing it");
