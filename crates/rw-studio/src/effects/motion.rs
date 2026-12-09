@@ -62,16 +62,17 @@ impl Motion {
 
 /// The blur boxes as one chain (each box is cut out, blurred and laid back over its place).
 /// `offset` is where the saved part starts on the clip (Finish's In), so box times line up;
-/// `fps` is the source's frame rate; `tag` keeps the boxes' link names apart from anything else
-/// in the same filter graph.
+/// `tag` keeps the boxes' link names apart from anything else in the same filter graph.
 ///
-/// A box blurs every source frame on screen while it is, at any speed: the frame showing at its
-/// start began up to a frame before it (a box set at a sped clip's edit frame falls between two
-/// source frames), so a box reaches a frame (1/`fps`) back, less half a millisecond, so the
-/// frame that ends where it starts stays out; its end reaches 2 ms on, for timestamps that are
-/// only so exact (Matroska's are whole milliseconds; Finish seeks to the millisecond). Without
-/// the rate, a frame is taken as a 24 fps one, which can only blur more.
-pub fn blur(boxes: &[BlurBox], offset: f64, fps: Option<f64>, tag: &str) -> Option<String> {
+/// A box blurs every source frame on screen while it is, at any speed, however long each frame
+/// stays on screen (phones drop frames, and the one before a gap stays on for two or more):
+/// `frames`, when the source's frames start (as [`frame_times`] read them), puts a box's edges
+/// halfway between the frames either side of them, so it covers exactly those frames, whatever
+/// their times are rounded to. `mixed`: smooth slow motion mixes each frame with the next, so a
+/// box also covers the first frame after it, and no in-between frame inside it mixes in one
+/// that isn't blurred. Without its frames' times, a box reaches a frame (1/`fps`, or a 24 fps
+/// one, which can only blur more) back, less half a millisecond, and 2 ms past its end.
+pub fn blur(boxes: &[BlurBox], offset: f64, fps: Option<f64>, frames: &[f64], mixed: bool, tag: &str) -> Option<String> {
     let frame = 1.0 / fps.filter(|f| f.is_finite() && *f >= 1.0 && *f <= 1000.0).unwrap_or(24.0);
     let mut g = Vec::new();
     for (i, b) in boxes.iter().enumerate() {
@@ -82,7 +83,12 @@ pub fn blur(boxes: &[BlurBox], offset: f64, fps: Option<f64>, tag: &str) -> Opti
         let (x, y) = (b.x.clamp(0.0, 1.0 - w), b.y.clamp(0.0, 1.0 - h));
         let r = num(0.3 + 0.7 * b.strength.clamp(0.0, 1.0));
         let t = format!("{tag}{i}");
-        let enable = if b.end > b.start + 1e-3 { format!(":enable='between(t,{},{})'", num(b.start - offset - frame + 0.0005), num(b.end - offset + 0.002)) } else { String::new() };
+        let enable = if b.end > b.start + 1e-3 {
+            let (from, to) = on_screen(frames, b.start, b.end, mixed, frame).unwrap_or((b.start - frame + 0.0005, b.end + 0.002 + if mixed { frame } else { 0.0 }));
+            format!(":enable='between(t,{},{})'", num(from - offset), num(to - offset))
+        } else {
+            String::new()
+        };
         g.push(format!(
             "split[{t}a][{t}b];[{t}b]crop=w='max(16,iw*{w})':h='max(16,ih*{h})':x='iw*{x}':y='ih*{y}',boxblur=lr='max(1,(min(w,h)/2-1)*{r})':lp=3:cr='max(1,(min(cw,ch)/2-1)*{r})':cp=3[{t}c];[{t}a][{t}c]overlay=x='W*{x}':y='H*{y}'{enable}",
             w = num(w),
@@ -92,6 +98,73 @@ pub fn blur(boxes: &[BlurBox], offset: f64, fps: Option<f64>, tag: &str) -> Opti
         ));
     }
     (!g.is_empty()).then(|| g.join(","))
+}
+
+/// When a box from `start` to `end` is on, given when the source's frames start (sorted): from
+/// halfway between the frame on screen at its start and the one before, to halfway between the
+/// last frame that starts by its end (with `mixed`, the frame after that) and the next. A frame
+/// starting up to half a millisecond after the start counts as on screen at it, and one up to a
+/// millisecond after the end as on screen by then (the timeline shows each frame a millisecond
+/// early; Matroska's times are whole milliseconds). None if the frames there weren't read.
+fn on_screen(frames: &[f64], start: f64, end: f64, mixed: bool, frame: f64) -> Option<(f64, f64)> {
+    let first = frames.iter().rposition(|t| *t < start + 0.0005)?;
+    let mut last = frames.iter().rposition(|t| *t <= end + 0.001)?.max(first);
+    if mixed && last + 1 < frames.len() {
+        last += 1;
+    }
+    let from = if first > 0 { (frames[first - 1] + frames[first]) / 2.0 } else { frames[first] - frame / 2.0 };
+    // No frame after it was read: none starts for a while (`frame_times` reads 1.5 s past the end).
+    let to = frames.get(last + 1).map_or(end + 1.0, |next| (frames[last] + next) / 2.0);
+    Some((from, to))
+}
+
+/// When the source's frames start around timed blur boxes, for [`blur`]: from a second before
+/// the first box to 1.5 s after the last, in seconds from the file's start as `-ss` counts them,
+/// sorted. Read from the file's packets, so nothing is decoded. Empty if they can't be read
+/// (the boxes then reach back by the frame rate).
+pub fn frame_times(ffmpeg: &Path, input: &Path, boxes: &[BlurBox]) -> Vec<f64> {
+    let timed: Vec<&BlurBox> = boxes.iter().filter(|b| b.start.is_finite() && b.end.is_finite() && b.end > b.start + 1e-3).collect();
+    if timed.is_empty() {
+        return Vec::new();
+    }
+    let lo = (timed.iter().map(|b| b.start).fold(f64::INFINITY, f64::min) - 1.0).max(0.0);
+    let hi = timed.iter().map(|b| b.end).fold(f64::NEG_INFINITY, f64::max) + 2.0;
+    let read = |from: f64| -> Vec<f64> {
+        // `-copyts -start_at_zero` keeps the times from the file's start; the copy starts at
+        // the key frame before `from`, so the frame on screen there is in it.
+        let out = crate::finish::command(ffmpeg)
+            .args(["-hide_banner", "-nostdin", "-v", "error", "-copyts", "-start_at_zero", "-ss", &num(from), "-t", &num(hi - from), "-i"])
+            .arg(input)
+            .args(["-map", "0:v:0", "-c", "copy", "-copyinkf", "-copypriorss", "1", "-f", "framecrc", "-"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output();
+        match out {
+            Ok(o) if o.status.success() => packet_times(&String::from_utf8_lossy(&o.stdout)),
+            _ => Vec::new(),
+        }
+    };
+    let mut t = read(lo);
+    // A seek that landed after `lo` (some files seek only roughly) could miss the frame on
+    // screen there: read from the file's start instead.
+    if lo > 0.0 && t.first().is_none_or(|f| *f > lo + 0.001) {
+        t = read(0.0);
+    }
+    // The last half second can lack frames that come later in the file than frames after them.
+    t.retain(|x| *x <= hi - 0.5);
+    t
+}
+
+/// The packets' times in a `framecrc` listing (its `#tb 0: 1/15360` time base, then one line
+/// per packet: stream, dts, pts, duration, size, checksum), sorted.
+fn packet_times(text: &str) -> Vec<f64> {
+    let Some(tb) = text.lines().find_map(|l| l.strip_prefix("#tb 0:")).and_then(|r| r.trim().split_once('/')).and_then(|(a, b)| Some(a.trim().parse::<f64>().ok()? / b.trim().parse::<f64>().ok()?)) else {
+        return Vec::new();
+    };
+    let mut t: Vec<f64> = text.lines().filter(|l| l.starts_with("0,")).filter_map(|l| l.split(',').nth(2)?.trim().parse::<i64>().ok()).filter(|p| *p > i64::MIN / 2).map(|p| p as f64 * tb).filter(|t| t.is_finite()).collect();
+    t.sort_by(f64::total_cmp);
+    t.dedup();
+    t
 }
 
 /// How much the camera's path is smoothed: frames each way for vid.stab's low-pass.
@@ -157,7 +230,7 @@ mod tests {
         let m = Motion::default();
         assert!(!m.changed());
         assert_eq!(m.factor(), 1.0);
-        assert_eq!(blur(&m.blur, 0.0, None, "b"), None);
+        assert_eq!(blur(&m.blur, 0.0, None, &[], false, "b"), None);
         assert_eq!(stabilize(0.0, None), None);
         assert_eq!(retime(&m, Some(30.0)), None);
         assert_eq!(serde_json::from_str::<Motion>("{}").unwrap(), m);
@@ -165,20 +238,61 @@ mod tests {
     }
 
     #[test]
+    fn a_blur_box_covers_the_frames_on_screen_while_it_is() {
+        // 30 fps with frame 45 (1.5 s) dropped, so frame 44 is on screen from 1.4667 s to 1.5333 s.
+        let frames: Vec<f64> = (40..60).filter(|n| *n != 45).map(|n| n as f64 / 30.0).collect();
+        let at = |start: f64, end: f64, mixed: bool| {
+            let b = BlurBox { x: 0.6, y: 0.3, w: 0.25, h: 0.4, start, end, strength: 1.0 };
+            let f = blur(&[b], 1.0, Some(30.0), &frames, mixed, "b").unwrap();
+            f.rsplit_once("enable=").unwrap().1.to_owned()
+        };
+        // From halfway between frames 43 and 44 (44 is on screen at 1.52 s, two frames after it
+        // started) to halfway between 52, the last to start by 1.75 s, and 53; the save is from 1 s.
+        assert_eq!(at(1.52, 1.75, false), "'between(t,0.45,0.75)'");
+        // Smooth slow motion: to halfway between 53, the frame after the box, and 54.
+        assert_eq!(at(1.52, 1.75, true), "'between(t,0.45,0.7833)'");
+        // A frame starting half a millisecond or less after the start is the one on screen at it,
+        // and one starting a millisecond or less after the end is still on screen by then.
+        assert_eq!(at(46.0 / 30.0 - 0.0004, 52.0 / 30.0 - 0.0008, false), "'between(t,0.5,0.75)'");
+        // From halfway between 56 and 57, which starts at 1.9 s; no frame read after the box:
+        // none starts for a while, so to a second after it.
+        assert_eq!(at(1.9, 2.5, false), "'between(t,0.8833,2.5)'");
+        // The box starts before the first frame read: a frame back, as without its frames.
+        assert_eq!(at(1.3, 1.4, false), "'between(t,0.2672,0.402)'");
+    }
+
+    #[test]
+    fn frame_times_come_from_a_packet_listing() {
+        let text = [
+            "#format: frame checksums",
+            "#tb 0: 1/15360",
+            "#media_type 0: video",
+            "0,      -1024,       1024,      512,     4182, 0x1",
+            "0,       -512,          0,      512,      321, 0x2",
+            "0,          0,        512,      512,      300, 0x3",
+            "0,        512,        512,      512,      300, 0x4",
+        ]
+        .join("\n");
+        assert_eq!(packet_times(&text), vec![0.0, 512.0 / 15360.0, 1024.0 / 15360.0]);
+        // Without the time base, nothing.
+        assert!(packet_times("0, 0, 0, 1, 2, 0x0").is_empty());
+    }
+
+    #[test]
     fn a_blur_box_for_a_while() {
         let b = BlurBox { x: 0.1, y: 0.2, w: 0.3, h: 0.25, start: 3.0, end: 5.5, strength: 1.0 };
         // From a frame (1/30 s) before its start, less half a millisecond, to 2 ms after its end.
-        let f = blur(std::slice::from_ref(&b), 1.0, Some(30.0), "rwb").unwrap();
+        let f = blur(std::slice::from_ref(&b), 1.0, Some(30.0), &[], false, "rwb").unwrap();
         assert_eq!(
             f,
             "split[rwb0a][rwb0b];[rwb0b]crop=w='max(16,iw*0.3)':h='max(16,ih*0.25)':x='iw*0.1':y='ih*0.2',boxblur=lr='max(1,(min(w,h)/2-1)*1)':lp=3:cr='max(1,(min(cw,ch)/2-1)*1)':cp=3[rwb0c];[rwb0a][rwb0c]overlay=x='W*0.1':y='H*0.2':enable='between(t,1.9672,4.502)'"
         );
         // Two boxes chain on; a box off the edge is pulled back in; no end means the whole clip.
         // Without the rate, a frame is a 24 fps one.
-        let two = blur(&[b, BlurBox { x: 0.95, w: 0.2, end: 0.0, strength: 0.0, ..Default::default() }], 0.0, None, "t").unwrap();
+        let two = blur(&[b, BlurBox { x: 0.95, w: 0.2, end: 0.0, strength: 0.0, ..Default::default() }], 0.0, None, &[], false, "t").unwrap();
         assert!(two.contains("overlay=x='W*0.1':y='H*0.2':enable='between(t,2.9588,5.502)',split[t1a][t1b];[t1b]crop=w='max(16,iw*0.2)'"), "{two}");
         assert!(two.contains("x='iw*0.8'") && two.contains("*0.3)':lp=3") && two.ends_with("overlay=x='W*0.8':y='H*0.4'"), "{two}");
-        assert_eq!(blur(&[BlurBox { x: f64::NAN, ..Default::default() }], 0.0, Some(30.0), "t"), None);
+        assert_eq!(blur(&[BlurBox { x: f64::NAN, ..Default::default() }], 0.0, Some(30.0), &[], false, "t"), None);
     }
 
     #[test]

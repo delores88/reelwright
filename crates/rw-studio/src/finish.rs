@@ -332,7 +332,8 @@ pub(crate) fn video_filter(e: &Edits) -> Option<String> {
     // 0.8.0 (rw_studio::effects): color, then the blur boxes (on what the user drew them
     // over), then stabilizing. A speed change is Finish's own and comes in `arguments`.
     f.extend(crate::effects::color::filter(&e.color, e.ready.look_lut.as_deref()));
-    f.extend(crate::effects::motion::blur(&e.motion.blur, e.start.unwrap_or(0.0), e.ready.fps, &blur_tag()));
+    let mixed = e.motion.smooth && e.motion.factor() < 1.0 - 1e-3;
+    f.extend(crate::effects::motion::blur(&e.motion.blur, e.start.unwrap_or(0.0), e.ready.fps, &e.ready.frames, mixed, &blur_tag()));
     f.extend(crate::effects::motion::stabilize(e.motion.stabilize, e.ready.transforms.as_deref()));
     (!f.is_empty()).then(|| f.join(","))
 }
@@ -586,11 +587,15 @@ pub fn prepare_frames(ffmpeg: &Path, film: &Path, input: &Path, p: &Probe, e: &m
         None => None,
     };
     let retimed = (e.motion.factor() - 1.0).abs() > 1e-3;
-    // A blur box for a while reaches back a frame, so it needs the rate too.
+    // A blur box for a while covers the frames on screen while it is: their times, and the
+    // rate for when they can't be read.
     let timed_blur = e.motion.blur.iter().any(|b| b.end > b.start + 1e-3);
     if (retimed || timed_blur) && e.ready.fps.is_none() {
         let out = command(ffmpeg).arg("-hide_banner").arg("-i").arg(input).stdin(Stdio::null()).output();
         e.ready.fps = out.ok().and_then(|o| crate::effects::parse_fps(&String::from_utf8_lossy(&o.stderr)));
+    }
+    if timed_blur && e.ready.frames.is_empty() {
+        e.ready.frames = motion::frame_times(ffmpeg, input, &e.motion.blur);
     }
     if e.audio.cleanup > 1e-3 && p.audio && e.ready.noise_floor.is_none() {
         let start = e.start.unwrap_or(0.0).clamp(0.0, p.seconds);
