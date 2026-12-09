@@ -1,5 +1,8 @@
 use super::*;
 
+/// What a chat says when Claude's messages don't fit together: plain words, and what to do.
+const UNREADABLE: &str = "Claude answered in a way this Reelwright can't follow, so this reply stopped. Send your message again to carry on; files it already finished are kept.";
+
 fn arguments(turn: &Turn) -> Vec<OsString> {
     // Keep the provider's actual deny/ask rules and permission mode in both
     // modes. Native ask rules are evaluated before any allow rule, even for ls.
@@ -82,7 +85,7 @@ fn arguments(turn: &Turn) -> Vec<OsString> {
 fn request(turn: &mut Turn, s: &Session, frame: &Value) -> Result<()> {
     let id = frame["request_id"]
         .as_str()
-        .context("Missing Claude permission request ID.")?;
+        .context(UNREADABLE)?;
     let r = &frame["request"];
     let tool = r["tool_name"].as_str().unwrap_or("");
     let response = if r["subtype"] != "can_use_tool" {
@@ -133,8 +136,8 @@ pub(super) fn run(turn: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
             Some("system") if e["subtype"] == "init" => {
                 let session_id = e["session_id"]
                     .as_str()
-                    .context("Missing Claude conversation ID.")?;
-                ensure!(id.is_none(), "Unexpected second Claude session.");
+                    .context(UNREADABLE)?;
+                ensure!(id.is_none(), "Claude mixed this reply up with another one, so it stopped. Send your message again to carry on; files it already finished are kept.");
                 turn.started(session_id)?;
                 id = Some(session_id.to_string());
             }
@@ -161,12 +164,12 @@ pub(super) fn run(turn: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
                     if let Some(limit) = limit {
                         return Err(limit.into());
                     }
-                    bail!("Claude could not complete this film turn.");
+                    bail!("Claude ended this reply before finishing it. Send your message again to carry on; files it already finished are kept.");
                 }
-                let id = id.context("Claude did not identify this conversation.")?;
+                let id = id.context(UNREADABLE)?;
                 ensure!(
                     e["session_id"] == id,
-                    "Claude completed a different conversation."
+                    "Claude mixed this reply up with another one, so it stopped. Send your message again to carry on; files it already finished are kept."
                 );
                 if let Some(t) = e["result"]
                     .as_str()
