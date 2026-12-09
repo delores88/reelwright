@@ -221,7 +221,7 @@ fn main() {
             request_id: format!("e2e-{}", std::process::id()),
             provider: "codex".into(),
             text: "In one short sentence: what is the store's name in the attached note, and what year did it open?".into(),
-            options: director::SessionOptions { model: Some(model.id.clone()), effort: Some("low".into()).filter(|_| model.efforts.iter().any(|e| e.id == "low")), behavior: "ask_before_large_changes".into() },
+            options: director::SessionOptions { model: Some(model.id.clone()), effort: model.efforts.iter().any(|e| e.id == "low").then_some("low".into()), behavior: "ask_before_large_changes".into() },
             attachments: vec![note.clone()],
         };
         let turn = director::director_send(&d2, send, move |e| ev.lock().unwrap().push(e));
