@@ -165,8 +165,12 @@ export function keptWords(kept: { field: string; value: unknown }[]): string {
   return `Kept your ${list}`;
 }
 
-/** "The chat replaced 2 clips and a title you'd adjusted by hand. Undo brings them back." */
-export function goneWords(gone: { kind: string }[]): string {
+/**
+ * Items with values set by hand that a chat write took away: "The chat removed 2 clips and a title
+ * you'd adjusted by hand. Edit > Undo takes back its change." The watcher can't tell a deletion from
+ * a replacement (an id it knew is gone), so "removed"; Undo takes back the chat's whole write.
+ */
+export function removedWords(gone: { kind: string }[]): string {
   if (!gone.length) return "";
   const count = new Map<string, number>();
   for (const g of gone) count.set(g.kind, (count.get(g.kind) ?? 0) + 1);
@@ -175,5 +179,5 @@ export function goneWords(gone: { kind: string }[]): string {
     return n === 1 ? `a ${word}` : `${n} ${word}s`;
   });
   const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
-  return `The chat replaced ${list} you'd adjusted by hand. Undo brings ${gone.length === 1 ? "it" : "them"} back.`;
+  return `The chat removed ${list} you'd adjusted by hand. Edit > Undo takes back its change.`;
 }

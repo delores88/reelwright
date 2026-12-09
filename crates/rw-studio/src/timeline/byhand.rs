@@ -21,7 +21,7 @@ pub struct Kept {
 }
 
 /// An item with hand-set values that a write from outside deleted (or replaced by an item with
-/// another id). Undo brings it back. A clip and its linked sound are one of these.
+/// another id), so the Studio says "removed". Undo takes back the whole write. A clip and its linked sound are one of these.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Replaced {
     pub item: String,

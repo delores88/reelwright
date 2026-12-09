@@ -265,7 +265,7 @@ await check("6. the app's kept-value event shows one quiet line in the dock it's
   return `"${text}" (faint, no box); then "${insText}" and "${lookText}"`;
 });
 
-await check("6b. items set by hand that a chat write took away get one quiet line in the Edit dock, which Undo answers", async () => {
+await check("6b. items set by hand that a chat write took away get one quiet line in the Edit dock, and none in Look or Mixer", async () => {
   // A clip and its sound count once (the engine joins them); two clips and a title here.
   await page.evaluate(() =>
     window.__rwPreview.goneByHand([
@@ -274,15 +274,15 @@ await check("6b. items set by hand that a chat write took away get one quiet lin
       { item: "title-1", kind: "title", fields: ["item.text"] },
     ]),
   );
-  await page.waitForFunction(() => document.querySelector(".edins .kept")?.textContent?.includes("The chat replaced"), null, { timeout: 3000 });
+  await page.waitForFunction(() => document.querySelector(".edins .kept")?.textContent?.includes("The chat removed"), null, { timeout: 3000 });
   const text = (await ins.locator(".kept").innerText()).trim();
-  assert(text === "The chat replaced 2 clips and a title you'd adjusted by hand. Undo brings them back.", `the inspector says "${text}"`);
+  assert(text === "The chat removed 2 clips and a title you'd adjusted by hand. Edit > Undo takes back its change.", `the inspector says "${text}"`);
   assert(!(await look.locator(".kept").count()) && !(await mixer.locator(".kept").count()), "the Look or the Mixer shows it too");
-  // One item: "a clip ... brings it back".
+  // One item: "a clip".
   await page.evaluate(() => window.__rwPreview.goneByHand([{ item: "clip-2", kind: "clip", fields: ["exposure"] }]));
-  await page.waitForFunction(() => document.querySelector(".edins .kept")?.textContent?.includes("brings it back"), null, { timeout: 3000 });
+  await page.waitForFunction(() => document.querySelector(".edins .kept")?.textContent?.includes("removed a clip you"), null, { timeout: 3000 });
   const one = (await ins.locator(".kept").innerText()).trim();
-  assert(one === "The chat replaced a clip you'd adjusted by hand. Undo brings it back.", `one item: "${one}"`);
+  assert(one === "The chat removed a clip you'd adjusted by hand. Edit > Undo takes back its change.", `one item: "${one}"`);
   await ins.screenshot({ path: join(SHOTS, `pins-replaced-${THEME}.png`) });
   return `"${text}"; then "${one}"`;
 });

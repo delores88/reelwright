@@ -10,7 +10,7 @@ import { commit, committed, ed, view } from "./edit";
 import * as ops from "./editops";
 import { flush, onEdit, target } from "./clipfx";
 import { appSetting, fin, setFin, type Edits } from "./finish";
-import { changedPaths, goneWords, handOf, keptWords, merged, spot, type Part, withHand } from "./byhand";
+import { changedPaths, handOf, keptWords, merged, removedWords, spot, type Part, withHand } from "./byhand";
 
 const fxOf = (it: TlItem | null | undefined): Record<string, unknown> => {
   const fx = (it as { effects?: unknown } | null | undefined)?.effects;
@@ -119,7 +119,7 @@ export function showKept(e: KeptByHand) {
     by.set(part, [...(by.get(part) ?? []), k]);
   }
   const notes: Kept[] = [...by].map(([part, ks]) => ({ part, text: keptWords(ks), items: [...new Set(ks.map((k) => k.item))] }));
-  if (gone.length) notes.push({ part: "item", text: goneWords(gone), items: gone.map((g) => g.item) });
+  if (gone.length) notes.push({ part: "item", text: removedWords(gone), items: gone.map((g) => g.item) });
   setKept(notes);
 }
 
