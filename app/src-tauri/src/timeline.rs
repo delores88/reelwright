@@ -71,13 +71,15 @@ pub fn watch(app: tauri::AppHandle) {
 /// Emit `timeline-changed` when the film's edit changed outside the app since it was last seen
 /// (the edit before that change is kept as a version, so Undo takes it back), and
 /// `rw-kept-by-hand` when that change touched values the user set by hand: those it changed
-/// unasked are put back, and items holding some that it took away are named (docs/TIMELINE.md
-/// section 2).
+/// unasked are put back, those that couldn't go back without breaking the edit are named with why,
+/// the paths it took off the lists (released) are named, and items holding some that it took away
+/// are named (docs/TIMELINE.md section 2).
 fn notice(app: &tauri::AppHandle, path: &str, film: &Path) {
     if let Some(o) = timeline::outside_change(film) {
         let _ = app.emit("timeline-changed", serde_json::json!({ "path": path, "revision": o.revision }));
         if !o.by_hand.is_empty() {
-            let _ = app.emit("rw-kept-by-hand", serde_json::json!({ "path": path, "kept": o.by_hand.kept, "replaced": o.by_hand.replaced }));
+            let b = &o.by_hand;
+            let _ = app.emit("rw-kept-by-hand", serde_json::json!({ "path": path, "kept": b.kept, "not_kept": b.not_kept, "released": b.released, "replaced": b.replaced }));
         }
     }
 }

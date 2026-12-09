@@ -74,7 +74,7 @@ The Mixer's **Voice** button sets `audio` to `{ "cleanup": 0.35, "highpass": 80,
 | `item.speed` | A clip's speed (its sound keeps its pitch); set it on the clip and its linked sound alike | 0.05..20, 1 is the original (the Edit dock offers 0.25..4) | 1 | Edit: Speed |
 | `item.volume_db` | A sound clip's own level, on top of the Mixer's `gain_db` | dB, -60..24 (the inspector goes -60..12) | 0 | Edit: Volume |
 | `item.muted` | A sound clip is silent; a video clip is left out | `true` / `false` | `false` | Edit: Mute / Unmute; Mixer: Mute (on the sound clip) |
-| `item.out` | Where a clip ends in its source; its length on the edit is `(out - in) / speed` | seconds of the source, after `in` | | Edit: dragging a clip's end |
+| `item.out` | Where a clip ends in its source; its length on the edit is `(out - in) / speed` | seconds of the source, after `in` | | Edit: dragging a clip's end, or a Speed that would run into the next clip (listed with `item.speed`) |
 | `item.duration` | A title's or a picture's length | seconds, more than 0 | | Edit: Length |
 | `item.text` | A title's text | text | | Edit: Text |
 | `item.sub` | A title's second line | text | `""` | Edit: Second line |

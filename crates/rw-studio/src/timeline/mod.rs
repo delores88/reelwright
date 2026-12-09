@@ -423,6 +423,30 @@ pub fn source_ok(source: &str) -> bool {
 /// Check what an editor can't make sense of: numbers, ids, sources, and items that overlap on a
 /// track outside a transition.
 pub fn validate(t: &Timeline) -> Result<()> {
+    check(t, false)
+}
+
+/// [`validate`], its reasons naming items and tracks as the docks show them, for a note in a dock:
+/// a clip or picture by its file's name and a title by its text, each with where it starts on the
+/// edit in the Edit dock's timecode; a track by its name. validate's own name them by id, for the chat.
+pub fn validate_in_dock_words(t: &Timeline) -> Result<()> {
+    check(t, true)
+}
+
+/// An item as the Edit dock shows it: "B.mov at 00:00:03:00", "“Welcome” at 00:00:01:00".
+fn dock_name(item: &Item, rate: Rate) -> String {
+    let file = |source: &str| Path::new(source).file_name().map_or_else(|| source.to_owned(), |n| n.to_string_lossy().into_owned());
+    let name = match item {
+        Item::Clip(c) => file(&c.source),
+        Item::Image(x) => file(&x.source),
+        Item::Title(x) if !x.text.trim().is_empty() => format!("“{}”", x.text.trim()),
+        Item::Title(_) => "a title".to_owned(),
+        Item::Other(_) => return item.id().to_owned(),
+    };
+    format!("{name} at {}", interchange::timecode(rate.frames(item.at()), rate))
+}
+
+fn check(t: &Timeline, docks: bool) -> Result<()> {
     if t.version != 1 {
         return Err(StudioError::new(
             "timeline",
@@ -442,6 +466,7 @@ pub fn validate(t: &Timeline) -> Result<()> {
     }
     let rate = t.rate();
     let frame = rate.seconds(1);
+    let called = |item: &Item| if docks { dock_name(item, rate) } else { item.id().to_owned() };
     let mut tracks = std::collections::HashSet::new();
     let mut items = std::collections::HashSet::new();
     for track in &t.tracks {
@@ -454,37 +479,38 @@ pub fn validate(t: &Timeline) -> Result<()> {
                 return Err(invalid(format!("Two items are called \"{id}\"; each needs its own id.")));
             }
             let finite = |v: f64| v.is_finite();
+            let name = || called(item);
             match item {
                 Item::Clip(c) => {
                     if ![c.src_in, c.out, c.at, c.speed, c.volume_db].into_iter().all(finite) || c.src_in < 0.0 || c.at < 0.0 {
-                        return Err(invalid(format!("Clip {id} has a time that isn't a number of seconds from 0.")));
+                        return Err(invalid(format!("Clip {} has a time that isn't a number of seconds from 0.", name())));
                     }
                     if c.out - c.src_in < frame * 0.5 {
-                        return Err(invalid(format!("Clip {id} ends before it starts: its out must be after its in.")));
+                        return Err(invalid(format!("Clip {} ends before it starts: its out must be after its in.", name())));
                     }
                     if !(0.05..=20.0).contains(&c.speed) {
-                        return Err(invalid(format!("Clip {id} plays at {}x; speed runs from 0.05 to 20.", c.speed)));
+                        return Err(invalid(format!("Clip {} plays at {}x; speed runs from 0.05 to 20.", name(), c.speed)));
                     }
                     if !source_ok(&c.source) {
-                        return Err(invalid(format!("Clip {id}'s source \"{}\" must be a file in the film.", c.source)));
+                        return Err(invalid(format!("Clip {}'s source \"{}\" must be a file in the film.", name(), c.source)));
                     }
                     if let Some(tr) = &c.transition_in
                         && !(tr.duration.is_finite() && tr.duration >= 0.0)
                     {
-                        return Err(invalid(format!("Clip {id}'s transition has no length.")));
+                        return Err(invalid(format!("Clip {}'s transition has no length.", name())));
                     }
                 }
                 Item::Title(x) => {
                     if !(x.at.is_finite() && x.at >= 0.0 && x.duration.is_finite() && x.duration > 0.0) {
-                        return Err(invalid(format!("Title {id} needs a start from 0 and a length.")));
+                        return Err(invalid(format!("Title {} needs a start from 0 and a length.", name())));
                     }
                 }
                 Item::Image(x) => {
                     if !(x.at.is_finite() && x.at >= 0.0 && x.duration.is_finite() && x.duration > 0.0) {
-                        return Err(invalid(format!("Image {id} needs a start from 0 and a length.")));
+                        return Err(invalid(format!("Image {} needs a start from 0 and a length.", name())));
                     }
                     if !source_ok(&x.source) {
-                        return Err(invalid(format!("Image {id}'s source \"{}\" must be a file in the film.", x.source)));
+                        return Err(invalid(format!("Image {}'s source \"{}\" must be a file in the film.", name(), x.source)));
                     }
                 }
                 Item::Other(_) => {}
@@ -505,11 +531,12 @@ pub fn validate(t: &Timeline) -> Result<()> {
                 _ => 0.0,
             };
             if overlap > allowed + frame * 0.5 {
+                let track_name = if docks && !track.name.trim().is_empty() { &track.name } else { &track.id };
                 return Err(invalid(format!(
                     "On track {}, {} overlaps {} by {:.2} s; items on a track only overlap inside a transition.",
-                    track.id,
-                    b.id(),
-                    a.id(),
+                    track_name,
+                    called(b),
+                    called(a),
                     overlap
                 )));
             }
@@ -687,6 +714,10 @@ fn edit_file(film: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(io("Saving the edit"))?;
     std::io::Write::write_all(&mut tmp, bytes).map_err(io("Saving the edit"))?;
     tmp.as_file().sync_all().map_err(io("Saving the edit"))?;
+    #[cfg(test)]
+    if let Some(meanwhile) = tests::WHILE_WRITING.lock().unwrap().remove(film) {
+        meanwhile();
+    }
     Ok(tmp)
 }
 
@@ -800,7 +831,17 @@ pub fn outside_change(film: &Path) -> Option<Outside> {
     };
     keep_before_outside_change(&seen, film, bytes.as_deref());
     let revision = on_disk.as_deref().map(revision_of).unwrap_or_default();
-    remember(&mut seen, film, on_disk);
+    // A file this version can't read (torn, bad JSON the chat fixes a moment later) or that's gone
+    // is no base to compare the next write with: that stays the last edit it could read, so the
+    // user's hand-set values stay protected through it.
+    let readable = |b: Option<&[u8]>| b.is_some_and(|b| parse(b).is_ok());
+    if !readable(on_disk.as_deref()) && readable(before.as_deref()) {
+        let k = seen.get_mut(film).expect("known");
+        k.stamp = stamp(film);
+        k.revision = revision.clone();
+    } else {
+        remember(&mut seen, film, on_disk);
+    }
     Some(Outside { revision, by_hand })
 }
 
@@ -818,21 +859,46 @@ fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Optio
     let (Some(old), Some(mut new)) = (before.and_then(as_json), now.and_then(as_json)) else {
         return Some((as_written, byhand::ByHand::default()));
     };
-    let mut kept = byhand::keep(&old, &mut new);
+    let fits = |v: &Value| match serde_json::from_value::<Timeline>(v.clone()) {
+        Ok(t) => validate_in_dock_words(&t).map_err(|e| e.detail),
+        Err(e) => Err(e.to_string()),
+    };
+    let kept = byhand::keep(&old, &mut new, fits);
     if kept.kept.is_empty() {
         return Some((as_written, kept));
     }
     // Only over the very write that was read: a newer one is looked at next time.
-    if read(film).ok().flatten().as_deref() != now {
+    let still_theirs = || read(film).ok().flatten().as_deref() == now;
+    if !still_theirs() {
         return None;
     }
-    match serde_json::from_value::<Timeline>(new).ok().filter(|t| validate(t).is_ok()).and_then(|t| to_bytes(&t).ok()) {
-        Some(fixed) if write_atomic(film, &fixed).is_ok() => Some((Some(fixed), kept)),
-        _ => {
-            kept.kept.clear();
-            Some((as_written, kept))
+    let written = serde_json::from_value::<Timeline>(new).map_err(|e| e.to_string()).and_then(|t| to_bytes(&t).map_err(|e| e.detail)).and_then(|fixed| {
+        let tmp = edit_file(film, &fixed).map_err(|e| e.detail)?;
+        Ok((fixed, tmp))
+    });
+    match written {
+        Ok((fixed, tmp)) => {
+            // The chat may have written again while the copy was being written (as in save()):
+            // look again just before replacing, so the app's copy never replaces a newer write.
+            if !still_theirs() {
+                return None;
+            }
+            match tmp.persist(file(film)) {
+                Ok(_) => Some((Some(fixed), kept)),
+                Err(e) => Some((as_written, not_written(kept, &e.error.to_string()))),
+            }
         }
+        Err(why) => Some((as_written, not_written(kept, &why))),
     }
+}
+
+/// The values the keeper put back, when the edit with them couldn't be written: none were kept.
+fn not_written(mut by_hand: byhand::ByHand, why: &str) -> byhand::ByHand {
+    let why = format!("Reelwright couldn't write the edit: {why}");
+    for k in std::mem::take(&mut by_hand.kept) {
+        by_hand.not_kept.push(byhand::NotKept { item: k.item, field: k.field, value: k.value, why: why.clone() });
+    }
+    by_hand
 }
 
 /// What a new edit starts from.

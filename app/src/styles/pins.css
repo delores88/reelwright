@@ -16,9 +16,11 @@ label.flog > select { grid-row: 2; grid-column: 1 / -1; max-width: none; }
 .pp-wl .byhand { margin-left: 2px; }
 
 /* What the app kept of the user's when the chat changed it unasked: one quiet line, no card. */
-.kept { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-caption); line-height: var(--lh-caption); }
-.kept .i { flex: none; color: var(--faint); }
-.kept span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kept { display: flex; align-items: flex-start; gap: 6px; min-width: 0; font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.kept .i { flex: none; color: var(--faint); margin-top: 2px; }
+/* Wraps: a value that couldn't go back, or one the chat took over, is read in full, not cut short. */
+.kept span { min-width: 0; overflow-wrap: anywhere; }
 /* In Look and Mixer it stays in sight while the dock scrolls (the dock's own background, no box). */
-.fdock > .kept { position: sticky; top: 0; z-index: 2; margin: -4px -10px 0; padding: 4px 10px; background: var(--surf); }
-.edins > .kept { margin-left: auto; padding-left: var(--sp-3); }
+.kepts { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fdock > .kepts { position: sticky; top: 0; z-index: 2; margin: -4px -10px 0; padding: 4px 10px; background: var(--surf); }
+.edins > .kepts { margin-left: auto; padding-left: var(--sp-3); white-space: normal; }

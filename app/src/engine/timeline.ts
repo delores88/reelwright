@@ -110,11 +110,15 @@ export const timeline = {
   onKept: (handler: (e: KeptByHand) => void): Promise<UnlistenFn> => listen<KeptByHand>("rw-kept-by-hand", (m) => handler(m.payload)),
 };
 
-/** `rw-kept-by-hand`: each value the chat wrote over a path set by hand, which the app kept, and
- * the items with values set by hand that the chat's write took away (a clip with its sound is one). */
+/** `rw-kept-by-hand`: each value the chat wrote over a path set by hand, which the app kept; those
+ * it couldn't put back without breaking the edit (with the engine's reason); the paths the write
+ * took off an item's list (released, with the user's earlier value); and the items with values set
+ * by hand that the chat's write took away (a clip with its sound is one). */
 export interface KeptByHand {
   path: string;
   kept: { item: string; field: string; value: unknown }[];
+  not_kept?: { item: string; field: string; value: unknown; why: string }[];
+  released?: { item: string; field: string; value: unknown; changed: boolean }[];
   replaced?: { item: string; kind: string; fields: string[] }[];
 }
 
