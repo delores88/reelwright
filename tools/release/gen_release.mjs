@@ -805,8 +805,8 @@ const NEWS = {
     "The chat never replaces your footage: when it has to process a file, it writes a new file next to the original. In the Edit inspector, a clip on such a file says Made by the chat from the original, and what it did, and Use the original puts the clip and its sound back on the original file.",
     "Footage you add to a film arrives read-only in its assets folder, so a chat or a tool can't write over it. An original that is deleted or replaced outside Reelwright is listed in the Assets dock with Put back and Let it go. Keeping originals takes no extra disk space while they're in place.",
     "A Codex film chat can hand work to helper agents: a helper the film's chat starts works inside the same turn, its commands show in the chat and its approvals ask you. Work from a session the film's chat didn't start is still refused.",
-    "A long edit renders its sound in batches of 32 clips, so the sound takes about the same memory however many clips the edit has: about 0.1 GB where 600 clips took about 1.5 GB, and in about a third of the time.",
-    "Fixed: on the Edit timeline, a clip at another speed (2x, 1.5x or 3x, for example) could show the source frame after the right one, so a 2x clip's first frame never showed and its picture ran a frame ahead of its sound. Each frame of the edit now shows the clip's frame at that moment.",
+    "A long edit renders its sound in batches of up to 32 clips, so the sound takes about the same memory however many clips the edit has: about 0.1 GB where 600 clips took about 1.5 GB, and in about a third of the time.",
+    "Fixed: on the Edit timeline, a clip at another speed (2x, 1.5x or 3x, for example) from footage at the edit's frame rate could show the source frame after the right one, so a 2x clip's first frame never showed and its picture ran a frame ahead of its sound. Each frame of the edit now shows the clip's frame at that moment.",
   ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
@@ -816,6 +816,7 @@ const KNOWN = {
     "A LUT has to be a .cube file in the film: drop it on the chat, then pick it in Look > LUT. There's no file picker.",
     "The player previews the wheels, curves, tone, white balance, speed and blur boxes. Sharpen, Noise, LUTs, stabilizing and the voice tools are applied only when you save or render. The live grade is drawn by the app, so it's close to the saved picture but not the same pixels.",
     "Blur boxes stay where you put them: they don't follow a face or a plate that moves.",
+    "A blur box that starts or ends partway through a clip can leave the frame at its start or its end unblurred, so a face can show for that one frame. A box for the whole clip covers every frame.",
     "Smooth slow motion works out the frames in between from the movement, so fast movement can smear or wobble.",
     "Stabilize works in 8-bit, the only depth its stabilizer takes, so a stabilized 10-bit clip loses its 10 bits, even in a 10-bit master.",
     "Stems are grouped by the audio tracks' names: tracks named for dialogue, voice or narration, for music, or for effects, foley or ambience go into those stems, and any other track becomes a stem of its own.",
