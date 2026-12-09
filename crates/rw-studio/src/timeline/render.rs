@@ -413,6 +413,10 @@ impl Builder<'_> {
         if let Some(r) = self.ready.get(&c.id) {
             e.ready = r.clone();
         }
+        // Blur boxes reach back a frame of the source's rate (`motion::blur`).
+        if e.ready.fps.is_none() {
+            e.ready.fps = self.media.get(&c.source).and_then(|m| m.fps);
+        }
         if let Some(log) = e.log {
             let lut = match self.luts.get(log.label()) {
                 Some(p) => p.clone(),

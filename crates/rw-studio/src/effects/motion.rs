@@ -62,8 +62,17 @@ impl Motion {
 
 /// The blur boxes as one chain (each box is cut out, blurred and laid back over its place).
 /// `offset` is where the saved part starts on the clip (Finish's In), so box times line up;
-/// `tag` keeps the boxes' link names apart from anything else in the same filter graph.
-pub fn blur(boxes: &[BlurBox], offset: f64, tag: &str) -> Option<String> {
+/// `fps` is the source's frame rate; `tag` keeps the boxes' link names apart from anything else
+/// in the same filter graph.
+///
+/// A box blurs every source frame on screen while it is, at any speed: the frame showing at its
+/// start began up to a frame before it (a box set at a sped clip's edit frame falls between two
+/// source frames), so a box reaches a frame (1/`fps`) back, less half a millisecond, so the
+/// frame that ends where it starts stays out; its end reaches 2 ms on, for timestamps that are
+/// only so exact (Matroska's are whole milliseconds; Finish seeks to the millisecond). Without
+/// the rate, a frame is taken as a 24 fps one, which can only blur more.
+pub fn blur(boxes: &[BlurBox], offset: f64, fps: Option<f64>, tag: &str) -> Option<String> {
+    let frame = 1.0 / fps.filter(|f| f.is_finite() && *f >= 1.0 && *f <= 1000.0).unwrap_or(24.0);
     let mut g = Vec::new();
     for (i, b) in boxes.iter().enumerate() {
         if ![b.x, b.y, b.w, b.h, b.start, b.end, b.strength].iter().all(|v| v.is_finite()) {
@@ -73,7 +82,7 @@ pub fn blur(boxes: &[BlurBox], offset: f64, tag: &str) -> Option<String> {
         let (x, y) = (b.x.clamp(0.0, 1.0 - w), b.y.clamp(0.0, 1.0 - h));
         let r = num(0.3 + 0.7 * b.strength.clamp(0.0, 1.0));
         let t = format!("{tag}{i}");
-        let enable = if b.end > b.start + 1e-3 { format!(":enable='between(t,{},{})'", num((b.start - offset).max(0.0)), num(b.end - offset)) } else { String::new() };
+        let enable = if b.end > b.start + 1e-3 { format!(":enable='between(t,{},{})'", num(b.start - offset - frame + 0.0005), num(b.end - offset + 0.002)) } else { String::new() };
         g.push(format!(
             "split[{t}a][{t}b];[{t}b]crop=w='max(16,iw*{w})':h='max(16,ih*{h})':x='iw*{x}':y='ih*{y}',boxblur=lr='max(1,(min(w,h)/2-1)*{r})':lp=3:cr='max(1,(min(cw,ch)/2-1)*{r})':cp=3[{t}c];[{t}a][{t}c]overlay=x='W*{x}':y='H*{y}'{enable}",
             w = num(w),
@@ -148,7 +157,7 @@ mod tests {
         let m = Motion::default();
         assert!(!m.changed());
         assert_eq!(m.factor(), 1.0);
-        assert_eq!(blur(&m.blur, 0.0, "b"), None);
+        assert_eq!(blur(&m.blur, 0.0, None, "b"), None);
         assert_eq!(stabilize(0.0, None), None);
         assert_eq!(retime(&m, Some(30.0)), None);
         assert_eq!(serde_json::from_str::<Motion>("{}").unwrap(), m);
@@ -158,16 +167,18 @@ mod tests {
     #[test]
     fn a_blur_box_for_a_while() {
         let b = BlurBox { x: 0.1, y: 0.2, w: 0.3, h: 0.25, start: 3.0, end: 5.5, strength: 1.0 };
-        let f = blur(std::slice::from_ref(&b), 1.0, "rwb").unwrap();
+        // From a frame (1/30 s) before its start, less half a millisecond, to 2 ms after its end.
+        let f = blur(std::slice::from_ref(&b), 1.0, Some(30.0), "rwb").unwrap();
         assert_eq!(
             f,
-            "split[rwb0a][rwb0b];[rwb0b]crop=w='max(16,iw*0.3)':h='max(16,ih*0.25)':x='iw*0.1':y='ih*0.2',boxblur=lr='max(1,(min(w,h)/2-1)*1)':lp=3:cr='max(1,(min(cw,ch)/2-1)*1)':cp=3[rwb0c];[rwb0a][rwb0c]overlay=x='W*0.1':y='H*0.2':enable='between(t,2,4.5)'"
+            "split[rwb0a][rwb0b];[rwb0b]crop=w='max(16,iw*0.3)':h='max(16,ih*0.25)':x='iw*0.1':y='ih*0.2',boxblur=lr='max(1,(min(w,h)/2-1)*1)':lp=3:cr='max(1,(min(cw,ch)/2-1)*1)':cp=3[rwb0c];[rwb0a][rwb0c]overlay=x='W*0.1':y='H*0.2':enable='between(t,1.9672,4.502)'"
         );
         // Two boxes chain on; a box off the edge is pulled back in; no end means the whole clip.
-        let two = blur(&[b, BlurBox { x: 0.95, w: 0.2, end: 0.0, strength: 0.0, ..Default::default() }], 0.0, "t").unwrap();
-        assert!(two.contains("overlay=x='W*0.1':y='H*0.2':enable='between(t,3,5.5)',split[t1a][t1b];[t1b]crop=w='max(16,iw*0.2)'"), "{two}");
+        // Without the rate, a frame is a 24 fps one.
+        let two = blur(&[b, BlurBox { x: 0.95, w: 0.2, end: 0.0, strength: 0.0, ..Default::default() }], 0.0, None, "t").unwrap();
+        assert!(two.contains("overlay=x='W*0.1':y='H*0.2':enable='between(t,2.9588,5.502)',split[t1a][t1b];[t1b]crop=w='max(16,iw*0.2)'"), "{two}");
         assert!(two.contains("x='iw*0.8'") && two.contains("*0.3)':lp=3") && two.ends_with("overlay=x='W*0.8':y='H*0.4'"), "{two}");
-        assert_eq!(blur(&[BlurBox { x: f64::NAN, ..Default::default() }], 0.0, "t"), None);
+        assert_eq!(blur(&[BlurBox { x: f64::NAN, ..Default::default() }], 0.0, Some(30.0), "t"), None);
     }
 
     #[test]

@@ -332,7 +332,7 @@ pub(crate) fn video_filter(e: &Edits) -> Option<String> {
     // 0.8.0 (rw_studio::effects): color, then the blur boxes (on what the user drew them
     // over), then stabilizing. A speed change is Finish's own and comes in `arguments`.
     f.extend(crate::effects::color::filter(&e.color, e.ready.look_lut.as_deref()));
-    f.extend(crate::effects::motion::blur(&e.motion.blur, e.start.unwrap_or(0.0), &blur_tag()));
+    f.extend(crate::effects::motion::blur(&e.motion.blur, e.start.unwrap_or(0.0), e.ready.fps, &blur_tag()));
     f.extend(crate::effects::motion::stabilize(e.motion.stabilize, e.ready.transforms.as_deref()));
     (!f.is_empty()).then(|| f.join(","))
 }
@@ -586,7 +586,9 @@ pub fn prepare_frames(ffmpeg: &Path, film: &Path, input: &Path, p: &Probe, e: &m
         None => None,
     };
     let retimed = (e.motion.factor() - 1.0).abs() > 1e-3;
-    if retimed && e.ready.fps.is_none() {
+    // A blur box for a while reaches back a frame, so it needs the rate too.
+    let timed_blur = e.motion.blur.iter().any(|b| b.end > b.start + 1e-3);
+    if (retimed || timed_blur) && e.ready.fps.is_none() {
         let out = command(ffmpeg).arg("-hide_banner").arg("-i").arg(input).stdin(Stdio::null()).output();
         e.ready.fps = out.ok().and_then(|o| crate::effects::parse_fps(&String::from_utf8_lossy(&o.stderr)));
     }
@@ -827,7 +829,8 @@ At least one output file must be specified
         let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &e, &p, &[]).unwrap().join(" ");
         let at = |s: &str| a.find(s).unwrap_or_else(|| panic!("{s} missing: {a}"));
         assert!(at("colorchannelmixer=rr=1.0600") < at("curves=interp=pchip") && at("curves=") < at("split[rwblur") && at("split[rwblur") < at("deshake"), "{a}");
-        assert!(a.contains("enable='between(t,1,2)'"), "{a}");
+        // From a frame before the box (a 24 fps one: the rate isn't known here) to 2 ms after it.
+        assert!(a.contains("enable='between(t,0.9588,2.002)'"), "{a}");
         // The voice tools come before the level, the fades and the leveller.
         let v = Edits { gain_db: -2.0, loudness: Some(-16.0), audio: Audio::voice(), ..Default::default() };
         let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &v, &p, &[]).unwrap().join(" ");

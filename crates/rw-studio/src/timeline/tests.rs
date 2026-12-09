@@ -1035,8 +1035,9 @@ fn clip_effects_render_with_what_prepare_found() {
         "{f}"
     );
     assert!(!f.contains("setpts=PTS/3") && !f.contains("minterpolate"), "{f}");
-    // The blur box counts from A's in point: 3-4 s of the source is 0.998-1.998 s of the clip.
-    assert!(f.contains("enable='between(t,0.998,1.998)'"), "{f}");
+    // The blur box counts from A's in point: 3-4 s of the source is 0.998-1.998 s of the clip,
+    // from a frame of A's 29.97 fps before it to 2 ms after it.
+    assert!(f.contains("enable='between(t,0.9651,2)'"), "{f}");
     // A window that starts 20 frames into stabilized C still reads C from its in point, so
     // vid.stab gets every frame it would whole and its one measurement lines up; the window
     // shows C from frame 20 (0.667333 s on the edit's grid).
