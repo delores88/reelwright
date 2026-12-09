@@ -934,6 +934,86 @@ mod by_hand_cases {
         assert_eq!((c2["effects"]["exposure"].clone(), c2["effects"][byhand::BY_HAND].clone()), (json!(0.2), json!(["exposure"])));
     }
 
+    /// The chat changes c2's Exposure to 0.9 and its Contrast to 0.3, keeping c2's list or leaving
+    /// it out, while another program holds the edit: the user's Exposure 0.2 is owed. Then it's let
+    /// go, and the docks read the chat's write.
+    #[cfg(windows)]
+    fn owed_after_a_held_chat_write(list_kept: bool) -> (Film, Value) {
+        let f = Film::new(&base());
+        let start = f.disk();
+        f.chat_edits(None, |v| {
+            let e = &mut v["tracks"][0]["items"][1]["effects"];
+            e["exposure"] = json!(0.9);
+            e["contrast"] = json!(0.3);
+            if !list_kept {
+                e.as_object_mut().unwrap().remove(byhand::BY_HAND);
+            }
+        });
+        let held = crate::replace::tests::hold(&f.dir().join(FILE));
+        let o = outside_change(f.dir()).expect("said");
+        assert!(!o.by_hand.not_kept.is_empty(), "{:?}", o.by_hand);
+        drop(held);
+        (f, start)
+    }
+    /// A dock change on c2's warmth, listed as byhand.ts lists it, saved over `revision`.
+    fn warmth_by_hand(f: &Film, mine: &mut Value, revision: &str, warmth: f64) -> String {
+        let e = &mut mine["tracks"][0]["items"][1]["effects"];
+        e["warmth"] = json!(warmth);
+        let mut list: Vec<String> = e.get(byhand::BY_HAND).and_then(Value::as_array).map(|l| l.iter().filter_map(|p| p.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+        if !list.iter().any(|p| p == "warmth") {
+            list.push("warmth".into());
+            list.sort();
+        }
+        e[byhand::BY_HAND] = json!(list);
+        save(f.dir(), &serde_json::from_value(mine.clone()).unwrap(), revision).unwrap().revision
+    }
+
+    /// 0.9.1, G1: after a held chat write, the user changes c2's warmth in a dock. Undo takes back
+    /// that save and brings back the chat's write with the user's Exposure put back, listed, and
+    /// nothing owed (before: the chat's 0.9, still listed, nothing owed); the chat's Contrast stays.
+    /// Undo again takes back the chat's write. With the chat's list kept and left out.
+    #[cfg(windows)]
+    #[test]
+    fn undo_after_a_save_while_a_put_back_is_owed_brings_back_the_users_values() {
+        for list_kept in [true, false] {
+            let (f, start) = owed_after_a_held_chat_write(list_kept);
+            let opened = load(f.dir()).unwrap();
+            let mut mine = serde_json::to_value(opened.timeline.unwrap()).unwrap();
+            warmth_by_hand(&f, &mut mine, &opened.revision, 0.1);
+            undo(f.dir()).unwrap();
+            let c2 = item(&f.disk(), 1).clone();
+            let fx = &c2["effects"];
+            assert_eq!((fx["exposure"].clone(), fx["contrast"].clone()), (json!(0.2), json!(0.3)), "list kept: {list_kept}: {fx}");
+            assert_eq!(fx[byhand::BY_HAND], json!(["audio.cleanup", "exposure"]), "list kept: {list_kept}");
+            assert!(fx.get("warmth").is_none_or(Value::is_null), "the save wasn't undone: {fx}");
+            assert!(outside_change(f.dir()).is_none(), "list kept: {list_kept}: still owed after Undo");
+            undo(f.dir()).unwrap();
+            assert_eq!(item(&f.disk(), 1), item(&start, 1), "list kept: {list_kept}: Undo again");
+        }
+    }
+
+    /// 0.9.1, G3: a dock change saved while the user's values are owed, then the app's same copy
+    /// saved again before the next look: the second save writes nothing and leaves them owed, so the
+    /// next look puts them back (before: forgotten, and the chat's 0.9 stayed). With the chat's list
+    /// left out, the owed paths the docks couldn't show go on the second save too, so it's the same.
+    #[cfg(windows)]
+    #[test]
+    fn an_identical_save_while_a_put_back_is_owed_keeps_it_owed() {
+        for list_kept in [true, false] {
+            let (f, _) = owed_after_a_held_chat_write(list_kept);
+            let opened = load(f.dir()).unwrap();
+            let mut mine = serde_json::to_value(opened.timeline.unwrap()).unwrap();
+            let revision = warmth_by_hand(&f, &mut mine, &opened.revision, 0.1);
+            let again = save(f.dir(), &serde_json::from_value(mine).unwrap(), &revision).unwrap();
+            assert_eq!(again.revision, revision, "list kept: {list_kept}: the identical save wrote");
+            let o = outside_change(f.dir()).expect("still owed");
+            assert!(o.by_hand.kept.iter().any(|k| k.item == "c2" && k.field == "exposure"), "list kept: {list_kept}: {:?}", o.by_hand);
+            assert!(o.by_hand.released.is_empty(), "{:?}", o.by_hand.released);
+            let c2 = item(&f.disk(), 1).clone();
+            assert_eq!((c2["effects"]["exposure"].clone(), c2["effects"]["contrast"].clone()), (json!(0.2), json!(0.3)), "list kept: {list_kept}");
+        }
+    }
+
     type Writer = std::sync::Arc<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>>;
 
     /// The chat's next write as the reviewer's holding writer makes it (contrast 0.77 on c2): it
@@ -1021,13 +1101,16 @@ mod by_hand_cases {
         assert_eq!(item(&now, 1)["effects"]["audio"]["cleanup"], json!(0.7), "the user's save was undone");
         assert_eq!(item(&now, 0)["effects"]["warmth"], json!(0.1));
         assert!(outside_change(f.dir()).is_none(), "looked at again");
-        // Undo takes back the save (to the chat's write it was made from), then the chat's write;
-        // never to an edit that wasn't there.
-        let c2 = |o: Opened| serde_json::to_value(o.timeline.unwrap()).unwrap()["tracks"][0]["items"][1]["effects"].clone();
-        let fx = c2(undo(f.dir()).unwrap());
-        assert_eq!((fx["exposure"].clone(), fx["audio"]["cleanup"].clone()), (json!(0.9), json!(0.35)));
-        let fx = c2(undo(f.dir()).unwrap());
+        // Undo takes back the save, to the chat's write it was made from with the user's values
+        // put back (0.9.1, G1: not the chat's 0.9 and 0.35, still listed and owed to nothing). That
+        // is the edit from before the chat's write (the chat changed only values put back), so it's
+        // the one step: no Undo that changes nothing.
+        let opened = undo(f.dir()).unwrap();
+        let v = serde_json::to_value(opened.timeline.unwrap()).unwrap();
+        let fx = &v["tracks"][0]["items"][1]["effects"];
         assert_eq!((fx["exposure"].clone(), fx["audio"]["cleanup"].clone()), (json!(0.2), json!(1)));
+        assert!(v["tracks"][0]["items"][0]["effects"]["warmth"].is_null(), "the save wasn't undone");
+        assert!(!opened.can_undo, "an Undo step that changes nothing");
     }
 
     /// Finding 1. The chat speeds c1 up to 1x and closes the gap (c2 moves up to 2 s), and sets
