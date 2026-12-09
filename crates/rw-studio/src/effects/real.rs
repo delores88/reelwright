@@ -662,6 +662,106 @@ fn a_blur_box_hides_its_part_for_its_time() {
     assert!(outside > 0.8, "outside the box changed: {outside:.2}");
 }
 
+/// One clip of `source` on V1 of a 29.97 fps edit, `src_len` seconds of it from `src_in` at
+/// `speed`, with these effects.
+fn one_clip_edit(source: &str, src_in: f64, src_len: f64, speed: f64, fx: serde_json::Value) -> crate::timeline::Timeline {
+    let t = serde_json::json!({
+        "version": 1, "fps": 29.97, "width": 320, "height": 180, "sample_rate": 48000,
+        "tracks": [{ "id": "V1", "kind": "video", "name": "V1", "muted": false, "locked": false, "items": [{
+            "id": "v0", "kind": "clip", "source": source, "in": src_in, "out": src_in + src_len, "at": 0.0, "speed": speed,
+            "volume_db": 0, "muted": false, "link": null, "transition_in": null, "effects": fx,
+        }] }],
+        "markers": [],
+    });
+    crate::timeline::parse(serde_json::to_vec(&t).unwrap().as_slice()).unwrap()
+}
+
+/// A blur box set from edit frame 5 to edit frame 12 of a clip, as the dock sets it (the source
+/// time under the playhead: in + edit time x speed), blurs every one of those frames, whatever
+/// source frame each shows, and nothing more than one frame either side: on a timeline clip at
+/// 1x, 1.5x and 2x from 29.97 fps sources (MP4, exact timestamps; Matroska, whole milliseconds)
+/// and from 25 and 60 fps ones, and in a Finish save at 1x and 2x. The box is face-sized (a
+/// quarter of the width by 0.4 of the height) over a fine checker, flat where blurred; the left
+/// half is 8 x the frame's number, printed to show which source frame each edit frame is.
+#[test]
+#[ignore]
+fn blur_boxes_cover_every_frame_on_screen_while_they_are() {
+    use crate::timeline::render::{self as tl, Quality};
+    let (w, h) = (320usize, 180usize);
+    let edit = |k: i64| k as f64 * 1001.0 / 30000.0;
+    let (frames, n, m) = (20i64, 5i64, 12i64);
+    // (blurred, source frame) of each frame of a picture.
+    let read = |file: &Path| -> Vec<(bool, i64)> {
+        grey_frames(file, w, h)
+            .iter()
+            .map(|f| {
+                let left = (20..160).flat_map(|y| (20..140).map(move |x| (y, x))).map(|(y, x)| f[y * w + x] as f64).sum::<f64>() / (140.0 * 120.0);
+                let right: Vec<f64> = (66..114).flat_map(|y| (204..260).map(move |x| (y, x))).map(|(y, x)| f[y * w + x] as f64).collect();
+                let mean = right.iter().sum::<f64>() / right.len() as f64;
+                let sd = (right.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / right.len() as f64).sqrt();
+                (sd < 40.0, ((left / 8.0).round() as i64) % 32)
+            })
+            .collect()
+    };
+    let mut wrong = Vec::new();
+    let check = |wrong: &mut Vec<String>, what: String, got: &[(bool, i64)]| {
+        let line: String = got.iter().map(|(b, id)| format!("{id}{} ", if *b { "*" } else { "" })).collect();
+        println!("{what} (box on frames {n}-{m}; * blurred): {line}");
+        for (k, (blurred, _)) in got.iter().enumerate() {
+            let k = k as i64;
+            if (n..=m).contains(&k) && !blurred {
+                wrong.push(format!("{what}: frame {k} shows through"));
+            }
+            if (k < n - 1 || k > m + 1) && *blurred {
+                wrong.push(format!("{what}: frame {k} blurred, outside the box"));
+            }
+        }
+    };
+    for (name, rate, fps, codec) in [
+        ("n.mkv", "30000/1001", 30000.0 / 1001.0, &["-c:v", "ffv1"][..]),
+        ("n.mp4", "30000/1001", 30000.0 / 1001.0, &["-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]),
+        ("n25.mkv", "25", 25.0, &["-c:v", "ffv1"]),
+        ("n60.mp4", "60", 60.0, &["-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]),
+    ] {
+        let numbered = format!("color=c=black:s=320x180:r={rate}:d=20,format=gray,geq=lum='if(lt(X,160),mod(N*8,256),if(mod(floor(X/2)+floor(Y/2),2),220,30))'");
+        let mut make = vec!["-f", "lavfi", "-i", &numbered];
+        make.extend(codec);
+        let (film, clip) = film_with(name, &make);
+        let src_in = 40.0 / fps;
+        for speed in [1.0, 1.5, 2.0] {
+            let b = serde_json::json!({ "x": 0.6, "y": 0.3, "w": 0.25, "h": 0.4, "start": src_in + edit(n) * speed, "end": src_in + edit(m) * speed, "strength": 1.0 });
+            let t = one_clip_edit(&format!("assets/{name}"), src_in, edit(frames) * speed, speed, serde_json::json!({ "motion": { "blur": [b] } }));
+            let rel = tl::render(&ff(), film.path(), &t, Quality::Final, finish::Format::H264, |_| {}).unwrap();
+            let got = read(&film.path().join(&rel));
+            assert_eq!(got.len() as i64, frames, "{name} {speed}x");
+            check(&mut wrong, format!("timeline {name} {speed}x"), &got);
+            std::fs::remove_file(film.path().join(rel)).unwrap();
+        }
+        if fps < 29.0 || fps > 31.0 {
+            continue;
+        }
+        // Finish: the box on the source's frames 45 to 52 of a save from frame 40. Every frame of the
+        // save that shows one of those is blurred, and none that shows a frame further than one away.
+        for speed in [1.0, 2.0] {
+            let b = BlurBox { x: 0.6, y: 0.3, w: 0.25, h: 0.4, start: (40 + n) as f64 / fps, end: (40 + m) as f64 / fps, strength: 1.0 };
+            let e = Edits { start: Some(src_in), end: Some(src_in + 30.0 / fps), motion: Motion { speed, blur: vec![b], ..Default::default() }, ..Default::default() };
+            let got = read(&save(film.path(), &clip, &e));
+            let line: String = got.iter().map(|(b, id)| format!("{id}{} ", if *b { "*" } else { "" })).collect();
+            println!("Finish {name} {speed}x (box on source frames {}-{}; * blurred): {line}", 40 + n, 40 + m);
+            for (k, (blurred, id)) in got.iter().enumerate() {
+                let shows = 40 + (id - 8).rem_euclid(32);
+                if (40 + n..=40 + m).contains(&shows) && !blurred {
+                    wrong.push(format!("Finish {name} {speed}x: frame {k} (source frame {shows}) shows through"));
+                }
+                if (shows < 40 + n - 1 || shows > 40 + m + 1) && *blurred {
+                    wrong.push(format!("Finish {name} {speed}x: frame {k} (source frame {shows}) blurred, outside the box"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
 #[test]
 #[ignore]
 fn the_graphics_card_encodes_when_it_can() {
