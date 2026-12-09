@@ -661,10 +661,16 @@ pub fn load(film: &Path) -> Result<Opened> {
     Ok(Opened { timeline, revision, can_undo: can_undo(film) })
 }
 
-/// Whether Undo has an earlier edit to put back: a kept version this Reelwright can read. Undo sets
-/// any other aside and goes on to the next, so a version it can't read is no step back.
+/// Whether Undo has a step to take, judged as Undo goes, newest kept version first. One this
+/// Reelwright can read is a step back. One it can't make sense of (Undo sets it aside) or that has
+/// gone is none, and the look goes on. One that is there but can't be opened (another program has
+/// it open) stops Undo, which says so rather than skip it: that counts too, so Undo is offered and
+/// Ctrl+Z says why instead of "Nothing to undo".
 pub fn can_undo(film: &Path) -> bool {
-    versions(film).iter().rev().any(|(_, f)| std::fs::read(f).is_ok_and(|b| parse(&b).is_ok()))
+    versions(film).iter().rev().any(|(_, f)| match std::fs::read(f) {
+        Ok(b) => parse(&b).is_ok(),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    })
 }
 
 /// The saved earlier versions, oldest first: (n, file).
@@ -783,7 +789,9 @@ pub fn undo(film: &Path) -> Result<Opened> {
         let bytes = match std::fs::read(&newest) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(StudioError::io("Reading the earlier edit", &e)),
+            // There, but not to be opened now: Undo stops and says so. Skipping it would put back an
+            // older edit, and this one would come back after that once it could be opened.
+            Err(e) => return Err(cant_open_version(n, &e)),
         };
         match parse(&bytes) {
             Ok(t) => break (newest, bytes, t),
@@ -795,6 +803,24 @@ pub fn undo(film: &Path) -> Result<Opened> {
     remember(&mut seen, film, Some(bytes));
     std::fs::remove_file(&newest).map_err(io("Tidying the earlier edit"))?;
     Ok(Opened { timeline: Some(timeline), revision, can_undo: can_undo(film) })
+}
+
+/// Undo's answer when the newest kept version is there but can't be opened.
+fn cant_open_version(n: u64, e: &std::io::Error) -> StudioError {
+    // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION: another program has the file open.
+    let why = if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)) {
+        "another program has it open"
+    } else if e.kind() == std::io::ErrorKind::PermissionDenied {
+        "Windows did not allow reading it"
+    } else {
+        "the disk reported a problem reading it"
+    };
+    StudioError::new(
+        "timeline",
+        "Undo can't open the earlier edit",
+        format!("The earlier edit (edit\\.versions\\timeline-{n}.json) is there, but {why}."),
+        "If another program has it open, close it, then press Undo again. Undo doesn't skip it, so your edits stay in order.",
+    )
 }
 
 /// For the watcher: the new revision when someone other than this process (the chat) wrote the

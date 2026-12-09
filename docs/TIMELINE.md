@@ -51,10 +51,10 @@ All take `path` (the film, as the Library gives it) and return `StudioError` on 
 | `timeline_render` | `path, quality` (`"preview"` 960 px veryfast, or `"final"`), `format` (Finish's `Format`), `gpu` (optional, default false: save a final on the graphics card) | the output path, film-relative; progress as `timeline-progress { pct }` |
 | `timeline_export` | `path, to` (`"otio"`, `"fcpxml"`, `"xml"` for Premiere's FCP7 XML, `"edl"`) | the written file, film-relative, in `out/` |
 | `timeline_import` | `path, file` (`.otio`, `.fcpxml`, `.xml`, `.edl` in the film) | `{ timeline, revision, can_undo }` |
-| `timeline_undo` | `path` | `{ timeline, revision, can_undo }` from the newest version; refused with "Nothing to undo" when there is none |
+| `timeline_undo` | `path` | `{ timeline, revision, can_undo }` from the newest version; refused with "Nothing to undo" when there is none, and with "Undo can't open the earlier edit" when the newest is there but can't be opened (Undo doesn't skip it) |
 | `transcript_words` | `path, source` | `[{ "w": "word", "s": start, "e": end }]` for a clip, from the asset index's transcript |
 
-`revision` is the SHA-256 of the file, so the same edit always has the same revision. `can_undo` (also in `transcript_cut`'s answer) says whether Undo has an earlier edit to put back now: a kept version in `edit/.versions` that this Reelwright can read. A film's first edit, the Studio's or the chat's, has none. The Edit dock offers Undo only when the last answer said so, and reads the edit again when Undo is refused.
+`revision` is the SHA-256 of the file, so the same edit always has the same revision. `can_undo` (also in `transcript_cut`'s answer) says whether Undo has an earlier edit to put back now: a kept version in `edit/.versions` that this Reelwright can read, or one that is there but can't be opened (another program has it open), where Undo stops and says so rather than skip it. A film's first edit, the Studio's or the chat's, has none. The Edit dock offers Undo only when the last answer said so, and reads the edit again when Undo is refused.
 
 A new edit from clips or assets names its audio tracks by what is on them, so a stems export finds dialogue, music and effects. The ids stay `A1`, `A2`, ...
 - `A1` holds the clips' own sound: **Dialogue**.
