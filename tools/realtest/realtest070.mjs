@@ -44,6 +44,8 @@
 //                                   the checks on the film's files are skipped
 //   --size <WxH>                    the window for --preview (default 1600x1000); the installed
 //                                   app opens at 1200x660, its least size is 960x600
+//   --theme <dark|light>            the theme for --preview (default: the app's first-run dark); the
+//                                   installed app keeps the one it has
 //   --skip <step>                   skip a step by its number or a word of its name; repeatable
 //   RW_PLAYWRIGHT                   a node_modules folder that holds playwright
 //   RW_BROWSER                      the browser channel for --preview (default msedge)
@@ -57,14 +59,14 @@ import { checkClipStartsAt, checkExportLinks, checkFrameCount, checkPeakMemory, 
 /* ------------------------------------------------------------ arguments */
 
 function usage(problem) {
-  console.error(`realtest070: ${problem}\nUsage: node tools/realtest/realtest070.mjs <screenshots folder> [--ffmpeg <path>] [--cdp <url>] [--app-pid <id>] [--preview <url> [--size <WxH>]] [--skip <step>]...`);
+  console.error(`realtest070: ${problem}\nUsage: node tools/realtest/realtest070.mjs <screenshots folder> [--ffmpeg <path>] [--cdp <url>] [--app-pid <id>] [--preview <url> [--size <WxH>] [--theme <dark|light>]] [--skip <step>]...`);
   process.exit(2);
 }
 const flags = { skip: [] };
 const rest = [];
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
-  if (["--ffmpeg", "--cdp", "--app-pid", "--preview", "--skip", "--size"].includes(a)) {
+  if (["--ffmpeg", "--cdp", "--app-pid", "--preview", "--skip", "--size", "--theme"].includes(a)) {
     const v = process.argv[++i];
     if (v === undefined) usage(`${a} needs a value`);
     if (a === "--skip") flags.skip.push(v.toLowerCase());
@@ -81,6 +83,8 @@ const REAL = !PREVIEW;
 if (REAL && flags.size) usage("--size is for --preview; the installed app keeps its own window");
 const SIZE = /^(\d+)x(\d+)$/.exec(flags.size ?? "1600x1000");
 if (!SIZE) usage(`--size wants WxH, such as 1200x660, not ${flags.size}`);
+if (REAL && flags.theme) usage("--theme is for --preview; the installed app keeps its own theme");
+if (flags.theme && !["dark", "light"].includes(flags.theme)) usage(`--theme is dark or light, not ${flags.theme}`);
 fs.mkdirSync(SHOTS, { recursive: true });
 
 const pw = process.env.RW_PLAYWRIGHT ? createRequire(path.join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
@@ -306,11 +310,12 @@ await step("connect to the app", async () => {
     assert(page, "connected, but the app has no window");
   } else {
     browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
-    // No theme saved, as on a first run: the app opens dark. The window is --size's (default 1600x1000).
+    // No theme saved, as on a first run (the app opens dark), unless --theme names one. The window is
+    // --size's (default 1600x1000).
     const ctx = await browser.newContext({ viewport: { width: Number(SIZE[1]), height: Number(SIZE[2]) } });
-    await ctx.addInitScript(() => {
-      localStorage.setItem("reelwright.window.v1", JSON.stringify({ view: "library", mode: "auto", onboarded: true }));
-    });
+    await ctx.addInitScript((theme) => {
+      localStorage.setItem("reelwright.window.v1", JSON.stringify({ view: "library", mode: "auto", onboarded: true, ...(theme ? { theme } : {}) }));
+    }, flags.theme ?? null);
     // The preview's engine shows every shot as /preview-clip.mp4, which app/public doesn't carry
     // (git-ignored), and the server answers its page instead: no shot would have a length, so the
     // Edit dock would find no spare footage for the dissolve. Serve the committed 12 s copy, as
