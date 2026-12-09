@@ -322,6 +322,13 @@ mod tests {
     /// Writers are serialized by one lock and each keeps the others' keys:
     /// many writers at once (separate lock handles, as separate Reelwright
     /// windows have) lose nothing, and a writer waits while the lock is held.
+    ///
+    /// The lock isn't fair: a writer that has just let it go usually takes it
+    /// again first, so the last writer can wait for most of the others' 160
+    /// saves. On a busy PC that is longer than `LOCK_WAIT`, and its save is
+    /// refused as busy. A refusal writes nothing, so the writer saves again;
+    /// only a lost key fails this test, or a writer still refused after a
+    /// minute.
     #[test]
     fn settings_writers_are_serialized_and_keep_each_others_keys() {
         let dir = tempfile::tempdir().unwrap();
@@ -332,12 +339,18 @@ mod tests {
             .map(|w| {
                 let settings = settings.clone();
                 std::thread::spawn(move || {
+                    let until = Instant::now() + Duration::from_secs(60);
                     for i in 0..20 {
-                        edit_settings(&settings, |m| {
-                            m.insert(format!("writer{w}"), Value::from(i));
-                            Ok(())
-                        })
-                        .unwrap();
+                        loop {
+                            match edit_settings(&settings, |m| {
+                                m.insert(format!("writer{w}"), Value::from(i));
+                                Ok(())
+                            }) {
+                                Ok(()) => break,
+                                Err(e) if e.kind == "busy" && Instant::now() < until => continue,
+                                Err(e) => panic!("writer{w} could not save: {} ({})", e.title, e.detail),
+                            }
+                        }
                     }
                 })
             })
