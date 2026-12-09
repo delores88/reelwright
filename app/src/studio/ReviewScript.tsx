@@ -58,7 +58,7 @@ function Line(props: { scene: ReviewScene; line: ReviewLine }) {
           onClick={() => {
             if (review.data?.gate.state === "draft") return tell("This is the writer's first draft. Approve it, or ask the Director for changes.");
             if (!props.line.id) return tell("Lines can be changed once the film has been made once; it stops for review before voicing.");
-            if (jobFor(film.path)) return tell("The film is being made right now. Stop it in the Jobs dock to change a line.");
+            if (jobFor(film.path)) return tell("The film is being made right now. Stop it in the Jobs panel to change a line.");
             setReview("editing", props.line.id);
           }}
         >

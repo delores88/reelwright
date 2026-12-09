@@ -109,7 +109,7 @@ export default function Studio() {
             </div>
           </Show>
           <Show when={rowDocks().length}>
-            <Gutter dir="h" onDrag={(dy) => setUi("rowHeight", (h) => Math.max(150, Math.min(460, h - dy)))} title="Drag to resize the docks" />
+            <Gutter dir="h" onDrag={(dy) => setUi("rowHeight", (h) => Math.max(150, Math.min(460, h - dy)))} title="Drag to resize the panels" />
             {/* The row keeps the height the user dragged it to, but on a short window (Manual at the 600 px minimum)
                 it gives way first, so the player keeps about 200 px of picture; it never goes under 150 px. */}
             <div class="dockrow" style={{ height: `min(${ui.rowHeight}px, max(150px, calc(100vh - 450px)))` }}>

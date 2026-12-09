@@ -219,8 +219,8 @@ export function TranscriptDock(props: { width: number }) {
             >
               <Show when={film.path} fallback={<div class="aempty faint">Open a film to edit its words.</div>}>
                 <Show when={!tx.error} fallback={<Problem title={tx.error!.title} detail={tx.error!.detail} fix={tx.error!.fix} />}>
-                  <Show when={!tx.loaded || tx.timeline} fallback={<div class="aempty faint">This film has no edit yet. Start one in the Edit dock; the words of the clip you select show here.</div>}>
-                    <Show when={targetId()} fallback={<div class="aempty faint">{tx.loaded ? "Select a clip in the Edit dock, or move the playhead onto one, to see its words." : "Reading the edit…"}</div>}>
+                  <Show when={!tx.loaded || tx.timeline} fallback={<div class="aempty faint">This film has no edit yet. Start one on the Edit timeline; the words of the clip you select show here.</div>}>
+                    <Show when={targetId()} fallback={<div class="aempty faint">{tx.loaded ? "Select a clip on the Edit timeline, or move the playhead onto one, to see its words." : "Reading the edit…"}</div>}>
                       <Show when={!wordError()} fallback={<Problem title={wordError()!.title} detail={wordError()!.detail} fix={wordError()!.fix} />}>
                         <Show when={source() && tx.words[source()!]} fallback={<div class="aempty faint">Reading the words…</div>}>
                           <Show when={words().length} fallback={<div class="aempty faint">No speech was heard in this clip.</div>}>

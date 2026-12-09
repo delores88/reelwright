@@ -197,7 +197,7 @@ export const COMMANDS: Record<string, Command> = {
   "machines.hardware": { label: "Hardware check...", icon: "chip", run: () => void runHardwareCheck() },
   // Tools
   "tools.recorder": { label: "Record a clip", accel: "Ctrl+Shift+R", icon: "rec", run: toggleRecording },
-  "tools.recorderDock": { label: "Recorder dock", icon: "mic2", run: () => toggleDock("recorder"), checked: () => isOpen("recorder") },
+  "tools.recorderDock": { label: "Recorder panel", icon: "mic2", run: () => toggleDock("recorder"), checked: () => isOpen("recorder") },
   "tools.dictate": { label: "Dictate into the composer", accel: "Ctrl+Shift+M", icon: "mic", run: () => void pending.dictate() },
   "tools.accounts": { label: "Socials and accounts", icon: "user", run: () => goView("socials") },
   "tools.engine": {
@@ -215,6 +215,7 @@ export const COMMANDS: Record<string, Command> = {
   "library.duplicate": { label: "Duplicate the selected films", accel: "Ctrl+D", icon: "copy", run: () => duplicateFilms(selectedFilms(), false), enabled: () => ui.view === "library" && selectedFilms().length > 0 },
   "library.delete": { label: "Delete the selected films", accel: "Delete", icon: "trash", run: () => recycleFilms(selectedFilms()), enabled: () => ui.view === "library" && selectedFilms().length > 0 },
   // Help
+  "help.start": { label: "Getting started", icon: "help", run: () => void import("./GettingStarted").then((m) => m.setStartOpen(true)) },
   "help.keys": { label: "Keyboard shortcuts", accel: "Ctrl+/", icon: "keyboard", run: () => void import("./finder").then((m) => m.openFinder("keys")) },
   "help.updates": {
     label: "Check for updates...",
@@ -235,8 +236,8 @@ export const COMMANDS: Record<string, Command> = {
   "help.report": { label: "Send a report...", icon: "brief", run: () => setReportOpen(true) },
   "help.about": { label: "About Reelwright", icon: "help", run: () => tell(`Reelwright ${version} · DeloresAI · early access`) },
   // Docks
-  "docks.lock": { label: "Lock docks", run: () => setUi("locked", (l) => !l), checked: () => ui.locked },
-  "docks.reset": { label: "Reset docks", run: resetDocks },
+  "docks.lock": { label: "Lock panels", run: () => setUi("locked", (l) => !l), checked: () => ui.locked },
+  "docks.reset": { label: "Reset panels", run: resetDocks },
   "docks.side": { label: "Director on the left", run: () => setUi("directorSide", (s) => (s === "left" ? "right" : "left")), checked: () => ui.directorSide === "left" },
 };
 for (const d of Object.keys(DOCK_NAMES) as DockId[]) {
@@ -249,13 +250,13 @@ export const MENUS: { name: string; items: string[] }[] = [
   { name: "Edit", items: ["edit.undo", "edit.redo", "-", "edit.cut", "edit.copy", "edit.paste", "edit.all", "-", "edit.note", "edit.ask", "edit.palette"] },
   { name: "View", items: ["view.studio", "view.library2", "view.machines", "view.socials", "view.animate", "view.navigator", "-", "nav.back", "nav.forward", "nav.next", "film.open", "edit.palette", "-", "view.script", "view.board", "view.audio", "view.music", "view.cut", "-", "view.light", "view.dark", "view.theme"] },
   {
-    name: "Docks",
+    name: "Panels",
     items: ["dock.director", "dock.notes", "dock.issues", "-", "dock.edit", "dock.scenes", "dock.contents", "dock.effects", "dock.mixer", "dock.look", "dock.export", "dock.assets", "dock.transcript", "-", "dock.jobs", "dock.recorder", "dock.accounts", "-", "dock.projects", "dock.details", "-", "docks.side", "docks.lock", "docks.reset"],
   },
   { name: "Film", items: ["mode.toggle", "-", "film.draft", "film.stop", "film.publish", "-", "film.play", "play.toggle", "play.J", "play.L", "play.prevScene", "play.nextScene", "-", "trim.in", "trim.out", "-", "film.reviews"] },
   { name: "Machines", items: ["view.machines", "machines.add", "machines.test", "machines.hardware", "-", "dock.jobs"] },
   { name: "Tools", items: ["tools.recorder", "tools.recorderDock", "tools.dictate", "-", "tools.accounts", "tools.engine", "tools.settings"] },
-  { name: "Help", items: ["help.keys", "-", "help.claude", "help.updates", "help.report", "-", "help.about"] },
+  { name: "Help", items: ["help.start", "help.keys", "-", "help.claude", "help.updates", "help.report", "-", "help.about"] },
 ];
 
 export function menuItems(name: string): MenuItem[] {

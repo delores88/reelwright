@@ -251,7 +251,7 @@ export const scriptProvider = chosenProvider;
  */
 export async function makeFilm(path: string | null = film.path, files?: Attachment[], provider: "claude" | "codex" = scriptProvider(), opts: { writer?: Writer } = {}) {
   if (!path) return;
-  if (jobFor(path)) return tell("This film is already being made. Its progress is in the Jobs dock.");
+  if (jobFor(path)) return tell("This film is already being made. Its progress is in the Jobs panel.");
   const sending = files ?? [];
   try {
     // `opts.writer`: exactly these choices instead of the composer's (a request carrying on).
@@ -273,7 +273,7 @@ export async function makeFilm(path: string | null = film.path, files?: Attachme
  */
 export async function resumeWriter(path: string, request: string, provider: "claude" | "codex"): Promise<"started" | "moved_on" | "failed"> {
   if (jobFor(path)) {
-    tell("This film is already being made. Its progress is in the Jobs dock.");
+    tell("This film is already being made. Its progress is in the Jobs panel.");
     return "failed";
   }
   try {
@@ -421,7 +421,7 @@ export async function applyFinding(index: number) {
   const report = opinion.result;
   const finding = report?.findings[index];
   if (!path || !report || !finding?.suggested_text || opinion.stale) return;
-  if (jobFor(path)) return tell("The film is being made right now. Stop it in the Jobs dock to change a line.");
+  if (jobFor(path)) return tell("The film is being made right now. Stop it in the Jobs panel to change a line.");
   const where = lineLabel(review.data, finding.line);
   setOpinion("applying", index);
   setReview("busy", true);
@@ -550,7 +550,7 @@ export async function approveStage(stage: StageId, revision?: string) {
 /** The sign-in card's Switch provider: the stopped request goes to the other provider, as a job. */
 export async function switchWriter(path: string, request: string, provider: "claude" | "codex") {
   if (jobFor(path)) {
-    tell("This film is busy. Its progress is in the Jobs dock.");
+    tell("This film is busy. Its progress is in the Jobs panel.");
     return false;
   }
   try {
@@ -923,7 +923,7 @@ export function renameFilm(f: LibFilm | undefined) {
 export async function moveFilms(films: LibFilm[], project: string | null) {
   const todo = films.filter((f) => f.project !== project);
   if (!todo.length) return;
-  if (todo.some((f) => jobFor(f.path))) return tell("A film being made cannot move. Wait for it, or stop it in the Jobs dock.");
+  if (todo.some((f) => jobFor(f.path))) return tell("A film being made cannot move. Wait for it, or stop it in the Jobs panel.");
   try {
     // The destination is the project row shown, with its own native identity.
     const to = project ? lib.data?.projects.find((p) => p.id === project) : null;
@@ -959,7 +959,7 @@ function inLibrary(path: string): string {
  */
 export async function recycleFilms(films: LibFilm[]) {
   if (!films.length) return;
-  if (films.some((f) => jobFor(f.path))) return tell("A film being made cannot be deleted. Stop it in the Jobs dock first.");
+  if (films.some((f) => jobFor(f.path))) return tell("A film being made cannot be deleted. Stop it in the Jobs panel first.");
   let ask: RecycleAsk;
   try {
     ask = await studio.prepareRecycle(films.map((f) => ({ selection_id: f.selection_id, path: f.path })));

@@ -10,6 +10,7 @@ import { lib, scan } from "../state/library";
 import { film } from "../state/film";
 import { busyIn } from "../state/busy";
 import { goProject as openProjectFilm } from "../shell/nav";
+import { MidName } from "../ui/MidName";
 import { aiName, archiveChat, chat, currentChat, loadArchived, newChat, openChat, pickChat, refreshChats } from "../state/chat";
 import { openLibFilm, setConfirm, setPrompt, tell } from "../shell/actions";
 import { menuAt } from "../shell/overlay";
@@ -180,9 +181,10 @@ function FilmNode(props: { f: LibFilm }) {
         <button type="button" class="nv2-tw" aria-label={expanded() ? "Fold" : "Unfold"} onClick={() => toggle(f().path)}>
           <I n={expanded() ? "cd" : "cr"} s="xs" />
         </button>
-        <button type="button" class="nv2-name" title={f().path} onClick={() => void openFilmChat(f())}>
+        <button type="button" class="nv2-name" title={`${f().name}
+${f().path}`} onClick={() => void openFilmChat(f())}>
           <I n="studio" s="xs" />
-          <span class="ell">{f().name}</span>
+          <MidName text={f().name} class="ell" />
         </button>
         <Show when={running()}>
           {(words) => <span class="nv2-run" role="img" aria-label={words()} title={words()} />}
@@ -242,7 +244,7 @@ function FilmNode(props: { f: LibFilm }) {
           </For>
           <Show when={clips().length > 5}>
             <button type="button" class="nv2-row nv2-m more" onClick={() => setDock("scenes", true)}>
-              <span class="ell">All {clips().length} in the Scenes dock</span>
+              <span class="ell">All {clips().length} in the Scenes panel</span>
             </button>
           </Show>
         </Show>

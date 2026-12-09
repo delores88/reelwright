@@ -34,3 +34,28 @@
 .xgo { display: flex; align-items: center; gap: var(--sp-2); justify-content: flex-end; margin-top: var(--sp-2); }
 .xgo .faint { flex: 1 1 auto; font-size: var(--fs-caption); }
 .dlg .dft .xwhy { font-size: var(--fs-caption); }
+/* A narrow Export panel: each label over its field, so values show whole ("Landscape 16:9 (YouTube)", not "Landscape…"). */
+.xform { container: xform / inline-size; }
+@container xform (max-width: 380px) {
+  .xrow { flex-wrap: wrap; row-gap: 4px; }
+  .xrow > .xl { width: 100%; }
+  .xrow select { flex-basis: 100%; }
+  .xwhere .xpath { flex-basis: 100%; direction: ltr; white-space: normal; overflow-wrap: anywhere; }
+}
+.midn { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
+.sset[data-settings="theme"] .seg button { display: inline-flex; align-items: center; gap: 6px; }
+.sset[data-settings="theme"] .seg { margin: var(--sp-1) 0 var(--sp-2); }
+/* Help > Getting started. */
+.gs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+.gs li { display: flex; align-items: flex-start; gap: var(--sp-3); }
+.gs .gsn { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--step); color: var(--accent); font-weight: var(--fw-strong); font-size: 12px; }
+.gs .gst { flex: 1; min-width: 0; }
+.gs .gst p { margin: 2px 0 0; }
+.gs .tbn { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.gs .tbn kbd { margin-left: 2px; font-size: 11px; color: var(--faint); }
+/* The title bar's film name: the button gives way to the bar, the name inside it is cut in the middle. */
+.mb .wt-film:not(.wt-back) { display: inline-flex; align-items: center; vertical-align: middle; }
+.mb .wt-film:not(.wt-back) > b { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.mb .wt-film:not(.wt-back) > b > .midn { display: block; }
+.xsub { font-size: var(--fs-caption); margin: -4px 0 0 calc(72px + var(--sp-3)); }
+@container xform (max-width: 380px) { .xsub { margin-left: 0; } }

@@ -13,6 +13,10 @@
 // to do first; Add media is in the File menu (Ctrl+I), on the stage, the empty edit and the Assets panel,
 // each with its word, and a new film's footage goes on the Edit timeline. Export video (Ctrl+E, the Edit
 // timeline's button, the Export panel) is one set of choices: format, where it's saved, Start.
+// Plain words and room (0.9.0): Panels, not Docks; a long film name cut in the middle, its end showing;
+// Manual's panels fit a 1280 px window; the Director, Auto and Manual and the chat's AI say what they
+// are; Help > Getting started; Dark or Light in Settings; the Export panel's values whole; and every
+// button has a word or a tooltip.
 // Screenshots of the title bar's switcher in light and dark are written for a person to look at.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -135,7 +139,14 @@ await page.waitForSelector('[data-item="clip-1"]');
 
 await check("the switcher shows the four workspaces with their shortcuts, Edit marked", async () => {
   const names = await page.locator(".vsw button").evaluateAll((bs) => bs.map((b) => `${b.getAttribute("aria-label")} ${b.getAttribute("data-tip") ?? b.title}`));
-  assert(names.join(" | ") === "Edit Edit (Ctrl+1) | Library Library (Ctrl+2) | Machines Machines (Ctrl+3) | Socials Socials (Ctrl+4)", names.join(" | "));
+  // 0.9.0: each tooltip also says what the workspace is for ("Machines" alone said nothing to a newcomer).
+  const want = [
+    ["Edit", "Ctrl+1"],
+    ["Library", "Ctrl+2"],
+    ["Machines", "Ctrl+3"],
+    ["Socials", "Ctrl+4"],
+  ];
+  assert(names.length === 4 && want.every(([n, k], i) => new RegExp(`^${n} ${n}: .{12,} \\(${k.replace("+", "\\+")}\\)$`).test(names[i])), names.join(" | "));
   await onEdit(page);
   return names.join(" | ");
 });
@@ -294,7 +305,7 @@ await check("screenshots: the switcher on the edit view and in the Library, ligh
 
 await check("a restart keeps the view, the open film and the docks", async () => {
   // Change the layout (close the Director dock), then leave the window in the Library.
-  await menu(page, "Docks", "Director");
+  await menu(page, "Panels", "Director");
   await page.waitForFunction((key) => !JSON.parse(localStorage.getItem(key)).open.auto.includes("director"), STATE_ITEM, { timeout: 3000 });
   await tab(page, "library").click();
   const before = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), STATE_ITEM);
@@ -310,7 +321,7 @@ await check("a restart keeps the view, the open film and the docks", async () =>
   assert(!after.open.auto.includes("director") && after.open.auto.includes("edit"), `after the restart the docks are ${JSON.stringify(after.open.auto)}`);
   await page.locator(".wt-back").click();
   await onEdit(page);
-  await menu(page, "Docks", "Director");
+  await menu(page, "Panels", "Director");
   return `Library, ${w.film}, docks ${JSON.stringify(after.open.auto)}`;
 });
 
@@ -898,6 +909,264 @@ await check(`Export video: Ctrl+E and the Edit timeline's button open one sheet 
   assert(panel === 1 && !stubs.length, `the Export panel shows the sheet's choices: ${panel}; fields that save nowhere: ${stubs.join(", ")}`);
   assert(e.length === 0, e.join(" | "));
   return `${what}; ${where.replace("Saved in", "saved in ").replace("Show the folder", "")}; Start sent ${call.format}`;
+});
+
+/* ------------------------------------------------------------ plain words and room (0.9.0) */
+
+const tipOf = (el) => el?.getAttribute("data-tip") ?? el?.getAttribute("title") ?? "";
+
+await check(`a long film name is cut in the middle, so its end shows, with the whole name in its tooltip: the films list and the title bar (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?edit=none", theme: THEME, width: 1280 });
+  const name = "Spring floor walkthrough for the north store team, second take 20261207-132401";
+  await p.keyboard.press("Control+n");
+  await p.locator('.dlg input[aria-label="Film name"]').fill(name);
+  await p.locator(".dlg button", { hasText: /Make an empty film|Just make the folder/ }).click();
+  await p.waitForFunction(() => !document.querySelector(".dlg"), null, { timeout: 5000 });
+  await p.waitForTimeout(800);
+  const got = await p.evaluate((name) => {
+    const tipOf = (el) => el?.getAttribute("data-tip") ?? el?.getAttribute("title") ?? "";
+    const btn = [...document.querySelectorAll(".nv2-f .nv2-name")].find((b) => tipOf(b).includes(name) || b.textContent.startsWith("Spring floor"));
+    const text = btn?.querySelector("span:last-of-type");
+    const bar = document.querySelector(".mb .wt-film");
+    return {
+      list: text?.textContent ?? null,
+      listCut: text ? text.scrollWidth > text.clientWidth + 1 : null,
+      listTip: [tipOf(btn), tipOf(text)].join(" | "),
+      bar: bar?.querySelector("b")?.textContent ?? null,
+      barCut: bar ? bar.scrollWidth > bar.clientWidth + 1 : null,
+      barTip: tipOf(bar),
+    };
+  }, name);
+  await p.screenshot({ path: join(SHOTS, `nav-long-name-${THEME}.png`) });
+  await c.close();
+  assert(got.list && /…/.test(got.list) && /132401$/.test(got.list) && !got.listCut, `the films list shows "${got.list}" (cut at its end by the box: ${got.listCut})`);
+  assert(got.listTip.includes(name), `the films list's tooltip: ${got.listTip}`);
+  assert(got.bar && /132401$/.test(got.bar) && !got.barCut && got.barTip.includes(name), `the title bar shows "${got.bar}" (cut at its end: ${got.barCut}), tooltip ${JSON.stringify(got.barTip)}`);
+  assert(e.length === 0, e.join(" | "));
+  return `films list "${got.list}"; title bar "${got.bar}"`;
+});
+
+await check(`the menu says Panels, not Docks: Lock panels, Reset panels, and a panel's close says the Panels menu reopens it (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour", theme: THEME, docks: ["director", "edit", "look"] });
+  await p.waitForSelector('[data-item="clip-1"]');
+  const menus = await p.locator(".mb button[data-menu]").evaluateAll((bs) => bs.map((b) => b.getAttribute("data-menu")));
+  let items = "";
+  if (menus.includes("Panels")) {
+    await p.locator('button[data-menu="Panels"]').click();
+    items = await p.locator(".pop.menu-dd").first().innerText();
+    await p.keyboard.press("Escape");
+  }
+  const close = await p.evaluate(() => {
+    const b = [...document.querySelectorAll('[data-dock="look"] .dh button')].find((x) => /^Close/.test(x.getAttribute("data-tip") ?? x.getAttribute("title") ?? ""));
+    return b?.getAttribute("data-tip") ?? b?.getAttribute("title") ?? null;
+  });
+  await c.close();
+  assert(menus.includes("Panels") && !menus.includes("Docks"), `the menus: ${menus.join(", ")}`);
+  assert(/Lock panels/.test(items) && /Reset panels/.test(items) && !/docks/i.test(items), `the Panels menu: ${items.replace(/\s+/g, " ")}`);
+  assert(close && /Panels menu/.test(close), `the Look panel's close: ${close}`);
+  assert(e.length === 0, e.join(" | "));
+  return `menus ${menus.join(", ")}; close "${close}"`;
+});
+
+await check(`Manual opens two panels under the player, which fit a 1280 px window without scrolling sideways; the others are in the Panels menu (${THEME})`, async () => {
+  const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await ctx2.addInitScript(([key, theme]) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ theme, view: "studio", mode: "auto", onboarded: true }));
+  }, [STATE_ITEM, THEME]);
+  const p = await ctx2.newPage();
+  const e = [];
+  p.on("pageerror", (x) => e.push(String(x)));
+  await p.goto(URL0 + "?film=Front%20Desk%20Tour");
+  await p.waitForSelector(".vsw");
+  await p.waitForTimeout(800);
+  // Manual, as a person picks it: the switch by the player.
+  await p.locator('.mode [role="radio"]', { hasText: "MANUAL" }).click();
+  await p.waitForTimeout(800);
+  const row = await p.evaluate(() => {
+    const r = document.querySelector(".dockrow");
+    return r ? { docks: [...r.children].map((d) => d.getAttribute("data-dock")).filter(Boolean), client: r.clientWidth, scroll: r.scrollWidth } : null;
+  });
+  await p.screenshot({ path: join(SHOTS, `nav-manual-row-${THEME}.png`) });
+  let menu = "";
+  if (await p.locator('button[data-menu="Panels"]').count()) {
+    await p.locator('button[data-menu="Panels"]').click();
+    menu = await p.locator(".pop.menu-dd").first().innerText();
+    await p.keyboard.press("Escape");
+  }
+  await ctx2.close();
+  assert(row && row.docks.length >= 1 && row.docks.length <= 3, `Manual's row: ${JSON.stringify(row)}`);
+  assert(row.scroll <= row.client + 1, `Manual's row scrolls sideways at 1280 px: ${row.scroll} px of panels in ${row.client} px (${row.docks.join(", ")})`);
+  assert(["Scenes", "Assets", "Export"].every((n) => menu.includes(n)), `the Panels menu: ${menu.replace(/\s+/g, " ")}`);
+  assert(e.length === 0, e.join(" | "));
+  return `${row.docks.join(", ")}: ${row.scroll} px in ${row.client} px`;
+});
+
+await check(`names say what they are: the Director, Auto and Manual, the chat's AI and its permissions (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour&chats=1", theme: THEME });
+  await p.waitForSelector('[data-item="clip-1"]');
+  await p.waitForTimeout(500);
+  const tips = await p.evaluate(() => {
+    const tipOf = (el) => el?.getAttribute("data-tip") ?? el?.getAttribute("title") ?? "";
+    const dh = document.querySelector(".director .dh");
+    const dir = [...(dh?.querySelectorAll("span, button") ?? [])].find((x) => x.textContent.trim() === "Director");
+    const modes = [...document.querySelectorAll('.mode [role="radio"]')].map((b) => `${b.textContent.trim()}: ${tipOf(b)}`);
+    return {
+      director: tipOf(dir),
+      modes,
+      model: tipOf(document.querySelector('.comp [data-picker="model"]')),
+      model_text: document.querySelector('.comp [data-picker="model"]')?.textContent.trim() ?? "",
+    };
+  });
+  await c.close();
+  assert(/AI chat/.test(tips.director), `the Director's header has no plain words: ${JSON.stringify(tips.director)}`);
+  assert(tips.modes.length === 2 && /AI chooses/.test(tips.modes[0]) && /set things yourself/.test(tips.modes[1]), `Auto and Manual: ${tips.modes.join(" | ")}`);
+  assert(/Which AI answers/.test(tips.model) && (!/^Auto/.test(tips.model_text) || /Auto picks/.test(tips.model)), `the AI picker "${tips.model_text}": ${tips.model}`);
+  assert(e.length === 0, e.join(" | "));
+  return `Director "${tips.director}"; ${tips.modes.join(" | ")}; "${tips.model_text}": ${tips.model}`;
+});
+
+await check(`Help > Getting started: five steps, each with the button that does it; Add media adds to the film (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour&edit=none", theme: THEME, docks: ["director", "assets"] });
+  await p.waitForSelector(".vsw");
+  await p.waitForTimeout(800);
+  const helpItems = await (async () => {
+    await p.locator('button[data-menu="Help"]').click();
+    const t = await p.locator(".pop.menu-dd").first().innerText();
+    return t;
+  })();
+  const has = /Getting started/.test(helpItems);
+  if (has) await p.locator(".pop.menu-dd button, .pop.menu-dd [role=menuitem]", { hasText: "Getting started" }).first().click();
+  else await p.keyboard.press("Escape");
+  const steps = has ? await p.locator('.dlg[aria-label="Getting started"] [data-step]').evaluateAll((ls) => ls.map((l) => `${l.querySelector("b")?.textContent} [${l.querySelector("button")?.textContent.trim()}]`)) : [];
+  if (has) await p.screenshot({ path: join(SHOTS, `nav-getting-started-${THEME}.png`) });
+  let added = false;
+  if (steps.length) {
+    await p.locator('.dlg [data-step="film.media"] button').click();
+    await p.waitForFunction(() => document.querySelector('[data-dock="assets"]')?.textContent.includes("picked-photo.jpg"), null, { timeout: 5000 }).catch(() => {});
+    added = await p.evaluate(() => !!document.querySelector('[data-dock="assets"]')?.textContent.includes("picked-photo.jpg") && !document.querySelector('.dlg[aria-label="Getting started"]'));
+  }
+  await c.close();
+  assert(has, `the Help menu: ${helpItems.replace(/\s+/g, " ")}`);
+  assert(steps.length === 5, `the steps: ${steps.join(" | ")}`);
+  assert(added, "its Add media button did not close the sheet and add picked-photo.jpg");
+  assert(e.length === 0, e.join(" | "));
+  return steps.join(" | ");
+});
+
+await check(`Settings has the app's look, Dark or Light, and it switches at once (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ theme: THEME });
+  await p.waitForSelector(".vsw");
+  await menu(p, "Tools", "Settings");
+  await p.waitForSelector(".dlg");
+  const group = p.locator('.dlg [role="radiogroup"]', { hasText: "Light" });
+  const found = (await group.count()) > 0;
+  const seen = [];
+  if (found) {
+    for (const want of ["Light", "Dark", THEME === "dark" ? "Dark" : "Light"]) {
+      await group.locator('[role="radio"]', { hasText: want }).click();
+      await p.waitForTimeout(150);
+      seen.push(`${want}: ${await p.evaluate(() => (document.documentElement.classList.contains("dark") ? "dark" : "light"))}`);
+    }
+    await p.screenshot({ path: join(SHOTS, `nav-settings-look-${THEME}.png`) });
+  }
+  await c.close();
+  assert(found, "Settings has no Dark or Light choice");
+  assert(seen[0] === "Light: light" && seen[1] === "Dark: dark", seen.join(", "));
+  assert(e.length === 0, e.join(" | "));
+  return seen.join(", ");
+});
+
+await check(`the Export panel at its narrowest shows each value whole, not "Landscape…", for a film and for an edit (${THEME})`, async () => {
+  const notes = [];
+  for (const [what, query] of [["film", "?film=Front%20Desk%20Tour&edit=none"], ["edit", "?film=Front%20Desk%20Tour"]]) {
+    // Beside three other panels, so the row is too narrow and each is at its least width.
+    const { page: p, ctx: c, errors: e } = await open({ query, theme: THEME, width: 1280, docks: ["director", "scenes", "mixer", "look", "export"] });
+    await p.waitForSelector('[data-dock="export"]');
+    await p.waitForTimeout(900);
+    const got = await p.evaluate(() => {
+      const dock = document.querySelector('[data-dock="export"]');
+      const g = document.createElement("canvas").getContext("2d");
+      const selects = [...dock.querySelectorAll("select")].map((s) => {
+        const cs = getComputedStyle(s);
+        g.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        const text = s.selectedOptions[0]?.text ?? "";
+        // A styled select keeps its arrow in its right padding; a native one draws it inside, about 20 px.
+        const room = s.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - (cs.appearance === "none" ? 0 : 20);
+        return { text, need: Math.ceil(g.measureText(text).width), room: Math.floor(room) };
+      });
+      // No value cut by its box (0.8.x showed "Landscape…", "-14 LUFS, …" and "Nothing el…" here).
+      const clipped = [...dock.querySelectorAll("*")]
+        .filter((el) => !el.closest(".dh") && el.children.length === 0 && el.textContent.trim() && el.checkVisibility())
+        .filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "visible")
+        .map((el) => el.textContent.trim());
+      return { width: Math.round(dock.getBoundingClientRect().width), selects, clipped, words: dock.innerText.length };
+    });
+    await p.locator('[data-dock="export"]').screenshot({ path: join(SHOTS, `nav-export-panel-${what}-${THEME}.png`) });
+    await c.close();
+    const cut = got.selects.filter((f) => f.need > f.room);
+    assert(got.width <= 260, `${what}: the Export panel is ${got.width} px wide, not at its least`);
+    assert(got.words > 40 && (what === "edit" || got.selects.length >= 2), `${what}: the Export panel shows ${JSON.stringify(got)}`);
+    assert(!got.clipped.length, `${what}: values cut by their box: ${got.clipped.join(" | ")}`);
+    assert(!cut.length, `${what}: values cut off: ${cut.map((f) => `"${f.text}" needs ${f.need} px, has ${f.room}`).join("; ")}`);
+    assert(e.length === 0, e.join(" | "));
+    notes.push(`${what} at ${got.width} px: ${got.selects.map((f) => `"${f.text}" ${f.need}/${f.room} px`).join(", ") || "no lists"}`);
+  }
+  return notes.join("; ");
+});
+
+await check(`Export video with the Edit timeline closed exports the film's edit, not the film from its script (${THEME})`, async () => {
+  // Auto's first layout: the Director, no Edit timeline. The edit is read when Export video opens.
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour", theme: THEME, docks: ["director"] });
+  await p.waitForSelector(".vsw");
+  await p.waitForTimeout(800);
+  await p.keyboard.press("Control+e");
+  await p.waitForSelector(".dlg [data-export-what]", { timeout: 5000 }).catch(() => {});
+  await p.waitForFunction(() => document.querySelector(".dlg [data-export-what]")?.getAttribute("data-export-what") !== "reading", null, { timeout: 5000 }).catch(() => {});
+  const what = await p.evaluate(() => ({ kind: document.querySelector(".dlg [data-export-what]")?.getAttribute("data-export-what") ?? null, text: document.querySelector(".dlg [data-export-what]")?.textContent.trim() ?? null }));
+  await p.screenshot({ path: join(SHOTS, `nav-export-edit-closed-${THEME}.png`) });
+  let call = null;
+  if (what.kind === "edit") {
+    await p.click(".dlg [data-export-start]");
+    await p.waitForFunction(() => window.__rwPreview.timelineCalls().some((x) => x.cmd === "timeline_render" && x.args.quality === "final"), null, { timeout: 5000 }).catch(() => {});
+    call = await p.evaluate(() => window.__rwPreview.timelineCalls().filter((x) => x.cmd === "timeline_render").at(-1)?.args ?? null);
+  }
+  await c.close();
+  assert(what.kind === "edit" && /The edit on the Edit timeline/.test(what.text ?? ""), `with the Edit timeline closed, Export video offers: ${JSON.stringify(what)}`);
+  assert(call?.quality === "final", `Start rendered ${JSON.stringify(call)}`);
+  assert(e.length === 0, e.join(" | "));
+  return `${what.text}; Start rendered the edit (${call.format})`;
+});
+
+await check(`every button says what it does: a word, or a tooltip (icon-only ones); the title bar's Find and the Assets panel's Add media have words (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour", theme: THEME, docks: ["director", "edit", "scenes", "mixer", "look", "assets", "export"] });
+  await p.waitForSelector('[data-item="clip-1"]');
+  const unnamed = [];
+  const words = {};
+  for (const view of ["studio", "library", "machines", "socials"]) {
+    await p.locator(`.vsw button[data-view="${view}"]`).click();
+    await p.waitForTimeout(700);
+    const bad = await p.evaluate(() =>
+      [...document.querySelectorAll("button")]
+        .filter((b) => b.checkVisibility() && b.getBoundingClientRect().width > 0)
+        .filter((b) => !(b.textContent ?? "").trim() && !(b.getAttribute("aria-label") || b.getAttribute("data-tip") || b.getAttribute("title") || "").trim())
+        .map((b) => `${b.className || b.tagName} in ${b.closest("[data-dock]")?.getAttribute("data-dock") ?? b.closest("header, nav, .stage, .lib, section, aside")?.className ?? "?"}`),
+    );
+    unnamed.push(...bad.map((b) => `${view}: ${b}`));
+    if (view === "studio")
+      Object.assign(
+        words,
+        await p.evaluate(() => ({
+          find: document.querySelector(".mb .r .find")?.textContent.trim() ?? "",
+          assets: [...document.querySelectorAll('[data-dock="assets"] .tb2 button')].map((b) => b.textContent.trim()).filter(Boolean).join(", "),
+        })),
+      );
+  }
+  await c.close();
+  assert(!unnamed.length, `buttons with neither a word nor a tooltip: ${unnamed.join("; ")}`);
+  assert(/Find/.test(words.find), `the title bar's search button has no word: "${words.find}"`);
+  assert(/Add media/.test(words.assets), `the Assets panel's add button has no word: "${words.assets}"`);
+  assert(e.length === 0, e.join(" | "));
+  return `no unnamed buttons in four workspaces; title bar "${words.find}"; Assets "${words.assets}"`;
 });
 
 await check("no page errors", async () => {

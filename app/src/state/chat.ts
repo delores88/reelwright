@@ -525,16 +525,16 @@ function assetRecovery(edits: DirectorEdit[]): string {
       if (e.index_updated === false) advice.add("Refresh the asset index.");
     }
     if (e.command === "asset_index" || (e.command === "asset_remove" && e.removed === false)) {
-      advice.add("The Assets dock shows the refreshed list.");
+      advice.add("The Assets panel shows the refreshed list.");
     } else if (e.command === "asset_remove" && fileChanged(e)) {
       advice.add("To restore the removed file, add it again from another copy.");
     } else if (e.command === "asset_remove") {
-      advice.add("Check the Assets dock. If a file is missing, add it again from another copy.");
+      advice.add("Check the Assets panel. If a file is missing, add it again from another copy.");
     } else {
       switch (fileChanged(e)) {
-        case true: advice.add("To take the imported copy back out, remove it in the Assets dock."); break;
+        case true: advice.add("To take the imported copy back out, remove it in the Assets panel."); break;
         case false: advice.add("The file was already in the film's assets."); break;
-        default: advice.add("Check the Assets dock to see the current files.");
+        default: advice.add("Check the Assets panel to see the current files.");
       }
     }
   }
@@ -848,7 +848,7 @@ const admit = (rid: string) => {
 /**
  * 0.4, Reelwright as a harness: in the app, a film with no Reelwright script (or one that has already
  * talked to the film session) sends its messages to the user's own Claude Code or Codex at full power,
- * working in the film's folder. What it makes shows in the Assets dock and plays in the app.
+ * working in the film's folder. What it makes shows in the Assets panel and plays in the app.
  */
 export function isHarness(key: string): boolean {
   if (isPreview() && previewChats()) return key !== "library" && key !== "none";
@@ -866,7 +866,7 @@ function harnessOutcome(h: HarnessTurn, who: string, rid: string): ChatPart[] {
   const text = (h.reply || "").trim();
   if (text) out.push({ kind: "reply", text, rid });
   if (h.artifacts?.length)
-    out.push({ kind: "acts", acts: [{ text: `**Made** · ${h.artifacts.map((a) => a.split("/").pop()).join(", ")}. Open them in the Assets dock.` }], rid });
+    out.push({ kind: "acts", acts: [{ text: `**Made** · ${h.artifacts.map((a) => a.split("/").pop()).join(", ")}. Open them in the Assets panel.` }], rid });
   if (h.status && h.status !== "completed" && h.status !== "done" && h.detail) out.push({ kind: "reply", text: `**${who} stopped** · ${h.detail}`, rid });
   if (!out.length) out.push({ kind: "acts", acts: [{ text: `**${who} finished**`, off: true }], rid });
   return out;

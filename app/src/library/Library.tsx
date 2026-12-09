@@ -157,7 +157,7 @@ function ProjectsDock() {
         <div class="dh" onDblClick={() => toggleCollapsed("projects")} title="Double-click to fold">
           <span>Projects</span>
           <span class="grow" />
-          <IB n="float" title="Float (next round)" onClick={() => tell("Not built yet: floating docks", "stub")} />
+          <IB n="float" title="Float (next round)" onClick={() => tell("Not built yet: floating panels", "stub")} />
           <IB n="x" title="Close Projects (Ctrl+Alt+O)" onClick={() => setDock("projects", false)} disabled={ui.locked} />
         </div>
         <div class="ls pjs">
@@ -476,7 +476,7 @@ function Details() {
             <span class="sub">{sel().length} films selected</span>
           </Show>
           <span class="grow" />
-          <IB n="float" title="Float (next round)" onClick={() => tell("Not built yet: floating docks", "stub")} />
+          <IB n="float" title="Float (next round)" onClick={() => tell("Not built yet: floating panels", "stub")} />
           <IB n="x" title="Close Details (Ctrl+Alt+T)" onClick={() => setDock("details", false)} disabled={ui.locked} />
         </div>
         <Switch fallback={<div class="dp"><div class="dempty">Select a film to see its cuts, exports, recordings and size on disk.</div></div>}>

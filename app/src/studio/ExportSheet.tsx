@@ -4,10 +4,10 @@
 // The film's shape and captions are the film's own (film.json, through state/film02); the edit's
 // size and frame rate are the edit's (edit/timeline.json). Sending the edit to another editor
 // (OTIO, FCPXML, XML, EDL) stays on the Edit timeline's "Send to another editor".
-import { createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { CAPTIONS, FORMATS as SHAPES } from "../engine/film02";
 import { cardWorks, checkCard, setUseCard, useCard } from "../state/card";
-import { committed, ed, renderEdit } from "../state/edit";
+import { committed, ed, edVersion, load, renderEdit } from "../state/edit";
 import { tc, total } from "../state/editops";
 import { film } from "../state/film";
 import { captionsName, chooseLook, formatOf, look } from "../state/film02";
@@ -31,16 +31,27 @@ function setFormat(f: Format) {
   setFormatTick((n) => n + 1);
 }
 
-/** What Export video makes for the open film: its edit, the film from its script, or nothing yet. */
-export function exportWhat(): "edit" | "film" | "none" {
+/**
+ * The film's edit is read only while the Edit timeline is open: with it closed, Export video would not
+ * know the film has one and would offer the film from its script. Read it, as the timeline would.
+ */
+export function readEdit() {
+  const p = film.path;
+  if (p && (ed.path !== p || (!ed.loaded && !ed.loading))) void load(p);
+}
+/** What Export video makes for the open film: its edit, the film from its script, or nothing yet ("reading": its edit is being read). */
+export function exportWhat(): "edit" | "film" | "none" | "reading" {
   if (!film.path) return "none";
-  if (ed.path === film.path && committed()) return "edit";
+  if (ed.path !== film.path || !ed.loaded) return "reading";
+  // committed() is a plain read: edVersion() follows it (load() marks the edit loaded just before it sets it).
+  if ((edVersion(), committed())) return "edit";
   if (film.scenes.length) return "film";
   return "none";
 }
 /** Why Start can't go now, in words; null when it can. */
 export function exportBlocked(): string | null {
   const what = exportWhat();
+  if (what === "reading") return "Reading the film's edit…";
   if (what === "none") return film.path ? "Nothing to export yet: add media, or make the film first." : "Open a film first.";
   if (what === "edit" && ed.rendering) return `The edit is rendering (${Math.round(ed.pct)}%).`;
   if (what === "film" && jobFor(film.path)) return "The film is being made now.";
@@ -55,6 +66,7 @@ export function startExport() {
 }
 export function openExport() {
   checkCard(film.path);
+  readEdit();
   setExportOpen(true);
 }
 
@@ -69,10 +81,12 @@ function outFolder(): string {
 /** The choices, in the sheet and in the Export panel. */
 export function ExportForm() {
   const tl = () => (exportWhat() === "edit" ? committed() : null);
+  // The panel stays open across films: each film's edit is read when it opens.
+  createEffect(on(() => film.path, readEdit));
   return (
     <div class="xform" data-export-form>
       <div class="xwhat" data-export-what={exportWhat()}>
-        <I n={exportWhat() === "edit" ? "cut" : exportWhat() === "film" ? "script" : "alert"} s="s" />
+        <I n={exportWhat() === "edit" ? "cut" : exportWhat() === "film" ? "script" : exportWhat() === "reading" ? "clock" : "alert"} s="s" />
         <Show
           when={exportWhat() !== "none"}
           fallback={
@@ -89,9 +103,13 @@ export function ExportForm() {
           <Show
             when={tl()}
             fallback={
-              <span>
-                <b>The film, made from its script</b> · {film.scenes.length} scene{film.scenes.length === 1 ? "" : "s"}, in H.264 (MP4)
-              </span>
+              exportWhat() === "reading" ? (
+                <span class="faint">Reading the film's edit…</span>
+              ) : (
+                <span>
+                  <b>The film, made from its script</b> · {film.scenes.length} scene{film.scenes.length === 1 ? "" : "s"}, in H.264 (MP4)
+                </span>
+              )
             }
           >
             {(t) => (
@@ -131,9 +149,13 @@ export function ExportForm() {
         <label class="xrow">
           <span class="xl">Shape</span>
           <select class="nfi" value={formatOf(look.aspect_ratio).name} aria-label="Shape" onChange={(e) => void chooseLook("size", e.currentTarget.value)}>
-            <For each={SHAPES}>{(s) => <option value={s.name}>{`${s.name} · ${s.width}×${s.height}`}</option>}</For>
+            <For each={SHAPES}>{(s) => <option value={s.name}>{s.name}</option>}</For>
           </select>
         </label>
+        {/* The pixels on their own line: in a narrow Export panel the name alone fits the field. */}
+        <div class="xsub faint" data-size-out>
+          {((f) => `${f.width}×${f.height} pixels`)(formatOf(look.aspect_ratio))}
+        </div>
         <label class="xrow">
           <span class="xl">Captions</span>
           <select class="nfi" value={captionsName(look.captions)} aria-label="Captions" onChange={(e) => void chooseLook("captions", e.currentTarget.value)}>

@@ -318,10 +318,10 @@ export function ModeSwitch() {
   return (
     <div class="mode" role="radiogroup" aria-label="Auto or Manual">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" innerHTML={dial(ui.mode === "manual")} />
-      <button type="button" role="radio" aria-checked={ui.mode === "auto"} classList={{ on: ui.mode === "auto", a: ui.mode === "auto" }} title="Auto: the studio chooses every setting (Ctrl+M)" onClick={() => setMode("auto")}>
+      <button type="button" role="radio" aria-checked={ui.mode === "auto"} classList={{ on: ui.mode === "auto", a: ui.mode === "auto" }} title="Auto: the AI chooses every setting; change any of them and yours stays (Ctrl+M)" onClick={() => setMode("auto")}>
         AUTO
       </button>
-      <button type="button" role="radio" aria-checked={ui.mode === "manual"} classList={{ on: ui.mode === "manual", m: ui.mode === "manual" }} title="Manual: set things yourself; what you set is locked (Ctrl+M)" onClick={() => setMode("manual")}>
+      <button type="button" role="radio" aria-checked={ui.mode === "manual"} classList={{ on: ui.mode === "manual", m: ui.mode === "manual" }} title="Manual: the panels open and you set things yourself; what you set is locked (Ctrl+M)" onClick={() => setMode("manual")}>
         MANUAL
       </button>
     </div>
@@ -331,7 +331,7 @@ export function ModeSwitch() {
 function explain(el: HTMLElement, id: string) {
   const s = settings[id];
   const r = el.getBoundingClientRect();
-  const dockName: Record<string, string> = { export: "the Export dock", look: "the Look dock", mixer: "the Audio mixer" };
+  const dockName: Record<string, string> = { export: "the Export panel", look: "the Look panel", mixer: "the Audio mixer" };
   openOverlay({
     x: r.left - 30,
     y: r.top - 8,
@@ -403,7 +403,7 @@ function Readout(props: { narrow: boolean }) {
       }
     >
       <div class="ro">
-        <Show when={pinnedWords().length + handCount()} fallback={<span class="faint">Nothing set by hand yet: change a control in a dock and it is locked</span>}>
+        <Show when={pinnedWords().length + handCount()} fallback={<span class="faint">Nothing set by hand yet: change a control in a panel and it is locked</span>}>
           <span class="lk">
             <I n="lock" s="xs" />
             {pinnedWords().length + handCount()} set by you

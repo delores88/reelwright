@@ -17,6 +17,7 @@ import { ClaudeCodePanel, OnboardingHost } from "./onboarding";
 import { ReportHost } from "./report";
 import { SoundHost } from "../studio/Sound";
 import { ExportSheet, exportOpen } from "../studio/ExportSheet";
+import { GettingStarted, startOpen } from "./GettingStarted";
 import "../styles/start.css";
 import {
   chooseLocation,
@@ -613,6 +614,21 @@ function SettingsDialog() {
       }
     >
       <ClaudeCodeSection />
+      {/* 0.9.0: the theme where newcomers look for it, as well as View > Light / Dark and the title bar's switch. */}
+      <div class="sset" data-settings="theme">
+        <h4>Look of the app</h4>
+        <div class="seg" role="radiogroup" aria-label="Look of the app">
+          <button type="button" role="radio" aria-checked={ui.theme === "dark"} classList={{ on: ui.theme === "dark" }} onClick={() => setUi("theme", "dark")}>
+            <I n="moon" s="s" />
+            Dark
+          </button>
+          <button type="button" role="radio" aria-checked={ui.theme === "light"} classList={{ on: ui.theme === "light" }} onClick={() => setUi("theme", "light")}>
+            <I n="sun" s="s" />
+            Light
+          </button>
+        </div>
+        <p class="faint">Also View &gt; Light or Dark, and Ctrl+Shift+L.</p>
+      </div>
       <div class="sset">
         <h4>Library location</h4>
         <p class="muted">Every film is a plain folder here. Reelwright keeps it in Videos by default, which stays on this computer.</p>
@@ -666,6 +682,9 @@ export function Dialogs() {
       </Show>
       <Show when={exportOpen()}>
         <ExportSheet />
+      </Show>
+      <Show when={startOpen()}>
+        <GettingStarted />
       </Show>
       <OnboardingHost />
       <ReportHost />

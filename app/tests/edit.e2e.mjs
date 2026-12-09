@@ -126,13 +126,13 @@ const { page, errors } = await open();
 await page.waitForSelector('[data-item="clip-1"]');
 const start = await disk(page);
 
-await check("the Docks menu names both timelines", async () => {
-  await page.locator('button[data-menu="Docks"]').click();
+await check("the Panels menu names both timelines", async () => {
+  await page.locator('button[data-menu="Panels"]').click();
   const text = await page.locator(".pop.menu-dd").first().innerText();
   await page.keyboard.press("Escape");
-  assert(text.includes("Animation timeline"), "no 'Animation timeline' in the Docks menu");
-  assert(text.includes("Edit timeline"), "no 'Edit timeline' in the Docks menu");
-  return "Docks menu has Edit timeline and Animation timeline";
+  assert(text.includes("Animation timeline"), "no 'Animation timeline' in the Panels menu");
+  assert(text.includes("Edit timeline"), "no 'Edit timeline' in the Panels menu");
+  return "Panels menu has Edit timeline and Animation timeline";
 });
 
 await check("the fixture is drawn: tracks, clips with poster frames, waveforms, titles", async () => {

@@ -879,10 +879,10 @@ function RecorderTab() {
     <div class="simp" data-recorder={clips()?.length ?? "reading"}>
       <div class="callout" data-notice="recorder">
         <I n="mic" s="s" />
-        <span>Your own recordings from the Recorder dock. The clip as you trimmed it is copied into the film's sound, and its credit goes in the post text like every track's.</span>
+        <span>Your own recordings from the Recorder panel. The clip as you trimmed it is copied into the film's sound, and its credit goes in the post text like every track's.</span>
       </div>
       <div class="sres" data-clips={clips()?.length ?? 0}>
-        <For each={clips() ?? []} fallback={<div class="faint">{clips() ? "This film has no Recorder clips yet. Record one in the Recorder dock (Ctrl+Shift+R)." : "Reading the Recorder's clips…"}</div>}>
+        <For each={clips() ?? []} fallback={<div class="faint">{clips() ? "This film has no Recorder clips yet. Record one in the Recorder panel (Ctrl+Shift+R)." : "Reading the Recorder's clips…"}</div>}>
           {(c) => (
             <div class="sresr" data-clip={c.id} classList={{ on: chosen() === c.id }} role="radio" aria-checked={chosen() === c.id} onClick={() => pick(c)}>
               <I n={chosen() === c.id ? "checkc" : "rec"} s="s" />

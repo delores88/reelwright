@@ -64,7 +64,7 @@ export function DockFrame(props: { id: DockId; sub?: string; width?: number; gro
         <div
           class="dh"
           draggable={!!props.row && !ui.locked}
-          title={props.row && !ui.locked ? "Drag to move this dock; double-click to fold it" : "Double-click to fold this dock"}
+          title={props.row && !ui.locked ? "Drag to move this panel; double-click to fold it" : "Double-click to fold this panel"}
           onDragStart={(e) => {
             dragging = props.id;
             e.dataTransfer?.setData("text/plain", props.id);
@@ -78,7 +78,7 @@ export function DockFrame(props: { id: DockId; sub?: string; width?: number; gro
           </Show>
           <span class="grow" />
           {props.head}
-          <IB n="x" title={`Close ${DOCK_NAMES[props.id]} (Docks menu reopens it)`} onClick={() => setDock(props.id, false)} disabled={ui.locked} />
+          <IB n="x" title={`Close ${DOCK_NAMES[props.id]} (the Panels menu reopens it)`} onClick={() => setDock(props.id, false)} disabled={ui.locked} />
         </div>
         {props.children}
       </div>

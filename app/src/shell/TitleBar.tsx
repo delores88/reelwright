@@ -19,7 +19,16 @@ import { windowDo } from "./actions";
 import { COMMANDS, MENUS, menuItems } from "./commands";
 import { openPalette, openSwitcher } from "./finder";
 import { closeOverlay, menuAt, overlay } from "./overlay";
+import { MidName, midCut } from "../ui/MidName";
 import { atEdit, goEdit, goView, VIEWS } from "./nav";
+
+/** What each workspace is for, in its tooltip (0.9.0: "Machines" alone said nothing to a newcomer). */
+const VIEW_TIPS: Record<string, string> = {
+  studio: "the open film, with its player, Edit timeline and chat",
+  library: "every film and project, to open, move or delete",
+  machines: "the computers that make your films, this one and any you add",
+  socials: "the accounts your films are published to",
+};
 
 /** The maximize button: where it is goes to the host; whether the window is maximized and the host's hover come back. */
 function MaximizeButton() {
@@ -167,7 +176,7 @@ export default function TitleBar() {
               aria-selected={ui.view === v.id}
               aria-label={VIEW_NAMES[v.id]}
               classList={{ on: ui.view === v.id }}
-              title={`${VIEW_NAMES[v.id]} (${COMMANDS[v.command].accel})${v.id === "studio" && !atEdit() ? ": back to the film" : ""}`}
+              title={`${VIEW_NAMES[v.id]}: ${VIEW_TIPS[v.id]} (${COMMANDS[v.command].accel})${v.id === "studio" && !atEdit() ? ". Back to the film" : ""}`}
               onClick={() => goView(v.id)}
             >
               <I n={v.icon} s="s" />
@@ -180,17 +189,21 @@ export default function TitleBar() {
         <Show
           when={film.path && !atEdit()}
           fallback={
-            <button type="button" class="wt-film" data-owner="finder" title={`Switch film or project (${COMMANDS["film.open"].accel})`} aria-haspopup="dialog" onClick={openSwitcher}>
-              <b>{title().b}</b>
+            <button type="button" class="wt-film" data-owner="finder" title={`${ui.view === "studio" && film.path ? `${film.name}
+` : ""}Switch film or project (${COMMANDS["film.open"].accel})`} aria-haspopup="dialog" onClick={openSwitcher}>
+              {/* A name too long for the bar is cut in the middle, so its end shows (0.9.0). */}
+              <b>
+                <MidName text={title().b} />
+              </b>
               {title().rest}
               <I n="cd" s="xs" />
             </button>
           }
         >
           {/* Anywhere but the edit view, the open film's name takes you back to it. */}
-          <button type="button" class="wt-film wt-back" data-back title="Back to the film (Ctrl+1)" onClick={goEdit}>
+          <button type="button" class="wt-film wt-back" data-back title={`Back to ${film.name} (Ctrl+1)`} onClick={goEdit}>
             <I n="cl" s="s" />
-            Back to <b>{film.name}</b>
+            Back to <b>{midCut(film.name, 36)}</b>
           </button>
           <button type="button" class="wt-sw" data-owner="finder" title={`Switch film or project (${COMMANDS["film.open"].accel})`} aria-label="Switch film or project" aria-haspopup="dialog" onClick={openSwitcher}>
             <I n="cd" s="xs" />
