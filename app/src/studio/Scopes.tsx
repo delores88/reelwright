@@ -142,9 +142,11 @@ interface Want {
   edits: Record<string, unknown>;
   what: string;
 }
+/** The player's clip, if it is this film's (another film's clip stays in the player state). */
+const here = () => { const c = sessionClip(); return c && film.path && c.film === film.path ? c : null; };
 function wanted(): Want | null {
-  const c = sessionClip();
-  if (!c || !film.path) return null;
+  const c = here();
+  if (!c) return null;
   const look = () => ({ ...fin.edits, format: fin.format }) as unknown as Record<string, unknown>;
   if (onEdit()) {
     // The Look dock's clip, from its own file, while the playhead is in it: its time in the file
@@ -246,7 +248,7 @@ function ScopesBody() {
 
   return (
     <div class="sc-dock" data-scopes>
-      <Show when={sessionClip()} fallback={<div class="faint sc-empty">Play a clip, or the edit's preview, to see its scopes.</div>}>
+      <Show when={here()} fallback={<div class="faint sc-empty">Play a clip, or the edit's preview, to see its scopes.</div>}>
         <div
           class="sc-panes"
           classList={{ playing: playing() }}

@@ -4,7 +4,8 @@
 // pane shows it in device pixels, all in one read; the app's own scale over each, grey, never
 // green, the vectorscope's names outside its circle; the choices kept between runs; a window laid
 // out by 0.8.x gets the dock beside Look; the film's chat opens it and picks its views in edit/view.json, and
-// the user's changes are written there for it. Every step is a real click, key press or choice on the
+// the user's changes are written there for it; another film opened with no clip of its own in the player
+// gets "Play a clip…" and no read of the last film's clip. Every step is a real click, key press or choice on the
 // preview (?clip=1&chats=1: a clip made by the chat in the player); the preview's harness_scopes
 // draws stand-in pictures in the browser at the size asked and counts its frame's levels (the
 // app's come from ffmpeg, checked by rw-studio's effects::scopes and effects::real). Screenshots
@@ -388,9 +389,19 @@ await check("the film's chat opens the Scopes dock and picks its views in edit/v
 });
 
 await check("each film shows its own view file when it opens: the scopes its chat set come back with it, another film keeps its own, and opening a film writes nothing", async () => {
-  // Which scopes the dock's panes are set to (a film with no clip selected shows no pictures).
+  // Which scopes the dock is set to: its panes' where the film has its own clip in the player. A film with
+  // none shows no panes ("Play a clip…"), so there the choice the dock keeps (rw.scopes, saved as it changes).
   const kinds = (n) =>
-    page.waitForFunction((n) => [...document.querySelectorAll('[data-dock="scopes"] [data-pane]')].map((e) => e.dataset.scope).join(" ") === n, n, { timeout: 8000 });
+    page.waitForFunction(
+      (n) => {
+        const panes = [...document.querySelectorAll('[data-dock="scopes"] [data-pane]')].map((e) => e.dataset.scope);
+        if (panes.length || !document.querySelector('[data-dock="scopes"] .sc-empty')) return panes.join(" ") === n;
+        const kept = JSON.parse(localStorage.getItem("rw.scopes") ?? "null");
+        return !!kept && kept.panes.slice(0, kept.count).map((p) => p.kind).join(" ") === n;
+      },
+      n,
+      { timeout: 8000 },
+    );
   const here = (await page.locator(".wt-film b").textContent()).trim();
   const other = here === "Front Desk Tour" ? "Shelf Reset Basics" : "Front Desk Tour";
   const toFilm = async (name) => {
@@ -422,6 +433,27 @@ await check("each film shows its own view file when it opens: the scopes its cha
   assert(opened === null, `opening ${other} wrote its view file: ${JSON.stringify(opened)}`);
   assert(back === mine, `${here}'s file changed on opening it: ${back} (was ${mine})`);
   return `${here}: three, as its chat set them; ${other}: one, as its user left it; no file written on opening`;
+});
+
+await check("another film opened: with no clip of its own in the player, the dock says so and reads nothing of the last film's", async () => {
+  // From the film whose clip is in the player (the checks before leave another film open).
+  const first = "Shelf Reset Basics";
+  if ((await page.locator(".wt-film b").textContent()).trim() !== first) {
+    await page.locator(".nv2-name", { hasText: first }).first().click();
+    await page.waitForFunction((f) => document.querySelector(".wt-film b")?.textContent === f, first, { timeout: 5000 });
+  }
+  await page.waitForSelector('[data-dock="scopes"] [data-pane] [data-scope-picture]', { timeout: 20000 });
+  const n = (await asked(page)).length;
+  const other = "Front Desk Tour";
+  await page.locator(".nv2-name", { hasText: other }).first().click();
+  await page.waitForFunction((f) => document.querySelector(".wt-film b")?.textContent === f, other, { timeout: 5000 });
+  await page.waitForTimeout(3000);
+  const wrong = (await asked(page)).slice(n).filter((x) => !String(x.film).endsWith(other));
+  assert(wrong.length === 0, `in ${other} the dock read the last film's clip ${wrong.length} time(s): ${wrong.map((x) => `${x.file} @${x.at}`).join("; ")}`);
+  const d = await dock(page).evaluate((d) => ({ empty: d.querySelector(".sc-empty")?.textContent ?? null, panes: d.querySelectorAll("[data-pane]").length, sub: d.querySelector(".dh .sub")?.textContent }));
+  assert(d.empty && d.panes === 0, `in ${other} the dock shows ${d.panes} blank pane(s) and says "${d.sub}"`);
+  await page.screenshot({ path: join(SHOTS, `scopes-${THEME}-other-film.png`) });
+  return `"${d.empty}"`;
 });
 
 /* ------------------------------------------------------------ on the Edit's preview */
