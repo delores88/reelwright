@@ -4,7 +4,7 @@
 // or a typed answer, and the composer at the bottom.
 import { createEffect, createSignal, For, Match, on, onMount, Show, Switch } from "solid-js";
 import { studio, type ChatPart, type EditTarget, type JobView, type StageId } from "../engine";
-import { aiName, allowAllCommands, answerQuestion, archiveChat, archivedChats, chat, currentChat, isHarness, visibleChats, loadThread, markAnswered, newChat, openChat, providers, refreshChats, resend, sayWhatRemains, send, setChat } from "../state/chat";
+import { aiName, allowAllCommands, answerQuestion, takesTypedAnswer, archiveChat, archivedChats, chat, currentChat, isHarness, visibleChats, loadThread, markAnswered, newChat, openChat, providers, refreshChats, resend, sayWhatRemains, send, setChat } from "../state/chat";
 import { film } from "../state/film";
 import { setDock, setUi, ui, isOpen } from "../state/ui";
 import { cancelWriter, playFilm, resumeWriter, setPrompt, switchWriter, tell } from "../shell/actions";
@@ -320,7 +320,7 @@ function QuestionCard(props: { p: ChatPart; thread: string }) {
             </For>
           </div>
         </Show>
-        <Show when={props.p.allowText ?? !props.p.qid}>
+        <Show when={takesTypedAnswer(props.p)}>
           <div class="qtype">
             <input
               placeholder={props.p.options?.length ? "or type the answer" : "Type the answer"}

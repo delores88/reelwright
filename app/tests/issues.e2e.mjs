@@ -13,7 +13,8 @@
 //     answer typed there clears all three.
 //   - issues=choice: the Director's question answered by its options only. It counts 1 in all
 //     three; "Answer in the chat" focuses the card itself, so Enter chooses nothing and Tab reaches
-//     the first option.
+//     the first option. The composer points to the options ("Pick one of the Director's options
+//     above"), where a question that takes typed words says "Type your answer to the writer".
 // Screenshots of each state go to RW_SHOTS.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -158,6 +159,10 @@ const measure = (page, selector) =>
     hue = (hue + 360) % 360;
     return { color: fg.slice(0, 3).map(Math.round), contrast: (l1 + 0.05) / (l2 + 0.05), red: sat > 0.4 && (hue < 25 || hue > 335) };
   }, selector);
+/** The composer's placeholder: what it says your typing will do. */
+const placeholder = (page) => page.locator('.comp textarea[aria-label="Ask the Director"]').getAttribute("placeholder");
+const TYPE_WRITER = "Type your answer to the writer";
+const PICK_DIRECTOR = "Pick one of the Director's options above";
 const directorOn = (page) => tab(page, "Director").evaluate((b) => b.classList.contains("on"));
 /** From the Issues list: the row's "Answer in the chat". */
 async function answerInChat(page, text) {
@@ -175,6 +180,9 @@ for (const theme of ["light", "dark"]) {
       assert(c.tab === 1 && c.rows.length === 1 && c.needs === 1, `all three should read 1: ${show(c)}`);
       assert(c.rows[0].includes(OPEN_Q) && c.rows[0].includes("Answer in the chat"), `the list's row is the open question, with its action: ${c.rows[0]}`);
       assert(!c.rows.join(" ").includes(ANSWERED_Q) && !c.rows.join(" ").includes(ENDED_Q), `no answered or ended question in the list: ${c.rows.join(" | ")}`);
+      // The open question has options and an answer field: typed words answer it too.
+      const ph = await placeholder(page);
+      assert(ph === TYPE_WRITER, `the composer says "${ph}"`);
       await tab(page, "Issues").click();
       // The row shows the whole question (it wraps, nothing cut off), and its new lines read plainly.
       const cut = await page.evaluate(() => {
@@ -189,7 +197,7 @@ for (const theme of ["light", "dark"]) {
       await page.screenshot({ path: join(SHOTS, `issues-open-${theme}.png`) });
       await tab(page, "Director").click();
       assert(!errors.length, errors.join(" | "));
-      return `${show(c)}; whole question shown; action ${act.contrast.toFixed(2)}:1, place ${where.contrast.toFixed(2)}:1; --win ${set}`;
+      return `${show(c)}; composer "${ph}"; whole question shown; action ${act.contrast.toFixed(2)}:1, place ${where.contrast.toFixed(2)}:1; --win ${set}`;
     } finally {
       await ctx.close();
     }
@@ -235,6 +243,8 @@ for (const theme of ["light", "dark"]) {
       const c = await counts(page);
       assert(c.tab === 1 && c.rows.length === 1 && c.needs === 1, `all three should read 1: ${show(c)}`);
       assert(c.rows[0].includes(TYPED_Q), `the list's row is the typed question: ${c.rows[0]}`);
+      const ph = await placeholder(page);
+      assert(ph === TYPE_WRITER, `the composer says "${ph}"`);
       // The chat went on below the question: on the Director tab its card is out of view.
       const before = await cardState(page, TYPED_Q);
       assert(before.where === "out", `the card starts out of view, so going to it is a real step: ${JSON.stringify(before)}`);
@@ -258,8 +268,10 @@ for (const theme of ["light", "dark"]) {
       await page.waitForTimeout(1500);
       const later = await counts(page);
       assert(later.tab === 0 && later.needs === 0, `still 0 a moment later: ${show(later)}`);
+      const phAfter = await placeholder(page);
+      assert(!/^Type your answer|^Pick one|^Choose Allow/.test(phAfter ?? ""), `with nothing waiting the composer still asks for an answer: "${phAfter}"`);
       assert(!errors.length, errors.join(" | "));
-      return `${show(c)}; card out of view, then in view with "Your answer" focused; answered: ${show(after)}`;
+      return `${show(c)}; composer "${ph}"; card out of view, then in view with "Your answer" focused; answered: ${show(after)}; composer then "${phAfter}"`;
     } finally {
       await ctx.close();
     }
@@ -267,11 +279,14 @@ for (const theme of ["light", "dark"]) {
 }
 
 for (const theme of ["light", "dark"]) {
-  await check(`${theme}: the Director's question with options only counts 1 in all three; Answer in the chat focuses its card, Enter chooses nothing and Tab reaches the first option`, async () => {
+  await check(`${theme}: the Director's question with options only counts 1 in all three; the composer points to its options; Answer in the chat focuses its card, Enter chooses nothing and Tab reaches the first option`, async () => {
     const { page, ctx, errors } = await open(theme, "choice", CHOICE_Q);
     try {
       const c = await counts(page);
       assert(c.tab === 1 && c.rows.length === 1 && c.needs === 1, `all three should read 1: ${show(c)}`);
+      // The question takes only its options: the composer points to them, not to typing an answer.
+      const ph = await placeholder(page);
+      assert(ph === PICK_DIRECTOR, `the composer says "${ph}"`);
       await answerInChat(page, CHOICE_Q);
       await page.waitForFunction(() => document.activeElement?.matches?.(".director [data-qid]"), null, { timeout: 3000 }).catch(() => {});
       const at = await cardState(page, CHOICE_Q);
@@ -288,7 +303,7 @@ for (const theme of ["light", "dark"]) {
       const still = await counts(page);
       assert(still.tab === 1 && still.needs === 1, `still waiting: ${show(still)}`);
       assert(!errors.length, errors.join(" | "));
-      return `${show(c)}; card in view and focused; Tab -> "${next}"`;
+      return `${show(c)}; composer "${ph}"; card in view and focused; Tab -> "${next}"`;
     } finally {
       await ctx.close();
     }
