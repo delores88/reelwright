@@ -586,6 +586,8 @@ export function installPreview() {
     replaceFilm: (path: string) => libOps.replace(path),
     pendingDeletes: () => libOps.pendingCount(),
     recycled: () => libOps.recycled(),
+    /** Each film of a delete takes this long to reach the Recycle Bin (0.8.1 checks: Keep the rest mid-batch). */
+    recycleHold: (ms: number) => libOps.recycleHold(ms),
     /** Every second-opinion Apply: the line, the review's revision and who suggested and applied it. */
     opinionApplies: () => structuredClone(opinionApplies),
     /** Every second opinion started: its film and whether it was asked with enabled true. */

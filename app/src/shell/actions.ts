@@ -787,6 +787,11 @@ export interface Confirm {
   run: () => Promise<void>;
   /** Called when the confirmation is dismissed without the affirmative button. */
   cancel?: () => void;
+  /** What Keep it can still stop once `run` has started (0.8.1: a delete of several films, before its next
+   *  film). Without it Keep it can't close the dialog while `run` goes, or it would say "kept" over something
+   *  that still happens. `label` is the button's words then, `note` says what it stops, `stopping` what is
+   *  said once it was pressed, and `run` asks for the stop; `run` above then ends as the work did. */
+  stop?: { label: string; note: string; stopping: string; run: () => void };
 }
 export const [prompt, setPrompt] = createSignal<Prompt | null>(null);
 export const [confirm, setConfirm] = createSignal<Confirm | null>(null);
@@ -914,7 +919,18 @@ export async function recycleFilms(films: LibFilm[]) {
       : `${names}: their folders go to the Windows Recycle Bin with everything in them: scripts, narration, renders and recordings.`,
     detail: "You can put them back from the Recycle Bin until it is emptied.",
     ok: one ? "Move to the Recycle Bin" : `Move ${shown.length} to the Recycle Bin`,
+    working: "Moving to the Recycle Bin…",
     cancel: () => void studio.recycleCancel(ask.token).catch(() => {}),
+    // The films go one at a time, and the host checks for a stop before each one: Keep it can stop the rest.
+    // With one film there is no next film to stop before, so Keep it stays locked while it moves.
+    stop: one
+      ? undefined
+      : {
+          label: "Keep the rest",
+          note: "They go one at a time. Keep the rest stops before the next film: the one being moved finishes, and the films after it stay in the Library.",
+          stopping: "Stopping before the next film. The one being moved finishes first.",
+          run: () => void studio.recycleCancel(ask.token).catch(() => {}),
+        },
     run: async () => {
       try {
         if (films.some((f) => f.path === film.path)) closeCurrentFilm();

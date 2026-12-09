@@ -1,6 +1,10 @@
 use super::*;
 use serde::Serialize;
-use std::{collections::HashSet, io::ErrorKind};
+use std::{
+    collections::HashSet,
+    io::ErrorKind,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use windows::Win32::Storage::FileSystem::{DELETE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES};
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -8,6 +12,9 @@ use windows::Win32::Storage::FileSystem::{DELETE, FILE_LIST_DIRECTORY, FILE_READ
 pub enum RecycleBatchPhase {
     Preflight,
     Apply,
+    /// Stopped by the user between films (0.8.1): `completed` went to the Recycle Bin,
+    /// no film was being moved, and every film after them was not touched.
+    Stopped,
 }
 
 /// Only fully acknowledged preceding changes appear in completed. If an error occurred
@@ -73,6 +80,7 @@ fn available(film: &Film) -> Result<()> {
 pub(super) fn execute(
     index: &mut Library,
     confirmations: &[RecycleConfirmation],
+    stop: &AtomicBool,
     mut apply: impl FnMut(&mut Library, Film) -> Result<FilmChange>,
 ) -> std::result::Result<Vec<FilmChange>, RecycleBatchFailure> {
     let fail =
@@ -112,6 +120,17 @@ pub(super) fn execute(
     }
     let mut changes: Vec<FilmChange> = Vec::with_capacity(rows.len());
     for (row, confirmation) in rows.into_iter().zip(confirmations) {
+        // A stop asked for before this film (while the ones before it moved, or before the
+        // first): it and every film after it stay where they are. A film already being moved
+        // finishes first, so what went is always whole films.
+        if stop.load(Ordering::SeqCst) {
+            return Err(RecycleBatchFailure {
+                phase: RecycleBatchPhase::Stopped,
+                completed: changes.into_iter().map(|c| c.source_id).collect(),
+                failed_selection_id: None,
+                error: StudioError::new("stopped", "Delete stopped", "", ""),
+            });
+        }
         // Another process can still move a film after preflight. The native operation
         // checks the captured identity again on the DELETE handle before staging.
         let result = checked(index, confirmation).and_then(|_| apply(index, row));
@@ -134,15 +153,30 @@ pub(super) fn execute(
 pub fn library_recycle_batch_confirmed(
     root: &Path,
     confirmations: &[RecycleConfirmation],
+    // Checked before each film moves: set it (from any thread) and the batch ends after the
+    // film being moved, as a `Stopped` failure naming the films that went.
+    stop: &AtomicBool,
 ) -> std::result::Result<Vec<FilmChange>, RecycleBatchFailure> {
     if confirmations.is_empty() {
         return Ok(Vec::new());
     }
     let mut index =
         crate::library::index_for(root).map_err(|e| RecycleBatchFailure::preflight(None, e))?;
-    execute(&mut index, confirmations, |index, row| {
+    execute(&mut index, confirmations, stop, |index, row| {
         apply_row(index, root, row, Edit::Recycle)
     })
+}
+
+/// What a batch the user stopped did: the films that went, and that the rest stay.
+pub fn recycle_kept_words(done: usize, total: usize) -> String {
+    let rest = total.saturating_sub(done);
+    match (done, rest) {
+        (0, _) => "Nothing went to the Recycle Bin.".to_owned(),
+        (_, 0) => format!("All {total} films went to the Recycle Bin."),
+        (1, 1) => "1 of 2 films went to the Recycle Bin. The other one stays in the Library.".to_owned(),
+        (_, 1) => format!("{done} of {total} films went to the Recycle Bin. The last one stays in the Library."),
+        _ => format!("{done} of {total} films went to the Recycle Bin. The other {rest} stay in the Library."),
+    }
 }
 
 /// What a batch that stopped while applying did: the films that went, the one
@@ -170,5 +204,13 @@ mod words {
         assert!(said.contains("could not confirm what happened to \"Four Stops\": it may already be in the Recycle Bin, or still in the Library"), "{said}");
         assert!(said.contains("The 2 films after it were not touched.") && !said.contains("did not"), "{said}");
         assert!(!super::recycle_stopped_words(0, 1, "\"A\"", "x").contains("not touched"));
+    }
+
+    #[test]
+    fn a_batch_the_user_stopped_says_what_went_and_that_the_rest_stay() {
+        assert_eq!(super::recycle_kept_words(1, 4), "1 of 4 films went to the Recycle Bin. The other 3 stay in the Library.");
+        assert_eq!(super::recycle_kept_words(3, 4), "3 of 4 films went to the Recycle Bin. The last one stays in the Library.");
+        assert_eq!(super::recycle_kept_words(1, 2), "1 of 2 films went to the Recycle Bin. The other one stays in the Library.");
+        assert_eq!(super::recycle_kept_words(0, 4), "Nothing went to the Recycle Bin.");
     }
 }

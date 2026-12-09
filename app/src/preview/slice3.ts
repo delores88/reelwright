@@ -36,6 +36,26 @@ export function libraryOps(lib: Library) {
   };
   const recycled: string[] = [];
   let asks = 0;
+  /** As the app's PendingRecycles: each running delete's stop, and tokens Keep it answered before their batch began. */
+  const running = new Map<string, { stop: boolean }>();
+  const kept: string[] = [];
+  /** For the checks: how long each film takes to reach the Recycle Bin (0: at once). */
+  let holdMs = 0;
+  /** As rw_studio's recycle_kept_words, in the error library_recycle_confirmed gives for a stopped batch. */
+  const stopped = (done: number, total: number) => {
+    const rest = total - done;
+    const detail =
+      done === 0
+        ? "Nothing went to the Recycle Bin."
+        : rest === 0
+          ? `All ${total} films went to the Recycle Bin.`
+          : rest === 1
+            ? done === 1
+              ? "1 of 2 films went to the Recycle Bin. The other one stays in the Library."
+              : `${done} of ${total} films went to the Recycle Bin. The last one stays in the Library.`
+            : `${done} of ${total} films went to the Recycle Bin. The other ${rest} stay in the Library.`;
+    return { kind: "stopped", title: "Delete stopped", detail, fix: done ? "You can put them back from the Recycle Bin until it is emptied." : "" };
+  };
   return {
     duplicate(args: Record<string, unknown>) {
       const f = find(String(args.path));
@@ -79,25 +99,47 @@ export function libraryOps(lib: Library) {
       pending.set(token, asked.map((f) => f.selection_id));
       return { token, films: asked.map((f) => ({ name: f.name, path: f.path })) };
     },
-    /** library_recycle_confirmed: exactly the films that confirmation named, by identity. */
-    recycleConfirmed(args: Record<string, unknown>) {
-      const ids = pending.get(String(args.token));
-      pending.delete(String(args.token));
+    /** library_recycle_confirmed: exactly the films that confirmation named, by identity, one at a time; a stop
+     *  (Keep it during the batch) is checked before each film, as the host does. */
+    async recycleConfirmed(args: Record<string, unknown>) {
+      const token = String(args.token);
+      if (kept.includes(token)) throw stopped(0, 0);
+      const ids = pending.get(token);
+      pending.delete(token);
       if (!ids) throw { kind: "local", title: "The delete was not confirmed", detail: "This confirmation was already answered, or it is from before Reelwright restarted.", fix: "Select the films and press Delete again." };
-      let n = 0;
-      for (const id of ids) {
-        const i = films.findIndex((f) => f.selection_id === id);
-        if (i >= 0) {
-          films.splice(i, 1);
-          n++;
+      const run = { stop: false };
+      running.set(token, run);
+      try {
+        let n = 0;
+        for (const id of ids) {
+          if (run.stop) throw stopped(n, ids.length);
+          if (holdMs) await new Promise((go) => setTimeout(go, holdMs));
+          const i = films.findIndex((f) => f.selection_id === id);
+          if (i >= 0) {
+            films.splice(i, 1);
+            n++;
+          }
+          recycled.push(id);
         }
+        return n;
+      } finally {
+        running.delete(token);
       }
-      recycled.push(...ids);
-      return n;
     },
+    /** library_recycle_cancel: stops a running delete before its next film (true), or forgets an unanswered one. */
     recycleCancel(args: Record<string, unknown>) {
-      pending.delete(String(args.token));
-      return null;
+      const token = String(args.token);
+      const run = running.get(token);
+      if (run) {
+        run.stop = true;
+        return true;
+      }
+      pending.delete(token);
+      kept.push(token);
+      return false;
+    },
+    recycleHold(ms: number) {
+      holdMs = ms;
     },
     /** For the checks: the folder at `path` is replaced by another one behind the Library's back. */
     replace(path: string) {

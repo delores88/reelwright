@@ -797,7 +797,8 @@ export const studio = {
   prepareRecycle: (films: { selection_id: string; path: string }[]) => call<RecycleAsk>("library_prepare_recycle", { films }),
   /** Delete, step two, from the confirmation's affirmative button only. */
   recycleConfirmed: (token: string) => call<number>("library_recycle_confirmed", { token }),
-  recycleCancel: (token: string) => call<void>("library_recycle_cancel", { token }),
+  /** Keep it: forgets an unanswered confirmation, or stops a running delete before its next film (true then). */
+  recycleCancel: (token: string) => call<boolean>("library_recycle_cancel", { token }),
   search: (query: string | null, view: string | null = null) => call<string[]>("library_search", { query, view }),
   recents: () => call<string[]>("library_recents"),
   // Review areas and pronunciation
