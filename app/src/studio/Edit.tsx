@@ -40,7 +40,7 @@ import {
   undo,
   view,
 } from "../state/edit";
-import { addMedia } from "../state/media";
+import { addMedia, addMediaTip } from "../state/media";
 import { openExport } from "./ExportSheet";
 import * as ops from "../state/editops";
 import { dur, endOf, EPS, tc } from "../state/editops";
@@ -1257,6 +1257,29 @@ function Inspector() {
   );
 }
 
+/**
+ * The header's buttons fold into More a step at a time while the panel's bar has no room for them
+ * (data-fold 1: Send to and Open from another editor and New; 2: Export video too; 3: Preview too).
+ * edit.css folds them at set widths for the usual header; this also fits a longer one (the AI switch
+ * beside them, a render's percent), measured when the panel's width or the header's words change.
+ */
+function foldToFit(row: HTMLElement) {
+  const bar = row.closest<HTMLElement>(".dh");
+  if (!bar) return;
+  const fit = () => {
+    for (let n = 0; n <= 3; n++) {
+      row.dataset.fold = String(n);
+      if (bar.scrollWidth <= bar.clientWidth + 1) break;
+    }
+  };
+  fit();
+  const size = new ResizeObserver(fit);
+  size.observe(bar);
+  const words = new MutationObserver(fit);
+  words.observe(bar, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["aria-pressed", "class"] });
+  onCleanup(() => (size.disconnect(), words.disconnect()));
+}
+
 /* ------------------------------------------------------------ the dock */
 
 function Empty() {
@@ -1271,7 +1294,7 @@ function Empty() {
             <b>This film has no edit yet.</b> Add your footage, or start one from what is already in the film; the chat can edit it too.
           </p>
           <div class="edemptyb">
-            <button type="button" class="pbn" title="Pick videos, pictures and sound: they go on the Edit timeline (Ctrl+I)" onClick={() => void addMedia({ startEdit: true })}>
+            <button type="button" class="pbn" title={addMediaTip()} onClick={() => void addMedia({ startEdit: true })}>
               <I n="plus" s="s" />
               Add media…
             </button>
@@ -1328,8 +1351,10 @@ function Toolbar() {
 function HeadButtons() {
   const has = () => !!view.tl;
   let preview: HTMLButtonElement | undefined;
+  let row: HTMLDivElement | undefined;
+  onMount(() => foldToFit(row!));
   return (
-    <div class="edhb" onDblClick={(e) => e.stopPropagation()}>
+    <div class="edhb" ref={row} onDblClick={(e) => e.stopPropagation()}>
       <button
         type="button"
         ref={preview}

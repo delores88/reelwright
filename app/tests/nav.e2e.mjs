@@ -17,6 +17,10 @@
 // Manual's panels fit a 1280 px window; the Director, Auto and Manual and the chat's AI say what they
 // are; Help > Getting started; Dark or Light in Settings; the Export panel's values whole; and every
 // button has a word or a tooltip.
+// First steps, Back and the Edit header (0.9.0): an empty film's first steps read on the stage in both
+// looks and fit a short player; the empty edit's Add media starts no edit of all of a film's media; Back
+// passes over a film that was deleted or moved; Auto's readout names only what a panel sets; the Edit
+// header fits from 1024 px up (with the AI switch beside its buttons, once that is in).
 // Screenshots of the title bar's switcher in light and dark are written for a person to look at.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -1227,6 +1231,244 @@ await check(`every button says what it does: a word, or a tooltip (icon-only one
   assert(/Add media/.test(words.assets), `the Assets panel's add button has no word: "${words.assets}"`);
   assert(e.length === 0, e.join(" | "));
   return `no unnamed buttons in four workspaces; title bar "${words.find}"; Assets "${words.assets}"`;
+});
+
+/* ------------------------------------------------------------ first steps, Back and the Edit header (0.9.0) */
+
+/** Each visible element's text against what is under it (WCAG ratio): a see-through face is laid over the colours below, a gradient counted at each of its colours. */
+const inkOf = (p, sel) =>
+  p.evaluate((sel) => {
+    const rgba = (s) => {
+      const m = s.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0, 0];
+      return [m[0], m[1], m[2], m[3] ?? 1];
+    };
+    const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3])).concat(1);
+    const lum = (c) => {
+      const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+    };
+    const ratio = (a, b) => {
+      const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m);
+      return (x + 0.05) / (y + 0.05);
+    };
+    const under = (el) => {
+      const layers = [];
+      for (let n = el; n; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        const stops = cs.backgroundImage !== "none" ? (cs.backgroundImage.match(/rgba?\([^)]*\)/g) ?? []) : [];
+        if (stops.length) return { layers, base: stops.map(rgba) };
+        const bg = rgba(cs.backgroundColor);
+        if (bg[3] >= 1) return { layers, base: [bg] };
+        if (bg[3] > 0) layers.push(bg);
+      }
+      return { layers, base: [[255, 255, 255, 1]] };
+    };
+    return [...document.querySelectorAll(sel)]
+      .filter((el) => el.checkVisibility() && el.textContent.trim())
+      .map((el) => {
+        const { layers, base } = under(el);
+        const ink = rgba(getComputedStyle(el).color);
+        const worst = Math.min(
+          ...base.map((b) => {
+            const face = layers.reduceRight((f, l) => over(l, f), b);
+            return ratio(ink[3] < 1 ? over(ink, face) : ink, face);
+          }),
+        );
+        return { text: el.textContent.trim().slice(0, 40), ratio: Math.round(worst * 100) / 100 };
+      });
+  }, sel);
+
+await check(`an empty film's first steps read on the stage in both looks: every line and button at 4.5:1 or more (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1&edit=none", theme: THEME });
+  await emptyFilm(p, "Empty film");
+  await p.waitForSelector(".frame.empty [data-first-steps] button");
+  const ink = await inkOf(p, ".frame.empty .ph-in b, .frame.empty .ph-in > span:not(.ph-acts), .frame.empty .ph-in button");
+  await p.locator(".frame.empty").screenshot({ path: join(SHOTS, `nav-first-steps-ink-${THEME}.png`) });
+  await c.close();
+  const low = ink.filter((x) => x.ratio < 4.5);
+  assert(ink.some((x) => x.text === "Ask the Director") && ink.some((x) => /Add media/.test(x.text)), `the first steps' buttons: ${JSON.stringify(ink)}`);
+  assert(!low.length, `too faint: ${low.map((x) => `"${x.text}" ${x.ratio}:1`).join(", ")}`);
+  assert(e.length === 0, e.join(" | "));
+  return ink.map((x) => `${x.text} ${x.ratio}:1`).join("; ");
+});
+
+await check(`a short player shows an empty film's whole first steps: the heading and both buttons inside the stage; a taller one keeps the line under the heading (${THEME})`, async () => {
+  const look = (p) =>
+    p.evaluate(() => {
+      const st = document.querySelector(".stage").getBoundingClientRect();
+      const inside = (el) => {
+        const r = el.getBoundingClientRect();
+        return el.checkVisibility() && r.width > 0 && r.top >= st.top - 0.5 && r.bottom <= st.bottom + 0.5 && r.left >= st.left - 0.5 && r.right <= st.right + 0.5;
+      };
+      const parts = [...document.querySelectorAll(".frame.empty .ph-in b, .frame.empty .ph-in button")];
+      const line = document.querySelector(".frame.empty .ph-in > span:not(.ph-acts)");
+      return { stage: Math.round(st.height), out: parts.filter((el) => !inside(el)).map((el) => el.textContent.trim()), parts: parts.length, line: !!line?.checkVisibility() && inside(line) };
+    });
+  // The Edit timeline and the Assets panel under the player leave it about 160 px at 1000 px high.
+  const short = await open({ query: "?chats=1&edit=none", theme: THEME, docks: ["director", "edit", "assets"] });
+  await emptyFilm(short.page, "Short player film");
+  const a = await look(short.page);
+  await short.page.locator(".stage").screenshot({ path: join(SHOTS, `nav-first-steps-short-${THEME}.png`) });
+  await short.ctx.close();
+  const tall = await open({ query: "?chats=1&edit=none", theme: THEME, docks: ["director"] });
+  await emptyFilm(tall.page, "Tall player film");
+  const b = await look(tall.page);
+  await tall.ctx.close();
+  assert(a.stage < 260, `the short player is ${a.stage} px high, not short`);
+  assert(a.parts === 3 && !a.out.length, `a ${a.stage} px player cuts off ${JSON.stringify(a.out)} (of ${a.parts})`);
+  assert(b.parts === 3 && !b.out.length && b.line, `a ${b.stage} px player: cut ${JSON.stringify(b.out)}, the line under the heading ${b.line ? "shows" : "is gone"}`);
+  assert(short.errors.length + tall.errors.length === 0, [...short.errors, ...tall.errors].join(" | "));
+  return `${a.stage} px player: heading and buttons inside; ${b.stage} px: the line too`;
+});
+
+await check(`the empty edit's Add media puts only the picked files on the timeline: a film with media already gets no edit of all of it, and is told where they went (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1&edit=none", theme: THEME, docks: ["director", "edit", "assets"] });
+  await p.waitForSelector(".edempty button");
+  await p.waitForSelector('[data-dock="assets"] .arow b', { timeout: 5000 }).catch(() => {});
+  const had = await p.$$eval('[data-dock="assets"] .arow b', (r) => r.map((x) => x.textContent));
+  await p.evaluate(() => {
+    window.__notes = [];
+    new MutationObserver(() => {
+      const t = document.querySelector("footer.sb .notice")?.textContent?.trim();
+      if (t && window.__notes.at(-1) !== t) window.__notes.push(t);
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await p.locator(".edempty button", { hasText: "Add media" }).click();
+  await p.waitForFunction(() => [...document.querySelectorAll('[data-dock="assets"] .arow b')].some((b) => b.textContent === "picked-photo.jpg"), null, { timeout: 5000 }).catch(() => {});
+  await p.waitForTimeout(1500);
+  const made = await p.evaluate(() => window.__rwPreview.timelineCalls().filter((x) => x.cmd === "timeline_new").map((x) => x.args.from));
+  const items = await p.locator(".edit[data-item]").count();
+  const added = await p.$$eval('[data-dock="assets"] .arow b', (r) => r.map((x) => x.textContent));
+  const notes = await p.evaluate(() => window.__notes);
+  await p.screenshot({ path: join(SHOTS, `nav-add-media-had-media-${THEME}.png`) });
+  await c.close();
+  assert(had.length > 0 && !had.includes("picked-photo.jpg"), `the film's media before: ${JSON.stringify(had)}`);
+  assert(added.includes("picked-photo.jpg"), `the picked file is not in the film's assets: ${JSON.stringify(added)}`);
+  assert(!made.includes("assets") && items === 0, `an edit of every asset was made (${JSON.stringify(made)}, ${items} items) for one picked file`);
+  assert(notes.some((t) => /assets/i.test(t)), `what the window said: ${JSON.stringify(notes)}`);
+  assert(e.length === 0, e.join(" | "));
+  return `${had.length} files before; picked-photo.jpg added to the assets, no edit made; "${notes.at(-1)}"`;
+});
+
+await check(`Back skips a film that was deleted or moved: the View menu's Back and Alt+Left go to the step before it (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour", theme: THEME });
+  await p.waitForSelector('[data-item="clip-1"]');
+  // Front Desk Tour, Machines, Front Desk Tour again, then Budget Walkthrough: Back would go to Front Desk Tour, then Machines.
+  await p.keyboard.press("Control+3");
+  await p.waitForSelector('.vsw button[data-view="machines"][aria-selected="true"]');
+  await p.keyboard.press("Control+1");
+  await p.waitForSelector('.vsw button[data-view="studio"][aria-selected="true"]');
+  await toFilm(p, "Budget Walkthrough");
+  // Front Desk Tour goes from the Library, as a delete or a move in Explorer leaves it after a scan.
+  await p.evaluate(async () => {
+    const m = await import("/src/state/library.ts");
+    m.setLib("data", "films", (fs) => fs.filter((f) => f.name !== "Front Desk Tour"));
+  });
+  await p.waitForTimeout(300);
+  await p.locator('.mb .menu button[data-menu="View"]').dispatchEvent("mousedown");
+  await p.waitForSelector(".pop [role=menuitem]");
+  const row = await p.evaluate(() => [...document.querySelectorAll(".pop [role=menuitem]")].map((r) => r.textContent.trim()).find((t) => /^Back/.test(t)) ?? null);
+  await p.keyboard.press("Escape");
+  await p.keyboard.press("Alt+ArrowLeft");
+  await p.waitForSelector('.vsw button[data-view="machines"][aria-selected="true"]', { timeout: 3000 }).catch(() => {});
+  const view = await p.evaluate(() => document.querySelector('.vsw button[aria-selected="true"]')?.getAttribute("data-view"));
+  await c.close();
+  assert(row && !/Front Desk Tour/.test(row) && /Machines/.test(row) && view === "machines", `the View menu's Back row "${row}"; Alt+Left went to ${view}`);
+  assert(e.length === 0, e.join(" | "));
+  return `View menu "${row}"; Alt+Left went to ${view}`;
+});
+
+await check(`Auto's readout names only what a panel sets: no Format, Loudness or Look; Switch to Manual only where a panel has the control, the shape's Export panel Shape (${THEME})`, async () => {
+  const seen = [];
+  const wrong = [];
+  // A film with an edit (its Export panel has the format, not the shape), and one made from its script.
+  for (const query of ["", "?edit=none"]) {
+    const { page: p, ctx: c, errors: e } = await open({ theme: THEME, query });
+    await p.waitForSelector(".ro button");
+    if (query) await p.waitForTimeout(800);
+    const n = await p.locator(".ro button").count();
+    let manual = null;
+    for (let i = 0; i < n; i++) {
+      const b = p.locator(".ro button").nth(i);
+      const text = (await b.textContent()).trim();
+      await b.click();
+      await p.waitForSelector(".ml .pr", { timeout: 2000 });
+      const sw = p.locator(".ml .pr", { hasText: "Switch to Manual" });
+      const has = (await sw.count()) > 0;
+      seen.push(`${query ? "script film" : "edit"}: ${text}${has ? " (Switch to Manual)" : ""}`);
+      if (/H\.264|4:2:0|Loudness|look$/i.test(text)) wrong.push(`"${text}" is in the readout`);
+      if (has && !/×/.test(text)) wrong.push(`"${text}" offers Switch to Manual`);
+      if (has && !manual) manual = i;
+      await p.keyboard.press("Escape");
+      await p.waitForFunction(() => !document.querySelector(".ml"), null, { timeout: 2000 }).catch(() => {});
+    }
+    // Where it is offered, it opens the panel with the control.
+    if (manual !== null) {
+      await p.locator(".ro button").nth(manual).click();
+      await p.locator(".ml .pr", { hasText: "Switch to Manual" }).click();
+      await p.waitForSelector('[data-dock="export"] select[aria-label="Shape"]', { timeout: 3000 }).catch(() => {});
+      if (!(await p.locator('[data-dock="export"] select[aria-label="Shape"]').count())) wrong.push(`${query ? "script film" : "edit"}: Switch to Manual opened no Shape control`);
+    }
+    await c.close();
+    assert(e.length === 0, e.join(" | "));
+  }
+  assert(!wrong.length, `${wrong.join("; ")} (readout: ${seen.join(", ")})`);
+  return seen.join("; ");
+});
+
+await check(`the Edit header fits from 1024 px up, beside the Director and alone: no control past its edge, no label cut, the row doesn't scroll (${THEME})`, async () => {
+  const bad = [];
+  const seen = [];
+  for (const [layout, docks] of [["beside the Director", ["director", "edit"]], ["alone", ["edit"]]]) {
+    for (const state of ["plain", "ai off, clips waiting", "ai on, clips waiting", "rendering"]) {
+      const { page: p, ctx: c, errors: e } = await open({ theme: THEME, docks, query: state.startsWith("ai off") ? "?chats=1&aiclips=off" : "?chats=1" });
+      await p.waitForSelector('[data-dock="edit"] .dh .edhb');
+      await p.waitForFunction(() => document.querySelectorAll(".edit[data-item]").length > 0, null, { timeout: 8000 }).catch(() => {});
+      // The AI switch (ai-settings) is in the header once that branch is in; its states only then.
+      const ai = (await p.locator("[data-firstpass]").count()) > 0;
+      if (state.startsWith("ai") && !ai) {
+        await c.close();
+        continue;
+      }
+      await p.evaluate(async (state) => {
+        if (state.startsWith("ai")) {
+          const fpm = await import("/src/state/firstpass.ts");
+          fpm.setFp("waiting", ["a", "b", "c"].map((x) => ({ key: `edit:assets/${x}.mov`, where: "edit", file: `assets/${x}.mov` })));
+        }
+        if (state === "rendering") (await import("/src/state/edit.ts")).setEd({ rendering: "final", pct: 100 });
+      }, state);
+      seen.push(`${layout}, ${state}`);
+      for (let w = 1024; w <= 1904; w += 40) {
+        await p.setViewportSize({ width: w, height: 1000 });
+        await p.waitForTimeout(120);
+        const m = await p.evaluate(() => {
+          const dock = document.querySelector('[data-dock="edit"]');
+          const head = dock.querySelector(".dh");
+          const hr = head.getBoundingClientRect();
+          const right = Math.min(hr.right, dock.getBoundingClientRect().right) + 0.5;
+          const name = (el) => (el.getAttribute("aria-label") || el.textContent || el.title).trim().replace(/\s+/g, " ").slice(0, 28);
+          const probs = [];
+          for (const el of head.querySelectorAll("button, .fpass-st")) {
+            if (!el.checkVisibility() || el.parentElement.closest("button")) continue;
+            const r = el.getBoundingClientRect();
+            if (!r.width) continue;
+            if (r.right > right || r.left < hr.left - 0.5) probs.push(`"${name(el)}" past the edge (${Math.round(r.right)} > ${Math.round(right)})`);
+            if (el.tagName === "BUTTON" && el.scrollWidth > el.clientWidth + 1) probs.push(`"${name(el)}" cut`);
+          }
+          if (head.scrollWidth > head.clientWidth + 1) probs.push(`the row scrolls (${head.scrollWidth} > ${head.clientWidth})`);
+          return { probs, dock: Math.round(dock.getBoundingClientRect().width) };
+        });
+        if (m.probs.length) {
+          if (!bad.some((b) => b.layout === layout && b.state === state)) await p.locator('[data-dock="edit"] .dh').screenshot({ path: join(SHOTS, `nav-edit-header-${THEME}-${w}.png`) });
+          bad.push({ layout, state, w, ...m });
+        }
+      }
+      assert(e.length === 0, e.join(" | "));
+      await c.close();
+    }
+  }
+  assert(!bad.length, `${bad.length} widths: ${bad.slice(0, 4).map((b) => `${b.w} px ${b.layout}, ${b.state} (dock ${b.dock}): ${b.probs.join("; ")}`).join(" | ")}`);
+  return `fits at 23 widths in each of: ${seen.join("; ")}`;
 });
 
 await check("no page errors", async () => {

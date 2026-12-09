@@ -70,9 +70,18 @@ export interface Place {
 }
 const [backStack, setBackStack] = createSignal<Place[]>([]);
 const [fwdStack, setFwdStack] = createSignal<Place[]>([]);
+/**
+ * An edit view whose film is gone from the Library (deleted, or moved in Explorer) can't be gone back to:
+ * Back passes over it. Another workspace still can, whatever film was open beside it.
+ */
+const there = (p: Place) => p.view !== "studio" || !p.film || !lib.data || lib.data.films.some((f) => f.path === p.film!.path);
+const lastThere = (s: Place[]) => {
+  for (let i = s.length - 1; i >= 0; i--) if (there(s[i])) return i;
+  return -1;
+};
 /** Where Back goes (Alt+Left, the mouse's back button, the title bar's Back), or null. */
-export const back = () => backStack().at(-1) ?? null;
-export const forward = () => fwdStack().at(-1) ?? null;
+export const back = () => backStack()[lastThere(backStack())] ?? null;
+export const forward = () => fwdStack()[lastThere(fwdStack())] ?? null;
 /** A place in words: the film, or the workspace off the edit view ("Library"). */
 export const placeName = (p: Place) => (p.view === "studio" ? (p.film?.name ?? "the edit view") : VIEW_NAMES[p.view]);
 let moving = false;
@@ -91,16 +100,18 @@ async function goTo(p: Place) {
 }
 /** Back to where the window was before (a film, or a workspace). */
 export async function goBack() {
-  const to = back();
-  if (!to) return;
-  setBackStack((s) => s.slice(0, -1));
+  const i = lastThere(backStack());
+  if (i < 0) return;
+  const to = backStack()[i];
+  setBackStack((s) => s.slice(0, i));
   setFwdStack((s) => [...s, here()]);
   await goTo(to);
 }
 export async function goForward() {
-  const to = forward();
-  if (!to) return;
-  setFwdStack((s) => s.slice(0, -1));
+  const i = lastThere(fwdStack());
+  if (i < 0) return;
+  const to = fwdStack()[i];
+  setFwdStack((s) => s.slice(0, i));
   setBackStack((s) => [...s, here()]);
   await goTo(to);
 }

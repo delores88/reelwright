@@ -7,7 +7,17 @@
 .nfway > button.on > .i { color: var(--accent); }
 .nfway > button small { color: var(--muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
 .frame.empty .ph-in .ph-acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; justify-content: center; margin-top: var(--sp-2); }
-.frame.empty .ph-in .ph-acts .tbn.ol { color: #e9e9e6; }
+/* The stage is dark in both looks, so its outline button has a face of its own there (the window's
+   light-look face under these light words read 1.2:1). */
+.frame.empty .ph-in .ph-acts .tbn.ol { color: #e9e9e6; background: rgba(255, 255, 255, .08); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22); }
+.frame.empty .ph-in .ph-acts .tbn.ol:hover:not(:disabled) { background: rgba(255, 255, 255, .14); }
+/* The first steps take the stage's width, not the 16:9 frame's, so a short player doesn't stand them in a
+   narrow column; under 240 px high the line below the heading goes (the buttons say the same). */
+.frame.empty .ph-in:has(> [data-first-steps]) { flex: none; width: min(100cqw - 28px, 560px); max-width: none; }
+@container (max-height: 240px) {
+  .frame.empty .ph-in:has(> [data-first-steps]) { padding: var(--sp-2); gap: var(--sp-1); }
+  .frame.empty .ph-in:has(> [data-first-steps]) > span:not(.ph-acts) { display: none; }
+}
 .tb2 .aadd { gap: 4px; }
 
 /* Export video (studio/ExportSheet.tsx): the sheet and the Export panel. */

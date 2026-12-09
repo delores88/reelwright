@@ -27,6 +27,7 @@ import { committed, ed, playerOnEdit, previewStale, renderEdit } from "../state/
 import { bins } from "../state/assets";
 import "../styles/start.css";
 import { addMedia } from "../state/media";
+import { exportWhat } from "./ExportSheet";
 import { bindPreview, ClipStrip, Lanes, LayerPreview, Ruler, WarmFilter } from "./Finish";
 
 const pad = (n: number, of: number) => (of >= 10 ? String(n).padStart(2, "0") : String(n));
@@ -328,6 +329,12 @@ export function ModeSwitch() {
   );
 }
 
+/**
+ * Whether a panel has the control for one of Auto's values: the Export panel's Shape, for a film made from
+ * its script (0.9.0: the panels keep no fields that save nowhere). Otherwise the chat changes it.
+ */
+const inPanel = (id: string) => id === "size" && exportWhat() === "film";
+
 function explain(el: HTMLElement, id: string) {
   const s = settings[id];
   const r = el.getBoundingClientRect();
@@ -362,20 +369,22 @@ function explain(el: HTMLElement, id: string) {
             Change it in chat<small>Starts a request in the composer</small>
           </span>
         </div>
-        <div
-          class="pr"
-          onClick={() => {
-            closeOverlay();
-            manualFor(s.dock);
-          }}
-        >
-          <span class="mi">
-            <I n="unlock" s="s" />
-          </span>
-          <span class="ml-l">
-            Switch to Manual<small>Opens {dockName[s.dock] ?? "its dock"} with this control</small>
-          </span>
-        </div>
+        <Show when={inPanel(id)}>
+          <div
+            class="pr"
+            onClick={() => {
+              closeOverlay();
+              manualFor(s.dock);
+            }}
+          >
+            <span class="mi">
+              <I n="unlock" s="s" />
+            </span>
+            <span class="ml-l">
+              Switch to Manual<small>Opens {dockName[s.dock] ?? "its dock"} with this control</small>
+            </span>
+          </div>
+        </Show>
       </div>
     ),
   });

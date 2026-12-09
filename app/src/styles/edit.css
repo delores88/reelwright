@@ -36,6 +36,12 @@
 @container edband (max-width: 360px) {
   .edhb .edprev { display: none; }
 }
+/* Edit.tsx folds the same steps while the header still has no room (data-fold 1 to 3), so a longer
+   header (the AI switch beside the buttons) fits at every width too. */
+.edhb:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) .edfold2 { display: none; }
+.edhb:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) .edmore { display: inline-flex; }
+.edhb:is([data-fold="2"], [data-fold="3"]) .edfold { display: none; }
+.edhb[data-fold="3"] .edprev { display: none; }
 .ed .tbn.sm { height: 26px; padding: 0 var(--sp-2); gap: var(--sp-1); font-size: var(--fs-caption); }
 
 /* what just happened, and render progress */
