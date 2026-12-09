@@ -25,11 +25,12 @@ You can also pick up a chat from your phone while your PC does the rendering.
 - **Edit timeline:** the film's clips, sounds, titles and pictures on video and audio tracks under the player. Move, trim, split, ripple, roll and slip, add dissolves and markers, then preview the edit in the player or render it.
 - **Transcript editing:** select words in a clip's transcript and delete them to cut them from the edit, or have Reelwright list filler words and long pauses for you to tick.
 - **Other editors:** export the edit for DaVinci Resolve (OTIO), Final Cut Pro (FCPXML) or Premiere Pro (XML), or as a CMX 3600 EDL, and import any of those back.
-- **Color:** in Look, color wheels for the shadows, midtones and highlights, curves, temperature and tint, sharpen and noise, your own .cube LUTs, and a waveform, vectorscope and histogram of the frame at the playhead.
+- **Color:** in Look, color wheels for the shadows, midtones and highlights, curves, temperature and tint, sharpen and noise, your own .cube LUTs, and scopes (waveform, RGB parade, vectorscope and histogram, one at a time) of the frame at the playhead.
 - **Sound:** Voice in the Mixer cleans up speech in one click (noise reduction, a low cut, a three-band EQ, a compressor and a de-esser, levelled to -16 LUFS), each with its own control too, and Stems exports the edit's dialogue, music and effects.
 - **Motion:** Fix steadies a shaky shot, changes a clip's speed with the pitch kept, and blurs faces, screens or number plates with boxes you place.
 - **Graphics card:** on a PC with an NVIDIA card, **Use the graphics card** saves H.264 and HEVC on the card, and preview copies of footage the player can't open are made in the background.
 - **On the timeline:** Look, Mixer and Fix change the clip selected on the Edit timeline, and Undo takes a change back.
+- **The chat and you:** the film's chat sets every setting as a setting you can change. A value you set yourself is pinned and stays yours: if the chat changes it unasked, Reelwright puts it back and tells you. The chat never replaces your footage, and **Use the original** goes back to it.
 - **Getting around:** the title bar switches between Edit, Library, Machines and Socials (Ctrl+1 to Ctrl+4), and **Back to** the film returns to it in one click. Esc closes the animation editor, and Reelwright reopens your last film when it starts.
 
 ## Source and license
