@@ -9,6 +9,7 @@ import { ui } from "../state/ui";
 import { recorder } from "../studio/recorder-state";
 import { I } from "../ui/icons";
 import { holdNotice, notice, openSettings, show, type Notice } from "./actions";
+import { savedAt } from "../bridge";
 import { finishText, jobs, running } from "../state/jobs";
 import { openReview, review } from "../state/review";
 import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
@@ -73,7 +74,11 @@ export default function StatusBar() {
   const timer = window.setInterval(() => tick((n) => n + 1), 1000);
   onCleanup(() => window.clearInterval(timer));
   const waitingReview = () => ui.view === "studio" && !job() && review.data?.path === film.path && (review.data?.gate.state === "review" || review.data?.gate.state === "draft");
-  const saved = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  // The time the app last saved the user's work (0.9.0; it was the time the app started, and never changed).
+  const saved = () => {
+    const at = savedAt();
+    return at === null ? null : new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  };
   const more = (el: Element) =>
     menuAt(
       el,
@@ -153,9 +158,9 @@ export default function StatusBar() {
           </span>
         )}
       </Show>
-      <span>
+      <span class="sbsaved" title={saved() ? `Your work was last saved at ${saved()}` : "Your work is saved as you go"}>
         <I n="check" s="xs" />
-        Saved {saved}
+        {saved() ? `Saved ${saved()}` : "Saved"}
       </span>
       <button type="button" class="ib sbm" title="More" aria-label="More" onClick={(e) => more(e.currentTarget)}>
         <I n="more" s="s" />

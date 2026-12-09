@@ -3,12 +3,14 @@
 // rw film make --captions) and post drafts per destination (rw film
 // post-text). Types mirror the Rust and the engine's JSON by hand.
 import { invoke } from "@tauri-apps/api/core";
-import { asError } from "../bridge";
+import { asError, finished } from "../bridge";
 import type { Platform } from "./slice4";
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
-    return await invoke<T>(command, args);
+    const out = await invoke<T>(command, args);
+    finished(command);
+    return out;
   } catch (reason) {
     throw asError(reason);
   }

@@ -49,8 +49,10 @@ const FRAME = 1 / 30;
 
 const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
 
-async function open(query = "", theme = process.env.RW_THEME || "light") {
+/** A fresh page on the preview's film at `query`; `prep` runs before it loads (a clock, say). */
+async function open(query = "", theme = process.env.RW_THEME || "light", prep = null) {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  if (prep) await prep(page);
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   // The preview's engine mock shows every shot as /preview-clip.mp4, which app/public doesn't carry
@@ -976,6 +978,160 @@ await check("240 shots stay quick: only what is on screen is drawn", async () =>
   assert(zoomed < 120, `${zoomed} items in the DOM when zoomed in`);
   assert(worst < 120, `a scroll step took ${worst.toFixed(0)} ms`);
   return `${items} items in the edit; ${atFit} in the DOM at fit, ${zoomed} zoomed in; 6 zoom steps ${zoomMs} ms; ${frames.length} scroll steps, worst ${worst.toFixed(1)} ms; 20-step drag ${dragMs} ms`;
+});
+
+/* ------------------------------------------------------------ what Undo and Redo say, and when the work was saved (0.9.0) */
+
+// The newcomer test of 0.8.1: Undo took a change back without a word; the status bar's "Saved 5:53 AM" was the time
+// the app started, all session; and a "Nothing to undo" from an earlier Ctrl+Z still sat in the Edit dock when the
+// newcomer began. Each page here is fresh, in RW_THEME.
+const NOTICE = "footer.sb .notice";
+const textOf = (p, sel) => p.evaluate((s) => document.querySelector(s)?.textContent?.trim() ?? "", sel);
+const dockNote = (p) => textOf(p, '[data-dock="edit"] .ednote');
+const fileName = (src) => src.split(/[\\/]/).pop();
+/** Waits for the status bar's notice to read `want`; fails with what it reads instead. */
+async function notice(p, want, what) {
+  try {
+    await p.waitForFunction(([s, w]) => document.querySelector(s)?.textContent?.trim() === w, [NOTICE, want], { timeout: 3000 });
+  } catch {
+    throw new Error(`${what}: the status bar says ${JSON.stringify(await textOf(p, NOTICE))}, not ${JSON.stringify(want)}`);
+  }
+}
+/** Ctrl+Z, then Ctrl+Y, after a change: each says in the status bar what it took back or put back, and the dock shows no note. */
+async function undoRedoSay(p, words, change) {
+  const r0 = await rev(p);
+  await change();
+  const made = await saved(p, r0);
+  const r1 = await rev(p);
+  await focusLanes(p);
+  await p.keyboard.press("Control+z");
+  await saved(p, r1);
+  await notice(p, `Undid: ${words}.`, `Ctrl+Z after "${words}"`);
+  assert(!(await dockNote(p)), `after Undo of "${words}" the dock shows the note ${JSON.stringify(await dockNote(p))}`);
+  const r2 = await rev(p);
+  await p.keyboard.press("Control+y");
+  const again = await saved(p, r2);
+  await notice(p, `Redid: ${words}.`, `Ctrl+Y after "${words}"`);
+  assert(JSON.stringify(again) === JSON.stringify(made), `Redo of "${words}" saved a different edit`);
+}
+
+await check("Undo and Redo say in the status bar what they took back and put back: a split, a ripple delete, a title moved, a trim, a marker (0.9.0; they said nothing)", async () => {
+  const { page: p, errors: errs } = await open();
+  try {
+    await p.waitForSelector('[data-item="clip-8"]', { timeout: 10000 });
+    const tl0 = await disk(p);
+    const [c6, c7, c8, t2] = ["clip-6", "clip-7", "clip-8", "title-2"].map((id) => find(tl0, id));
+    assert(t2.text.length <= 24, `title-2's words are longer than the status bar names in full: ${t2.text}`);
+    const said = [];
+    const step = async (words, change) => {
+      await undoRedoSay(p, words, change);
+      said.push(words);
+    };
+    // clip-8 picked (its sound with it), so S splits only them, not the music under the playhead too.
+    await step(`Split ${fileName(c8.source)}`, async () => {
+      await tool(p, "Select");
+      const ruler = await box(p, ".edruler");
+      const lane = await box(p, '.edlane[data-track="V1"]');
+      await p.mouse.click(lane.x + (c8.at + 3) * (await pps(p, "clip-8")), ruler.y + ruler.height / 2);
+      const b = await box(p, '[data-item="clip-8"]');
+      await p.mouse.click(b.x + 12, b.y + b.height - 8);
+      await p.keyboard.press("s");
+    });
+    await p.screenshot({ path: join(SHOTS, `undo-says-${process.env.RW_THEME || "light"}.png`) });
+    await step(`Ripple delete ${fileName(c6.source)}`, async () => {
+      const b = await box(p, '[data-item="clip-6"]');
+      await p.mouse.click(b.x + b.width / 2, b.y + b.height - 8);
+      await p.keyboard.press("Shift+Delete");
+    });
+    await step(`Move the title "${t2.text}"`, async () => {
+      const px = await pps(p, "title-2");
+      const b = await box(p, '[data-item="title-2"]');
+      await drag(p, b.x + b.width / 2, b.y + b.height / 2, b.x + b.width / 2 + 3 * px, b.y + b.height / 2);
+    });
+    await step(`Trim ${fileName(c7.source)}`, async () => {
+      const px = await pps(p, "clip-7");
+      const b = await box(p, '[data-item="clip-7"]');
+      await drag(p, b.x + b.width - 2, b.y + b.height / 2, b.x + b.width - 2 - px, b.y + b.height / 2);
+    });
+    await step("Add a marker", async () => {
+      await focusLanes(p);
+      await p.keyboard.press("m");
+    });
+    assert(errs.length === 0, errs.join(" | "));
+    return said.map((w) => `"${w}"`).join(", ");
+  } finally {
+    await p.close();
+  }
+});
+
+await check("Ctrl+Z with nothing to undo says so in the status bar for a few seconds and leaves no note in the dock (0.8.1's newcomer found an old one there)", async () => {
+  const { page: p, errors: errs } = await open();
+  try {
+    await p.waitForSelector('[data-item="clip-1"]', { timeout: 10000 });
+    const before = JSON.stringify(await disk(p));
+    const r0 = await rev(p);
+    await focusLanes(p);
+    await p.keyboard.press("Control+z");
+    const words = "Nothing to undo. The edit has no earlier version. Make a change first.";
+    await notice(p, words, "Ctrl+Z with nothing to undo");
+    await p.waitForTimeout(300);
+    assert(!(await dockNote(p)), `the dock shows the note ${JSON.stringify(await dockNote(p))}`);
+    assert(JSON.stringify(await disk(p)) === before && (await rev(p)) === r0, "Ctrl+Z with nothing to undo changed the edit");
+    const t0 = Date.now();
+    await p.waitForFunction((s) => !document.querySelector(s), NOTICE, { timeout: 12000 }).catch(() => {});
+    assert(!(await textOf(p, NOTICE)), `12 s on, the status bar still says ${JSON.stringify(await textOf(p, NOTICE))}`);
+    assert(!(await dockNote(p)), `once the status bar was clear, the dock showed ${JSON.stringify(await dockNote(p))}`);
+    assert(errs.length === 0, errs.join(" | "));
+    return `said "${words}" in the status bar, gone ${((Date.now() - t0) / 1000).toFixed(1)} s later; no note in the dock`;
+  } finally {
+    await p.close();
+  }
+});
+
+await check("the status bar's Saved shows when the work was last saved: no time before a save, then each save's time, Undo's too; Nothing to undo saves nothing (0.9.0; it showed the time the app started)", async () => {
+  const { page: p, errors: errs } = await open("", undefined, (pg) => pg.clock.install({ time: new Date(2026, 11, 9, 9, 0, 0) }));
+  try {
+    await p.waitForSelector('[data-item="clip-1"]', { timeout: 10000 });
+    // The status bar's words that start with Saved, as a person reads them.
+    const label = () => p.evaluate(() => [...document.querySelectorAll("footer.sb span")].map((s) => s.textContent.trim()).find((x) => /^Saved\b/.test(x)) ?? "");
+    const is = async (want, what) => {
+      await p.waitForFunction((w) => [...document.querySelectorAll("footer.sb span")].some((s) => s.textContent.trim() === w), want, { timeout: 3000 }).catch(() => {});
+      const got = await label();
+      assert(got === want, `${what}: the status bar says ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+    };
+    await is("Saved", "opened at 9:00 AM, nothing saved yet");
+    await p.clock.fastForward("02:17:00");
+    const c1 = find(await disk(p), "clip-1");
+    let r = await rev(p);
+    await tool(p, "Select");
+    const ruler = await box(p, ".edruler");
+    const lane = await box(p, '.edlane[data-track="V1"]');
+    await p.mouse.click(lane.x + (c1.at + 2) * (await pps(p, "clip-1")), ruler.y + ruler.height / 2);
+    await p.keyboard.press("s");
+    await saved(p, r);
+    await is("Saved 11:17 AM", "a split saved at 11:17 AM");
+    const shot = async (name) => {
+      const f = await box(p, "footer.sb");
+      await p.screenshot({ path: join(SHOTS, `${name}-${process.env.RW_THEME || "light"}.png`), clip: { x: f.x + f.width - 700, y: f.y - 4, width: 700, height: f.height + 4 } });
+    };
+    await shot("saved-after-split");
+    await p.clock.fastForward("00:25:00");
+    r = await rev(p);
+    await focusLanes(p);
+    await p.keyboard.press("Control+z");
+    await saved(p, r);
+    await is("Saved 11:42 AM", "Undo saved at 11:42 AM");
+    await p.clock.fastForward("00:23:00");
+    r = await rev(p);
+    await p.keyboard.press("Control+z");
+    await notice(p, "Nothing to undo. The edit has no earlier version. Make a change first.", "Ctrl+Z at 12:05 PM");
+    assert((await rev(p)) === r, "Nothing to undo changed the edit");
+    await is("Saved 11:42 AM", "Nothing to undo at 12:05 PM");
+    assert(errs.length === 0, errs.join(" | "));
+    return "Saved, then Saved 11:17 AM after a split, Saved 11:42 AM after its Undo, still 11:42 AM after Nothing to undo at 12:05 PM";
+  } finally {
+    await p.close();
+  }
 });
 
 /* ------------------------------------------------------------ the smallest window, the shortest band */

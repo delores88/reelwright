@@ -4,8 +4,9 @@
 //   - a film opened with an earlier edit kept from before (?edit=kept): Undo is on before any change, and its click
 //     puts that edit back; then Undo is off, and Ctrl+Z says Nothing to undo and changes nothing; Redo is on, and
 //     Ctrl+Y brings the edit back, after which Redo is off;
-//   - Nothing to undo, then Redo (its button) or a change by hand: the dock stops saying Nothing to undo (0.8.2; it
-//     kept saying it with Undo on); a note Undo didn't make (the chat's) stays through a change;
+//   - Nothing to undo is said in the status bar, for a few seconds, and never in the dock (0.9.0; the dock said it
+//     until the edit changed, 0.8.2, and before that for good): not after Redo (its button) or a change by hand either;
+//     a note Undo didn't make (the chat's) stays through a change;
 //   - the chat writes a film's first edit (?edit=none): Undo stays off, and Ctrl+Z says Nothing to undo and
 //     changes nothing; a change by hand turns Undo on, and its Undo turns it off again;
 //   - Undo is on but the film's kept edits went behind the app's back: Ctrl+Z says Nothing to undo, and Undo
@@ -97,6 +98,9 @@ const disk = (page) => page.evaluate(() => JSON.stringify(window.__rwPreview.tim
 const rev = (page) => page.evaluate(() => window.__rwPreview.timelineRevision());
 /** What the dock says under its toolbar. */
 const said = (page) => page.evaluate(() => document.querySelector('[data-dock="edit"] .ednote')?.textContent?.trim() ?? "");
+/** What the status bar says for a few seconds (Undo's answers, 0.9.0). */
+const NOTICE = "footer.sb .notice";
+const notice = (page) => page.evaluate((s) => document.querySelector(s)?.textContent?.trim() ?? "", NOTICE);
 /** A key in the dock's timeline (where Ctrl+Z and Ctrl+Y act). */
 async function key(page, combo) {
   await page.locator(".edtl").focus();
@@ -107,14 +111,17 @@ async function changed(page, r) {
   await page.waitForFunction((b) => window.__rwPreview.timelineRevision() !== b, r, { timeout: 5000 });
   await page.waitForTimeout(200);
 }
-/** Ctrl+Z with nothing to undo: the dock says so and the edit stays as it was. */
+/** Ctrl+Z with nothing to undo: the status bar says so, the dock doesn't, and the edit stays as it was. */
 async function nothingToUndo(page, what) {
   const before = await disk(page);
   const r = await rev(page);
+  // An earlier Nothing to undo still in the status bar goes first, so the one read below is this Ctrl+Z's.
+  await page.waitForFunction((s) => !/^Nothing to undo/.test(document.querySelector(s)?.textContent?.trim() ?? ""), NOTICE, { timeout: 10000 });
   await key(page, "Control+z");
-  await page.waitForFunction(() => /^Nothing to undo/.test(document.querySelector('[data-dock="edit"] .ednote')?.textContent?.trim() ?? ""), null, { timeout: 2000 }).catch(() => {});
-  const s = await said(page);
-  assert(/^Nothing to undo/.test(s), `${what}: after Ctrl+Z the dock says ${JSON.stringify(s)}`);
+  await page.waitForFunction((s) => /^Nothing to undo/.test(document.querySelector(s)?.textContent?.trim() ?? ""), NOTICE, { timeout: 2000 }).catch(() => {});
+  const s = await notice(page);
+  assert(/^Nothing to undo/.test(s), `${what}: after Ctrl+Z the status bar says ${JSON.stringify(s)}`);
+  assert(!/Nothing to undo/.test(await said(page)), `${what}: the dock says ${JSON.stringify(await said(page))}`);
   assert((await disk(page)) === before && (await rev(page)) === r, `${what}: Ctrl+Z changed the edit`);
 }
 /** Delete `id` by hand and wait for the save. */
@@ -156,7 +163,7 @@ for (const theme of ["light", "dark"]) {
     }
   });
 
-  await check(`${theme}: Nothing to undo, then Redo (its button) or a change by hand: the dock stops saying Nothing to undo; a note Undo didn't make stays through a change`, async () => {
+  await check(`${theme}: Nothing to undo is said in the status bar, and the dock doesn't say it after Redo (its button) or a change by hand; a note Undo didn't make stays through a change`, async () => {
     const { page, ctx, errors } = await open(theme, "?edit=kept");
     try {
       await page.waitForSelector('[data-item="clip-1"]', { timeout: 10000 });
@@ -192,7 +199,7 @@ for (const theme of ["light", "dark"]) {
       await page.waitForTimeout(300);
       assert((await said(page)) === chatSaid, `a change by hand took away the chat's note: the dock says ${JSON.stringify(await said(page))}`);
       assert(errors.length === 0, errors.join(" | "));
-      return "Nothing to undo went once Redo brought the edit back, and again once a clip was deleted by hand; the chat's note stayed through the next change";
+      return "Nothing to undo said in the status bar twice, and the dock clear of it after Redo brought the edit back and after a clip was deleted by hand; the chat's note stayed through the next change";
     } finally {
       await ctx.close();
     }
@@ -238,7 +245,8 @@ for (const theme of ["light", "dark"]) {
       const before = await disk(page);
       await page.evaluate(() => window.__rwPreview.versionsLost());
       await page.locator(UNDO).click({ timeout: 3000 });
-      await page.waitForFunction(() => /^Nothing to undo/.test(document.querySelector('[data-dock="edit"] .ednote')?.textContent?.trim() ?? ""), null, { timeout: 2000 });
+      await page.waitForFunction((s) => /^Nothing to undo/.test(document.querySelector(s)?.textContent?.trim() ?? ""), NOTICE, { timeout: 2000 });
+      assert(!/Nothing to undo/.test(await said(page)), `the dock says ${JSON.stringify(await said(page))}`);
       await buttonsAre(page, { undo: false }, "after Nothing to undo");
       assert((await disk(page)) === before, "the refused Undo changed the edit");
       assert(!(await page.locator('[data-item="clip-2"]').count()), "clip-2 came back though Undo was refused");

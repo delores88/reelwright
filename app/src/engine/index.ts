@@ -12,7 +12,7 @@
 // (tauri-specta is not wired in yet).
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { asError, type BridgeError } from "../bridge";
+import { asError, type BridgeError, finished } from "../bridge";
 
 /** True in the browser preview (development only; compiled out of the app). */
 export const isPreview = (): boolean => import.meta.env.DEV && !!(window as { __RW_PREVIEW__?: boolean }).__RW_PREVIEW__;
@@ -20,7 +20,9 @@ export const inTauri = (): boolean => typeof window !== "undefined" && "__TAURI_
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
-    return await invoke<T>(command, args);
+    const out = await invoke<T>(command, args);
+    finished(command);
+    return out;
   } catch (reason) {
     throw asError(reason);
   }

@@ -3,7 +3,7 @@
 // section 2 by hand; the commands are section 3's. Times are seconds; sources are film-relative.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { asError } from "../bridge";
+import { asError, finished } from "../bridge";
 import type { Format } from "../state/finish";
 
 export interface TlTransition {
@@ -103,7 +103,9 @@ export type Interchange = "otio" | "fcpxml" | "xml" | "edl";
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
-    return await invoke<T>(command, args);
+    const out = await invoke<T>(command, args);
+    finished(command);
+    return out;
   } catch (reason) {
     throw asError(reason);
   }
