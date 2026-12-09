@@ -72,7 +72,21 @@ export function fromView(path: string, name: string, scenes: (SceneView & { chap
   setFilm({ path, name, cut, scenes: list, chapters, total: t, playhead, notes: film.path === path ? film.notes : [], estimated, media: film.path === path ? film.media : null });
 }
 
+/**
+ * Leaving a film and coming back (0.9.0): state/places.ts keeps where each film was (its playhead,
+ * selection, zoom, docks) when the window opens another one, and puts it back when that film opens
+ * again. These run just before the film on screen gives way, and once a film has opened.
+ */
+const leaveHooks: ((path: string) => void)[] = [];
+const arriveHooks: ((path: string) => void)[] = [];
+export const onLeaveFilm = (fn: (path: string) => void) => void leaveHooks.push(fn);
+export const onArriveFilm = (fn: (path: string) => void) => void arriveHooks.push(fn);
+function leaving(next: string | null) {
+  if (film.path && film.path !== next) for (const h of leaveHooks) h(film.path);
+}
+
 export async function openFilm(path: string, name: string, cut = ""): Promise<void> {
+  leaving(path);
   setLoading(true);
   try {
     const view = await studio.filmOpen(path);
@@ -87,6 +101,7 @@ export async function openFilm(path: string, name: string, cut = ""): Promise<vo
     );
     setSelected(film.scenes[sceneAt(film.playhead)] ? [film.scenes[sceneAt(film.playhead)].id] : []);
     void loadLook(view.path);
+    for (const h of arriveHooks) h(view.path);
   } finally {
     setLoading(false);
   }
@@ -116,6 +131,7 @@ function sampleStart(count: number) {
 }
 
 export function closeFilm() {
+  leaving(null);
   setFilm({ ...EMPTY });
   setSelected([]);
 }

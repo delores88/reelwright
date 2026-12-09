@@ -711,12 +711,24 @@ function Part(props: { p: ChatPart; thread: string }) {
   );
 }
 
+/** Where each conversation was scrolled to when it was left; none is the bottom. */
+const chatScroll = new Map<string, number | undefined>();
 export function Chat(props: { thread: string }) {
   let box: HTMLDivElement | undefined;
   const unsavedReview = () => unsavedReviewFor(props.thread);
   onMount(() => void loadThread(props.thread));
   createEffect(on(() => props.thread, (t) => void loadThread(t)));
-  createEffect(on([() => (chat.threads[props.thread] ?? []).length, () => unsavedReview()?.id], () => queueMicrotask(() => box && (box.scrollTop = box.scrollHeight))));
+  // New words scroll to the bottom. Back in a conversation that was left (another film, the Library),
+  // it is where it was left: at the bottom, or where it was scrolled to (0.9.0).
+  let shown = props.thread;
+  createEffect(
+    on([() => props.thread, () => (chat.threads[props.thread] ?? []).length, () => unsavedReview()?.id], ([t]) => {
+      const back = t !== shown ? chatScroll.get(t) : undefined;
+      shown = t;
+      queueMicrotask(() => box && (box.scrollTop = back ?? box.scrollHeight));
+    }),
+  );
+  const keepScroll = () => box && chatScroll.set(props.thread, box.scrollHeight - box.scrollTop - box.clientHeight < 4 ? undefined : box.scrollTop);
   // A new Recorder clip's card is at the bottom: scroll it into view (the tray sits between the chat and the composer).
   createEffect(on(() => recorder.clip?.id, (id) => id && queueMicrotask(() => box && (box.scrollTop = box.scrollHeight))));
   const sendClip = () => void routeClip("chat");
@@ -725,6 +737,7 @@ export function Chat(props: { thread: string }) {
     <div
       class="chat"
       ref={box}
+      onScroll={keepScroll}
       classList={{ drop: over() }}
       onDragOver={(e) => {
         if (!e.dataTransfer?.types.includes("Files")) return;

@@ -53,6 +53,33 @@ export const [sel, setSel] = createSignal<string[]>([]);
 /** The edit's playhead, in timeline seconds. */
 export const [ph, setPh] = createSignal(0);
 
+/**
+ * Leaving a film and coming back (0.9.0). What each film's edit had that the window would otherwise
+ * forget when another film opens: its newest preview render and this session's exports. And the one
+ * render running, with the film that started it: it keeps going when that film is left, another
+ * film's dock does not show it as its own, and what it made waits for its film.
+ */
+const keptOf = new Map<string, { preview: string | null; previewRev: Revision | null; exports: string[] }>();
+export const [rendering, setRendering] = createSignal<{ path: string; name: string; quality: "preview" | "final"; pct: number } | null>(null);
+/** Where the dock was looking (Studio/Edit.tsx tells its zoom and scroll), and views waiting to be put back, by film. */
+export interface EditPlace {
+  pps: number;
+  scrollX: number;
+  ph: number;
+  sel: string[];
+}
+export const editPlace = {
+  view: (): { pps: number; scrollX: number } | null => null,
+  waiting: new Map<string, EditPlace>(),
+};
+/** Films whose preview finished while another film was on screen: it plays when the film's edit is read again. */
+const unseen = new Set<string>();
+/** The shell's status line, for a render of a film that is no longer on screen (set by shell/actions.ts). */
+export const editHooks = { tell: (_text: string) => {} };
+function keep() {
+  if (ed.path) keptOf.set(ed.path, { preview: ed.preview, previewRev: ed.previewRev, exports: [...ed.exports] });
+}
+
 /** Redo's steps (the timelines Undo took back), newest last; `redoCount` lets the Redo button follow them. */
 let redoStack: Timeline[] = [];
 const [redoCount, setRedoCount] = createSignal(0);
@@ -105,14 +132,24 @@ function setCurrent(tl: Timeline | null) {
 export async function load(path: string | null, keepNote = false): Promise<TimelineDoc | null> {
   if (!path) {
     gen++;
-    setEd({ path: null, loaded: false, revision: null, preview: null, previewRev: null, exports: [], note: null, canUndo: false });
+    keep();
+    setEd({ path: null, loaded: false, revision: null, preview: null, previewRev: null, exports: [], note: null, canUndo: false, rendering: null, pct: 0 });
     setRedo([]);
     setCurrent(null);
     return null;
   }
   const g = ++gen;
   const fresh = ed.path !== path;
-  setEd({ path, loading: true, ...(fresh ? { loaded: false, preview: null, previewRev: null, exports: [], canUndo: false } : {}), ...(keepNote ? {} : { note: null }) });
+  if (fresh) keep();
+  const kept = keptOf.get(path);
+  const run = rendering();
+  const mine = run?.path === path ? run : null;
+  setEd({
+    path,
+    loading: true,
+    ...(fresh ? { loaded: false, preview: kept?.preview ?? null, previewRev: kept?.previewRev ?? null, exports: kept?.exports ?? [], canUndo: false, rendering: mine?.quality ?? null, pct: mine?.pct ?? 0 } : {}),
+    ...(keepNote ? {} : { note: null }),
+  });
   if (fresh) {
     setRedo([]);
     setCurrent(null);
@@ -121,9 +158,15 @@ export async function load(path: string | null, keepNote = false): Promise<Timel
   try {
     const doc = await api.get(path);
     if (g !== gen || ed.path !== path) return null;
+    // The playhead the film was left at, read before setCurrent: that runs the Edit dock's fit-once
+    // effect, which takes the kept place (and its playhead) out of editPlace.waiting.
+    const backPh = fresh ? editPlace.waiting.get(path)?.ph : undefined;
     setEd({ revision: doc.revision, loaded: true, canUndo: doc.can_undo });
     setCurrent(doc.timeline);
     if (doc.not_kept) say(keepNote && ed.note ? `${ed.note} ${doc.not_kept}` : doc.not_kept);
+    // A preview that finished while the film was not on screen plays now, as it would have then,
+    // from where the film was left, when the edit is still the one it shows.
+    if (fresh && unseen.delete(path) && ed.preview && ed.previewRev === doc.revision) void playIn(path, ed.preview, backPh ?? 0);
     return doc;
   } catch (e) {
     if (g !== gen) return null;
@@ -281,21 +324,36 @@ export function seekEdit(t: number) {
 export async function renderEdit(quality: "preview" | "final", format: Format = "h264") {
   const path = ed.path;
   if (!path || !current || ed.rendering) return;
+  // One render at a time: another film's goes on while that film is not on screen.
+  const other = rendering();
+  if (other) return say(`${other.name}'s edit is still rendering (${Math.round(other.pct)}%). Render this one when it finishes.`);
   await settled();
   const rev = ed.revision;
+  const name = film.path === path ? film.name : path.split(/[\\/]/).pop() ?? "";
+  setRendering({ path, name, quality, pct: 0 });
   setEd({ rendering: quality, pct: 0 });
   say(null);
+  // The film may have been left meanwhile: what it made waits for it, and the status line says so.
+  const here = () => ed.path === path;
   try {
     const rel = await api.render(path, quality, format, quality === "final" && useCard());
-    if (ed.path !== path) return;
     if (quality === "preview") {
-      setEd({ preview: rel, previewRev: rev });
-      await playIn(path, rel, ph());
-    } else say(`Rendered to ${rel}.`);
+      if (here()) {
+        setEd({ preview: rel, previewRev: rev });
+        await playIn(path, rel, ph());
+      } else {
+        keptOf.set(path, { ...(keptOf.get(path) ?? { exports: [] }), preview: rel, previewRev: rev });
+        unseen.add(path);
+        editHooks.tell(`${name}'s preview is ready. It plays when you go back to ${name}.`);
+      }
+    } else if (here()) say(`Rendered to ${rel}.`);
+    else editHooks.tell(`${name}'s edit is rendered, to ${rel}.`);
   } catch (e) {
-    say(why(e, "The edit could not be rendered."));
+    if (here()) say(why(e, "The edit could not be rendered."));
+    else editHooks.tell(`${name}: ${why(e, "the edit could not be rendered.")}`);
   } finally {
-    setEd({ rendering: null, pct: 0 });
+    setRendering(null);
+    if (here()) setEd({ rendering: null, pct: 0 });
   }
 }
 
@@ -394,7 +452,12 @@ createRoot(() => {
     ),
   );
   if (inTauri() || isPreview()) {
-    void api.onProgress((p) => ed.rendering && setEd("pct", p));
+    void api.onProgress((p) => {
+      const run = rendering();
+      if (!run) return;
+      setRendering({ ...run, pct: p });
+      if (ed.path === run.path && ed.rendering) setEd("pct", p);
+    });
     // The chat (or anyone else) wrote the file: read it again, keeping the selection and the playhead.
     void api.onChanged(async (e) => {
       if (!ed.path || e.path !== ed.path) return;

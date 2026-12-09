@@ -147,8 +147,10 @@ export default function Composer(props: { thread: string; width: number }) {
   }));
   createEffect(on(() => chat.draft, () => queueMicrotask(grow)));
   const modelLabel = () => chosenModel()?.model.label ?? `Auto · ${nameOf(chosenProvider())}`;
+  // Only this conversation's own running message: another film's goes on there, and its Stop is there.
+  const working = () => chat.working && chat.request?.film === props.thread;
   const submit = () => {
-    if (chat.working && !chat.draft.trim()) {
+    if (working() && !chat.draft.trim()) {
       void stopDirector();
       return;
     }
@@ -167,7 +169,7 @@ export default function Composer(props: { thread: string; width: number }) {
   const placeholder = () => {
     const q = asking();
     if (q) return choiceOnly(q) ? pickHint(q) : q.origin === "director" ? "Type your answer to the Director" : "Type your answer to the writer";
-    if (chat.working) return "Say something while it works, or stop it";
+    if (working()) return "Say something while it works, or stop it";
     if (film.path && !film.scenes.length && props.thread === film.path) return `Say what ${film.name} should be`;
     return "Ask for anything";
   };
@@ -346,8 +348,8 @@ export default function Composer(props: { thread: string; width: number }) {
             <b>{modelLabel()}</b>
             <I n="cd" s="xs" />
           </button>
-          <button type="button" class="send" classList={{ stop: chat.working && !chat.draft.trim() }} title={chat.working && !chat.draft.trim() ? "Stop the Director" : "Send (Enter)"} aria-label={chat.working && !chat.draft.trim() ? "Stop" : "Send"} onClick={submit}>
-            <I n={chat.working && !chat.draft.trim() ? "stopi" : "up"} s="s" />
+          <button type="button" class="send" classList={{ stop: working() && !chat.draft.trim() }} title={working() && !chat.draft.trim() ? "Stop the Director" : "Send (Enter)"} aria-label={working() && !chat.draft.trim() ? "Stop" : "Send"} onClick={submit}>
+            <I n={working() && !chat.draft.trim() ? "stopi" : "up"} s="s" />
           </button>
         </Show>
       </div>

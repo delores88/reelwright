@@ -22,6 +22,7 @@ import {
   createEdit,
   ctx,
   ed,
+  editPlace,
   edVersion,
   EXPORTS,
   exportEdit,
@@ -241,6 +242,19 @@ function zoomTo(next: number, anchorT: number, anchorX?: number) {
   queueMicrotask(() => {
     if (!scroller) return;
     scroller.scrollLeft = Math.max(0, anchorT * p - x);
+    syncView();
+  });
+}
+// Leaving a film and coming back (0.9.0): state/places.ts keeps this view with the film it shows.
+editPlace.view = () => ({ pps: pps(), scrollX: scrollX() });
+/** Put back the view a film had when the window left it: zoom, scroll, the edit's playhead and selection. */
+function putBack(p: { pps: number; scrollX: number; ph: number; sel: string[] }) {
+  setPps(Math.max(minPps(), Math.min(maxPps(), p.pps)));
+  const ids = committed() ? ops.allIds(committed()!) : new Set<string>();
+  setSel(p.sel.filter((id) => ids.has(id)));
+  setPh(Math.min(p.ph, totalT()));
+  queueMicrotask(() => {
+    if (scroller) scroller.scrollLeft = p.scrollX;
     syncView();
   });
 }
@@ -1410,7 +1424,9 @@ function Body() {
       ([path, has]) => {
         if (has && path && fitted !== path) {
           fitted = path;
-          queueMicrotask(fit);
+          const back = editPlace.waiting.get(path);
+          editPlace.waiting.delete(path);
+          queueMicrotask(back ? () => putBack(back) : fit);
         }
       },
     ),
