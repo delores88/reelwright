@@ -1973,6 +1973,17 @@ mod real {
         String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(|l| l.rsplit(',').next().unwrap().trim().to_owned()).collect()
     }
 
+    /// One unit of a file's video time base, in seconds (the `#tb 0: num/den` line `framecrc`
+    /// writes before the packets).
+    fn time_base_unit(ff: &Path, video: &Path) -> f64 {
+        let out = Command::new(ff).args(["-v", "error", "-i"]).arg(video).args(["-map", "0:v:0", "-c", "copy", "-frames:v", "1", "-f", "framecrc", "pipe:1"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout);
+        let tb = text.lines().find_map(|l| l.strip_prefix("#tb 0:")).expect("a time base line");
+        let (num, den) = tb.trim().split_once('/').expect("num/den");
+        num.parse::<f64>().unwrap() / den.parse::<f64>().unwrap()
+    }
+
     /// When the mono sound first passes `level` after `from` seconds, in seconds.
     fn onset(ff: &Path, video: &Path, from: f64, level: f64) -> f64 {
         let out = Command::new(ff).args(["-v", "error", "-i"]).arg(video).args(["-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"]).output().unwrap();
@@ -2464,8 +2475,10 @@ mod real {
     /// a lead's rounding first showed at frame 91), from MP4 (exact timestamps) and Matroska
     /// (whole milliseconds): each edit frame shows the source frame on screen at its time, from +
     /// floor(k x speed x edit frame x source fps), the in point's frame first (or the next one,
-    /// when it starts within 2 ms after: the render's 1 ms advance, plus Matroska's
-    /// milliseconds); and cut into windows at every frame (odd joins, then even ones), each piece
+    /// when it starts within 1 ms and one unit of the source's time base after: the render's
+    /// 1 ms advance, plus the half unit each that the stored times and the in point are rounded
+    /// to, so 2 ms in Matroska's milliseconds and about 1.08 ms in a 1/12800 MP4); and cut into
+    /// windows at every frame (odd joins, then even ones), each piece
     /// starting on its own frame, every frame is the one window's. Each source frame's
     /// brightness is 4 x its number (mod 64).
     #[test]
@@ -2486,6 +2499,7 @@ mod real {
                 let mut args = vec!["-f", "lavfi", "-i", &numbered];
                 args.extend(codec);
                 make(&ff, &film.join(&name), &args);
+                let allow = 0.001 + time_base_unit(&ff, &film.join(&name)) + 1e-9;
                 let mut t = Timeline { fps: 29.97, width: 64, height: 36, ..Timeline::default() };
                 for (k, (speed, from)) in speeds.iter().zip(froms).enumerate() {
                     let src = |f: f64| f / src_fps;
@@ -2513,13 +2527,13 @@ mod real {
                         let want = (from + on as i64) % 64;
                         let got = ((colors[k * len as usize + n as usize][1] as f64 / 4.0).round() as i64) % 64;
                         line.push_str(&format!("{got} "));
-                        let next_soon = (on + 1.0 - x) / src_fps <= 0.002 && got == (want + 1) % 64;
+                        let next_soon = (on + 1.0 - x) / src_fps <= allow && got == (want + 1) % 64;
                         soon += usize::from(got != want && next_soon);
                         if got != want && !next_soon {
                             bad.push(format!("{n}: {got} for {want}"));
                         }
                     }
-                    println!("{name} {speed}x from {from}: {} of {len} off {bad:?}, {soon} the next frame within 2 ms; shows {line}", bad.len());
+                    println!("{name} {speed}x from {from}: {} of {len} off {bad:?}, {soon} the next frame within {:.3} ms; shows {line}", bad.len(), allow * 1e3);
                     wrong.extend(bad.into_iter().map(|b| format!("{name} {speed}x frame {b}")));
                 }
                 for (which, cuts) in [("odd", &odd), ("even", &even)] {
@@ -2541,7 +2555,9 @@ mod real {
     /// not 30). 25 fps MP4 and Matroska, in points at 1.2345 s and 0.3 s (less than the second
     /// read before it), at 0.5x, 1x and 1.5x, 90 frames each: every edit frame shows the source
     /// frame on screen at its time, floor((in + k x speed x edit frame) x 25), or the next one
-    /// when it starts within 2 ms after; and windows cut at every frame change none of them.
+    /// when it starts within 1 ms and one unit of the file's time base after (as in
+    /// `real_render_speeds_and_rates_show_the_frame_on_screen_across_joins`); and windows cut at
+    /// every frame change none of them.
     #[test]
     #[ignore]
     fn real_render_an_in_point_inside_a_source_frame_shows_that_frame() {
@@ -2560,6 +2576,7 @@ mod real {
             let mut args = vec!["-f", "lavfi", "-i", numbered];
             args.extend(codec);
             make(&ff, &film.join(&name), &args);
+            let allow = 0.001 + time_base_unit(&ff, &film.join(&name)) + 1e-9;
             let mut t = Timeline { fps: 29.97, width: 64, height: 36, ..Timeline::default() };
             for (k, (from, speed)) in clips.iter().enumerate() {
                 let at = (k as i64 * len) as f64 * 1001.0 / 30000.0;
@@ -2586,12 +2603,12 @@ mod real {
                     let want = on as i64 % 64;
                     let got = ((colors[k * len as usize + n as usize][1] as f64 / 4.0).round() as i64) % 64;
                     line.push_str(&format!("{got} "));
-                    let next_soon = (on + 1.0 - x) / 25.0 <= 0.002 && got == (want + 1) % 64;
+                    let next_soon = (on + 1.0 - x) / 25.0 <= allow && got == (want + 1) % 64;
                     if got != want && !next_soon {
                         bad.push(format!("{n}: {got} for {want}"));
                     }
                 }
-                println!("{name} {speed}x from {from} s: {} of {len} off {bad:?}; shows {line}", bad.len());
+                println!("{name} {speed}x from {from} s: {} of {len} off {bad:?} (next frame allowed within {:.3} ms); shows {line}", bad.len(), allow * 1e3);
                 wrong.extend(bad.into_iter().map(|b| format!("{name} {speed}x from {from} frame {b}")));
             }
             for (which, cuts) in [("odd", &odd), ("even", &even)] {
