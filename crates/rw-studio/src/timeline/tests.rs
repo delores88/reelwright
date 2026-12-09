@@ -355,12 +355,13 @@ fn run_on_its_own(test: &str, secs: u64) -> String {
     match finished {
         Some(s) if s.success() && said.contains("1 passed") => said,
         Some(s) => panic!("{name} failed on its own ({s}):\n{said}"),
-        None => panic!("{name} was still going after {secs} s, so it was stopped (Undo went round for ever):\n{said}"),
+        None => panic!("{name} was still going after {secs} s, so it was stopped (an Undo that never ends would do this):\n{said}"),
     }
 }
 
-/// The newest kept version is a link to nothing (it is listed, but what it points at isn't there):
-/// Undo passes it by once and puts back the one before, within a few seconds, and can_undo agrees
+/// The newest kept versions are links to nothing (listed, but what they point at isn't there): a
+/// folder junction always, and a file link where the account may make one. Undo passes each by once
+/// and puts back the one before, within a few seconds, and can_undo agrees
 /// with Undo before and after. Undo used to list the versions again after each one it passed, find
 /// the link again, and go round for ever holding the timeline's lock.
 #[cfg(windows)]
@@ -383,35 +384,42 @@ fn undo_with_a_link_to_nothing() {
     let first = save(film, &t, "").unwrap();
     t.markers[0].name = "Second".into();
     let second = save(film, &t, &first.revision).unwrap();
-    // The newest version: a file link to nothing; where making one isn't allowed (Windows wants
-    // Developer Mode or an elevated prompt for it), a folder junction to nothing, which anyone can make.
-    let link = film.join(VERSIONS).join("timeline-9.json");
+    // The newest versions are links to nothing, of both kinds Undo meets: timeline-8.json a folder
+    // junction (anyone can make one; it reads as not allowed, and only its target says it's gone),
+    // and timeline-9.json a file link (it reads as not found), where the account may make one
+    // (Windows wants Developer Mode or an elevated prompt for it).
     let gone = film.join("not-there.json");
-    let what = match std::os::windows::fs::symlink_file(&gone, &link) {
-        Ok(()) => "a file link to nothing",
-        Err(e) if e.raw_os_error() == Some(1314) => {
-            // cmd reads the "/" in edit/.versions as a switch: give it the path with "\" only.
-            let win = |p: &Path| p.to_string_lossy().replace('/', "\\");
-            let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(win(&link)).arg(win(&gone)).output().unwrap();
-            assert!(made.status.success(), "mklink /J: {}", String::from_utf8_lossy(&made.stderr));
-            "a folder junction to nothing (this account may not make file links)"
+    let junction = film.join(VERSIONS).join("timeline-8.json");
+    // cmd reads the "/" in edit/.versions as a switch: give it the path with "\" only.
+    let win = |p: &Path| p.to_string_lossy().replace('/', "\\");
+    let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(win(&junction)).arg(win(&gone)).output().unwrap();
+    assert!(made.status.success(), "mklink /J: {}", String::from_utf8_lossy(&made.stderr));
+    let file_link = film.join(VERSIONS).join("timeline-9.json");
+    let mut links = vec![junction];
+    match std::os::windows::fs::symlink_file(&gone, &file_link) {
+        Ok(()) => {
+            links.push(file_link);
+            println!("timeline-8.json is a folder junction to nothing, timeline-9.json a file link to nothing");
         }
-        Err(e) => panic!("making the link: {e}"),
-    };
-    println!("timeline-9.json is {what}");
-    assert!(std::fs::symlink_metadata(&link).is_ok() && std::fs::metadata(&link).is_err(), "the link points at something");
-    assert_eq!(versions(film).last().map(|(n, _)| *n), Some(9), "the link is the newest version listed");
-    // The first edit is kept behind it: a step back, which Undo takes.
+        Err(e) if e.raw_os_error() == Some(1314) => println!("timeline-8.json is a folder junction to nothing (this account may not make file links)"),
+        Err(e) => panic!("making the file link: {e}"),
+    }
+    for l in &links {
+        assert!(std::fs::symlink_metadata(l).is_ok() && std::fs::metadata(l).is_err(), "{} points at something", l.display());
+    }
+    let newest = if links.len() == 2 { 9 } else { 8 };
+    assert_eq!(versions(film).last().map(|(n, _)| *n), Some(newest), "a link is the newest version listed");
+    // The first edit is kept behind them: a step back, which Undo takes.
     let opened = load(film).unwrap();
     assert!(opened.revision == second.revision && opened.can_undo && can_undo(film));
     let u = undo(film).unwrap();
-    assert_eq!(u.revision, first.revision, "Undo put back the edit before the link");
-    // Only the link is left: no step back, and Undo says so.
+    assert_eq!(u.revision, first.revision, "Undo put back the edit before the links");
+    // Only the links are left: no step back, and Undo says so.
     assert!(!u.can_undo && !can_undo(film) && !load(film).unwrap().can_undo);
     assert_eq!(undo(film).unwrap_err().title, "Nothing to undo");
     assert_eq!(load(film).unwrap().revision, first.revision);
-    // The link is left where it was: Undo doesn't tidy what it didn't make.
-    assert!(std::fs::symlink_metadata(&link).is_ok());
+    // The links are left where they were: Undo doesn't tidy what it didn't make.
+    assert!(links.iter().all(|l| std::fs::symlink_metadata(l).is_ok()));
 }
 
 /// Undo never gets stuck on a version it can't read, the chat's broken writes are never kept as
