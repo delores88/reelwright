@@ -391,13 +391,17 @@ function Graticule(props: { kind: ScopeKind; width: number; targets: Scopes["tar
               <line class="pp-skin" x1={c()[0]} y1={c()[1]} x2={skin()[0]} y2={skin()[1]} />
               <For each={props.targets}>
                 {(t) => {
-                  const [x, y] = at(t.x, t.y);
-                  const out = Math.hypot(x - c()[0], y - c()[1]) || 1;
-                  const [lx, ly] = [x + ((x - c()[0]) / out) * (box() + 4), y + ((y - c()[1]) / out) * (box() + 4)];
+                  // Follows the frame's width as it changes, before the next read.
+                  const pos = () => at(t.x, t.y);
+                  const label = () => {
+                    const [x, y] = pos();
+                    const out = Math.hypot(x - c()[0], y - c()[1]) || 1;
+                    return [x + ((x - c()[0]) / out) * (box() + 4), y + ((y - c()[1]) / out) * (box() + 4)] as const;
+                  };
                   return (
                     <g style={{ color: TARGET_HUES[t.name] }} data-target={t.name}>
-                      <rect class="pp-tg" x={Math.round(x - box() / 2) + 0.5} y={Math.round(y - box() / 2) + 0.5} width={box()} height={box()} />
-                      <text class="pp-tt" x={lx} y={ly} text-anchor="middle" dominant-baseline="central">
+                      <rect class="pp-tg" x={Math.round(pos()[0] - box() / 2) + 0.5} y={Math.round(pos()[1] - box() / 2) + 0.5} width={box()} height={box()} />
+                      <text class="pp-tt" x={label()[0]} y={label()[1]} text-anchor="middle" dominant-baseline="central">
                         {t.name}
                       </text>
                     </g>
