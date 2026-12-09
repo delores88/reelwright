@@ -216,7 +216,7 @@ async function menu(name, item) {
 /** Opens a dock from the Docks menu unless it is already showing (the menu item toggles it). */
 async function dock(label, shown) {
   if (await page.locator(shown).count()) return;
-  await menu("Docks", label);
+  await menu("Panels", label);
   await page.waitForSelector(shown, { timeout: 10000 });
 }
 const view = () => page.evaluate(() => document.querySelector('.vsw button[aria-selected="true"]')?.getAttribute("data-view") ?? null);
@@ -367,12 +367,12 @@ await step("make two synthetic clips with ffmpeg", async () => {
   return CLIPS.map((c) => `${c.name} ${c.seconds} s, ${(c.bytes / 1024).toFixed(0)} KB`).join("; ");
 });
 
-await step("New film > Just make the folder", async () => {
+await step("New film > Make an empty film", async () => {
   await menu("File", "New film");
   const dlg = page.locator('.dlg[aria-label="New film"]');
   await dlg.waitFor({ timeout: 10000 });
   await dlg.locator('input[aria-label="Film name"]').fill(FILM);
-  await dlg.locator("button", { hasText: "Just make the folder" }).click();
+  await dlg.locator("button", { hasText: "Make an empty film" }).click();
   await page.waitForFunction(() => !document.querySelector('.dlg[aria-label="New film"]'), null, { timeout: 15000 });
   const lib = await invoke("library_scan");
   const f = lib.films.find((x) => x.name === FILM);

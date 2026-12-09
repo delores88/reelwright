@@ -10,7 +10,7 @@
 //
 // The steps:
 //   - make a 30 s test clip with ffmpeg (a moving test picture with a 440 Hz tone);
-//   - File > New film > Just make the folder, twice ("realtest-082-<time>-a" and "-b"); the one the Library lists
+//   - File > New film > Make an empty film, twice ("realtest-082-<time>-a" and "-b"); the one the Library lists
 //     second is opened from the Library, the clip dropped on its Assets dock, picked in the Scenes dock and played;
 //     Play is pressed straight after the pick, inside the app's own 0.3 s start of it, and the clip has to keep
 //     playing (0.8.2's start toggled the player, so that Play stopped a few frames in; fixed in 0.8.3);
@@ -180,7 +180,7 @@ async function menu(name, item) {
 /** Opens a dock from the Docks menu unless it is already showing (the menu item toggles it). */
 async function dock(label, shown) {
   if (await page.locator(shown).count()) return;
-  await menu("Docks", label);
+  await menu("Panels", label);
   await page.waitForSelector(shown, { timeout: 10000 });
 }
 /** A selector on an element's tooltip text (the app moves every `title` into `data-tip`). */
@@ -501,7 +501,7 @@ await step("make the test clip with ffmpeg", async () => {
 });
 
 /**
- * Two films for one delete: on the app, made with New film > Just make the folder; in the preview, from the end of
+ * Two films for one delete: on the app, made with New film > Make an empty film; in the preview, from the end of
  * its sample Library (the films at its start include one being made, which can't be deleted): the last two for the
  * first delete, the two before them for the second. Returns them in the delete's order, the second to be opened.
  */
@@ -520,7 +520,7 @@ async function twoFilms(tags) {
     const dlg = page.locator('.dlg[aria-label="New film"]');
     await dlg.waitFor({ timeout: 10000 });
     await dlg.locator('input[aria-label="Film name"]').fill(name);
-    await dlg.locator("button", { hasText: "Just make the folder" }).click();
+    await dlg.locator("button", { hasText: "Make an empty film" }).click();
     await page.waitForFunction(() => !document.querySelector('.dlg[aria-label="New film"]'), null, { timeout: 15000 });
     const f = (await scanned()).find((x) => x.name === name);
     assert(f && fs.existsSync(f.path), `the Library has no film named ${name} on disk`);

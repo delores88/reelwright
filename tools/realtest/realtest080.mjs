@@ -11,7 +11,7 @@
 //
 // The steps: make the test media with ffmpeg (a moving test picture with a 440 Hz tone, a shaky
 // clip of a still scene, a quiet speech-like clip, a 523 Hz music WAV, a .cube LUT that swaps red
-// and blue, and two clips with a face-sized checker for the privacy blur); New film > Just make the folder ("realtest-080-<time>"),
+// and blue, and two clips with a face-sized checker for the privacy blur); New film > Make an empty film ("realtest-080-<time>"),
 // with "AI sets each clip" off so nothing goes to the film's real chat; drop them all on the Assets
 // dock; then, each on the clip it needs, picked in the Scenes dock and saved with "Save as a new
 // version":
@@ -309,7 +309,7 @@ async function menuHas(name, item) {
 /** Opens a dock from the Docks menu unless it is already showing (the menu item toggles it). */
 async function dock(label, shown) {
   if (await page.locator(shown).count()) return;
-  await menu("Docks", label);
+  await menu("Panels", label);
   await page.waitForSelector(shown, { timeout: 10000 });
 }
 /** The studio view: 0.7.0's switcher if this build has it, else Ctrl+1. */
@@ -748,7 +748,7 @@ await step("make the test media with ffmpeg", async () => {
   return Object.values(MEDIA).map((m) => `${m.name} ${(m.bytes / 1024).toFixed(0)} KB`).join("; ") + `; the shaky clip's frame-to-frame motion is ${motion.toFixed(2)}`;
 });
 
-await step("New film > Just make the folder", async () => {
+await step("New film > Make an empty film", async () => {
   if (!REAL) {
     return new Skipped("the preview's clip and LUT come with the sample film it opens, so the dry run stays on that film");
   }
@@ -756,7 +756,7 @@ await step("New film > Just make the folder", async () => {
   const dlg = page.locator('.dlg[aria-label="New film"]');
   await dlg.waitFor({ timeout: 10000 });
   await dlg.locator('input[aria-label="Film name"]').fill(FILM);
-  await dlg.locator("button", { hasText: "Just make the folder" }).click();
+  await dlg.locator("button", { hasText: "Make an empty film" }).click();
   await page.waitForFunction(() => !document.querySelector('.dlg[aria-label="New film"]'), null, { timeout: 15000 });
   const lib = await invoke("library_scan");
   const f = lib.films.find((x) => x.name === FILM);
@@ -1106,7 +1106,7 @@ await step("Voice, saved: the sound is levelled to -16 LUFS", async () => {
 
 const OTIO = "rt080-stems.otio";
 await step("import an edit with Dialogue and Music tracks from the Edit dock", async () => {
-  if (!(await menuHas("Docks", "Edit timeline"))) return new Skipped("this build has no Edit dock (0.7.0's timeline), so it can't make an edit for the stems");
+  if (!(await menuHas("Panels", "Edit timeline"))) return new Skipped("this build has no Edit dock (0.7.0's timeline), so it can't make an edit for the stems");
   if (!REAL) return new Skipped("the preview's engine can't import a file from the film's folder");
   // An OTIO timeline naming its tracks the way an editor does: Dialogue and Music, from the film's media.
   const url = (key) => pathToFileURL(chk.plain(inFilm(key))).href;
@@ -1160,7 +1160,7 @@ await step("export stems from the Audio mixer: dialogue.wav and music.wav", asyn
   const row = page.locator(`${MIXER} [data-stems]`);
   if (!(await row.waitFor({ timeout: 5000 }).then(() => true, () => false))) {
     // The dock reads the edit's stems when it opens: close it and open it again.
-    await menu("Docks", "Audio mixer");
+    await menu("Panels", "Audio mixer");
     await page.waitForSelector(MIXER, { state: "detached", timeout: 5000 }).catch(() => {});
     await dock("Audio mixer", `${MIXER} [data-pro-sound]`);
     assert(await row.waitFor({ timeout: 10000 }).then(() => true, () => false), "the Audio mixer shows no Stems row for an edit with Dialogue and Music tracks, even after it was opened again");
@@ -1195,7 +1195,7 @@ await step("export stems from the Audio mixer: dialogue.wav and music.wav", asyn
 /* ------------------------------------------------------------ on the Edit timeline */
 
 await step("on the edit: a clip with the dropped LUT, Stabilize 100% and Clean up 100%, rendered as H.264, has all three", async () => {
-  if (!(await menuHas("Docks", "Edit timeline"))) return new Skipped("this build has no Edit dock");
+  if (!(await menuHas("Panels", "Edit timeline"))) return new Skipped("this build has no Edit dock");
   await toStudio();
   await dock("Edit timeline", ".edtl, .edempty");
   let vid;
@@ -1569,7 +1569,7 @@ await step('the chat makes a new file from the clip\'s original and puts the cli
 
 const PHONE = { name: "rt080-phone.mp4", type: "video/mp4", seconds: 3 };
 await step("a portrait phone clip (stored landscape, display rotation 90) previews upright", async () => {
-  if (!(await menuHas("Docks", "Edit timeline"))) return new Skipped("this build has no Edit dock");
+  if (!(await menuHas("Panels", "Edit timeline"))) return new Skipped("this build has no Edit dock");
   PHONE.file = path.join(SHOTS, "media", PHONE.name);
   fs.mkdirSync(path.dirname(PHONE.file), { recursive: true });
   const made = makePhoneClip(FFMPEG, PHONE.file, { seconds: PHONE.seconds });
@@ -1671,7 +1671,7 @@ await step(`a ${LONG.clips}-clip edit written by the chat renders at 1080p with 
 });
 
 await step("the privacy blur on the edit: the phone-style clip with a box from inside a dropped frame's gap to the first frame after a later one, rendered as H.264 at 1x, blurs every frame on screen while it's on", async () => {
-  if (!(await menuHas("Docks", "Edit timeline"))) return new Skipped("this build has no Edit dock");
+  if (!(await menuHas("Panels", "Edit timeline"))) return new Skipped("this build has no Edit dock");
   await toStudio();
   await dock("Edit timeline", ".edtl, .edempty");
   let vid;

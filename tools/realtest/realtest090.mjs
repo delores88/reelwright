@@ -15,7 +15,7 @@
 // saved file's sound and picture can be lined up. --camera real records the computer's own camera
 // (it must be allowed in Windows' privacy settings; the script never changes them).
 //
-// The steps: New film > Just make the folder ("realtest-090-<time>"); an edit with a 20 s title,
+// The steps: New film > Make an empty film ("realtest-090-<time>"); an edit with a 20 s title,
 // written to edit/timeline.json as the film's chat writes it; the playhead moved to about 5 s on
 // the Edit dock's ruler; Tools > Record the camera or screen; the camera's live preview shows; Record
 // for 10 s, then Stop. Then:
@@ -147,7 +147,7 @@ async function menu(name, item) {
 }
 async function dock(label, shown) {
   if (await page.locator(shown).count()) return;
-  await menu("Docks", label);
+  await menu("Panels", label);
   await page.waitForSelector(shown, { timeout: 10000 });
 }
 async function toStudio() {
@@ -237,7 +237,7 @@ await step("connect to the app", async () => {
   return `${page.url()}; the ${theme} theme`;
 });
 
-await step("New film > Just make the folder", async () => {
+await step("New film > Make an empty film", async () => {
   if (!REAL) {
     filmPath = await page.evaluate(() => window.__rwPreview.timelinePath?.() ?? null);
     return controlsOnly("the dry run stays on the preview's sample film");
@@ -246,7 +246,7 @@ await step("New film > Just make the folder", async () => {
   const dlg = page.locator('.dlg[aria-label="New film"]');
   await dlg.waitFor({ timeout: 10000 });
   await dlg.locator('input[aria-label="Film name"]').fill(FILM);
-  await dlg.locator("button", { hasText: "Just make the folder" }).click();
+  await dlg.locator("button", { hasText: "Make an empty film" }).click();
   await page.waitForFunction(() => !document.querySelector('.dlg[aria-label="New film"]'), null, { timeout: 15000 });
   const lib = await invoke("library_scan");
   const f = lib.films.find((x) => x.name === FILM);

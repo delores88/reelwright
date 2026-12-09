@@ -13,7 +13,7 @@
 // then, from the repository:
 //   node tools/realtest/realtest090-aiset.mjs <screenshots folder> --ffmpeg <ffmpeg.exe>
 //
-// The steps: make a test clip with ffmpeg; New film > Just make the folder ("realtest-090-aiset-<time>");
+// The steps: make a test clip with ffmpeg; New film > Make an empty film ("realtest-090-aiset-<time>");
 // turn "AI sets each clip" off in the Edit dock (film.json keeps it off as the user's), so the
 // run's own writes stand in for the chat and nothing goes to the film's real chat; drop the clip on
 // the Assets dock and play it from the Scenes dock: Finish has no settings file for it yet, and its
@@ -205,7 +205,7 @@ async function menu(name, item) {
 /** Opens a dock from the Docks menu unless it is already showing (the menu item toggles it). */
 async function dock(label, shown) {
   if (await page.locator(shown).count()) return;
-  await menu("Docks", label);
+  await menu("Panels", label);
   await page.waitForSelector(shown, { timeout: 10000 });
 }
 async function toStudio() {
@@ -364,13 +364,13 @@ await step("make the test clip with ffmpeg", async () => {
   return `${CLIP.name} ${(fs.statSync(clipFile).size / 1024).toFixed(0)} KB`;
 });
 
-await step("New film > Just make the folder", async () => {
+await step("New film > Make an empty film", async () => {
   if (!REAL) return new Skipped("the dry run stays on the preview's sample film");
   await menu("File", "New film");
   const dlg = page.locator('.dlg[aria-label="New film"]');
   await dlg.waitFor({ timeout: 10000 });
   await dlg.locator('input[aria-label="Film name"]').fill(FILM);
-  await dlg.locator("button", { hasText: "Just make the folder" }).click();
+  await dlg.locator("button", { hasText: "Make an empty film" }).click();
   await page.waitForFunction(() => !document.querySelector('.dlg[aria-label="New film"]'), null, { timeout: 15000 });
   const lib = await invoke("library_scan");
   const f = lib.films.find((x) => x.name === FILM);
