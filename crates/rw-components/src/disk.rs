@@ -8,9 +8,9 @@ use std::os::windows::{
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, GetFileInformationByHandle,
+    BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
 };
 
 #[path = "cloud.rs"]
@@ -231,20 +231,41 @@ pub(crate) fn checked_regular(
 /// `originals`) are one file with two links, both in the same film, so a deleted or replaced
 /// original can be put back. That pair is the only hard link a project file may have: `path` is
 /// one of the two names and the other is checked to be this very file.
+///
+/// Both names must lie in the film itself: `assets`, `.reelwright` and `.reelwright/originals`
+/// are checked to be real folders, not junctions or other reparse points that could lead either
+/// name outside the film (to a file the film only links to). They stay open, without delete
+/// sharing, while the other name is looked at, so none can be swapped for a junction meanwhile.
 fn kept_original(info: &BY_HANDLE_FILE_INFORMATION, path: &Path) -> bool {
     let named = |p: &Path, n: &str| p.file_name().is_some_and(|f| f.eq_ignore_ascii_case(n));
     let (Some(name), Some(dir)) = (path.file_name(), path.parent()) else {
         return false;
     };
-    let twin = if named(dir, "assets") {
-        dir.parent().map(|film| film.join(".reelwright").join("originals").join(name))
+    let in_assets = named(dir, "assets");
+    let film = if in_assets {
+        dir.parent()
     } else if named(dir, "originals") && dir.parent().is_some_and(|p| named(p, ".reelwright")) {
-        dir.parent().and_then(Path::parent).map(|film| film.join("assets").join(name))
+        dir.parent().and_then(Path::parent)
     } else {
         None
     };
-    let Some(twin) = twin else {
+    let Some(film) = film else {
         return false;
+    };
+    let assets = film.join("assets");
+    let reelwright = film.join(".reelwright");
+    let store = reelwright.join("originals");
+    let mut held = Vec::with_capacity(3);
+    for folder in [&assets, &reelwright, &store] {
+        let Some(open) = real_folder(folder) else {
+            return false;
+        };
+        held.push(open);
+    }
+    let twin = if in_assets {
+        store.join(name)
+    } else {
+        assets.join(name)
     };
     let Ok(other) = OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES)
@@ -261,4 +282,135 @@ fn kept_original(info: &BY_HANDLE_FILE_INFORMATION, path: &Path) -> bool {
         && o.dwVolumeSerialNumber == info.dwVolumeSerialNumber
         && o.nFileIndexHigh == info.nFileIndexHigh
         && o.nFileIndexLow == info.nFileIndexLow
+}
+
+/// A real folder (not a junction, symbolic link or other reparse point), held open with read
+/// access and without delete sharing so it can't be renamed or removed while held. Write sharing
+/// stays on, as for a published folder: a rename into it still works.
+fn real_folder(path: &Path) -> Option<File> {
+    let folder = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
+    let mut i = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: folder is live and i is initialized writable storage.
+    let read = unsafe { GetFileInformationByHandle(folder.as_raw_handle(), &mut i) } != 0;
+    (read
+        && i.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0
+        && i.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0)
+        .then_some(folder)
+}
+
+#[cfg(test)]
+mod kept_original_tests {
+    //! The one hard link a project file may have is a film's original and its second name, both in
+    //! the film. A junction at `assets`, `.reelwright` or `.reelwright/originals` could make a name
+    //! in the film lead to a file outside it, which the link rule exists to refuse.
+    use super::project_inspect;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    struct Film {
+        _dir: tempfile::TempDir,
+        film: PathBuf,
+        outside: PathBuf,
+    }
+    impl Film {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let film = dir.path().join("film");
+            let outside = dir.path().join("somewhere else");
+            fs::create_dir_all(&film).unwrap();
+            fs::create_dir_all(&outside).unwrap();
+            Self {
+                _dir: dir,
+                film,
+                outside,
+            }
+        }
+        fn asset(&self) -> PathBuf {
+            self.film.join("assets").join("x.bin")
+        }
+        fn kept(&self) -> PathBuf {
+            self.film
+                .join(".reelwright")
+                .join("originals")
+                .join("x.bin")
+        }
+    }
+    /// `mklink /J`: a junction needs no administrator rights.
+    fn junction(link: &Path, target: &Path) {
+        let out = Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "mklink /J: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+    }
+    fn refused(p: &Path) {
+        match project_inspect(p) {
+            Ok(_) => panic!(
+                "{} was accepted: a hard link to a file outside the film",
+                p.display()
+            ),
+            Err(e) => assert!(
+                format!("{e:#}").contains("hard-linked"),
+                "refused for another reason: {e:#}"
+            ),
+        }
+    }
+
+    #[test]
+    fn the_films_own_pair_is_accepted_from_either_name() {
+        let f = Film::new();
+        fs::create_dir_all(f.film.join("assets")).unwrap();
+        fs::create_dir_all(f.film.join(".reelwright").join("originals")).unwrap();
+        fs::write(f.asset(), b"the user's take").unwrap();
+        fs::hard_link(f.asset(), f.kept()).unwrap();
+        project_inspect(&f.asset()).unwrap();
+        project_inspect(&f.kept()).unwrap();
+    }
+
+    #[test]
+    fn a_junction_at_originals_to_a_file_outside_the_film_is_refused() {
+        let f = Film::new();
+        fs::write(f.outside.join("x.bin"), b"not the film's").unwrap();
+        fs::create_dir_all(f.film.join("assets")).unwrap();
+        fs::hard_link(f.outside.join("x.bin"), f.asset()).unwrap();
+        fs::create_dir_all(f.film.join(".reelwright")).unwrap();
+        junction(&f.film.join(".reelwright").join("originals"), &f.outside);
+        refused(&f.asset());
+        refused(&f.kept());
+    }
+
+    #[test]
+    fn a_junction_at_reelwright_to_a_file_outside_the_film_is_refused() {
+        let f = Film::new();
+        fs::create_dir_all(f.outside.join("originals")).unwrap();
+        fs::write(f.outside.join("originals").join("x.bin"), b"not the film's").unwrap();
+        fs::create_dir_all(f.film.join("assets")).unwrap();
+        fs::hard_link(f.outside.join("originals").join("x.bin"), f.asset()).unwrap();
+        junction(&f.film.join(".reelwright"), &f.outside);
+        refused(&f.asset());
+        refused(&f.kept());
+    }
+
+    #[test]
+    fn a_junction_at_assets_to_a_file_outside_the_film_is_refused() {
+        let f = Film::new();
+        fs::write(f.outside.join("x.bin"), b"not the film's").unwrap();
+        fs::create_dir_all(f.film.join(".reelwright").join("originals")).unwrap();
+        fs::hard_link(f.outside.join("x.bin"), f.kept()).unwrap();
+        junction(&f.film.join("assets"), &f.outside);
+        refused(&f.kept());
+        refused(&f.asset());
+    }
 }
