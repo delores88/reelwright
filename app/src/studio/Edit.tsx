@@ -82,9 +82,12 @@ const [focusTitle, setFocusTitle] = createSignal(0);
 const tracks = () => (view.tl ? ops.shownTracks(view.tl) : []);
 const totalT = () => (view.tl ? ops.total(view.tl) : 0);
 const fpsOf = () => ops.fpsExact(view.tl?.fps ?? 30);
+/** How far the view runs: the edit's end, or its last marker when one sits further on (a marker the
+    chat left past a shortened edit can still be reached and dragged back). */
+const spanT = () => (view.tl ? view.tl.markers.reduce((a, m) => Math.max(a, m.at), totalT()) : 0);
 /** Room past the end to drop and drag into: 10 s or a quarter of the edit, but never more than half
     the view, so scrolling to the end of a long edit still shows its last shots. */
-const contentW = () => Math.max(viewW() - HEAD, totalT() * pps() + Math.min((viewW() - HEAD) / 2, Math.max(10, totalT() * 0.25) * pps()));
+const contentW = () => Math.max(viewW() - HEAD, spanT() * pps() + Math.min((viewW() - HEAD) / 2, Math.max(10, spanT() * 0.25) * pps()));
 const tracksH = () => tracks().reduce((a, t) => a + hOf(t), 0);
 const contentH = () => RULER + tracksH() + 36;
 /** The time range on screen, with a little margin. */
@@ -1414,10 +1417,11 @@ function Body() {
     const w = viewW() - HEAD;
     if (x < scrollX() || x > scrollX() + w - 20) scroller.scrollLeft = Math.max(0, x - w * 0.1);
   });
-  // The player shows this edit's preview: the playhead follows it.
+  // The player shows this edit's preview: the playhead follows it, up to the edit's end. A preview of
+  // a longer version still playing (the chat shortened the edit) doesn't take it past the end.
   createEffect(() => {
     if (playerOnEdit()) {
-      const t = film.playhead;
+      const t = Math.min(film.playhead, totalT());
       if (Math.abs(t - ph()) > 1e-3) seekEditQuiet(t);
     }
   });
