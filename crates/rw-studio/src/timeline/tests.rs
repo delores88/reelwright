@@ -492,9 +492,10 @@ fn render_windows_cut_clips_and_titles_on_their_own_frames() {
     assert!(f.contains("[base][p4]overlay=x=0:y=0:format=yuv420:eof_action=pass:enable='between(t,-0.016683,7.490817)'[c5]"), "{f}");
     // C moves with the window.
     assert!(f.contains("setpts=PTS-STARTPTS+340["), "{f}");
-    // The title's last 30 frames, its fades where they were, its slide from 1.001 s before the
-    // window to 0.601 s into it.
-    assert!(f.contains("fade=t=in:st=0:d=0.4:alpha=1,fade=t=out:st=1.602:d=0.4:alpha=1,trim=start_frame=30:end_frame=60[t"), "{f}");
+    // The title's last 30 frames, only those drawn, from its frame 30; its fades where they
+    // were, its slide from 1.001 s before the window to 0.601 s into it.
+    assert!(f.contains("color=c=black@0:s=1920x1080:r=30000/1001:d=1.001,format=rgba,setpts=PTS+30,drawbox="), "{f}");
+    assert!(f.contains("fade=t=in:st=0:d=0.4:alpha=1,fade=t=out:st=1.602:d=0.4:alpha=1,trim=end_frame=30[t"), "{f}");
     assert!(f.contains(":y='H*0.04*(1-min(1,max(0,(t+1.001)/0.4)))+H*0.04*min(1,max(0,(t-0.601)/0.4))':format=yuv420:eof_action=pass:enable='between(t,-0.016683,0.984317)'"), "{f}");
     assert!(g.files.iter().all(|(p, _)| p.file_name().unwrap().to_string_lossy().starts_with("title-60-")), "{:?}", g.files);
     // A window with A and not B still makes A 4:4:4, as the whole edit does (xfade would).
@@ -570,8 +571,31 @@ fn render_windows_hold_a_few_clips_however_long_the_edit() {
     assert!(most4k < most300 && n4k > n300, "{most4k} {most300}");
 }
 
+/// Titles count in a window's budget as the RGBA frames they hold: a long clip under 360 five-frame
+/// titles (burned-in captions) is cut so a window holds at most 7 of them at 1080p and 18 at the
+/// preview's size (18 at 1080p when a title counted as two 4:2:0 frames).
+#[test]
+fn render_windows_count_titles_as_what_they_hold() {
+    let rate = Rate::of(30.0);
+    let mut t = Timeline::default();
+    t.tracks[0].items.push(Item::Clip(clip("long", "assets/A.mov", 0, 1800, 0, rate)));
+    let mut v2 = Track::new("V2", TrackKind::Video);
+    for k in 0..360 {
+        v2.items.push(Item::Title(Title { id: format!("t{k}"), text: "A caption".into(), sub: String::new(), style: "lower".into(), pos: "bc".into(), at: rate.seconds(5 * k), duration: rate.seconds(5), anim: "none".into(), extra: Map::new() }));
+    }
+    t.tracks.insert(1, v2);
+    validate(&t).unwrap();
+    for (quality, limit) in [(Quality::Final, 7), (Quality::Preview, 18)] {
+        let w = render::windows(&t, &media(), quality, Format::H264);
+        assert_eq!((w[0].0, w[w.len() - 1].1), (0, 1800));
+        let most = w.iter().map(|&(s, e)| (0..360).filter(|k| 5 * k < e && 5 * k + 5 > s).count()).max().unwrap();
+        println!("{quality:?}: {} windows, at most {most} titles in one", w.len());
+        assert!(most <= limit, "{quality:?}: {most} titles in a window");
+    }
+}
+
 /// A clip decodes on threads by its source's size and the render: in a final the encoder sets the
-/// pace, 2 per 1080p of source; in a preview the decoders do, 4; 8 at most (a 4K source).
+/// pace, 2; in a preview the decoders do, 4 per 1080p of source, 8 at most (a 4K source).
 #[test]
 fn render_decodes_a_clip_on_threads_by_its_source_and_the_render() {
     let scratch = tempfile::tempdir().unwrap();
@@ -590,7 +614,7 @@ fn render_decodes_a_clip_on_threads_by_its_source_and_the_render() {
     };
     assert_eq!(threads("assets/small.mov", Quality::Final), "2");
     assert_eq!(threads("assets/A.mov", Quality::Final), "2");
-    assert_eq!(threads("assets/uhd.mov", Quality::Final), "8");
+    assert_eq!(threads("assets/uhd.mov", Quality::Final), "2");
     assert_eq!(threads("assets/small.mov", Quality::Preview), "4");
     assert_eq!(threads("assets/A.mov", Quality::Preview), "4");
     assert_eq!(threads("assets/uhd.mov", Quality::Preview), "8");
