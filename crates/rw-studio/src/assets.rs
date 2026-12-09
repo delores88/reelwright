@@ -463,18 +463,57 @@ mod tests {
         assert_eq!(asset_error("x", "refusing to remove the last copy used by the current composition").title, "The film still uses this file");
     }
 
-    /// A stand-in film engine: PowerShell running `script`, which writes lines as `rw assets … --steps` does.
-    fn engine(script: &str) -> Command {
-        let mut call = Command::new("powershell.exe");
-        call.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script]);
+    /// What the stand-in film engine is to do, as JSON (see [`stand_in_engine`]).
+    const STAND_IN: &str = "RW_ASSETS_TEST_ENGINE";
+
+    /// When this test program starts with RW_ASSETS_TEST_ENGINE set, it is the stand-in film engine
+    /// the watch listens to: before the test harness starts, it does what the variable lists, in
+    /// order (writes a line as `rw assets … --steps` does, waits, writes a file, writes its own
+    /// process id), and exits. Without it, this does nothing. A program of its own is up in
+    /// milliseconds; a PowerShell stand-in took longer than these tests' 1 and 2 s quiet limits to
+    /// start while the whole lib ran beside it, and was stopped before its first line.
+    #[used]
+    #[unsafe(link_section = ".CRT$XCU")]
+    static STAND_IN_ENGINE: extern "C" fn() = stand_in_engine;
+    extern "C" fn stand_in_engine() {
+        use std::io::Write;
+        let Some(acts) = std::env::var_os(STAND_IN) else { return };
+        let Ok(Value::Array(acts)) = serde_json::from_str::<Value>(&acts.to_string_lossy()) else { std::process::exit(2) };
+        let mut out = std::io::stdout();
+        for act in acts {
+            if let Some(line) = act["say"].as_str() {
+                let _ = writeln!(out, "{line}");
+                let _ = out.flush();
+            } else if let Some(ms) = act["wait_ms"].as_u64() {
+                std::thread::sleep(Duration::from_millis(ms));
+            } else if let Some(file) = act["write"].as_str() {
+                let _ = std::fs::write(file, act["text"].as_str().unwrap_or_default());
+            } else if let Some(file) = act["pid"].as_str() {
+                let _ = std::fs::write(file, std::process::id().to_string());
+            }
+        }
+        std::process::exit(0);
+    }
+
+    /// The stand-in film engine, doing `acts`.
+    fn engine(acts: &[Value]) -> Command {
+        let mut call = Command::new(std::env::current_exe().unwrap());
+        call.env(STAND_IN, Value::from(acts.to_vec()).to_string());
         make::hide(&mut call);
         call
     }
 
-    const REPLY: &str = r#"[Console]::Out.WriteLine('{"ok":true,"index":{"version":1,"assets":[]},"originals":[]}')"#;
+    /// The engine writes `json` as one line.
+    fn say(json: &str) -> Value {
+        serde_json::json!({ "say": json })
+    }
 
-    fn step_line(json: &str) -> String {
-        format!("[Console]::Out.WriteLine('{json}'); [Console]::Out.Flush()")
+    fn wait(ms: u64) -> Value {
+        serde_json::json!({ "wait_ms": ms })
+    }
+
+    fn reply() -> Value {
+        say(r#"{"ok":true,"index":{"version":1,"assets":[]},"originals":[]}"#)
     }
 
     /// Whether the process with this id is still running (`tasklist` lists it).
@@ -488,12 +527,13 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let pid = temp.path().join("pid.txt");
         // Writes its own process id, announces a 500 ms step on a clip, then hangs for 30 s.
-        let script = format!(
-            "Set-Content -LiteralPath '{}' -Value $PID; {}; {}; Start-Sleep -Seconds 30; {REPLY}",
-            pid.display(),
-            step_line(r#"{"event":"asset_step","step":"file","file":"assets/shop/arrival.mp4"}"#),
-            step_line(r#"{"event":"asset_step","step":"speech","limit_ms":500}"#),
-        );
+        let script = [
+            serde_json::json!({ "pid": pid }),
+            say(r#"{"event":"asset_step","step":"file","file":"assets/shop/arrival.mp4"}"#),
+            say(r#"{"event":"asset_step","step":"speech","limit_ms":500}"#),
+            wait(30_000),
+            reply(),
+        ];
         let mut heard = Vec::new();
         let started = std::time::Instant::now();
         let watch = Watch { quiet: Duration::from_secs(60), grace: Duration::from_millis(500) };
@@ -520,11 +560,12 @@ mod tests {
     fn a_long_read_that_keeps_reporting_its_steps_is_not_cut_off() {
         let temp = tempfile::tempdir().unwrap();
         // Silent for 6 s, past the 4 s `quiet`, but inside the 8 s limit of the step it announced.
-        let script = format!(
-            "{}; Start-Sleep -Seconds 6; {}; {REPLY}",
-            step_line(r#"{"event":"asset_step","step":"speech","limit_ms":8000}"#),
-            step_line(r#"{"event":"asset_step","step":"file","file":"assets/b.wav"}"#),
-        );
+        let script = [
+            say(r#"{"event":"asset_step","step":"speech","limit_ms":8000}"#),
+            wait(6000),
+            say(r#"{"event":"asset_step","step":"file","file":"assets/b.wav"}"#),
+            reply(),
+        ];
         let mut heard = 0;
         let watch = Watch { quiet: Duration::from_secs(4), grace: Duration::from_secs(1) };
         let index = run_watched(&mut engine(&script), Path::new("rw.exe"), temp.path(), "x", None, watch, &mut |_| heard += 1).expect("the read ends");
@@ -538,7 +579,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let watch = Watch { quiet: Duration::from_secs(2), grace: Duration::from_secs(60) };
         let started = std::time::Instant::now();
-        let err = run_watched(&mut engine("Start-Sleep -Seconds 30"), Path::new("rw.exe"), temp.path(), "x", None, watch, &mut |_| ())
+        let err = run_watched(&mut engine(&[wait(30_000)]), Path::new("rw.exe"), temp.path(), "x", None, watch, &mut |_| ())
             .expect_err("a silent engine is stopped");
         assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
         assert_eq!(err.detail, "It was reading the film's assets and said nothing more for 2 s, so Reelwright stopped it.");
@@ -554,11 +595,13 @@ mod tests {
     fn a_hash_slowed_past_the_quiet_limit_is_not_stopped_while_it_says_how_far_it_has_got() {
         let temp = tempfile::tempdir().unwrap();
         let watch = Watch { quiet: Duration::from_secs(2), grace: Duration::from_secs(60) };
-        let start = step_line(r#"{"event":"asset_step","step":"file","file":"assets/long-take.mov"}"#);
-        let progress: Vec<String> = (1..=6)
-            .map(|i| format!("Start-Sleep -Milliseconds 900; {}", step_line(&format!(r#"{{"event":"asset_step","step":"file","file":"assets/long-take.mov","done_bytes":{},"bytes":6442450944}}"#, i << 30))))
-            .collect();
-        let saying = format!("{start}; {}; {REPLY}", progress.join("; "));
+        let start = say(r#"{"event":"asset_step","step":"file","file":"assets/long-take.mov"}"#);
+        let mut saying = vec![start.clone()];
+        for i in 1..=6u64 {
+            saying.push(wait(900));
+            saying.push(say(&format!(r#"{{"event":"asset_step","step":"file","file":"assets/long-take.mov","done_bytes":{},"bytes":6442450944}}"#, i << 30)));
+        }
+        saying.push(reply());
         let started = std::time::Instant::now();
         let mut heard = Vec::new();
         let index = run_watched(&mut engine(&saying), Path::new("rw.exe"), temp.path(), "x", None, watch, &mut |s| heard.push(s.clone()))
@@ -568,7 +611,7 @@ mod tests {
         assert_eq!(heard.len(), 7);
         assert!(heard.iter().all(|s| s.doing == "reading long-take.mov" && s.limit_ms.is_none()), "{heard:?}");
 
-        let silent = format!("{start}; Start-Sleep -Milliseconds 5400; {REPLY}");
+        let silent = [start, wait(5400), reply()];
         let err = run_watched(&mut engine(&silent), Path::new("rw.exe"), temp.path(), "x", None, watch, &mut |_| ())
             .expect_err("the same read, silent, is stopped");
         assert_eq!(err.detail, "It was reading long-take.mov and said nothing more for 2 s, so Reelwright stopped it.");
@@ -588,12 +631,12 @@ mod tests {
         // The stand-in engine announces the copy, publishes it if `lands` (as rw does, under the name that was free),
         // then says nothing more.
         let quiet = |lands: bool| {
-            let publish = if lands {
-                format!("[IO.File]::WriteAllText('{}', '0123456789'); ", film.join("assets").join("clip.mov").display())
-            } else {
-                String::new()
-            };
-            format!("{}; {publish}Start-Sleep -Seconds 30", step_line(r#"{"event":"asset_step","step":"copy","file":"assets/clip.mov"}"#))
+            let mut acts = vec![say(r#"{"event":"asset_step","step":"copy","file":"assets/clip.mov"}"#)];
+            if lands {
+                acts.push(serde_json::json!({ "write": film.join("assets").join("clip.mov"), "text": "0123456789" }));
+            }
+            acts.push(wait(30_000));
+            acts
         };
         let stop = |staged: bool, lands: bool| {
             let adding = Adding::new(&film, &source, staged);
@@ -628,7 +671,7 @@ mod tests {
         assert_eq!(err.fix, "Look at the assets folder again. If that's a different file, rename yours and add it again.");
 
         // Not an add, with a file named: that file is the one to move out.
-        let read = format!("{}; Start-Sleep -Seconds 30", step_line(r#"{"event":"asset_step","step":"file","file":"assets/clip.mov"}"#));
+        let read = [say(r#"{"event":"asset_step","step":"file","file":"assets/clip.mov"}"#), wait(30_000)];
         let err = run_watched(&mut engine(&read), Path::new("rw.exe"), &film, "x", None, watch, &mut |_| ()).expect_err("stopped");
         assert_eq!(err.fix, "Try again. If it stops at the same file again, move that file out of the film's assets folder.");
         assert_eq!(words(Some("remove"), Some("assets/clip.mov")), "checking clip.mov before removing it");
