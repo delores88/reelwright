@@ -148,7 +148,7 @@
   "rollback": {
     "dataCompatible": true,
     "backupRequired": false,
-    "notes": "First release, so there is no earlier version to roll back to and no data to migrate: projects are plain folders (script.json, state.json, media) that the installer never touches, and uninstalling leaves them and the downloaded components in place, so no backup is required. Once a later release changes the project format, set dataCompatible and backupRequired again for that release; installing an older version over a newer one is not supported until a project-format version check exists."
+    "notes": "Projects are plain folders the installer never touches; uninstalling leaves them and the downloaded components in place. 0.8.0 reads 0.7.0's edits as they are (the edit stays format version 1). Running 0.7.0's installer rolls back and keeps projects, settings and components. 0.7.0 opens an edit 0.8.0 saved and keeps its new settings in the file, but doesn't apply them: its renders leave out the color wheels, curves and LUTs, the voice tools, stabilizing and blur boxes. This is from a code read of both versions, not a run. Copy a film's folder first to keep it exactly as 0.8.0 left it."
   },
   "artwork": {
     "iconUrl": "https://deloresai.com/media/reelwright/icon.png",

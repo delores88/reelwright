@@ -982,7 +982,7 @@ Reelwright is a free Windows desktop app that builds films from a description an
 - ${signedRelease ? "The Windows installer and all nine Reelwright programs are digitally signed." : "The installer is not code-signed, so Windows SmartScreen may warn on first run."}
 
 ## Setup and size
-- The installer is about ${(fs.statSync(installerOut).size / 1e6).toFixed(1)} MB and carries the film engine (${shippedPrograms.map((p) => p.file.replace(/\.exe$/, "")).join(", ")}) beside the app. The first launch then downloads ${firstLaunchBytes.toLocaleString("en-US")} bytes (about ${firstLaunchGb} GB) of components, the narrator's voice model and ffmpeg, and needs an internet connection. Blender is not included.
+- The installer is about ${(fs.statSync(installerOut).size / 1e6).toFixed(1)} MB and carries the film engine (${shippedPrograms.map((p) => p.file.replace(/\.exe$/, "")).join(", ")}) beside the app. The first launch then downloads up to ${firstLaunchBytes.toLocaleString("en-US")} bytes (about ${firstLaunchGb} GB) of components, the narrator's voice model and ffmpeg (less where FFmpeg 9.0 or later is already installed), and needs an internet connection. Blender is not included.
 - Those downloads come from the hosts listed under permissions in the manifest, are checked against pinned SHA-256 hashes, and are NOT scanned by the Marketplace (its scan covers the source and the installer only).
 
 ## Permission and data changes
@@ -994,7 +994,7 @@ Reelwright is a free Windows desktop app that builds films from a description an
 ${known ? `${known}\n` : ""}- Component hosting is still being finalized; see the manifest's declared downloads.
 
 ## Migration and rollback
-${version === "0.1.0" ? "First release: nothing to migrate." : "Installs over the earlier version in place, through Reelwright's own updater or this installer; your projects, settings and downloaded components stay. To roll back, run the earlier version's installer; your projects, settings and components stay."} Uninstalling leaves your projects and downloaded components in place.
+${version === "0.1.0" ? "First release: nothing to migrate." : version.startsWith("0.8.") ? "Installs over the earlier version in place, through Reelwright's own updater or this installer; your projects, settings and downloaded components stay, and 0.8.0 reads 0.7.0's edits as they are. To roll back, run 0.7.0's installer; your projects, settings and components stay. 0.7.0 opens an edit 0.8.0 saved and keeps its new settings in the file, but doesn't apply them: its renders leave out the color wheels, curves and LUTs, the voice tools, stabilizing and blur boxes. Copy a film's folder first to keep it exactly as 0.8.0 left it." : "Installs over the earlier version in place, through Reelwright's own updater or this installer; your projects, settings and downloaded components stay. To roll back, run the earlier version's installer; your projects, settings and components stay."} Uninstalling leaves your projects and downloaded components in place.
 
 ## Verify your download
 SHA-256 of every release file is in SHA256SUMS. Source commit: ${sourceCommit}.
