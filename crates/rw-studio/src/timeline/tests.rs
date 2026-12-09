@@ -383,6 +383,190 @@ fn the_watcher_keeps_hand_set_values_the_chat_changed_unasked() {
     assert_eq!(std::fs::read(&path).unwrap(), before, "Undo brings the items back");
 }
 
+/// For a test: something that happens while the app is writing a film's edit, after its
+/// temporary file is written and before it replaces the edit (the chat writing again, say).
+pub(super) static WHILE_WRITING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Box<dyn FnOnce() + Send>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// The film the by-hand review cases start from (te-byhand-fixes): c1 slowed to 0.5x by hand (in
+/// 0, out 2, so 4 s long), c2 right after it at 4 s with Exposure and Clean up set by hand.
+mod by_hand_cases {
+    use super::*;
+
+    fn base() -> Value {
+        json!({ "version": 1, "fps": 30, "tracks": [
+            { "id": "V1", "kind": "video", "items": [
+                { "id": "c1", "kind": "clip", "source": "assets/A.mov", "in": 0, "out": 2, "at": 0, "speed": 0.5,
+                  "effects": { "set_by_hand": ["item.speed"] } },
+                { "id": "c2", "kind": "clip", "source": "assets/B.mov", "in": 0, "out": 3, "at": 4,
+                  "effects": { "exposure": 0.2, "audio": { "cleanup": 1 }, "set_by_hand": ["audio.cleanup", "exposure"] } } ] } ] })
+    }
+    struct Film(tempfile::TempDir);
+    impl Film {
+        fn new(edit: &Value) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(FILE);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, serde_json::to_vec_pretty(edit).unwrap()).unwrap();
+            load(dir.path()).unwrap();
+            Self(dir)
+        }
+        fn dir(&self) -> &Path {
+            self.0.path()
+        }
+        fn disk(&self) -> Value {
+            serde_json::from_slice(&std::fs::read(self.dir().join(FILE)).unwrap()).unwrap()
+        }
+        /// The chat writes the file, a little later than the last write, as a chat's tool does.
+        fn chat_writes(&self, bytes: &[u8]) {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            std::fs::write(self.dir().join(FILE), bytes).unwrap();
+        }
+        /// The chat changes the edit as it last read it (`from`, or the file now).
+        fn chat_edits(&self, from: Option<&[u8]>, f: impl Fn(&mut Value)) {
+            let mut v = from.map_or_else(|| self.disk(), |b| serde_json::from_slice(b).unwrap());
+            f(&mut v);
+            self.chat_writes(&serde_json::to_vec_pretty(&v).unwrap());
+        }
+    }
+    fn item(v: &Value, i: usize) -> &Value {
+        &v["tracks"][0]["items"][i]
+    }
+
+    /// Finding 1. The chat speeds c1 up to 1x and closes the gap (c2 moves up to 2 s), and sets
+    /// c2's Clean up. Putting 0.5x back would make c1 overlap c2, so it can't be kept; c2's Clean up
+    /// has nothing to do with that and is put back, and the user is told about both.
+    #[test]
+    fn a_put_back_that_would_break_the_edit_leaves_the_others_and_is_said() {
+        let f = Film::new(&base());
+        f.chat_edits(None, |v| {
+            v["tracks"][0]["items"][0]["speed"] = json!(1.0);
+            v["tracks"][0]["items"][1]["at"] = json!(2.0);
+            v["tracks"][0]["items"][1]["effects"]["audio"]["cleanup"] = json!(0.35);
+        });
+        let o = outside_change(f.dir()).expect("seen");
+        let now = f.disk();
+        assert_eq!(item(&now, 1)["effects"]["audio"]["cleanup"], json!(1), "c2's Clean up is put back");
+        assert_eq!(item(&now, 0)["speed"], json!(1.0), "c1's speed stays the chat's: the edit would break");
+        assert_eq!(item(&now, 1)["at"], json!(2.0));
+        assert!(o.by_hand.kept.iter().any(|k| k.item == "c2" && k.field == "audio.cleanup"), "{:?}", o.by_hand);
+        assert!(!o.by_hand.kept.iter().any(|k| k.field == "item.speed"), "{:?}", o.by_hand);
+    }
+
+    /// Finding 2. The watcher sees a write it can't read (torn, or bad JSON the chat fixes a moment
+    /// later), then a good one that changes c2's Clean up: compared with the last edit it could
+    /// read, the Clean up is put back.
+    #[test]
+    fn an_unreadable_write_seen_in_between_leaves_the_protection_on() {
+        let f = Film::new(&base());
+        let good = std::fs::read(f.dir().join(FILE)).unwrap();
+        f.chat_writes(&good[..good.len() / 2]);
+        let torn = outside_change(f.dir()).expect("the torn write is seen");
+        assert!(torn.by_hand.kept.is_empty());
+        f.chat_edits(Some(&good), |v| v["tracks"][0]["items"][1]["effects"]["audio"]["cleanup"] = json!(0.35));
+        let o = outside_change(f.dir()).expect("seen");
+        assert_eq!(item(&f.disk(), 1)["effects"]["audio"]["cleanup"], json!(1), "{:?}", o.by_hand);
+        assert!(o.by_hand.kept.iter().any(|k| k.item == "c2" && k.field == "audio.cleanup"));
+    }
+
+    /// Finding 3. The chat rebuilds the edit with the same ids and leaves the list out. That reads
+    /// as the user releasing both values, which the app can't tell from a real release, so it says
+    /// so instead of staying silent.
+    #[test]
+    fn a_same_id_rewrite_without_the_list_is_said() {
+        let f = Film::new(&base());
+        f.chat_edits(None, |v| v["tracks"][0]["items"][1]["effects"] = json!({ "exposure": 0.0, "audio": { "cleanup": 0.35 } }));
+        let o = outside_change(f.dir()).expect("seen");
+        assert!(!o.by_hand.is_empty(), "two values set by hand went, unsaid");
+    }
+
+    /// Finding 4. The user sets c2's Clean up in the Mixer while the chat works from the edit it
+    /// read before; its write leaves out the path the app just listed.
+    #[test]
+    fn a_write_from_an_older_read_is_said() {
+        let mut b = base();
+        b["tracks"][0]["items"][1]["effects"] = json!({ "audio": { "cleanup": 0.5 } });
+        let f = Film::new(&b);
+        let chat_read = std::fs::read(f.dir().join(FILE)).unwrap();
+        let opened = load(f.dir()).unwrap();
+        let mut user = f.disk();
+        user["tracks"][0]["items"][1]["effects"] = json!({ "audio": { "cleanup": 1 }, "set_by_hand": ["audio.cleanup"] });
+        save(f.dir(), &parse(&serde_json::to_vec(&user).unwrap()).unwrap(), &opened.revision).unwrap();
+        f.chat_edits(Some(&chat_read), |v| v["tracks"][0]["items"][1]["effects"]["audio"]["cleanup"] = json!(0.35));
+        let o = outside_change(f.dir()).expect("seen");
+        assert!(!o.by_hand.is_empty(), "the Clean up the user set a moment ago went, unsaid");
+    }
+
+    /// Finding 5. The chat writes again while the app is writing its put-back: the app's copy
+    /// mustn't replace the chat's newer write. The next look puts the value back into that one.
+    #[test]
+    fn a_chat_write_during_the_put_back_is_not_overwritten() {
+        let f = Film::new(&base());
+        f.chat_edits(None, |v| v["tracks"][0]["items"][1]["effects"]["audio"]["cleanup"] = json!(0.35));
+        let mut newer = f.disk();
+        newer["tracks"][0]["items"][1]["effects"]["audio"]["cleanup"] = json!(0.35);
+        newer["tracks"][0]["items"][1]["effects"]["warmth"] = json!(0.7);
+        let path = f.dir().join(FILE);
+        WHILE_WRITING.lock().unwrap().insert(f.dir().to_path_buf(), Box::new(move || std::fs::write(&path, serde_json::to_vec_pretty(&newer).unwrap()).unwrap()));
+        let _ = outside_change(f.dir());
+        assert_eq!(item(&f.disk(), 1)["effects"]["warmth"], json!(0.7), "the chat's newer write was replaced");
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let _ = outside_change(f.dir());
+        let now = f.disk();
+        assert_eq!(item(&now, 1)["effects"]["warmth"], json!(0.7));
+        assert_eq!(item(&now, 1)["effects"]["audio"]["cleanup"], json!(1), "put back into the newer write");
+    }
+
+    /// Control: the user's speed and the `out` it trimmed are listed together (the inspector lists
+    /// both); the chat sets 1x and raises `out` to keep the length. Both come back together.
+    #[test]
+    fn a_speed_and_its_trimmed_out_come_back_together() {
+        let mut b = base();
+        b["tracks"][0]["items"][0]["effects"]["set_by_hand"] = json!(["item.out", "item.speed"]);
+        let f = Film::new(&b);
+        f.chat_edits(None, |v| {
+            v["tracks"][0]["items"][0]["speed"] = json!(1.0);
+            v["tracks"][0]["items"][0]["out"] = json!(4.0);
+        });
+        let o = outside_change(f.dir()).expect("seen");
+        let now = f.disk();
+        assert_eq!((item(&now, 0)["speed"].as_f64(), item(&now, 0)["out"].as_f64()), (Some(0.5), Some(2.0)), "{:?}", o.by_hand);
+    }
+
+    /// Control: a released path stays the chat's, a listed one comes back, and one Undo lands on
+    /// the edit from before the chat's write.
+    #[test]
+    fn a_release_and_a_put_back_in_one_write_then_one_undo() {
+        let f = Film::new(&base());
+        let before = f.disk();
+        f.chat_edits(None, |v| {
+            let e = &mut v["tracks"][0]["items"][1]["effects"];
+            e["exposure"] = json!(0.6);
+            e["set_by_hand"] = json!(["audio.cleanup"]);
+            e["audio"]["cleanup"] = json!(0.35);
+        });
+        outside_change(f.dir()).expect("seen");
+        let now = f.disk();
+        assert_eq!(item(&now, 1)["effects"]["exposure"], json!(0.6));
+        assert_eq!(item(&now, 1)["effects"]["audio"]["cleanup"], json!(1));
+        let back = undo(f.dir()).unwrap();
+        assert_eq!(serde_json::to_value(back.timeline.unwrap()).unwrap(), serde_json::to_value(parse(&serde_json::to_vec(&before).unwrap()).unwrap()).unwrap());
+        assert!(undo(f.dir()).is_err(), "one Undo step, not two");
+    }
+
+    /// Control: two chat writes between looks are both compared with the edit from before them.
+    #[test]
+    fn two_writes_between_looks_compare_with_the_edit_before_both() {
+        let f = Film::new(&base());
+        f.chat_edits(None, |v| v["tracks"][0]["items"][1]["effects"]["exposure"] = json!(0.9));
+        f.chat_edits(None, |v| v["tracks"][0]["items"][1]["effects"]["warmth"] = json!(0.3));
+        let o = outside_change(f.dir()).expect("seen");
+        let now = f.disk();
+        assert_eq!(item(&now, 1)["effects"]["exposure"], json!(0.2), "{:?}", o.by_hand);
+        assert_eq!(item(&now, 1)["effects"]["warmth"], json!(0.3));
+    }
+}
+
 /// A chat that saves its own copy of the edit in edit/.versions before it writes (a real Codex
 /// film chat did) leaves one Undo step, not two: the watcher doesn't keep the same edit again.
 #[test]

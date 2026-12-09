@@ -687,6 +687,10 @@ fn edit_file(film: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(io("Saving the edit"))?;
     std::io::Write::write_all(&mut tmp, bytes).map_err(io("Saving the edit"))?;
     tmp.as_file().sync_all().map_err(io("Saving the edit"))?;
+    #[cfg(test)]
+    if let Some(meanwhile) = tests::WHILE_WRITING.lock().unwrap().remove(film) {
+        meanwhile();
+    }
     Ok(tmp)
 }
 
