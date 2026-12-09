@@ -46,12 +46,40 @@
 .pp-times { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .pp-times > span { width: 66px; color: var(--muted); }
 
-/* Scopes. */
-.pp-scopes { display: flex; flex-direction: column; gap: 6px; }
-.pp-scopes figure { margin: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.pp-scopes img { display: block; width: 100%; border-radius: var(--r-ctl); background: #000; image-rendering: auto; }
-.pp-scopes figcaption { font-size: 11px; color: var(--muted); }
-.pp-scopes2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: start; }
+/* Scopes: one at a time at the dock's width, picked with the switch. ffmpeg draws only the trace,
+   on black; the app draws the scale under it. The frame stays dark in the light theme too, as in
+   every editor: only its hairline follows the theme. */
+.pp-scopes { container-type: inline-size; gap: 6px; }
+.pp-scopebar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.pp-scopeat { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; white-space: nowrap; }
+.pp-sw [role="radio"] { cursor: default; }
+.pp-sw [role="radio"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pp-sw em { font-style: normal; }
+.pp-sw .short { display: none; }
+@container (max-width: 300px) {
+  .pp-sw .full { display: none; }
+  .pp-sw .short { display: inline; }
+}
+.pp-scope { position: relative; height: 170px; border-radius: var(--r-card); overflow: hidden; isolation: isolate;
+  background: #111215; box-shadow: inset 0 0 0 1px var(--hair);
+  --sc-line: rgba(233, 233, 230, .11); --sc-edge: rgba(233, 233, 230, .2); --sc-label: #8c8f96; }
+:root:not(.dark) .pp-scope { box-shadow: inset 0 0 0 1px rgba(15, 27, 67, .28); }
+.pp-scope img { position: absolute; display: block; mix-blend-mode: screen; image-rendering: auto; user-select: none; pointer-events: none; z-index: 1; }
+.pp-grat { position: absolute; inset: 0; z-index: 0; overflow: visible; }
+.pp-gl { stroke: var(--sc-line); stroke-width: 1; fill: none; shape-rendering: crispEdges; }
+.pp-gl.edge { stroke: var(--sc-edge); }
+circle.pp-gl { shape-rendering: geometricPrecision; }
+.pp-gt { fill: var(--sc-label); font: var(--fs-badge) var(--font-text); font-variant-numeric: tabular-nums; }
+.pp-skin { stroke: rgba(222, 176, 140, .38); stroke-width: 1; stroke-dasharray: 3 3; }
+.pp-tg { fill: none; stroke: currentColor; stroke-width: 1; opacity: .7; shape-rendering: crispEdges; }
+.pp-tt { fill: currentColor; opacity: .75; font: var(--fs-badge) var(--font-text); }
+/* The histogram, drawn from the levels: a faint fill and a line per channel, added where they meet. */
+.pp-hist { position: absolute; inset: 0; z-index: 1; overflow: visible; pointer-events: none; }
+.pp-hist g { mix-blend-mode: screen; }
+.pp-hfill { fill: currentColor; fill-opacity: .26; stroke: none; }
+.pp-hline { fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linejoin: round; stroke-opacity: .95; }
+.pp-scopewait { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; padding: 0 16px; text-align: center;
+  color: #8c8f96; font-size: var(--fs-caption); line-height: var(--lh-caption); }
 .pp-spin { color: var(--muted); }
 
 /* Stems, under the voice tools. */

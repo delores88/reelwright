@@ -71,7 +71,7 @@ async function open({ width, height, query = "", docks, mode = "manual" }) {
  * the page; `dark` says which rules apply.
  */
 function measure([roots, dark]) {
-  const SKIP = "video, img, canvas, svg, picture, .stage, .pp-scopes, [data-group=wheels] .pp-wheels, [data-group=curves] .pp-curve";
+  const SKIP = "video, img, canvas, svg, picture, .stage, .pp-scope, [data-group=wheels] .pp-wheels, [data-group=curves] .pp-curve";
   const parse = (s) => {
     let m = s.match(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/);
     if (m) return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
@@ -287,7 +287,7 @@ for (const [width, height] of [
     const { page, errors } = await open({ width, height, query: "?clip=1&chats=1", docks: ["edit", "look", "mixer"] });
     await page.waitForSelector('[data-dock="look"] [data-pro-look]', { timeout: 30000 });
     for (const g of ["wheels", "curves", "lut", "scopes", "fix"]) await openGroup(page, g);
-    await page.waitForFunction(() => document.querySelectorAll('[data-group="scopes"] .pp-scopes img').length === 3, null, { timeout: 30000 });
+    await page.waitForFunction(() => document.querySelector('[data-group="scopes"] img[data-scope-picture]')?.naturalWidth > 0, null, { timeout: 30000 });
     // "Use the graphics card" sits in Look's save bar (H.264 is the default format).
     await page.locator('[data-dock="look"] label.pp-check', { hasText: "Use the graphics card" }).waitFor({ timeout: 10000 });
     await openGroup(page, "voice");

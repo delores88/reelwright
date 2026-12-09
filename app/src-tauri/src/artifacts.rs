@@ -157,13 +157,15 @@ pub async fn harness_finish(app: tauri::AppHandle, path: String, file: String, e
 }
 
 
-/// The waveform, vectorscope and histogram for the frame of a film file at `at` seconds, with
-/// the Look as it would be saved (0.8.0).
+/// The waveform, RGB parade, vectorscope and histogram for the frame of a film file at `at`
+/// seconds, with the Look as it would be saved (0.8.0), at `size` device pixels (a default size
+/// when the app sends none).
 #[tauri::command]
-pub async fn harness_scopes(app: tauri::AppHandle, path: String, file: String, at: f64, edits: rw_studio::finish::Edits) -> Result<rw_studio::effects::scopes::Scopes, StudioError> {
+pub async fn harness_scopes(app: tauri::AppHandle, path: String, file: String, at: f64, edits: rw_studio::finish::Edits, size: Option<rw_studio::effects::scopes::Size>) -> Result<rw_studio::effects::scopes::Scopes, StudioError> {
     let (film, input) = film_file(&app, &path, &file)?;
     let ffmpeg = ffmpeg_for(&app, &film)?;
-    blocking(move || rw_studio::finish::scopes(&ffmpeg, &film, &input, at, &edits).map_err(|e| StudioError::new("scopes", "The scopes could not be read", e.to_string(), "Move the playhead and try again."))).await
+    let size = size.unwrap_or_default();
+    blocking(move || rw_studio::finish::scopes(&ffmpeg, &film, &input, at, &edits, size).map_err(|e| StudioError::new("scopes", "The scopes could not be read", e.to_string(), "Move the playhead and try again."))).await
 }
 
 /// Whether Save can encode on this PC's graphics card (0.8.0): NVIDIA NVENC through the film's ffmpeg.

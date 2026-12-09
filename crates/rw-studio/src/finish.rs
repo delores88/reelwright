@@ -646,8 +646,9 @@ pub fn prepare_frames(ffmpeg: &Path, film: &Path, input: &Path, p: &Probe, e: &m
 }
 
 /// The scopes for the frame of `input` at `at` seconds, with the look as it would be saved
-/// (0.8.0): Log footage, exposure to white balance, the LUT, noise reduction and sharpening.
-pub fn scopes(ffmpeg: &Path, film: &Path, input: &Path, at: f64, e: &Edits) -> Result<crate::effects::scopes::Scopes> {
+/// (0.8.0): Log footage, exposure to white balance, the LUT, noise reduction and sharpening; drawn
+/// at `size`, the device pixels the app shows them at.
+pub fn scopes(ffmpeg: &Path, film: &Path, input: &Path, at: f64, e: &Edits, size: crate::effects::scopes::Size) -> Result<crate::effects::scopes::Scopes> {
     let tmp = tempfile::tempdir()?;
     let mut e = Edits { motion: Default::default(), layers: vec![], ..e.clone() };
     if let Some(log) = e.log {
@@ -656,7 +657,7 @@ pub fn scopes(ffmpeg: &Path, film: &Path, input: &Path, at: f64, e: &Edits) -> R
     if let Some(rel) = &e.color.lut {
         e.ready.look_lut = Some(crate::effects::color::find_lut(film, rel)?);
     }
-    crate::effects::scopes::read(ffmpeg, input, at, video_filter(&e).as_deref())
+    crate::effects::scopes::read(ffmpeg, input, at, video_filter(&e).as_deref(), size)
 }
 
 #[cfg(test)]
