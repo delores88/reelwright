@@ -2,6 +2,7 @@
 pub mod attachments;
 pub mod director;
 pub mod film;
+pub mod login;
 pub mod models;
 pub mod opinion;
 mod scene_schema;

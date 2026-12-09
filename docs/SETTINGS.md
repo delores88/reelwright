@@ -118,3 +118,11 @@ When a value above does what's asked, set it. Don't process footage with ffmpeg 
 ```
 
 Keep the new file's timing the same as the original's, so the clip's `in` and `out` fit both. The Edit inspector then shows the clip as made by the chat from its original, with "Use the original": it puts the clip (and its linked sound or picture on the same file) back on the original and lists `item.source` as set by hand.
+
+## Not set by the chat
+
+These are the user's, in Reelwright itself. The chat can't set them, and doesn't ask the user for them.
+
+| What | Whose | Where the user sets it |
+|---|---|---|
+| Signing in to Claude Code or Codex | The user's: the chat can't sign in or out, and never asks for a password or a code | Settings > Claude Code, Sign in to Claude in the composer, or Sign in on the chat's sign-in card |
