@@ -105,13 +105,16 @@ pub fn blur(boxes: &[BlurBox], offset: f64, fps: Option<f64>, frames: &[f64], mi
 
 /// When a box from `start` to `end` is on, given when the source's frames start (sorted): from
 /// halfway between the frame on screen at its start and the one before, to halfway between the
-/// last frame that starts by its end (with `mixed`, the frame after that) and the next. A frame
-/// starting up to half a millisecond after the start counts as on screen at it, and one up to a
-/// millisecond after the end as on screen by then (the timeline shows each frame a millisecond
-/// early; Matroska's times are whole milliseconds). None if the frames there weren't read.
+/// last frame that starts by its end (with `mixed`, the frame after that) and the next. The
+/// frame on screen at the start is the last to start at or before it: a frame starting even a
+/// fraction of a millisecond after the start leaves the one before on screen at it ("Start at
+/// the playhead" near the end of a frame), so both are blurred. A frame starting up to 2 ms
+/// after the end counts as on screen by then: the timeline shows each frame up to a millisecond
+/// early, and its in point is rounded to the source's time base (whole milliseconds in
+/// Matroska). None if the frames there weren't read.
 fn on_screen(frames: &[f64], start: f64, end: f64, mixed: bool, frame: f64) -> Option<(f64, f64)> {
-    let first = frames.iter().rposition(|t| *t < start + 0.0005)?;
-    let mut last = frames.iter().rposition(|t| *t <= end + 0.001)?.max(first);
+    let first = frames.iter().rposition(|t| *t <= start)?;
+    let mut last = frames.iter().rposition(|t| *t <= end + 0.002)?.max(first);
     if mixed && last + 1 < frames.len() {
         last += 1;
     }
@@ -268,9 +271,13 @@ mod tests {
         assert_eq!(at(1.52, 1.75, false), "'between(t,0.45,0.75)'");
         // Smooth slow motion: to halfway between 53, the frame after the box, and 54.
         assert_eq!(at(1.52, 1.75, true), "'between(t,0.45,0.7833)'");
-        // A frame starting half a millisecond or less after the start is the one on screen at it,
-        // and one starting a millisecond or less after the end is still on screen by then.
-        assert_eq!(at(46.0 / 30.0 - 0.0004, 52.0 / 30.0 - 0.0008, false), "'between(t,0.5,0.75)'");
+        // A box from a frame's start leaves the frame before it sharp; one from 0.4 ms before it
+        // blurs the frame before too (44, on screen then). A frame starting up to 2 ms after the
+        // end is taken as on screen by then (53, 1.5 ms after), one 2.5 ms after isn't.
+        assert_eq!(at(46.0 / 30.0, 52.0 / 30.0, false), "'between(t,0.5,0.75)'");
+        assert_eq!(at(46.0 / 30.0 - 0.0004, 52.0 / 30.0 - 0.0008, false), "'between(t,0.45,0.75)'");
+        assert_eq!(at(1.52, 53.0 / 30.0 - 0.0015, false), "'between(t,0.45,0.7833)'");
+        assert_eq!(at(1.52, 53.0 / 30.0 - 0.0025, false), "'between(t,0.45,0.75)'");
         // From halfway between 56 and 57, which starts at 1.9 s; no frame read after the box:
         // none starts for a while, so to a second after it.
         assert_eq!(at(1.9, 2.5, false), "'between(t,0.8833,2.5)'");
