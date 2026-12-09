@@ -763,7 +763,9 @@ fn main() {
         .manage(timeline::Timelines::default())
         .setup(|app| {
             update_helper::confirm_launch();
-            // The window is made hidden: placed where it was left (or proportional to the monitor), then shown.
+            // The window is made hidden (from tauri.conf.json, with the camera allowed for the app's
+            // own page): placed where it was left (or proportional to the monitor), then shown.
+            window::build(app.handle())?;
             window::open(app.handle());
             updates::background(app.handle().clone());
             timeline::watch(app.handle().clone());
