@@ -1411,7 +1411,7 @@ mod real {
     /// The sound pass in batches makes the mix one ffmpeg with every clip makes, to the sample,
     /// and holds what a batch holds however many clips there are: 150 and 600 audio clips with
     /// crossfades, double speed, a level change, a loudness target and a 44.1 kHz source, against
-    /// one `amix`, in a 48 kHz edit and a 44.1 kHz one (the loudness filter ends at 48 kHz). A
+    /// one `amix`, in 48, 44.1 and 96 kHz edits (the loudness filter ends at 48 kHz). A
     /// render of it keeps the last clip's sound on its first frame.
     #[test]
     #[ignore]
@@ -1423,7 +1423,7 @@ mod real {
         make(&ff, &film.join("assets/music.wav"), &["-f", "lavfi", "-i", "anoisesrc=d=100:c=pink:r=44100:a=0.1:s=5"]);
         let media: HashMap<String, Media> = ["assets/talk.wav", "assets/music.wav"].into_iter().map(|p| (p.to_owned(), crate::timeline::probe(&ff, &film.join(p)).unwrap())).collect();
         let mut batched_peaks = Vec::new();
-        for (n, rate) in [(150, 48000), (600, 48000), (150, 44100)] {
+        for (n, rate) in [(150, 48000), (600, 48000), (150, 44100), (150, 96000)] {
             let (t, _) = sound_edit(n, rate);
             let scratch = tempfile::tempdir().unwrap();
             let sc = scratch.path();
