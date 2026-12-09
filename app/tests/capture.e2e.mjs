@@ -1,6 +1,6 @@
 // Headless check for the Recorder's camera and screen side (0.9.0), with Chromium's fake camera,
 // microphone and screen (--use-fake-device-for-media-stream, --use-fake-ui-for-media-stream):
-// the live preview, the device lists, a pick that is pinned and remembered, Record / Stop at the
+// opening a film opens no camera and writes nothing in it, the live preview, the device lists, a pick that is pinned and remembered, Record / Stop at the
 // playhead (a new Camera and Camera voice track pair), a screen take with the camera (two files,
 // the camera boxed in its corner), plain words when the camera won't open (Windows' privacy
 // switch, another app, none connected), the chat starting and stopping a take through
@@ -112,6 +112,10 @@ await context.addInitScript((theme) => {
       { kind: "audioinput", label: "Synthetic microphone", deviceId: "synmic", groupId: "s" },
     ];
   }
+  // Counted, to show nothing opens the camera or microphone before the Recorder's tab asks.
+  const gum = md.getUserMedia.bind(md);
+  window.__rwMediaAsks = 0;
+  md.getUserMedia = (c) => (window.__rwMediaAsks++, gum(c));
 }, THEME);
 
 const page = await context.newPage();
@@ -186,6 +190,17 @@ function beeps(file) {
 const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 
 /* ------------------------------------------------------------ the camera */
+
+await check(`${tag}: opening a film opens no camera or microphone and writes no recorder.json in it`, async () => {
+  await page.goto(URL0 + "?keeptakes=1");
+  await page.waitForSelector(".recpanel", { timeout: 30000 });
+  await page.waitForSelector(".edlane", { timeout: 30000 });
+  await page.waitForTimeout(1500);
+  const asks = await page.evaluate(() => window.__rwMediaAsks);
+  assert(asks === 0, `getUserMedia was called ${asks} times`);
+  const s = await settingsFile();
+  assert(s === null, `the film got recorder.json: ${JSON.stringify(s)}`);
+});
 
 await open();
 

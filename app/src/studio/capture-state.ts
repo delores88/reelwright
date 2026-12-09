@@ -614,13 +614,20 @@ async function report(said?: string) {
   if (!path || loadedFor !== path) return;
   if (said !== undefined) setCap("said", said);
   const state = cap.phase === "opening" ? "idle" : cap.phase === "starting" ? "recording" : cap.phase;
-  // The app's own keys only: the settings are the user's picks (choose) and the chat's.
-  await api.settings(path, { state, cameras: [...cap.cameras], microphones: [...cap.microphones], last: cap.last.map((t) => t.file), said: cap.said, record: null }).catch(() => {});
+  // The app's own keys only: the settings are the user's picks (choose) and the chat's. Once, a
+  // camera or microphone filled in from memory goes too, unpinned, so the chat sees it.
+  // (Not one the chat or the user has changed since.)
+  const filled = Object.fromEntries(Object.entries(unwritten).filter(([k, v]) => cap.settings[k as "camera" | "microphone"] === v));
+  unwritten = {};
+  await api.settings(path, { state, cameras: [...cap.cameras], microphones: [...cap.microphones], last: cap.last.map((t) => t.file), said: cap.said, record: null, ...filled }).catch(() => {});
 }
+/** The devices filled in from memory when the film opened, for the Recorder's first report. */
+let unwritten: Partial<Settings> = {};
 
 /** The film's settings, read when a film opens (the remembered devices fill a camera or microphone it leaves unset). */
 export async function loadSettings(path: string | null) {
   loadedFor = null;
+  unwritten = {};
   void api.watch(path).catch(() => {});
   if (!path) return;
   try {
@@ -637,12 +644,10 @@ export async function loadSettings(path: string | null) {
       set_by_hand: [...(s.set_by_hand ?? [])],
     });
     loadedFor = path;
-    // A camera or microphone filled in from memory goes to the file, unpinned, so the chat sees it.
-    const filled: Partial<Settings> = {};
-    if (!s.camera && cap.settings.camera) filled.camera = cap.settings.camera;
-    if (!s.microphone && cap.settings.microphone) filled.microphone = cap.settings.microphone;
-    if (Object.keys(filled).length) await api.settings(path, filled).catch(() => {});
-    void report();
+    // Opening a film writes nothing in it: the file is written once the Recorder is used (or the
+    // chat writes it), with a camera or microphone filled in from memory.
+    if (!s.camera && cap.settings.camera) unwritten.camera = cap.settings.camera;
+    if (!s.microphone && cap.settings.microphone) unwritten.microphone = cap.settings.microphone;
   } catch {
     loadedFor = path;
   }

@@ -152,7 +152,9 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
     case "capture_settings": {
       const path = String(args.path);
       const now = { ...DEFAULTS, ...(settings.get(path) ?? {}) };
-      if (args.settings) Object.assign(now, args.settings);
+      // A read leaves a film with no file without one, as the engine's does.
+      if (!args.settings) return structuredClone(now);
+      Object.assign(now, args.settings);
       settings.set(path, now);
       return structuredClone(now);
     }
