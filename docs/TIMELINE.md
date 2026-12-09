@@ -45,14 +45,16 @@ All take `path` (the film, as the Library gives it) and return `StudioError` on 
 
 | Command | Arguments | Returns |
 |---|---|---|
-| `timeline_get` | `path` | `{ timeline, revision }` (`timeline` null when the film has none yet) |
-| `timeline_save` | `path, timeline, base` | `{ revision }`; refused with "The edit changed since you opened it" when `base` is stale |
-| `timeline_new` | `path, from` (`"clips"` for the film's chat-made clips in order, `"assets"`, or `"empty"`) | `{ timeline, revision }` |
+| `timeline_get` | `path` | `{ timeline, revision, can_undo }` (`timeline` null when the film has none yet) |
+| `timeline_save` | `path, timeline, base` | `{ revision, can_undo }`; refused with "The edit changed since you opened it" when `base` is stale |
+| `timeline_new` | `path, from` (`"clips"` for the film's chat-made clips in order, `"assets"`, or `"empty"`) | `{ timeline, revision, can_undo }` |
 | `timeline_render` | `path, quality` (`"preview"` 960 px veryfast, or `"final"`), `format` (Finish's `Format`), `gpu` (optional, default false: save a final on the graphics card) | the output path, film-relative; progress as `timeline-progress { pct }` |
 | `timeline_export` | `path, to` (`"otio"`, `"fcpxml"`, `"xml"` for Premiere's FCP7 XML, `"edl"`) | the written file, film-relative, in `out/` |
-| `timeline_import` | `path, file` (`.otio`, `.fcpxml`, `.xml`, `.edl` in the film) | `{ timeline, revision }` |
-| `timeline_undo` | `path` | `{ timeline, revision }` from the newest version |
+| `timeline_import` | `path, file` (`.otio`, `.fcpxml`, `.xml`, `.edl` in the film) | `{ timeline, revision, can_undo }` |
+| `timeline_undo` | `path` | `{ timeline, revision, can_undo }` from the newest version; refused with "Nothing to undo" when there is none |
 | `transcript_words` | `path, source` | `[{ "w": "word", "s": start, "e": end }]` for a clip, from the asset index's transcript |
+
+`revision` is the SHA-256 of the file, so the same edit always has the same revision. `can_undo` (also in `transcript_cut`'s answer) says whether Undo has an earlier edit to put back now: a kept version in `edit/.versions` that this Reelwright can read. A film's first edit, the Studio's or the chat's, has none. The Edit dock offers Undo only when the last answer said so, and reads the edit again when Undo is refused.
 
 A new edit from clips or assets names its audio tracks by what is on them, so a stems export finds dialogue, music and effects. The ids stay `A1`, `A2`, ...
 - `A1` holds the clips' own sound: **Dialogue**.

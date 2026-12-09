@@ -552,12 +552,16 @@ pub struct Opened {
     pub timeline: Option<Timeline>,
     /// The file's SHA-256 (hex), or "" when there is no file.
     pub revision: String,
+    /// Undo has an earlier edit to put back now (`can_undo`), so the Edit dock offers it only then.
+    pub can_undo: bool,
 }
 
 /// A save's result.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Saved {
     pub revision: String,
+    /// As `Opened::can_undo`, after the save.
+    pub can_undo: bool,
 }
 
 pub fn revision_of(bytes: &[u8]) -> String {
@@ -648,13 +652,19 @@ fn keep_before_outside_change(seen: &HashMap<PathBuf, Seen>, film: &Path, now: O
 pub fn load(film: &Path) -> Result<Opened> {
     let mut seen = seen_lock();
     let bytes = read(film)?;
-    let opened = match &bytes {
-        None => Opened { timeline: None, revision: String::new() },
-        Some(b) => Opened { timeline: Some(parse(b)?), revision: revision_of(b) },
+    let (timeline, revision) = match &bytes {
+        None => (None, String::new()),
+        Some(b) => (Some(parse(b)?), revision_of(b)),
     };
     keep_before_outside_change(&seen, film, bytes.as_deref());
     remember(&mut seen, film, bytes);
-    Ok(opened)
+    Ok(Opened { timeline, revision, can_undo: can_undo(film) })
+}
+
+/// Whether Undo has an earlier edit to put back: a kept version this Reelwright can read. Undo sets
+/// any other aside and goes on to the next, so a version it can't read is no step back.
+pub fn can_undo(film: &Path) -> bool {
+    versions(film).iter().rev().any(|(_, f)| std::fs::read(f).is_ok_and(|b| parse(&b).is_ok()))
 }
 
 /// The saved earlier versions, oldest first: (n, file).
@@ -740,7 +750,7 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
     }
     if current.as_deref() == Some(bytes.as_slice()) {
         remember(&mut seen, film, current);
-        return Ok(Saved { revision: current_rev });
+        return Ok(Saved { revision: current_rev, can_undo: can_undo(film) });
     }
     // Both files are written first; the earlier edit becomes a version only once the new one
     // has replaced it, so a save that fails leaves no Undo step that changes nothing.
@@ -756,7 +766,7 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
     if let Some(earlier) = earlier {
         add_version(film, earlier)?;
     }
-    Ok(Saved { revision })
+    Ok(Saved { revision, can_undo: can_undo(film) })
 }
 
 /// Put the newest kept version back (it leaves the versions), so Undo again goes further back.
@@ -784,7 +794,7 @@ pub fn undo(film: &Path) -> Result<Opened> {
     let revision = revision_of(&bytes);
     remember(&mut seen, film, Some(bytes));
     std::fs::remove_file(&newest).map_err(io("Tidying the earlier edit"))?;
-    Ok(Opened { timeline: Some(timeline), revision })
+    Ok(Opened { timeline: Some(timeline), revision, can_undo: can_undo(film) })
 }
 
 /// For the watcher: the new revision when someone other than this process (the chat) wrote the
@@ -1237,7 +1247,7 @@ pub fn new(film: &Path, from: Start, probe: impl Fn(&Path) -> Option<Media>) -> 
 pub fn replace(film: &Path, t: Timeline) -> Result<Opened> {
     let base = read(film)?.as_deref().map(revision_of).unwrap_or_default();
     let saved = save(film, &t, &base)?;
-    Ok(Opened { timeline: Some(t), revision: saved.revision })
+    Ok(Opened { timeline: Some(t), revision: saved.revision, can_undo: saved.can_undo })
 }
 
 /// A path without Windows' verbatim prefix, as other editors and people write it: `\\?\C:\x` is
