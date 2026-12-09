@@ -145,25 +145,27 @@ export function AssetsDock(props: { width: number }) {
             </div>
           </Show>
         </Show>
+        {/* Work files after the bin's own, in the same scrolling list: listed below it, they took a short dock's
+            room and covered Put back. */}
+        <Show when={madeList().length}>
+          <div class="alist" data-made>
+            <div class="faint" style={{ padding: "4px 8px", "font-size": "11px" }}>Made in this film</div>
+            <For each={madeList()}>
+              {(a) => (
+                <div class="arow" data-made-file={a.path} title={a.path} onClick={() => void open(a)} style={{ cursor: "pointer" }}>
+                  <span class="athumb">
+                    <I n={a.kind === "video" ? "video" : a.kind === "image" ? "image" : a.kind === "audio" ? "sound" : "file"} s="s" />
+                  </span>
+                  <span class="atext">
+                    <b class="ell">{a.title || a.path.split("/").pop()}</b>
+                    <small>{[a.kind, sizeText(a.bytes), a.final_artifact ? "final" : ""].filter(Boolean).join(" · ")}</small>
+                  </span>
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
       </div>
-      <Show when={madeList().length}>
-        <div class="alist" data-made>
-          <div class="faint" style={{ padding: "4px 8px", "font-size": "11px" }}>Made in this film</div>
-          <For each={madeList()}>
-            {(a) => (
-              <div class="arow" data-made-file={a.path} title={a.path} onClick={() => void open(a)} style={{ cursor: "pointer" }}>
-                <span class="athumb">
-                  <I n={a.kind === "video" ? "video" : a.kind === "image" ? "image" : a.kind === "audio" ? "sound" : "file"} s="s" />
-                </span>
-                <span class="atext">
-                  <b class="ell">{a.title || a.path.split("/").pop()}</b>
-                  <small>{[a.kind, sizeText(a.bytes), a.final_artifact ? "final" : ""].filter(Boolean).join(" · ")}</small>
-                </span>
-              </div>
-            )}
-          </For>
-        </div>
-      </Show>
       <div class="tb2">
         <IB n="plus" title="Add files to the film's assets" onClick={() => void addPicked(film.path)} disabled={!film.path} />
         <IB n="refresh" title="Look at the assets folder again" onClick={() => (void loadAssets(film.path), void loadMade(film.path))} disabled={!film.path} />

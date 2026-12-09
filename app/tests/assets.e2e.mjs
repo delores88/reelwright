@@ -215,6 +215,53 @@ await check("Let it go asks first; Keep it keeps the original listed, Let it go 
   return body.trim();
 });
 
+await check("in a short Assets dock (the app's first window, 1200x660, with Edit, Look and Mixer open) an original to put back comes first and its Put back can be clicked, with the work files below it", async () => {
+  const p2 = await browser.newPage({ viewport: { width: 1200, height: 660 } });
+  p2.on("pageerror", (e) => errors.push(String(e)));
+  await p2.addInitScript((theme) => {
+    const docks = ["director", "edit", "look", "mixer", "assets"];
+    localStorage.setItem("reelwright.window.v1", JSON.stringify({ ...(theme ? { theme } : {}), view: "studio", mode: "auto", onboarded: true, open: { auto: docks, manual: docks } }));
+    window.__heard = [];
+    window.addEventListener("rw-assets-changed", (e) => window.__heard.push(e.detail?.path));
+  }, process.env.RW_THEME ?? null);
+  await p2.goto(URL0 + "?chats=1&clip=1");
+  await p2.waitForSelector("[data-asset-bin]");
+  await p2.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(4096)], "keep.mp4", { type: "video/mp4" }));
+    const bin = document.querySelector("[data-asset-bin]");
+    for (const type of ["dragenter", "dragover", "drop"]) bin.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
+  });
+  await p2.waitForFunction(() => window.__heard.length > 0, null, { timeout: 5000 });
+  const path = await p2.evaluate(() => window.__heard[0]);
+  await p2.evaluate((f) => window.__rwPreview.outsideChange(f, "assets/keep.mp4", "deleted"), path);
+  await p2.locator(`button[aria-label="Look at the assets folder again"]`).click();
+  const btn = p2.locator('[data-kept-file="assets/keep.mp4"] [data-put-back]');
+  await btn.waitFor({ timeout: 5000 });
+  const bin = await p2.locator("[data-asset-bin]").evaluate((el) => ({ h: Math.round(el.getBoundingClientRect().height), made: !!el.querySelector("[data-made-file]") }));
+  assert(await p2.locator("[data-made-file]").count(), "the sample film lists no work files, so the check doesn't cover them");
+  await btn.scrollIntoViewIfNeeded();
+  const hit = await btn.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const x = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return x === el || el.contains(x) ? "" : `${x?.tagName.toLowerCase()}.${String(x?.className ?? "").trim().split(/\s+/).join(".")}`;
+  });
+  assert(!hit, `in a ${bin.h} px bin, Put back is under ${hit}`);
+  assert(bin.made, "the work files are listed outside the bin's scrolling list, where they take the short dock's room");
+  const order = await p2.evaluate(() => {
+    const k = document.querySelector("[data-kept]").getBoundingClientRect().top;
+    const rest = [...document.querySelectorAll("[data-asset-bin] .alist .arow")].map((r) => r.getBoundingClientRect().top);
+    return rest.every((t) => t > k);
+  });
+  assert(order, "the original to put back isn't first in the bin");
+  await p2.locator("[data-asset-bin]").evaluate((el) => (el.scrollTop = 0));
+  await p2.locator(".dock:has([data-asset-bin])").first().screenshot({ path: join(SHOTS, `assets-short-${process.env.RW_THEME ?? "dark"}.png`) }).catch(() => p2.screenshot({ path: join(SHOTS, "assets-short.png") }));
+  await btn.click();
+  await p2.locator('[data-kept-file="assets/keep.mp4"]').waitFor({ state: "detached", timeout: 5000 });
+  await p2.close();
+  return `a ${bin.h} px bin: Put back clickable, the kept block first, the work files below`;
+});
+
 await check("screenshot", async () => {
   await page.screenshot({ path: join(SHOTS, "assets-drop.png") });
   return join(SHOTS, "assets-drop.png");
