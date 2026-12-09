@@ -37,6 +37,11 @@ interface Overlay {
   y: number;
   /** Open upward from y (for the composer's pickers). */
   up?: boolean;
+  /**
+   * The opener's other edge: a menu that doesn't fit on its own side of the opener opens from here, the
+   * other way, when there is more room there (as Windows' menus do), instead of sliding over the opener.
+   */
+  flip?: number;
   /** Align the right edge to x. */
   right?: boolean;
   width?: number;
@@ -63,7 +68,7 @@ export function closeOverlay() {
 /** Open a menu under (or above) an element. */
 export function menuAt(el: Element, menu: () => MenuItem[], opts: Partial<Overlay> = {}) {
   const r = el.getBoundingClientRect();
-  openOverlay({ x: opts.right ? r.right : r.left, y: opts.up ? r.top - 4 : r.bottom + 4, menu, ...opts });
+  openOverlay({ x: opts.right ? r.right : r.left, y: opts.up ? r.top - 4 : r.bottom + 4, flip: opts.up ? r.bottom + 4 : r.top - 4, menu, ...opts });
 }
 /** Open a right-click menu at the pointer. */
 export function contextMenu(e: MouseEvent, menu: () => MenuItem[], width = 292) {
@@ -75,10 +80,20 @@ function placeStyle(o: Overlay, el: HTMLElement | undefined): JSX.CSSProperties 
   const w = el?.offsetWidth ?? o.width ?? 240;
   const h = el?.offsetHeight ?? 0;
   let x = o.right ? o.x - w : o.x;
-  let y = o.up ? o.y - h : o.y;
+  let up = !!o.up;
+  let from = o.y;
+  const room = (up: boolean, y: number) => (up ? y - 6 : window.innerHeight - 6 - y);
+  if (o.flip != null && h > room(up, from) && room(!up, o.flip) > room(up, from)) {
+    up = !up;
+    from = o.flip;
+  }
+  let y = up ? from - h : from;
   x = Math.max(6, Math.min(x, window.innerWidth - w - 6));
   y = Math.max(6, Math.min(y, window.innerHeight - h - 6));
-  return { left: `${x}px`, top: `${y}px`, ...(o.width ? { width: `${o.width}px` } : {}) };
+  // A menu above its opener hangs from its bottom edge, so rows that arrive after it opens (the Render
+  // menu's graphics-card row) grow it upward, never down over the opener and the pointer on it.
+  const at = up ? { top: "auto", bottom: `${window.innerHeight - y - h}px` } : { top: `${y}px`, bottom: "auto" };
+  return { left: `${x}px`, ...at, ...(o.width ? { width: `${o.width}px` } : {}) };
 }
 
 export function OverlayHost() {
@@ -88,6 +103,8 @@ export function OverlayHost() {
     const o = overlay();
     if (o) setPos(placeStyle(o, box));
   };
+  // A menu whose rows change after it opens (the Render menu's graphics-card row) is placed again.
+  const grown = new ResizeObserver(place);
   const onDown = (e: MouseEvent) => {
     const t = e.target as Element;
     if (!overlay() || t.closest(".pop")) return;
@@ -109,6 +126,7 @@ export function OverlayHost() {
     document.removeEventListener("mousedown", onDown, true);
     document.removeEventListener("keydown", onKey, true);
     window.removeEventListener("resize", closeOverlay);
+    grown.disconnect();
   });
   return (
     <Show when={overlay()} keyed>
@@ -116,6 +134,8 @@ export function OverlayHost() {
         <div
           ref={(el) => {
             box = el;
+            grown.disconnect();
+            grown.observe(el);
             queueMicrotask(place);
           }}
           class={`pop ov ${o.class ?? ""}`}

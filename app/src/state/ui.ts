@@ -66,9 +66,18 @@ interface UiState {
   /** The Director dock's width in each workspace. */
   directorWidth: Record<View, number>;
   directorSide: "right" | "left";
+  /** Before 0.9.0, the row's height, saved whether dragged or not; now ui.panes.studio.row (this stays at its default). */
   rowHeight: number;
-  /** The Edit dock's height: a full-width band under the player (0.7.0). */
+  /** Before 0.9.0, the Edit band's height (0.7.0), saved whether dragged or not; now ui.panes.studio.edit (this stays at its default). */
   editHeight: number;
+  /**
+   * Panel sizes set by dragging the bars between panels (0.9.0), kept per workspace: in the Library the
+   * Projects and Details widths ("projects", "details"); in the Edit view the Edit band's and the dock
+   * row's heights ("edit", "row") and each row dock's width (by its DockId). A panel with no size here has
+   * its default, which for the Edit band and the row follows the window (Studio.tsx); double-clicking a
+   * bar removes its panel's size.
+   */
+  panes: Partial<Record<View, Record<string, number>>>;
   libraryView: "grid" | "list";
   /** The Director dock's tab when Notes or Issues are stacked with it. */
   directorTab: "director" | "notes" | "issues";
@@ -90,6 +99,12 @@ interface UiState {
   lastFilm: { path: string; name: string } | null;
   /** The first-run Claude Code step was seen (it opens once; Settings > Claude Code has it after). */
   onboarded: boolean;
+  /**
+   * The user opened the row of docks from its folded strip or dragged its bar (0.9.0). Until then, when the
+   * Edit band and the row don't both fit under a picture of 45% of the window, the row starts folded to its
+   * docks' headers; after, it is never folded for them again.
+   */
+  rowOpened: boolean;
 }
 
 const WINDOW_STORAGE_NAME = "reelwright.window.v1";
@@ -105,12 +120,14 @@ const DEFAULTS: UiState = {
   directorSide: "right",
   rowHeight: 246,
   editHeight: 380,
+  panes: {},
   libraryView: "grid",
   directorTab: "director",
   reviewScript: "stop",
   secondOpinion: false,
   lastFilm: null,
   onboarded: false,
+  rowOpened: false,
   // The default for a new user: stop at the script and at the cut.
   reviews: { storyboard: "skip", voice: "skip", music: "skip", cut: "stop" },
 };
@@ -122,6 +139,14 @@ function load(): UiState {
       const merged = { ...DEFAULTS, ...saved };
       merged.reviews = { ...DEFAULTS.reviews, ...(typeof saved.reviews === "object" ? saved.reviews : {}) };
       if (typeof merged.directorWidth !== "object") merged.directorWidth = { ...DEFAULTS.directorWidth };
+      if (!saved.panes || typeof saved.panes !== "object") merged.panes = {};
+      // Before 0.9.0 the Edit band's and the row's heights were saved whether dragged or not. One that isn't
+      // the old default was dragged, and is kept; the rest follow the window from now on.
+      const studio = (merged.panes.studio ??= {});
+      if (typeof saved.editHeight === "number" && saved.editHeight !== DEFAULTS.editHeight && studio.edit == null) studio.edit = saved.editHeight;
+      if (typeof saved.rowHeight === "number" && saved.rowHeight !== DEFAULTS.rowHeight && studio.row == null) studio.row = saved.rowHeight;
+      merged.editHeight = DEFAULTS.editHeight;
+      merged.rowHeight = DEFAULTS.rowHeight;
       // A dock added in a later version joins the row at the end.
       merged.rowOrder = [...merged.rowOrder.filter((d) => ROW_DOCKS.includes(d)), ...ROW_DOCKS.filter((d) => !merged.rowOrder.includes(d))];
       return merged;
@@ -148,6 +173,21 @@ createRoot(() => {
     document.documentElement.style.colorScheme = ui.theme;
   });
 });
+
+/** The Director's default widths, which a double-click on its bar puts back (Studio.tsx). */
+export const SIZE_DEFAULTS = { directorWidth: DEFAULTS.directorWidth };
+/** A panel's size set by dragging its bar in this workspace, or undefined for its default. */
+export const paneSize = (view: View, id: string): number | undefined => ui.panes[view]?.[id];
+/** Keeps a panel's size for this workspace; null forgets it, so the panel has its default again. */
+export function setPane(view: View, id: string, px: number | null) {
+  setUi(
+    produce((s) => {
+      const sizes = (s.panes[view] ??= {});
+      if (px == null) delete sizes[id];
+      else sizes[id] = px;
+    }),
+  );
+}
 
 export const isOpen = (d: DockId) => ui.open[ui.mode].includes(d);
 export const isCollapsed = (d: DockId) => ui.collapsed.includes(d);
@@ -188,6 +228,7 @@ export function resetDocks() {
       s.directorSide = "right";
       s.rowHeight = DEFAULTS.rowHeight;
       s.editHeight = DEFAULTS.editHeight;
+      s.panes = {};
       s.directorTab = "director";
     }),
   );

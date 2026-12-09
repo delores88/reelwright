@@ -314,6 +314,10 @@ for (const theme of ["light", "dark"]) {
   await check(`${theme}: the Transcript panel's cut turns the dock's Undo on; the panel's Undo puts the edit back, the dock's Undo goes off, and Ctrl+Z says Nothing to undo`, async () => {
     const { page, ctx, errors } = await open(theme, "?edit=talk", ["edit", "transcript"]);
     try {
+      // On first run the row starts folded to its docks' headers when it doesn't fit beside the Edit band
+      // under the picture (tests/layout.e2e.mjs): a click on the Transcript dock's name opens it.
+      await page.locator('.dockrow [data-dock="transcript"] .dh > span').first().click({ timeout: 20000 });
+      await page.waitForSelector(".dockrow:not(.folded)", { timeout: 2000 });
       await page.waitForSelector("[data-transcript]", { timeout: 20000 });
       // The sample film opens at 1:48, past the talk edit: go to its start, where the take is.
       await page.waitForTimeout(800);

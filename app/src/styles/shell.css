@@ -121,11 +121,21 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .kgrid { display: grid; grid-template-columns: 1fr auto 1fr auto; gap: var(--sp-2) var(--sp-3); padding: var(--sp-1) var(--sp-2); max-height: 70vh; overflow: auto; }
 .kgrid .kbd { justify-self: end; }
 
-/* ---------------- gutters: resizable edges ---------------- */
+/* ---------------- gutters: resizable edges ----------------
+   A bar (Gutter.tsx) shows a short grip; hovered it darkens, dragged or focused it runs the panel's
+   length in the accent, and held at a clamp (the panel at its least or greatest size) it dims while the
+   pointer goes on. A gap where nothing resizes (.gap) has no grip and no resize cursor. */
 .gv.live, .gh.live { cursor: col-resize; }
 .gh.live { cursor: row-resize; }
 .gv.live:hover::after, .gh.live:hover::after { background: var(--faint); }
-.gv.hot::after { top: var(--sp-2); bottom: var(--sp-2); height: auto; background: var(--accent-fill); }
+.gv.hot::after, .gv.live:focus-visible::after { top: var(--sp-2); bottom: var(--sp-2); height: auto; background: var(--accent-fill); }
+.gh.hot::after, .gh.live:focus-visible::after { left: var(--sp-2); right: var(--sp-2); width: auto; background: var(--accent-fill); }
+.gv.live:focus-visible, .gh.live:focus-visible { outline: none; }
+.gv.hot.clamp::after, .gh.hot.clamp::after, .gv.clamp::after, .gh.clamp::after { background: var(--faint); opacity: .6; }
+.gv.gap::after, .gh.gap::after { content: none; }
+/* while a bar is dragged, the cursor stays the resize one over everything and no text is selected */
+html.rsz-v, html.rsz-v * { cursor: col-resize !important; user-select: none; }
+html.rsz-h, html.rsz-h * { cursor: row-resize !important; user-select: none; }
 
 /* ---------------- stage ---------------- */
 .frame .art { position: absolute; inset: 0; }
@@ -163,16 +173,20 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .dock.folded span { writing-mode: vertical-rl; white-space: nowrap; }
 .dock.folded:hover { color: var(--text); background: var(--step); }
 .dh .t:hover { color: var(--text); }
-.dockrow { min-height: 0; overflow-x: auto; overflow-y: hidden; }
+/* the docks in the row are spaced by the bars between them (Studio.tsx), not by a gap */
+.dockrow { min-height: 0; overflow-x: auto; overflow-y: hidden; gap: 0; }
 .dockrow > .dock { min-height: 0; }
 /* The player keeps its picture: the stage never goes under 160 px. The docks under it (Studio.tsx
    .under: the Edit band, the Back-in-Auto question, the row) give way first, each down to its own
-   least height (the band's EDIT_MIN, the row's 150 px), then scroll as one. */
+   least height (the band's EDIT_MIN, the row's headers), then scroll as one. */
 .col > .stage { min-height: 160px; }
 .under { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; }
 .under > .editwrap { flex: 0 1 auto; min-height: 224px; }
 .under > .editwrap:has(> .editband.folded) { min-height: 0; }
-.under > .dockrow { flex: 0 1 auto; min-height: 150px; }
+.under > .dockrow { flex: 0 1 auto; min-height: var(--dock-head); }
+/* the row folded to its docks' headers (first run on a window too short for it, or dragged there): a click on a header opens it */
+.dockrow.folded .dh { cursor: pointer; }
+.dockrow.folded .dh:hover { background: var(--fill-hover); }
 /* Manual's docks keep their widths from Docks.tsx (ROW_WIDTHS) as a floor; Body-sized text needs a
    little more, so each has a minimum here (the row scrolls sideways when they do not all fit). */
 .dockrow > .dock[data-dock="scenes"] { min-width: 248px; }

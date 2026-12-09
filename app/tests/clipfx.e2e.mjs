@@ -33,13 +33,17 @@ function assert(cond, msg) {
 }
 
 const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
-const page = await browser.newPage({ viewport: { width: 1700, height: 1100 } });
+// The Edit band 380 px tall and the row 246 px, as a user set them: the heights these checks were written
+// for (a whole V1 and A1 under V2, the Look and Mixer controls on screen). First run gives the picture 45%
+// of the window and folds the row when both don't fit (tests/layout.e2e.mjs); the window is tall enough
+// for these heights to stay over a picture of 30%.
+const page = await browser.newPage({ viewport: { width: 1700, height: 1300 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 // No theme saved: a first run, which opens dark. RW_THEME=light|dark picks one.
 const THEME = process.env.RW_THEME ?? "dark";
 await page.addInitScript((theme) => {
-  localStorage.setItem("reelwright.window.v1", JSON.stringify({ ...(theme ? { theme } : {}), view: "studio", mode: "manual", onboarded: true, open: { auto: ["director", "edit"], manual: ["edit", "look", "mixer"] } }));
+  localStorage.setItem("reelwright.window.v1", JSON.stringify({ ...(theme ? { theme } : {}), view: "studio", mode: "manual", onboarded: true, rowOpened: true, panes: { studio: { edit: 380, row: 246 } }, open: { auto: ["director", "edit"], manual: ["edit", "look", "mixer"] } }));
 }, process.env.RW_THEME ?? null);
 await page.goto(URL0);
 await page.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });

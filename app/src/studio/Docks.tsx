@@ -12,7 +12,7 @@ import { chat, isHarness, waitsForAnswer } from "../state/chat";
 import { film, mmss, sceneAt, seek, selected, setSelected } from "../state/film";
 import { release, setByHand, settings } from "../state/settings";
 import { captionStatus, formatByName, lookNote } from "../state/film02";
-import { DOCK_NAMES, isCollapsed, moveRowDock, setDock, toggleCollapsed, ui, type DockId } from "../state/ui";
+import { DOCK_NAMES, isCollapsed, moveRowDock, paneSize, ROW_DOCKS, setDock, toggleCollapsed, ui, type DockId } from "../state/ui";
 import { addScene, moveScenesBy, noteFocus, noteState, removeScenes, saveNote, stopJob, tell } from "../shell/actions";
 import { finishText, jobFor, jobs, lastJobFor, took } from "../state/jobs";
 import { openFilm } from "../state/film";
@@ -32,6 +32,9 @@ let dragging: DockId | null = null;
 
 export function DockFrame(props: { id: DockId; sub?: string; width?: number; grow?: boolean; children: JSX.Element; row?: boolean; head?: JSX.Element }) {
   const [over, setOver] = createSignal(false);
+  // A row dock dragged to a width by the bars between docks (Studio.tsx) keeps it, and no longer fills the row.
+  const set = () => (ROW_DOCKS.includes(props.id) ? paneSize("studio", props.id) : undefined);
+  const w = () => set() ?? props.width;
   return (
     <Show
       when={!isCollapsed(props.id)}
@@ -45,7 +48,7 @@ export function DockFrame(props: { id: DockId; sub?: string; width?: number; gro
       <div
         class="surf dock"
         classList={{ over: over() }}
-        style={{ width: props.width ? `${props.width}px` : undefined, flex: props.grow ? "1 1 0" : undefined }}
+        style={{ width: w() ? `${w()}px` : undefined, flex: props.grow && set() == null ? "1 1 0" : undefined }}
         data-dock={props.id}
         onDragOver={(e) => {
           if (!props.row || !dragging || dragging === props.id) return;

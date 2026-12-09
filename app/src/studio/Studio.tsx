@@ -2,10 +2,10 @@
 // and in Manual the row of docks) beside the Director dock. Auto opens simple:
 // player, Director and the Controls strip. Every other dock is in the Docks
 // menu, and each mode remembers its own docks.
-import { For, Match, Show, Switch } from "solid-js";
-import { isOpen, setUi, ui } from "../state/ui";
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import { DOCK_NAMES, isCollapsed, isOpen, paneSize, setPane, setUi, SIZE_DEFAULTS, ui, type DockId } from "../state/ui";
 import { askRelease, byHandCount, releaseAll, setAskRelease } from "../shell/actions";
-import Gutter from "../shell/Gutter";
+import Gutter, { resizer, type Side, type Split } from "../shell/Gutter";
 import { I } from "../ui/icons";
 import DirectorDock from "./Director";
 import { ROW_PARTS, ROW_WIDTHS } from "./Docks";
@@ -23,13 +23,89 @@ import { review } from "../state/review";
  * Less, and the ruler covers the clips (tests/edit.e2e.mjs checks it at the smallest window).
  */
 const EDIT_MIN = 224;
+/** The Edit band and the row of docks under the player: least, greatest and default heights. A default is the most the panel takes until it is dragged. */
+const BAND = { min: EDIT_MIN, max: 720, def: 380 };
+const ROW = { min: 150, max: 460, def: 246 };
+/** The row folded to its docks' headers (tokens.css --dock-head): the least a drag takes it to, and where first run starts it when it doesn't fit. */
+const ROW_FOLDED = 40;
+/**
+ * The picture's share of the window's height: until the docks under it are dragged it gets 45% (they take
+ * less than their defaults to leave it that); heights the user dragged give way before it goes under 30%,
+ * and a drag stops there too. Never under 160 px (shell.css .col > .stage), a review area in its place too.
+ */
+const PICTURE_SHARE = 0.45;
+const PICTURE_FLOOR = 0.3;
+const PICTURE_MIN = 160;
+const pictureFloor = (win: number) => Math.max(PICTURE_MIN, PICTURE_FLOOR * win);
+/** A row dock dragged narrower than its own CSS minimum stops here. */
+const DOCK_MIN = 160;
+
+/**
+ * The heights of the Edit band and the row under the player, from the window's height and the room the
+ * column has for the picture and them (`avail`). Each is absent when not shown, null when never dragged,
+ * else the dragged height. A never-dragged one takes what leaves the picture 45% of the window, at most its
+ * default and at least its least height. When the row can't fit that way beside the Edit band and `fold`
+ * allows it (the user hasn't opened or dragged the row yet), the row is folded to its docks' headers
+ * instead. A dragged one keeps its height until the picture would go under 30%, then gives way (down to its
+ * least height). When even the least heights don't fit, the picture takes what is left (and .under keeps
+ * it 160 px or more).
+ */
+export function underHeights(win: number, avail: number, band: number | null | undefined, row: number | null | undefined, fold = false) {
+  const target = Math.max(PICTURE_MIN, PICTURE_SHARE * win);
+  const h: { band?: number; row?: number; folded?: boolean } = {};
+  if (typeof band === "number") h.band = Math.max(BAND.min, Math.min(BAND.max, band));
+  // A dragged row can be anywhere from its headers up; it only gives way down to its least height.
+  if (typeof row === "number") h.row = Math.max(ROW_FOLDED, Math.min(ROW.max, row));
+  if (fold && band !== undefined && row === null && avail - target - (h.band ?? BAND.min) < ROW.min) {
+    h.folded = true;
+    h.row = ROW_FOLDED;
+  }
+  const auto = [band === null ? { key: "band" as const, ...BAND } : null, row === null && !h.folded ? { key: "row" as const, ...ROW } : null].filter((p) => !!p);
+  const room = avail - target - (h.band ?? 0) - (h.row ?? 0);
+  const weight = auto.reduce((a, p) => a + p.def, 0);
+  for (const p of auto) h[p.key] = Math.max(p.min, Math.min(p.def, (room * p.def) / weight));
+  // Dragged heights give way, in step, before the picture goes under its floor.
+  const over = pictureFloor(win) - (avail - (h.band ?? 0) - (h.row ?? 0));
+  const give = [typeof band === "number" ? { key: "band" as const, least: BAND.min } : null, typeof row === "number" ? { key: "row" as const, least: Math.min(ROW.min, h.row!) } : null].filter((p) => !!p);
+  const slack = give.reduce((a, p) => a + (h[p.key]! - p.least), 0);
+  if (over > 0 && slack > 0) for (const p of give) h[p.key]! -= (Math.min(over, slack) * (h[p.key]! - p.least)) / slack;
+  return h;
+}
 
 export function directorWidth() {
   return Math.max(320, Math.min(760, ui.directorWidth[ui.view]));
 }
 
+/** The panel in the middle of the window that fills what the side panels leave: the player column, the Library's films. */
+const middle = () => document.querySelector(".body > .col.grow");
+const width = (el: Element | null | undefined) => el?.getBoundingClientRect().width ?? 0;
+
+/**
+ * Before a side bar first moves, the side panels take the widths they have on screen: a narrow window
+ * shrinks them below their saved widths, and a drag that started from the saved ones would jump.
+ */
+export function settleSides() {
+  const director = document.querySelector(".body > .director");
+  if (director && width(director) >= 320) setUi("directorWidth", ui.view, width(director));
+  for (const id of ["projects", "details"]) {
+    const el = document.querySelector(`.body > [data-pane="${id}"]`);
+    if (el) setPane(ui.view, id, width(el));
+  }
+}
+
+/** A side panel's bar: the panel takes what the pointer moved, the middle gives or takes it. */
+export function sideSplit(owner: Side, after: boolean, reset: () => void): Split {
+  return { begin: resizer("v", owner, after, [{ el: middle }], settleSides), reset };
+}
+
 export function SideDirector(props: { children: any }) {
-  const dragDirector = (dx: number) => setUi("directorWidth", ui.view, (w) => Math.max(320, Math.min(760, w + (ui.directorSide === "right" ? -dx : dx))));
+  const director: Side = {
+    el: () => document.querySelector(".body > .director"),
+    set: (w) => setUi("directorWidth", ui.view, w),
+    min: 320,
+    max: 760,
+  };
+  const split = () => sideSplit(director, ui.directorSide === "right", () => setUi("directorWidth", ui.view, SIZE_DEFAULTS.directorWidth[ui.view]));
   return (
     <Show when={isOpen("director")} fallback={props.children}>
       <Show
@@ -37,13 +113,13 @@ export function SideDirector(props: { children: any }) {
         fallback={
           <>
             <DirectorDock width={directorWidth()} />
-            <Gutter dir="v" onDrag={dragDirector} title="Drag to resize the Director" />
+            <Gutter dir="v" split={split()} name="director" title="Drag to resize the Director" />
             {props.children}
           </>
         }
       >
         {props.children}
-        <Gutter dir="v" onDrag={dragDirector} title="Drag to resize the Director" />
+        <Gutter dir="v" split={split()} name="director" title="Drag to resize the Director" />
         <DirectorDock width={directorWidth()} />
       </Show>
     </Show>
@@ -51,18 +127,133 @@ export function SideDirector(props: { children: any }) {
 }
 
 export default function Studio() {
+  let col: HTMLDivElement | undefined;
+  let band: HTMLDivElement | undefined;
+  let row: HTMLDivElement | undefined;
   const rowDocks = () => ui.rowOrder.filter((d) => isOpen(d));
   const narrow = () => isOpen("director") && directorWidth() > 560;
+
+  const bandSized = () => isOpen("edit") && !isCollapsed("edit");
+  const rowShown = () => rowDocks().length > 0;
+
+  /* The room the column has for the picture, the Edit band and the row: its height less the player bar, the
+     bars and the Back-in-Auto question. Measured again when the window, the player bar or the docks change. */
+  const [space, setSpace] = createSignal({ win: window.innerHeight, avail: 0 }, { equals: (a, b) => a.win === b.win && Math.abs(a.avail - b.avail) < 0.5 });
+  let watch: ResizeObserver | undefined;
+  const outer = (el: Element) => {
+    const cs = getComputedStyle(el);
+    return el.getBoundingClientRect().height + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
+  };
+  const measure = () => {
+    if (!col) return;
+    const under = col.querySelector(":scope > .under");
+    const fixed = [...col.children].filter((el) => el !== col!.firstElementChild && el !== under);
+    if (under) fixed.push(...[...under.children].filter((el) => !(el === band && bandSized()) && el !== row));
+    for (const el of fixed) watch?.observe(el);
+    setSpace({ win: window.innerHeight, avail: col.getBoundingClientRect().height - fixed.reduce((a, el) => a + outer(el), 0) });
+  };
+  onMount(() => {
+    watch = new ResizeObserver(measure);
+    if (col) watch.observe(col);
+    window.addEventListener("resize", measure);
+    measure();
+  });
+  onCleanup(() => {
+    watch?.disconnect();
+    window.removeEventListener("resize", measure);
+  });
+  createEffect(on([askRelease, () => review.open, bandSized, rowShown, () => isOpen("edit")], () => queueMicrotask(measure), { defer: true }));
+  const heights = createMemo(() =>
+    underHeights(space().win, space().avail, bandSized() ? paneSize("studio", "edit") ?? null : undefined, rowShown() ? paneSize("studio", "row") ?? null : undefined, !ui.rowOpened),
+  );
+
+  /* The bars up and down the player column. The picture (or a review area in its place) fills what the
+     docks under it leave; each bar resizes its own panel 1:1 and the picture gives or takes the room, down
+     to 30% of the window. The Edit band and the row keep their heights unless the picture is down to that:
+     then the row's bar takes room from the Edit band, and the picture's bar from the band and then the row. */
+  const picture: Side = {
+    el: () => col?.firstElementChild,
+    get min() {
+      return pictureFloor(window.innerHeight);
+    },
+  };
+  const bandSide: Side = { el: () => band, set: (h) => setPane("studio", "edit", h), min: BAND.min, max: BAND.max };
+  const rowSide: Side = {
+    el: () => row,
+    set: (h) => {
+      // A drag that changes the row is the user's choice: first run's folding is over.
+      if (Math.abs(h - (paneSize("studio", "row") ?? -1)) > 0.5) setUi("rowOpened", true);
+      setPane("studio", "row", h);
+    },
+    min: ROW_FOLDED,
+    max: ROW.max,
+  };
+  /** The row is down to its docks' headers: folded on first run, or dragged there. */
+  const rowFolded = () => (heights().row ?? ROW.min) <= ROW_FOLDED + 0.5;
+  /**
+   * A click on a folded row (not on its buttons) opens it to its default height. The Edit band keeps the
+   * height it has on screen, as on a drag: the picture gives the room, down to 30% of the window. A
+   * double-click there doesn't then fold the dock under the pointer.
+   */
+  let openedAt = 0;
+  const openRow = (e: MouseEvent) => {
+    if (!rowFolded() || (e.target as Element).closest("button, input, select, [role='separator']")) return;
+    openedAt = Date.now();
+    if (bandSized() && band) setPane("studio", "edit", band.getBoundingClientRect().height);
+    setPane("studio", "row", ROW.def);
+    setUi("rowOpened", true);
+  };
+  const keepDock = (e: MouseEvent) => {
+    if (Date.now() - openedAt < 600) e.stopPropagation();
+  };
+  // Before the first move, the band and the row keep the heights they have on screen, so a height that
+  // followed the window (or gave way on a short one) stays put while the picture gives the room.
+  const settle = () => {
+    if (bandSized() && band) setPane("studio", "edit", band.getBoundingClientRect().height);
+    if (rowShown() && row) setPane("studio", "row", row.getBoundingClientRect().height);
+  };
+  const resetBand = () => setPane("studio", "edit", null);
+  // A double-click on the row's bar puts its default height back, open: first run's folding is over.
+  const resetRow = () => {
+    setPane("studio", "row", null);
+    setUi("rowOpened", true);
+  };
+  const pictureBar = (): Split | null => {
+    const under = [bandSized() ? bandSide : null, rowShown() ? rowSide : null].filter((x): x is Side => !!x);
+    if (!under.length) return null;
+    return { begin: resizer("h", picture, false, under, settle), reset: bandSized() ? resetBand : resetRow };
+  };
+  const bandBar = (): Split | null => (bandSized() ? { begin: resizer("h", bandSide, true, [picture], settle), reset: resetBand } : null);
+  const rowBar = (): Split => ({ begin: resizer("h", rowSide, true, bandSized() ? [picture, bandSide] : [picture], settle), reset: resetRow });
+
+  /* The bars between the docks in the row: the two docks beside a bar trade width, so the rest of the row
+     stays where it is. A folded dock can't be resized: next to one, the gap is plain. */
+  const dock = (id: DockId): Side => ({
+    el: () => row?.querySelector(`:scope > [data-dock="${id}"]`),
+    set: (w) => setPane("studio", id, w),
+    min: DOCK_MIN,
+  });
+  const dockBar = (left: DockId | undefined, right: DockId): Split | null => {
+    if (!left || isCollapsed(left) || isCollapsed(right)) return null;
+    return {
+      begin: resizer("v", dock(left), false, [dock(right)]),
+      reset: () => {
+        setPane("studio", left, null);
+        setPane("studio", right, null);
+      },
+    };
+  };
+
   return (
     <SideDirector>
-      <div class="col grow">
+      <div class="col grow" ref={col}>
         {/* A review area fills the main area in place of the player (BRIEF item 4). */}
         <Show
           when={review.open}
           fallback={
             <>
               <Stage />
-              <Gutter dir="h" />
+              <Gutter dir="h" split={pictureBar()} name="picture" title="Drag to resize the picture" />
               <PlayerBar narrow={narrow()} />
             </>
           }
@@ -82,14 +273,14 @@ export default function Studio() {
             </Match>
           </Switch>
         </Show>
-        {/* The docks under the player: the Edit band, the Back-in-Auto question and the row. On a short window
-            they give way to the picture (the stage keeps 160 px): each shrinks to its own least height,
-            then they scroll as one (shell.css .under). */}
+        {/* The docks under the player: the Edit band, the Back-in-Auto question and the row, at the heights
+            underHeights gives them. When even their least heights don't fit, the picture still keeps 160 px:
+            each shrinks to its own least height, then they scroll as one (shell.css .under). */}
         <div class="under">
           {/* The Edit dock (0.7.0): the film's multi-track timeline, a full-width band under the player. */}
           <Show when={isOpen("edit")}>
-            <Gutter dir="h" onDrag={(dy) => setUi("editHeight", (h) => Math.max(EDIT_MIN, Math.min(720, h - dy)))} title="Drag to resize the edit" />
-            <div class="editwrap" style={{ height: `min(${Math.max(EDIT_MIN, ui.editHeight)}px, max(${EDIT_MIN}px, calc(100vh - 420px)))` }}>
+            <Gutter dir="h" split={bandBar()} name="edit" title="Drag to resize the Edit timeline" />
+            <div class="editwrap" ref={band} style={{ height: `${heights().band ?? BAND.min}px` }}>
               <EditDock />
             </div>
           </Show>
@@ -109,11 +300,30 @@ export default function Studio() {
             </div>
           </Show>
           <Show when={rowDocks().length}>
-            <Gutter dir="h" onDrag={(dy) => setUi("rowHeight", (h) => Math.max(150, Math.min(460, h - dy)))} title="Drag to resize the docks" />
-            {/* The row keeps the height the user dragged it to, but on a short window (Manual at the 600 px minimum)
-                it gives way first, so the player keeps about 200 px of picture; it never goes under 150 px. */}
-            <div class="dockrow" style={{ height: `min(${ui.rowHeight}px, max(150px, calc(100vh - 450px)))` }}>
-              <For each={rowDocks()}>{(d) => ROW_PARTS[d](ROW_WIDTHS[d])}</For>
+            <Gutter dir="h" split={rowBar()} name="row" title="Drag to resize the docks" />
+            <div
+              class="dockrow"
+              classList={{ folded: rowFolded() }}
+              ref={(el) => {
+                row = el;
+                el.addEventListener("dblclick", keepDock, true);
+              }}
+              // On a window too short for all of .under, the row gives way down to its least height (or the
+              // smaller height it was dragged to), then .under scrolls: it isn't squeezed to its headers.
+              style={{ height: `${heights().row ?? ROW.min}px`, "min-height": `${Math.min(ROW.min, heights().row ?? ROW.min)}px` }}
+              title={rowFolded() ? "Click a dock's name, or drag the bar above, to open the docks" : undefined}
+              onClick={openRow}
+            >
+              <For each={rowDocks()}>
+                {(d, i) => (
+                  <>
+                    <Show when={i() > 0}>
+                      <Gutter dir="v" split={dockBar(rowDocks()[i() - 1], d)} name={`dock:${d}`} title={`Drag to resize ${DOCK_NAMES[rowDocks()[i() - 1]]} and ${DOCK_NAMES[d]}`} />
+                    </Show>
+                    {ROW_PARTS[d](ROW_WIDTHS[d])}
+                  </>
+                )}
+              </For>
             </div>
           </Show>
         </div>
