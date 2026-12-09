@@ -210,6 +210,12 @@ const LISTING_MAIN: ChatPart[] = [
     foot: "The Director waits for your answer",
   },
 ];
+/** The demo writer question's id: the preview's question_answer takes one answer for it, as a
+ *  waiting writer would (install.ts), so answering the card really closes it. */
+export const WRITER_QID = "1764100000000-q1";
+/** ?issues=typed: the writer's question that wants typed words (no options; rw-agents allows one
+ *  with allow_text and no options). It waits for an answer like the one with options. */
+export const TYPED_QID = "1764100000000-q3";
 const DEFAULT_MAIN: ChatPart[] = [
   { kind: "acts", acts: [{ text: "**Built Review cut v3** · 10:12 · 2 changes since v2" }] },
   { kind: "reply", text: "Review cut v3 is ready.", actions: [{ label: "Play v3", icon: "clip" }, { label: "What changed" }] },
@@ -232,11 +238,47 @@ const DEFAULT_MAIN: ChatPart[] = [
     where: "Scene 06 · Today: costs",
     text: "The brief gives two cost figures, $12K and $9K. Which one is the cost total?",
     options: ["$12K", "$9K", "Neither"],
+    origin: "writer",
+    qid: WRITER_QID,
+    allowText: true,
     foot: "Scene 06 is paused until you answer. Everything else keeps going.",
   },
 ];
 
 export const MAIN_CHAT: ChatPart[] = LISTING ? LISTING_MAIN : DEFAULT_MAIN;
+
+/**
+ * Shelf Reset Basics' conversation with ?issues: questions that are done never wait for you.
+ *  - issues=1: an earlier writer question answered with one of its options, and a Director question
+ *    whose message ended before an answer came; the open cost question stays last.
+ *  - issues=typed: the open question is the writer's typed one (TYPED_QID, no options).
+ */
+export function issuesChat(which: string | null): ChatPart[] {
+  if (LISTING || !which) return MAIN_CHAT;
+  const open = DEFAULT_MAIN[DEFAULT_MAIN.length - 1];
+  const before = DEFAULT_MAIN.slice(0, -1);
+  if (which === "typed")
+    return [...before, {
+      kind: "question", origin: "writer", who: "The writer asks", where: "Scene 25 · End card",
+      text: "What should the end card say under the store's name?", options: [], allowText: true, qid: TYPED_QID,
+      foot: "The script is paused until you answer",
+    }];
+  return [
+    before[0],
+    {
+      kind: "question", origin: "writer", who: "The writer asks", where: "Scene 02 · Opening",
+      text: "Should the opening show the store sign or the empty shelf first?", options: ["The store sign", "The empty shelf"],
+      qid: "1764100000000-q0", answered: "The empty shelf",
+    },
+    {
+      kind: "question", origin: "director", who: "The Director asks", where: "Scene 11 · Restock",
+      text: "Should the restock scene keep its music?", options: ["Keep it", "Take it out"],
+      qid: "d-1764100000000-1", rid: "1764100000000", answered: "Not answered: the message ended",
+    },
+    ...before.slice(1),
+    open,
+  ];
+}
 
 /** ?listing=1: the script review's conversation, with Claude as the writer. */
 const LISTING_REVIEW: ChatPart[] = [
