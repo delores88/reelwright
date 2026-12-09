@@ -360,19 +360,26 @@ export interface ScopeTarget {
   x: number;
   y: number;
 }
+/** How many of the frame's pixels sit at each level, 0 to 255, in red, green and blue. */
+export interface ScopeLevels {
+  red: number[];
+  green: number[];
+  blue: number[];
+}
 /**
- * The waveform, RGB parade, vectorscope and histogram of one frame with the Look applied
- * (rw_studio::effects::scopes): traces only, on black, at the size asked for in device pixels.
+ * The waveform, RGB parade and vectorscope of one frame with the Look applied
+ * (rw_studio::effects::scopes): traces only, on black, at the size asked for in device pixels;
+ * and its levels, which the dock draws as the histogram.
  */
 export interface Scopes {
   at: number;
   waveform: ScopePicture;
   parade: ScopePicture;
   vectorscope: ScopePicture;
-  histogram: ScopePicture;
+  histogram: ScopeLevels;
   targets: ScopeTarget[];
 }
-/** A scope's size in device pixels: the waveform, parade and histogram are width by height, the vectorscope height square. */
+/** A scope's size in device pixels: the waveform and parade are width by height, the vectorscope height square. */
 export interface ScopeSize {
   width: number;
   height: number;

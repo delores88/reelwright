@@ -4,7 +4,7 @@
 // speed as the player's rate, blur boxes as a backdrop blur). The rest is applied on save, and
 // says so. The numbers mean what rw_studio::effects means by them (state/grade.ts mirrors it).
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
-import { studio, type Scopes, type StemsPlan } from "../engine";
+import { studio, type ScopeLevels, type Scopes, type StemsPlan } from "../engine";
 import { film } from "../state/film";
 import { made } from "../state/assets";
 import { addBlur, applyVoice, audioChanged, fin, fixChanged, gradeTables, removeBlur, resetFix, setFin, updateBlur, voiceSet, type BlurBox } from "../state/finish";
@@ -422,6 +422,59 @@ function Graticule(props: { kind: ScopeKind; width: number; targets: Scopes["tar
   );
 }
 
+/** The histogram's red, green and blue: the parade's trace colors (scopes.rs TINT). */
+const LEVEL_HUES = [
+  ["red", "#ff5a5a"],
+  ["green", "#5ae66e"],
+  ["blue", "#5a8cff"],
+] as const;
+/** Each level spread over its neighbours (a Gaussian, 1.5 levels wide). */
+const SPREAD = [-4, -3, -2, -1, 0, 1, 2, 3, 4].map((d) => [d, Math.exp(-(d * d) / (2 * 1.5 * 1.5))] as const);
+function smoothLevels(l: number[]): number[] {
+  return l.map((_, i) => {
+    let [sum, wsum] = [0, 0];
+    for (const [d, w] of SPREAD) {
+      const j = i + d;
+      if (j < 0 || j > 255) continue;
+      sum += (l[j] ?? 0) * w;
+      wsum += w;
+    }
+    return sum / wsum;
+  });
+}
+
+/**
+ * The histogram, drawn from the frame's levels. 8-bit video turned into RGB leaves every few
+ * levels empty, a comb that says nothing about the picture, so each channel is spread over a few
+ * levels first. The tallest of the three between the ends sets the height, so a crushed black or
+ * a blown white (piled at 0 or 255) shows as a full bar at the edge without flattening the rest.
+ * Filled faintly and outlined, the three add up where they overlap, as the parade's traces do.
+ */
+function Histogram(props: { levels: ScopeLevels; width: number; alt: string }) {
+  const curves = () => {
+    const p = plotOf(props.width);
+    const smooth = LEVEL_HUES.map(([c]) => smoothLevels(props.levels[c]));
+    const top = Math.max(1e-9, ...smooth.flatMap((v) => v.slice(6, 250)));
+    const base = p.y + p.h;
+    return smooth.map((v, k) => {
+      const pts = v.map((n, i) => `${(p.x + ((i + 0.5) / 256) * p.w).toFixed(1)},${(base - Math.min(1, n / top) * p.h).toFixed(1)}`);
+      return { name: LEVEL_HUES[k][0], hue: LEVEL_HUES[k][1], line: `M${pts.join("L")}`, area: `M${p.x.toFixed(1)},${base}L${pts.join("L")}L${(p.x + p.w).toFixed(1)},${base}Z` };
+    });
+  };
+  return (
+    <svg class="pp-hist" width={props.width} height={SCOPE_H} role="img" aria-label={props.alt} data-scope-picture="histogram">
+      <For each={curves()}>
+        {(c) => (
+          <g style={{ color: c.hue }} data-levels={c.name}>
+            <path class="pp-hfill" d={c.area} />
+            <path class="pp-hline" d={c.line} />
+          </g>
+        )}
+      </For>
+    </svg>
+  );
+}
+
 function ScopesView() {
   const [s, setS] = createSignal<Scopes | null>(null);
   const [busy, setBusy] = createSignal(false);
@@ -489,9 +542,11 @@ function ScopesView() {
     ro.disconnect();
     window.removeEventListener("resize", dprChanged);
   });
+  /** The picture on show (the waveform, parade or vectorscope); the histogram is drawn from levels. */
   const pic = () => {
     const x = s();
-    return x ? x[scopeKind()] : null;
+    const k = scopeKind();
+    return x && k !== "histogram" ? x[k] : null;
   };
   const meta = () => SCOPES.find((k) => k.id === scopeKind())!;
   /** Where the picture sits in the frame, in CSS pixels: the vectorscope square in the middle. */
@@ -559,8 +614,12 @@ function ScopesView() {
           }}
         >
           <Graticule kind={scopeKind()} width={width() || 240} targets={s()?.targets ?? []} />
-          <Show when={pic()} fallback={<div class="pp-scopewait">{busy() ? "Reading the frame…" : "The frame at the playhead, with the look as it will be saved."}</div>}>
-            {(p) => <img src={p().png} alt={meta().alt} data-scope-picture={scopeKind()} style={place()} draggable={false} />}
+          <Show when={s()} fallback={<div class="pp-scopewait">{busy() ? "Reading the frame…" : "The frame at the playhead, with the look as it will be saved."}</div>}>
+            {(x) => (
+              <Show when={pic()} fallback={<Histogram levels={x().histogram} width={width() || 240} alt={meta().alt} />}>
+                {(p) => <img src={p().png} alt={meta().alt} data-scope-picture={scopeKind()} style={place()} draggable={false} />}
+              </Show>
+            )}
           </Show>
         </div>
         <Show when={note()}>

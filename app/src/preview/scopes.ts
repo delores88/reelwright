@@ -2,8 +2,8 @@
 // with the player's live look on it. The app's are ffmpeg's (rw_studio::effects::scopes); these
 // only stand in for them so the dock can be seen and tried without the app. Like ffmpeg's, they
 // are traces only, on black, at the size asked for, laid out the same way: BT.709 video levels on
-// a 256 grid, the vectorscope with Cb across and Cr up.
-import type { ScopePicture, Scopes, ScopeSize, ScopeTarget } from "../engine";
+// a 256 grid, the vectorscope with Cb across and Cr up; the histogram is counts, as the app's.
+import type { ScopeLevels, ScopePicture, Scopes, ScopeSize, ScopeTarget } from "../engine";
 
 function picture(w: number, h: number, draw: (img: ImageData) => void): ScopePicture {
   const c = document.createElement("canvas");
@@ -93,18 +93,12 @@ export function previewScopes(at: number, size?: ScopeSize): Scopes {
       add(img, ((cb + 0.5) / 256) * H, ((255 - cr + 0.5) / 256) * H, [px[i] * 0.5 + 40, px[i + 1] * 0.5 + 40, px[i + 2] * 0.5 + 40]);
     }
   });
-  const histogram = picture(W, H, (img) => {
-    const bins = [0, 1, 2].map(() => new Array(256).fill(0));
-    for (let i = 0; i < px.length; i += 4) for (let k = 0; k < 3; k++) bins[k][px[i + k]]++;
-    const top = Math.max(1, ...bins.flat());
-    for (let x = 0; x < W; x++) {
-      const level = Math.min(255, Math.floor((x / W) * 256));
-      for (let k = 0; k < 3; k++) {
-        const t = TINTS[k];
-        const tall = (bins[k][level] / top) * H;
-        for (let y = 0; y < tall; y++) add(img, x, H - 1 - y, [t[0] * 255, t[1] * 255, t[2] * 255]);
-      }
-    }
-  });
+  // The histogram is counts, as the app's (scopes.rs levels): the dock draws it.
+  const histogram: ScopeLevels = { red: new Array(256).fill(0), green: new Array(256).fill(0), blue: new Array(256).fill(0) };
+  for (let i = 0; i < px.length; i += 4) {
+    histogram.red[px[i]]++;
+    histogram.green[px[i + 1]]++;
+    histogram.blue[px[i + 2]]++;
+  }
   return { at, waveform, parade, vectorscope, histogram, targets: targets() };
 }

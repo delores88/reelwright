@@ -73,6 +73,11 @@ circle.pp-gl { shape-rendering: geometricPrecision; }
 .pp-skin { stroke: rgba(222, 176, 140, .38); stroke-width: 1; stroke-dasharray: 3 3; }
 .pp-tg { fill: none; stroke: currentColor; stroke-width: 1; opacity: .7; shape-rendering: crispEdges; }
 .pp-tt { fill: currentColor; opacity: .75; font: var(--fs-badge) var(--font-text); }
+/* The histogram, drawn from the levels: a faint fill and a line per channel, added where they meet. */
+.pp-hist { position: absolute; inset: 0; z-index: 1; overflow: visible; pointer-events: none; }
+.pp-hist g { mix-blend-mode: screen; }
+.pp-hfill { fill: currentColor; fill-opacity: .26; stroke: none; }
+.pp-hline { fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linejoin: round; stroke-opacity: .95; }
 .pp-scopewait { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; padding: 0 16px; text-align: center;
   color: #8c8f96; font-size: var(--fs-caption); line-height: var(--lh-caption); }
 .pp-spin { color: var(--muted); }
