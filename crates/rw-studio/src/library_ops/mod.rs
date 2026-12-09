@@ -1,7 +1,7 @@
 //! Folder mutations that use one fresh Library index and a checked Windows folder identity.
 #[allow(dead_code)]
 #[path = "../../../rw-components/src/disk.rs"]
-mod disk;
+pub(crate) mod disk;
 mod operations;
 mod recycle_batch;
 pub use recycle_batch::{RecycleBatchFailure, RecycleBatchPhase, library_recycle_batch_confirmed, recycle_stopped_words};
