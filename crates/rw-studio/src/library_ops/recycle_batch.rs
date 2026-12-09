@@ -67,6 +67,9 @@ fn available(film: &Film) -> Result<()> {
     Ok(())
 }
 
+// The failure says what was recycled before the batch stopped; it is made once per batch, so its
+// size doesn't matter (boxing it would change the app's call for nothing).
+#[allow(clippy::result_large_err)]
 pub(super) fn execute(
     index: &mut Library,
     confirmations: &[RecycleConfirmation],
@@ -127,6 +130,7 @@ pub(super) fn execute(
     Ok(changes)
 }
 
+#[allow(clippy::result_large_err)]
 pub fn library_recycle_batch_confirmed(
     root: &Path,
     confirmations: &[RecycleConfirmation],
