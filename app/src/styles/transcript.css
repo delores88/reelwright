@@ -5,8 +5,11 @@
 .txfind input::-webkit-search-cancel-button { cursor: pointer; }
 .txcount { font-size: var(--fs-caption); white-space: nowrap; padding: 0 var(--sp-1); }
 
-.txt { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-1) var(--sp-3) var(--sp-2); outline: none; border-radius: var(--r-ctl); }
-.txt:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
+/* Scoped to the dock (0.8.3): the chats' textareas are class "txt" too, and a click in one always matches
+   :focus-visible, so the unscoped ring drew a bold blue box inside the chat. The chats keep their own thin
+   bottom line (shell.css .comp:focus-within). */
+.tx .txt { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-1) var(--sp-3) var(--sp-2); outline: none; border-radius: var(--r-ctl); }
+.tx .txt:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring); }
 .tw { -webkit-user-drag: none; }
 .txp { margin: 0; font-size: var(--fs-body); line-height: 1.8; color: var(--text); user-select: none; overflow-wrap: anywhere; }
 .tw { cursor: pointer; border-radius: 3px; padding: 1px 1px; }
