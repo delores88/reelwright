@@ -818,6 +818,30 @@ pub fn sound(film: &Path, t: &Timeline, media: &HashMap<String, Media>, scratch:
 /// ends, about 3.4 MB, so a batch holds about 110 MB however long the edit.
 const SOUND_BATCH: usize = 32;
 
+/// Raw sound one batch's clips may come to: each is saved whole (32-bit float stereo) in the
+/// scratch folder before it is added in, so this is the scratch a batch takes beside the mix.
+/// 1 GiB is about 46 minutes at 48 kHz; a clip longer than that is a batch of its own.
+const SOUND_BATCH_BYTES: u64 = 1 << 30;
+
+/// Where clips of these lengths (in samples) are cut into batches, in order: at most
+/// `SOUND_BATCH` clips and `SOUND_BATCH_BYTES` of raw sound each, or one clip.
+fn sound_batch_spans(lengths: &[i64]) -> Vec<std::ops::Range<usize>> {
+    let mut spans = Vec::new();
+    let (mut start, mut bytes) = (0, 0u64);
+    for (i, n) in lengths.iter().enumerate() {
+        let b = n.max(&0).unsigned_abs() * 8;
+        if i > start && (i - start == SOUND_BATCH || bytes + b > SOUND_BATCH_BYTES) {
+            spans.push(start..i);
+            (start, bytes) = (i, 0);
+        }
+        bytes += b;
+    }
+    if start < lengths.len() {
+        spans.push(start..lengths.len());
+    }
+    spans
+}
+
 /// One ffmpeg of the sound pass: its graph, with an output per audio clip (whole, from 0).
 pub struct SoundBatch {
     pub filter: String,
@@ -831,18 +855,20 @@ pub struct Sound {
     pub samples: i64,
 }
 
-/// The edit's sound in batches of `SOUND_BATCH` audio clips. Each clip is made whole by one
-/// batch (so loudness and speed filters see all of it), and added into the mix at its sample in
-/// the order amix adds them: the same mix as one ffmpeg, to the sample, with what a batch holds
-/// in memory.
+/// The edit's sound in batches of up to `SOUND_BATCH` audio clips and `SOUND_BATCH_BYTES` of
+/// raw sound (`sound_batch_spans`). Each clip is made whole by one batch (so loudness and speed
+/// filters see all of it), and added into the mix at its sample in the order amix adds them:
+/// the same mix as one ffmpeg, to the sample, with what a batch holds in memory and on disk.
 pub fn sound_batches(film: &Path, t: &Timeline, media: &HashMap<String, Media>, scratch: &Path) -> Result<Sound, StudioError> {
     let fonts = Fonts { regular: None, semibold: None, bold: None };
     let (b, total) = builder(film, t, Quality::Preview, Format::H264, media, &fonts, scratch, (0, i64::MAX), "sound".into())?;
     let parts = sound_parts(&b, t)?;
     let samples = (b.rate.seconds(total) * t.sample_rate as f64).round() as i64;
+    let lengths: Vec<i64> = parts.iter().map(|p| b.sample_of(p.at + p.frames) - b.sample_of(p.at)).collect();
     let mut batches = Vec::new();
-    for (k, chunk) in parts.chunks(SOUND_BATCH).enumerate() {
+    for (k, span) in sound_batch_spans(&lengths).into_iter().enumerate() {
         let (mut b, _) = builder(film, t, Quality::Preview, Format::H264, media, &fonts, scratch, (0, i64::MAX), format!("sound-{k}"))?;
+        let chunk = &parts[span];
         let mut outputs = Vec::with_capacity(chunk.len());
         for p in chunk {
             let label = b.audio_clip(p, false)?;
