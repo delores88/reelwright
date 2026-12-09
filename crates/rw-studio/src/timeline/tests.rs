@@ -355,7 +355,8 @@ fn the_watcher_keeps_hand_set_values_the_chat_changed_unasked() {
     assert_eq!(outside_change(film), None);
 
     // 2. The user asked the chat for less cleanup: it changed the value and took the path off the
-    // list, so the write stays as it is and nothing is reported.
+    // list, so the write stays as it is. The release is said, quietly: the app can't tell it from a
+    // chat that rewrote the edit without the list.
     chat_writes(&|v| {
         let fx = &mut v["tracks"][2]["items"][0]["effects"];
         fx["audio"]["cleanup"] = json!(0.5);
@@ -363,7 +364,8 @@ fn the_watcher_keeps_hand_set_values_the_chat_changed_unasked() {
     });
     let written = std::fs::read(&path).unwrap();
     let o = outside_change(film).expect("seen");
-    assert!(o.by_hand.is_empty(), "{:?}", o.by_hand);
+    assert!(o.by_hand.kept.is_empty() && o.by_hand.not_kept.is_empty() && o.by_hand.replaced.is_empty(), "{:?}", o.by_hand);
+    assert_eq!(o.by_hand.released, vec![byhand::Released { item: "c1a".into(), field: "audio.cleanup".into(), value: json!(1), changed: true }]);
     assert_eq!(std::fs::read(&path).unwrap(), written, "the chat's write is left as it is");
 
     // 3. The chat makes the edit anew: the clip and the title with hand-set values go. Nothing is
@@ -451,6 +453,9 @@ mod by_hand_cases {
         assert_eq!(item(&now, 1)["at"], json!(2.0));
         assert!(o.by_hand.kept.iter().any(|k| k.item == "c2" && k.field == "audio.cleanup"), "{:?}", o.by_hand);
         assert!(!o.by_hand.kept.iter().any(|k| k.field == "item.speed"), "{:?}", o.by_hand);
+        let [nk] = o.by_hand.not_kept.as_slice() else { panic!("{:?}", o.by_hand) };
+        assert_eq!((nk.item.as_str(), nk.field.as_str(), &nk.value), ("c1", "item.speed", &json!(0.5)));
+        assert!(nk.why.contains("overlaps"), "{}", nk.why);
     }
 
     /// Finding 2. The watcher sees a write it can't read (torn, or bad JSON the chat fixes a moment
@@ -478,6 +483,9 @@ mod by_hand_cases {
         f.chat_edits(None, |v| v["tracks"][0]["items"][1]["effects"] = json!({ "exposure": 0.0, "audio": { "cleanup": 0.35 } }));
         let o = outside_change(f.dir()).expect("seen");
         assert!(!o.by_hand.is_empty(), "two values set by hand went, unsaid");
+        let released: Vec<(&str, &str, &Value, bool)> = o.by_hand.released.iter().map(|r| (r.item.as_str(), r.field.as_str(), &r.value, r.changed)).collect();
+        assert_eq!(released, vec![("c2", "audio.cleanup", &json!(1), true), ("c2", "exposure", &json!(0.2), true)]);
+        assert_eq!(item(&f.disk(), 1)["effects"]["audio"]["cleanup"], json!(0.35), "a release isn't put back");
     }
 
     /// Finding 4. The user sets c2's Clean up in the Mixer while the chat works from the edit it
@@ -495,6 +503,8 @@ mod by_hand_cases {
         f.chat_edits(Some(&chat_read), |v| v["tracks"][0]["items"][1]["effects"]["audio"]["cleanup"] = json!(0.35));
         let o = outside_change(f.dir()).expect("seen");
         assert!(!o.by_hand.is_empty(), "the Clean up the user set a moment ago went, unsaid");
+        let released: Vec<(&str, &str, &Value)> = o.by_hand.released.iter().map(|r| (r.item.as_str(), r.field.as_str(), &r.value)).collect();
+        assert_eq!(released, vec![("c2", "audio.cleanup", &json!(1))]);
     }
 
     /// Finding 5. The chat writes again while the app is writing its put-back: the app's copy

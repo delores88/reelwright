@@ -3,7 +3,10 @@
 //! `effects.set_by_hand`, and stays theirs until they let the AI set it again. When the chat
 //! writes the edit itself and changes such a value while its path is still listed, the app puts
 //! the user's value back and says so. A write that also takes the path off the list is the user's
-//! own request through the chat, so it stays.
+//! own request through the chat, so it stays, and the app says that too: it can't tell that from a
+//! chat that rewrote the edit without the list, or wrote from what it read before the user's change.
+//! A value that can't go back without breaking the edit (a speed that would overlap the next clip)
+//! stays the chat's, and the app says so; Undo takes back the chat's whole write.
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -18,6 +21,30 @@ pub struct Kept {
     pub field: String,
     /// The user's value, as it is again (null when they had none there).
     pub value: Value,
+}
+
+/// A hand-set value the chat changed that the app couldn't put back: the edit wouldn't be valid
+/// with it (`why`, in validate's words). The chat's value stays.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct NotKept {
+    pub item: String,
+    pub field: String,
+    /// The user's value, which isn't there now (null when they had none there).
+    pub value: Value,
+    pub why: String,
+}
+
+/// A path the user had set by hand that the chat's write took off the item's list: the value is
+/// the chat's to set from now on. Said, because a rewrite without the list, or a write from an
+/// older read, looks the same as the user's own request.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Released {
+    pub item: String,
+    pub field: String,
+    /// The user's value before the write (null when they had none there).
+    pub value: Value,
+    /// Whether the write also changed the value.
+    pub changed: bool,
 }
 
 /// An item with hand-set values that a write from outside deleted (or replaced by an item with
@@ -35,12 +62,14 @@ pub struct Replaced {
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct ByHand {
     pub kept: Vec<Kept>,
+    pub not_kept: Vec<NotKept>,
+    pub released: Vec<Released>,
     pub replaced: Vec<Replaced>,
 }
 
 impl ByHand {
     pub fn is_empty(&self) -> bool {
-        self.kept.is_empty() && self.replaced.is_empty()
+        self.kept.is_empty() && self.not_kept.is_empty() && self.released.is_empty() && self.replaced.is_empty()
     }
 }
 
@@ -129,11 +158,21 @@ fn find_mut<'a>(t: &'a mut Value, id: &str) -> Option<&'a mut Value> {
     t.get_mut("tracks")?.as_array_mut()?.iter_mut().filter_map(|tr| tr.get_mut("items").and_then(Value::as_array_mut)).flatten().find(|i| i.get("id").and_then(Value::as_str) == Some(id))
 }
 
+/// One value to put back: where, the user's, and the chat's (to restore if it can't go back).
+struct Back {
+    path: String,
+    theirs: Option<Value>,
+    chat: Option<Value>,
+}
+
 /// Put back in `after` (an edit as the chat wrote it) each hand-set value of `before` that it
-/// changed while the path is still listed, and report those, and the items with hand-set values
-/// that it no longer has. Both are edits as JSON (docs/TIMELINE.md section 2).
-pub fn keep(before: &Value, after: &mut Value) -> ByHand {
+/// changed while the path is still listed, and report those, the paths it took off the list, and
+/// the items with hand-set values that it no longer has. Both are edits as JSON (docs/TIMELINE.md
+/// section 2). `fits` says whether an edit is valid (or why not): an item's values go back together
+/// when the edit stays valid, else one at a time, and a value that would break it stays the chat's.
+pub fn keep(before: &Value, after: &mut Value, fits: impl Fn(&Value) -> Result<(), String>) -> ByHand {
     let mut out = ByHand::default();
+    let mut back: Vec<(String, Vec<Back>)> = Vec::new();
     for was in items(before) {
         let hand = hand_of(was);
         if hand.is_empty() {
@@ -154,11 +193,44 @@ pub fn keep(before: &Value, after: &mut Value) -> ByHand {
             continue;
         };
         let still = hand_of(now);
-        for path in hand.iter().filter(|p| still.contains(p)) {
-            let theirs = value_at(was, path);
-            if !same(theirs, value_at(now, path)) {
-                put(now, path, theirs);
-                out.kept.push(Kept { item: id.to_owned(), field: path.clone(), value: theirs.cloned().unwrap_or(Value::Null) });
+        let mut item_back = Vec::new();
+        for path in &hand {
+            let (theirs, chat) = (value_at(was, path), value_at(now, path));
+            if !still.contains(path) {
+                out.released.push(Released { item: id.to_owned(), field: path.clone(), value: theirs.cloned().unwrap_or(Value::Null), changed: !same(theirs, chat) });
+            } else if !same(theirs, chat) {
+                item_back.push(Back { path: path.clone(), theirs: theirs.cloned(), chat: chat.cloned() });
+            }
+        }
+        if !item_back.is_empty() {
+            back.push((id.to_owned(), item_back));
+        }
+    }
+    let apply = |after: &mut Value, id: &str, b: &Back, theirs: bool| {
+        if let Some(now) = find_mut(after, id) {
+            put(now, &b.path, if theirs { b.theirs.as_ref() } else { b.chat.as_ref() });
+        }
+    };
+    let kept = |id: &str, b: &Back| Kept { item: id.to_owned(), field: b.path.clone(), value: b.theirs.clone().unwrap_or(Value::Null) };
+    for (id, values) in back {
+        for b in &values {
+            apply(after, &id, b, true);
+        }
+        if fits(after).is_ok() {
+            out.kept.extend(values.iter().map(|b| kept(&id, b)));
+            continue;
+        }
+        for b in &values {
+            apply(after, &id, b, false);
+        }
+        for b in &values {
+            apply(after, &id, b, true);
+            match fits(after) {
+                Ok(()) => out.kept.push(kept(&id, b)),
+                Err(why) => {
+                    apply(after, &id, b, false);
+                    out.not_kept.push(NotKept { item: id.clone(), field: b.path.clone(), value: b.theirs.clone().unwrap_or(Value::Null), why });
+                }
             }
         }
     }
@@ -206,12 +278,13 @@ mod tests {
             { "id": "c2", "kind": "clip", "effects": { "warmth": 0.6 } },
             { "id": "c3", "kind": "clip", "effects": { "warmth": 0.9 } }
         ]));
-        let r = keep(&before, &mut after);
+        let r = keep(&before, &mut after, |_| Ok(()));
         assert_eq!(
             r.kept,
             vec![Kept { item: "c1".into(), field: "audio.cleanup".into(), value: json!(1.0) }, Kept { item: "c1".into(), field: "item.speed".into(), value: json!(1.0) }]
         );
         assert!(r.replaced.is_empty());
+        assert_eq!(r.released, vec![Released { item: "c2".into(), field: "warmth".into(), value: json!(0.2), changed: true }], "the release is said");
         let items: Vec<&Value> = items(&after).collect();
         assert_eq!(items[0]["effects"]["audio"]["cleanup"], json!(1.0));
         assert_eq!(items[0]["speed"], json!(1.0));
@@ -234,7 +307,7 @@ mod tests {
         ] });
         // The chat made the edit anew: new ids, the title gone. The clip and its sound are one.
         let mut after = edit(json!([{ "id": "n1", "kind": "clip", "effects": {} }]));
-        let r = keep(&before, &mut after);
+        let r = keep(&before, &mut after, |_| Ok(()));
         assert!(r.kept.is_empty());
         assert_eq!(
             r.replaced,
@@ -244,5 +317,28 @@ mod tests {
             ]
         );
         assert_eq!(after, edit(json!([{ "id": "n1", "kind": "clip", "effects": {} }])), "nothing is put back into a new edit");
+    }
+
+    /// An item's values go back together when the edit stays valid with them; otherwise one at a
+    /// time, and one that would make it invalid stays the chat's and is said, with why.
+    #[test]
+    fn a_value_that_would_break_the_edit_stays_the_chats_and_the_rest_go_back() {
+        let before = edit(json!([
+            { "id": "c1", "kind": "clip", "speed": 0.5, "effects": { "exposure": 0.4, "set_by_hand": ["exposure", "item.speed"] } },
+            { "id": "c2", "kind": "clip", "effects": { "audio": { "cleanup": 1 }, "set_by_hand": ["audio.cleanup"] } }
+        ]));
+        let mut after = edit(json!([
+            { "id": "c1", "kind": "clip", "speed": 1.0, "effects": { "exposure": 0.0, "set_by_hand": ["exposure", "item.speed"] } },
+            { "id": "c2", "kind": "clip", "effects": { "audio": { "cleanup": 0.35 }, "set_by_hand": ["audio.cleanup"] } }
+        ]));
+        // Standing in for validate: a slow c1 doesn't fit.
+        let fits = |t: &Value| if t["tracks"][0]["items"][0]["speed"] == json!(0.5) { Err("c1 would overlap c2".to_owned()) } else { Ok(()) };
+        let r = keep(&before, &mut after, fits);
+        let kept: Vec<(&str, &str)> = r.kept.iter().map(|k| (k.item.as_str(), k.field.as_str())).collect();
+        assert_eq!(kept, vec![("c1", "exposure"), ("c2", "audio.cleanup")]);
+        assert_eq!(r.not_kept, vec![NotKept { item: "c1".into(), field: "item.speed".into(), value: json!(0.5), why: "c1 would overlap c2".into() }]);
+        let items: Vec<&Value> = items(&after).collect();
+        assert_eq!((items[0]["speed"].clone(), items[0]["effects"]["exposure"].clone()), (json!(1.0), json!(0.4)));
+        assert_eq!(items[1]["effects"]["audio"]["cleanup"], json!(1));
     }
 }

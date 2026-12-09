@@ -804,7 +804,17 @@ pub fn outside_change(film: &Path) -> Option<Outside> {
     };
     keep_before_outside_change(&seen, film, bytes.as_deref());
     let revision = on_disk.as_deref().map(revision_of).unwrap_or_default();
-    remember(&mut seen, film, on_disk);
+    // A file this version can't read (torn, bad JSON the chat fixes a moment later) or that's gone
+    // is no base to compare the next write with: that stays the last edit it could read, so the
+    // user's hand-set values stay protected through it.
+    let readable = |b: Option<&[u8]>| b.is_some_and(|b| parse(b).is_ok());
+    if !readable(on_disk.as_deref()) && readable(before.as_deref()) {
+        let k = seen.get_mut(film).expect("known");
+        k.stamp = stamp(film);
+        k.revision = revision.clone();
+    } else {
+        remember(&mut seen, film, on_disk);
+    }
     Some(Outside { revision, by_hand })
 }
 
@@ -822,21 +832,46 @@ fn keep_by_hand(film: &Path, before: Option<&[u8]>, now: Option<&[u8]>) -> Optio
     let (Some(old), Some(mut new)) = (before.and_then(as_json), now.and_then(as_json)) else {
         return Some((as_written, byhand::ByHand::default()));
     };
-    let mut kept = byhand::keep(&old, &mut new);
+    let fits = |v: &Value| match serde_json::from_value::<Timeline>(v.clone()) {
+        Ok(t) => validate(&t).map_err(|e| e.detail),
+        Err(e) => Err(e.to_string()),
+    };
+    let mut kept = byhand::keep(&old, &mut new, fits);
     if kept.kept.is_empty() {
         return Some((as_written, kept));
     }
     // Only over the very write that was read: a newer one is looked at next time.
-    if read(film).ok().flatten().as_deref() != now {
+    let still_theirs = || read(film).ok().flatten().as_deref() == now;
+    if !still_theirs() {
         return None;
     }
-    match serde_json::from_value::<Timeline>(new).ok().filter(|t| validate(t).is_ok()).and_then(|t| to_bytes(&t).ok()) {
-        Some(fixed) if write_atomic(film, &fixed).is_ok() => Some((Some(fixed), kept)),
-        _ => {
-            kept.kept.clear();
-            Some((as_written, kept))
+    let written = serde_json::from_value::<Timeline>(new).map_err(|e| e.to_string()).and_then(|t| to_bytes(&t).map_err(|e| e.detail)).and_then(|fixed| {
+        let tmp = edit_file(film, &fixed).map_err(|e| e.detail)?;
+        Ok((fixed, tmp))
+    });
+    match written {
+        Ok((fixed, tmp)) => {
+            // The chat may have written again while the copy was being written (as in save()):
+            // look again just before replacing, so the app's copy never replaces a newer write.
+            if !still_theirs() {
+                return None;
+            }
+            match tmp.persist(file(film)) {
+                Ok(_) => Some((Some(fixed), kept)),
+                Err(e) => Some((as_written, not_written(kept, &e.error.to_string()))),
+            }
         }
+        Err(why) => Some((as_written, not_written(kept, &why))),
     }
+}
+
+/// The values the keeper put back, when the edit with them couldn't be written: none were kept.
+fn not_written(mut by_hand: byhand::ByHand, why: &str) -> byhand::ByHand {
+    let why = format!("Reelwright couldn't write the edit: {why}");
+    for k in std::mem::take(&mut by_hand.kept) {
+        by_hand.not_kept.push(byhand::NotKept { item: k.item, field: k.field, value: k.value, why: why.clone() });
+    }
+    by_hand
 }
 
 /// What a new edit starts from.
