@@ -147,7 +147,7 @@ pub async fn timeline_render(app: tauri::AppHandle, path: String, quality: Quali
     let lock = app.state::<Timelines>().render_lock(&film);
     admitted(work::EXPORT, move || {
         let _one = lock.lock().unwrap_or_else(|p| p.into_inner());
-        let ffmpeg = ffmpeg_in(&places, &film).ok_or_else(|| StudioError::refused("ffmpeg isn't set up yet. Tools > Set up the film tools installs it."))?;
+        let ffmpeg = ffmpeg_in(&places, &film).ok_or_else(rw_studio::tools::ffmpeg_not_set_up)?;
         let t = timeline::load(&film)?
             .timeline
             .ok_or_else(|| StudioError::new("timeline", "There is no edit yet", "This film has no timeline to render.", "Start an edit first."))?;

@@ -195,6 +195,113 @@ pub struct Found {
     pub path: Option<String>,
     /// Which rule found it: "environment", "engine.json", "installed", "beside the app", "PATH", "developer build".
     pub from: Option<&'static str>,
+    /// FFmpeg only: the found copy's version, when the version floor read it ("9.0.2").
+    pub version: Option<String>,
+    /// FFmpeg only: the first copy passed over for being older than the floor ("FFmpeg 7.1 on PATH").
+    pub too_old: Option<String>,
+}
+
+/// The oldest FFmpeg the timeline is measured on. On 7.1 an effect that carries across frames
+/// (Stabilize, Noise) changes at a window join; 9.0 and 9.1 keep it unchanged.
+const FFMPEG_FLOOR: (u32, u32) = (9, 0);
+
+/// What `ffmpeg -version` says the build is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FfmpegVersion {
+    /// As the build names itself, the number alone for a release: "9.1", "9.0.2", "N-118000-g1a2b3c4d5e".
+    shown: String,
+    /// Major and minor of a numbered release. None for a git or nightly build, which has no number.
+    number: Option<(u32, u32)>,
+}
+
+impl FfmpegVersion {
+    fn below_floor(&self) -> bool {
+        self.number.is_some_and(|n| n < FFMPEG_FLOOR)
+    }
+}
+
+/// Read the first line of `ffmpeg -version`: "ffmpeg version 9.1-essentials_build-www.gyan.dev Copyright ...".
+/// Numbered releases are "9.1", "9.0.2-full_build", "7.1" and, from BtbN, "n7.1.1-6-g…"; BtbN's
+/// nightlies ("N-118000-g…") and gyan.dev's git builds ("2025-11-03-git-…") carry no number.
+fn parse_ffmpeg_version(banner: &str) -> Option<FfmpegVersion> {
+    let line = banner.lines().next()?.trim();
+    let rest = line.get(..15).filter(|p| p.eq_ignore_ascii_case("ffmpeg version "))?;
+    let token = line[rest.len()..].split_whitespace().next()?;
+    let digits = token.strip_prefix('n').filter(|r| r.starts_with(|c: char| c.is_ascii_digit())).unwrap_or(token);
+    let lead = &digits[..digits.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(digits.len())];
+    // A part of one to three digits: the git date's "2025" is no major version.
+    let part = |s: Option<&str>| s.filter(|s| (1..=3).contains(&s.len())).and_then(|s| s.parse::<u32>().ok());
+    let mut parts = lead.split('.');
+    let number = match (part(parts.next()), part(parts.next())) {
+        (Some(major), Some(minor)) => Some((major, minor)),
+        _ => None,
+    };
+    let shown = if number.is_some() { lead.trim_end_matches('.') } else { token };
+    Some(FfmpegVersion { shown: shown.to_owned(), number })
+}
+
+/// Run `ffmpeg -version` once per copy (its path, size and time; a replaced copy is read again),
+/// without a console window, giving up after five seconds. None when it doesn't run or doesn't
+/// say a version: such a copy is used as before.
+fn ffmpeg_version(path: &Path) -> Option<FfmpegVersion> {
+    use std::{
+        io::Read,
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+        sync::{Mutex, OnceLock},
+        time::{Duration, Instant, SystemTime},
+    };
+    type Key = (PathBuf, u64, Option<SystemTime>);
+    static SEEN: OnceLock<Mutex<BTreeMap<Key, Option<FfmpegVersion>>>> = OnceLock::new();
+    let meta = fs::metadata(path).ok()?;
+    let key = (path.to_path_buf(), meta.len(), meta.modified().ok());
+    let seen = SEEN.get_or_init(Default::default);
+    if let Some(known) = seen.lock().ok().and_then(|s| s.get(&key).cloned()) {
+        return known;
+    }
+    let read = || -> Option<FfmpegVersion> {
+        let mut child = Command::new(path)
+            .arg("-version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(0x08000000)
+            .spawn()
+            .ok()?;
+        let mut out = child.stdout.take()?;
+        let reader = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = (&mut out).take(64 * 1024).read_to_end(&mut bytes);
+            bytes
+        });
+        let start = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if start.elapsed() < Duration::from_secs(5) => std::thread::sleep(Duration::from_millis(10)),
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+            }
+        }
+        parse_ffmpeg_version(&String::from_utf8_lossy(&reader.join().ok()?))
+    };
+    let version = read();
+    if let Ok(mut s) = seen.lock() {
+        s.insert(key, version.clone());
+    }
+    version
+}
+
+/// Where a passed-over FFmpeg was, in the words of a missing part's card and the setup screen.
+fn place_words(from: &str) -> &'static str {
+    match from {
+        "installed" => "in Reelwright's install folder",
+        "beside the app" => "beside Reelwright",
+        _ => "on PATH",
+    }
 }
 
 fn usable(path: &Path, kind: Kind) -> bool {
@@ -221,7 +328,19 @@ fn developer_path(places: &Places, spec: &str) -> Option<PathBuf> {
 }
 
 fn on_path(name: &str) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?).filter(|p| p.is_absolute()).map(|p| p.join(name)).find(|p| p.is_file())
+    on_path_all(name).into_iter().next()
+}
+
+/// Every copy on the PATH, in its order: an FFmpeg below the floor gives way to the next one.
+fn on_path_all(name: &str) -> Vec<PathBuf> {
+    let Some(path) = std::env::var_os("PATH") else { return Vec::new() };
+    let mut out: Vec<PathBuf> = Vec::new();
+    for p in std::env::split_paths(&path).filter(|p| p.is_absolute()).map(|p| p.join(name)).filter(|p| p.is_file()) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 enum Registry {
@@ -305,6 +424,20 @@ fn find_part(
     json: &BTreeMap<String, String>,
     active: &Registry,
 ) -> (Option<PathBuf>, Option<&'static str>, Vec<String>) {
+    let p = pick(part, places, json, active);
+    (p.path, p.from, p.looked)
+}
+
+/// What [`pick`] found, every place it looked, and for FFmpeg what the version floor saw.
+struct Pick {
+    path: Option<PathBuf>,
+    from: Option<&'static str>,
+    looked: Vec<String>,
+    version: Option<String>,
+    too_old: Option<String>,
+}
+
+fn pick(part: &Part, places: &Places, json: &BTreeMap<String, String>, active: &Registry) -> Pick {
     let mut looked = Vec::new();
     let mut candidates: Vec<(PathBuf, &'static str)> = Vec::new();
     if let Some(v) = std::env::var_os(part.env) {
@@ -357,18 +490,28 @@ fn find_part(
         // Last, ffmpeg on the PATH (after the developer builds, so a developer's
         // pinned FFmpeg wins over whichever one another tool put on the PATH).
         if part.key == "ffmpeg" {
-            if let Some(p) = on_path(part.name) {
-                candidates.push((p, "PATH"));
-            }
+            candidates.extend(on_path_all(part.name).into_iter().map(|p| (p, "PATH")));
         }
     }
+    let mut too_old = None;
     for (path, from) in candidates {
         if path.is_absolute() && usable(&path, part.kind) {
-            return (Some(path), Some(from), looked);
+            // An FFmpeg that came with nobody's say-so (the install folder, beside the app, the
+            // PATH) must be 9.0 or later. One named in the environment or engine.json, and the
+            // component store's, are used as they are.
+            let floored = part.key == "ffmpeg" && matches!(from, "installed" | "beside the app" | "PATH");
+            let version = if floored { ffmpeg_version(&path) } else { None };
+            if let Some(old) = version.as_ref().filter(|v| v.below_floor()) {
+                let what = format!("FFmpeg {} {}", old.shown, place_words(from));
+                looked.push(format!("{} ({what} is older than {}.{})", crate::library::display(&path), FFMPEG_FLOOR.0, FFMPEG_FLOOR.1));
+                too_old.get_or_insert(what);
+                continue;
+            }
+            return Pick { path: Some(path), from: Some(from), looked, version: version.map(|v| v.shown), too_old };
         }
         looked.push(crate::library::display(&path));
     }
-    (None, None, looked)
+    Pick { path: None, from: None, looked, version: None, too_old }
 }
 
 /// Every part and where it was found, for Settings and for error cards.
@@ -384,20 +527,32 @@ pub fn report_with_active(places: &Places) -> (Vec<Found>, Option<ActiveSet>) {
     let mut out: Vec<Found> = PARTS
         .iter()
         .map(|part| {
-            let (path, from, _) = find_part(part, places, &json, &active);
-            Found { key: part.key, what: part.what, path: path.map(|p| crate::library::display(&p)), from }
+            let p = pick(part, places, &json, &active);
+            Found { key: part.key, what: part.what, path: p.path.map(|p| crate::library::display(&p)), from: p.from, version: p.version, too_old: p.too_old }
         })
         .collect();
     // The pronunciation ranker ships in the installer's bin\ too (engine-programs.json); Voice review needs it.
     let (path, from, _) = find_part(&PRONOUNCE, places, &json, &Registry::Missing);
-    out.push(Found { key: PRONOUNCE.key, what: PRONOUNCE.what, path: path.map(|p| crate::library::display(&p)), from });
+    out.push(Found { key: PRONOUNCE.key, what: PRONOUNCE.what, path: path.map(|p| crate::library::display(&p)), from, version: None, too_old: None });
     let codex = codex(places);
-    out.push(Found { key: "codex", what: "the Codex CLI (for scripts by Codex)", from: codex.as_ref().map(|_| "installed"), path: codex.map(|p| crate::library::display(&p)) });
+    out.push(Found { key: "codex", what: "the Codex CLI (for scripts by Codex)", from: codex.as_ref().map(|_| "installed"), path: codex.map(|p| crate::library::display(&p)), version: None, too_old: None });
     let set = match active {
         Registry::Active(_, set) => Some(set),
         _ => None,
     };
     (out, set)
+}
+
+/// FFmpeg isn't here when the edit's render or an artifact's preview needs it (none found, or
+/// only copies older than 9.0). The edit's note shows the title and the detail: "FFmpeg isn't
+/// set up yet. Reelwright needs FFmpeg 9.0 or later. Tools > Get the film engine installs it."
+pub fn ffmpeg_not_set_up() -> StudioError {
+    StudioError::new(
+        "engine",
+        "FFmpeg isn't set up yet",
+        "Reelwright needs FFmpeg 9.0 or later. Tools > Get the film engine installs it.",
+        "Open Tools > Get the film engine and press Download.",
+    )
 }
 
 /// Find one part by its key (`"ffmpeg"`, `"voice"`, ...).
@@ -628,6 +783,183 @@ mod tests {
     fn scratch(name: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir().join(format!("rw-tools-{name}-{}-{nanos}", std::process::id()))
+    }
+
+    /// `ffmpeg -version`'s first line as the builds people have print it, and the 9.0 floor.
+    #[test]
+    fn ffmpeg_versions_are_read_from_the_banner() {
+        let v = |banner: &str| parse_ffmpeg_version(banner).map(|v| (v.shown, v.number));
+        let numbered = |shown: &str, major, minor| Some((shown.to_owned(), Some((major, minor))));
+        let unnumbered = |shown: &str| Some((shown.to_owned(), None));
+        assert_eq!(v("ffmpeg version 9.1-essentials_build-www.gyan.dev Copyright (c) 2000-2025 the FFmpeg developers"), numbered("9.1", 9, 1));
+        assert_eq!(v("ffmpeg version 7.1 Copyright (c) 2000-2024 the FFmpeg developers\r\nbuilt with gcc 14.2.0 (Rev1, Built by MSYS2 project)"), numbered("7.1", 7, 1));
+        assert_eq!(v("ffmpeg version 9.0.2-full_build-www.gyan.dev Copyright (c) 2000-2025 the FFmpeg developers"), numbered("9.0.2", 9, 0));
+        // BtbN's release builds put an "n" before the number; its nightlies are "N-" and a count.
+        assert_eq!(v("ffmpeg version n7.1.1-6-g48c0f071d4-20250405 Copyright (c) 2000-2025 the FFmpeg developers"), numbered("7.1.1", 7, 1));
+        assert_eq!(v("ffmpeg version N-118000-g1a2b3c4d5e-20250101 Copyright (c) 2000-2025 the FFmpeg developers"), unnumbered("N-118000-g1a2b3c4d5e-20250101"));
+        // gyan.dev's git builds start with the date.
+        assert_eq!(v("ffmpeg version 2025-11-03-git-1a2b3c4d5e-essentials_build-www.gyan.dev Copyright (c) 2000-2025 the FFmpeg developers"), unnumbered("2025-11-03-git-1a2b3c4d5e-essentials_build-www.gyan.dev"));
+        assert_eq!(v("ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright (c) 2000-2021 the FFmpeg developers"), numbered("4.4.2", 4, 4));
+        assert_eq!(v("ffmpeg version 10.0 Copyright"), numbered("10.0", 10, 0));
+        // Not FFmpeg's banner, or no version in it: nothing is read, and such a copy is used as before.
+        for garbage in ["", "\r\n", "Usage: ffmpeg [options]", "ffmpeg version", "ffmpeg version   ", "error: unrecognized option '-version'", "\u{fffd}\u{fffd}MZ", "ffmpeg"] {
+            assert_eq!(v(garbage), None, "{garbage:?}");
+        }
+        assert_eq!(v("ffmpeg version custom-build Copyright"), unnumbered("custom-build"));
+        let below = |banner: &str| parse_ffmpeg_version(banner).unwrap().below_floor();
+        for old in ["ffmpeg version 7.1 x", "ffmpeg version 8.1.1 x", "ffmpeg version n7.1.1-6-g48c0f071d4 x", "ffmpeg version 4.4.2-0ubuntu0.22.04.1 x"] {
+            assert!(below(old), "{old}");
+        }
+        for fine in ["ffmpeg version 9.0 x", "ffmpeg version 9.0.2-full_build-www.gyan.dev x", "ffmpeg version 9.1-essentials_build-www.gyan.dev x", "ffmpeg version 10.0 x", "ffmpeg version N-118000-g1a2b3c4d5e x", "ffmpeg version 2025-11-03-git-1a2b3c4d5e x", "ffmpeg version custom-build x"] {
+            assert!(!below(fine), "{fine}");
+        }
+    }
+
+    /// When this test program runs under the name ffmpeg.exe (the tests below link it in as a
+    /// stand-in FFmpeg), it answers like FFmpeg: it prints banner.txt from its own folder and
+    /// exits, before the test harness starts. Under its own name this does nothing.
+    #[used]
+    #[unsafe(link_section = ".CRT$XCU")]
+    static STAND_IN_FFMPEG: extern "C" fn() = stand_in_ffmpeg;
+    extern "C" fn stand_in_ffmpeg() {
+        let Ok(exe) = std::env::current_exe() else { return };
+        if !exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("ffmpeg.exe")) {
+            return;
+        }
+        let banner = fs::read(exe.with_file_name("banner.txt")).unwrap_or_default();
+        let mut out = std::io::stdout();
+        let _ = std::io::Write::write_all(&mut out, &banner);
+        let _ = std::io::Write::flush(&mut out);
+        std::process::exit(0);
+    }
+
+    /// A stand-in FFmpeg in `dir` whose `-version` says `banner`: this test program, linked (or
+    /// copied) there as ffmpeg.exe.
+    fn stand_in(dir: &Path, banner: &str) -> PathBuf {
+        fs::create_dir_all(dir).unwrap();
+        let exe = dir.join("ffmpeg.exe");
+        let me = std::env::current_exe().unwrap();
+        if fs::hard_link(&me, &exe).is_err() {
+            fs::copy(&me, &exe).unwrap();
+        }
+        fs::write(dir.join("banner.txt"), banner).unwrap();
+        exe
+    }
+
+    /// An FFmpeg older than 9.0 in the install folder is passed over for the next copy (here the
+    /// one beside the app), and the place it was looked in says its version; the copy used shows
+    /// its own. One named in engine.json is used whatever its version. These are real programs
+    /// answering `-version`.
+    #[test]
+    fn an_ffmpeg_older_than_9_is_passed_over_for_the_next() {
+        if std::env::var_os("RW_FFMPEG_EXE").is_some() {
+            println!("skipped: RW_FFMPEG_EXE is set");
+            return;
+        }
+        let base = scratch("ffmpeg-floor");
+        let res = base.join("resources");
+        let old = stand_in(&res.join("bin"), "ffmpeg version 7.1 Copyright (c) 2000-2024 the FFmpeg developers\r\nbuilt with gcc 14.2.0\r\n");
+        let new = stand_in(&base.join("app"), "ffmpeg version 9.1-essentials_build-www.gyan.dev Copyright (c) 2000-2025 the FFmpeg developers\r\n");
+        fs::create_dir_all(base.join("local")).unwrap();
+        let places = Places { resources: Some(res.clone()), beside: Some(base.join("app")), local_app_data: Some(base.join("local")), ..Default::default() };
+        let ffmpeg = PARTS.iter().find(|p| p.key == "ffmpeg").unwrap();
+        let p = pick(ffmpeg, &places, &BTreeMap::new(), &Registry::Missing);
+        assert_eq!((p.path.as_deref(), p.from, p.version.as_deref()), (Some(new.as_path()), Some("beside the app"), Some("9.1")));
+        assert_eq!(p.too_old.as_deref(), Some("FFmpeg 7.1 in Reelwright's install folder"));
+        let said = format!("{} (FFmpeg 7.1 in Reelwright's install folder is older than 9.0)", crate::library::display(&old));
+        assert!(p.looked.contains(&said), "{:?}", p.looked);
+        let row = report(&places).into_iter().find(|f| f.key == "ffmpeg").unwrap();
+        assert_eq!((row.from, row.version.as_deref(), row.too_old.as_deref()), (Some("beside the app"), Some("9.1"), Some("FFmpeg 7.1 in Reelwright's install folder")));
+        let json = BTreeMap::from([("ffmpeg".to_owned(), old.to_string_lossy().into_owned())]);
+        let named = pick(ffmpeg, &places, &json, &Registry::Missing);
+        assert_eq!((named.path.as_deref(), named.from, named.version, named.too_old), (Some(old.as_path()), Some("engine.json"), None, None));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    /// In a child process with only `dirs` on the PATH and no component store, FFmpeg is found
+    /// as `want` says: "missing 7.1" (passed over, and the card names 7.1), "found 9.0.2" (the
+    /// first copy on the PATH, with that version shown) or "next 9.0.2" (the second copy, the
+    /// first named as 7.1 and too old).
+    fn floor_child(name: &str, dirs: &[&Path], want: &str) {
+        let local = scratch("ffmpeg-floor-local");
+        fs::create_dir_all(&local).unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--test-threads=1", "--nocapture", "--include-ignored"])
+            .env("RW_FLOOR_CHILD", want)
+            .env("RW_FLOOR_CHILD_LOCAL", &local)
+            .env("PATH", std::env::join_paths(dirs).unwrap())
+            .env_remove("RW_FFMPEG_EXE")
+            .env_remove("RW_COMPONENTS_EXE")
+            .output()
+            .unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && said.contains("1 passed"), "PATH {dirs:?}, want {want}:\n{said}");
+        let _ = fs::remove_dir_all(local);
+    }
+
+    /// The child's half of [`floor_child`]: true when this process is that child (and checked).
+    fn floor_child_checks() -> bool {
+        let Some(want) = std::env::var("RW_FLOOR_CHILD").ok() else { return false };
+        let local = PathBuf::from(std::env::var_os("RW_FLOOR_CHILD_LOCAL").unwrap());
+        let places = Places { local_app_data: Some(local), ..Default::default() };
+        let row = report(&places).into_iter().find(|f| f.key == "ffmpeg").unwrap();
+        let first = std::env::split_paths(&std::env::var_os("PATH").unwrap()).next().unwrap().join("ffmpeg.exe");
+        match want.split_once(' ').unwrap() {
+            ("missing", version) => {
+                let err = find(&places, "ffmpeg").unwrap_err();
+                let said = format!("FFmpeg {version} on PATH is older than 9.0");
+                assert!(err.detail.contains(&said), "{}", err.detail);
+                assert_eq!((row.path, row.too_old), (None, Some(format!("FFmpeg {version} on PATH"))));
+            }
+            ("found", version) => {
+                assert_eq!(find(&places, "ffmpeg").unwrap(), first);
+                assert_eq!((row.from, row.version.as_deref(), row.too_old), (Some("PATH"), Some(version), None));
+            }
+            ("next", version) => {
+                let second = std::env::split_paths(&std::env::var_os("PATH").unwrap()).nth(1).unwrap().join("ffmpeg.exe");
+                assert_eq!(find(&places, "ffmpeg").unwrap(), second);
+                assert_eq!((row.from, row.version.as_deref(), row.too_old.as_deref()), (Some("PATH"), Some(version), Some("FFmpeg 7.1 on PATH")));
+            }
+            other => panic!("{other:?}"),
+        }
+        true
+    }
+
+    /// On the PATH: a copy below 9.0 alone reads as missing, its card naming the version; with a
+    /// 9.0.2 after it, the 9.0.2 is used and the 7.1 noted; a nightly with no number is used. The
+    /// lookup reads the process's PATH, so each case runs in a child process with its own PATH.
+    #[test]
+    fn a_path_ffmpeg_below_9_reads_as_missing() {
+        if floor_child_checks() {
+            return;
+        }
+        let base = scratch("ffmpeg-path");
+        let old = stand_in(&base.join("old"), "ffmpeg version 7.1 Copyright (c) 2000-2024 the FFmpeg developers\r\n");
+        let new = stand_in(&base.join("new"), "ffmpeg version 9.0.2-full_build-www.gyan.dev Copyright (c) 2000-2025 the FFmpeg developers\r\n");
+        let nightly = stand_in(&base.join("nightly"), "ffmpeg version N-118000-g1a2b3c4d5e-20250101 Copyright (c) 2000-2025 the FFmpeg developers\r\n");
+        let (old, new, nightly) = (old.parent().unwrap(), new.parent().unwrap(), nightly.parent().unwrap());
+        const NAME: &str = "tools::tests::a_path_ffmpeg_below_9_reads_as_missing";
+        floor_child(NAME, &[old], "missing 7.1");
+        floor_child(NAME, &[nightly, old], "found N-118000-g1a2b3c4d5e-20250101");
+        floor_child(NAME, &[new], "found 9.0.2");
+        // The 7.1 first on the PATH gives way to the 9.0.2 after it.
+        floor_child(NAME, &[old, new], "next 9.0.2");
+        let _ = fs::remove_dir_all(base);
+    }
+
+    /// A real FFmpeg alone on the PATH with no component store. RW_FLOOR_FFMPEG names it and
+    /// RW_FLOOR_WANT says what should happen: "missing 7.1" or "found 9.0.2".
+    #[test]
+    #[ignore = "needs a real FFmpeg: set RW_FLOOR_FFMPEG and RW_FLOOR_WANT"]
+    fn a_real_ffmpeg_on_the_path_is_held_to_the_floor() {
+        if floor_child_checks() {
+            return;
+        }
+        let ffmpeg = PathBuf::from(std::env::var_os("RW_FLOOR_FFMPEG").expect("RW_FLOOR_FFMPEG"));
+        let want = std::env::var("RW_FLOOR_WANT").expect("RW_FLOOR_WANT");
+        let out = std::process::Command::new(&ffmpeg).arg("-version").output().unwrap();
+        println!("{}", String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or(""));
+        floor_child("tools::tests::a_real_ffmpeg_on_the_path_is_held_to_the_floor", &[ffmpeg.parent().unwrap()], &want);
     }
 
     #[test]

@@ -35,6 +35,10 @@ export interface Need {
   present: boolean;
   found_at: string | null;
   found_by: string | null;
+  /** FFmpeg found in the install folder, beside the app or on the PATH: its version ("9.0.2"). */
+  found_version: string | null;
+  /** FFmpeg only: a copy on this computer passed over for being older than 9.0 ("FFmpeg 7.1 on PATH"). */
+  too_old: string | null;
 }
 export interface SetupStatus {
   ready: boolean;
