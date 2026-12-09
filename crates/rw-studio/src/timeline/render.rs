@@ -155,7 +155,8 @@ fn frame_pipe() -> std::io::Result<(std::fs::File, std::fs::File)> {
     Ok((read, unsafe { std::fs::File::from_raw_handle(write) }))
 }
 
-/// Seconds of source a piece of a clip is read from before its first frame.
+/// Seconds of source a piece of a clip is read from before its first frame, at least: the read
+/// starts a whole number of seconds after the clip's own (`clip_input`), so up to a second more.
 const PRE_ROLL: f64 = 0.5;
 
 /// What a window's clips may hold, by `clip_cost`'s estimate: about 6 1080p clips, or one 4K
@@ -187,14 +188,22 @@ fn clip_input(film: &Path, media: Option<&Media>, rate: Rate, c: &Clip, skip: i6
     let off = rate.seconds(skip) * c.speed;
     let src_fps = media.and_then(|m| m.fps).filter(|f| *f >= 1.0).unwrap_or(24.0);
     let end = rate.seconds(skip + frames) * c.speed + 1.0 / src_fps;
-    // A piece is read from up to PRE_ROLL before its first frame (not before the in point),
-    // so `fps` sees the frames before it as it would whole. `-ss` seeks there exactly (after
-    // the file's own start time) and counts the input's timestamps, and `-t`, from there.
-    let lead = if from_in { 0.0 } else { (off - PRE_ROLL).max(0.0) };
+    // A piece is read from PRE_ROLL to PRE_ROLL + 1 s before its first frame (not before the in
+    // point), so `fps` sees the frames before it as it would whole. `-ss` seeks there exactly
+    // (after the file's own start time) and counts the input's timestamps, and `-t`, from there.
+    // ffmpeg turns the seek into timestamps rounded to the nearest unit of the source's time
+    // base, so the read starts a whole number of seconds after the clip's own (a whole number of
+    // units in any 1/n time base): only then are the piece's timestamps, put back by the lead,
+    // exactly the whole clip's, and every source frame lands on the edit frame it lands on in one
+    // window. Both seeks are written from the in point in whole microseconds, as `-ss` reads it.
+    let lead = if from_in { 0 } else { (off - PRE_ROLL).max(0.0).floor() as i64 };
+    let at = (c.src_in * 1e6).round() as i64;
     let pixels = media.map_or(0, |m| u64::from(m.width) * u64::from(m.height));
     let threads = decode_threads(preview, pixels).to_string();
-    let args = ["-threads", &threads, "-ss", &num(c.src_in + lead), "-t", &num(end - lead + 1.0), "-i", &path].map(String::from).to_vec();
-    let shift = if lead > 0.0 { format!("setpts=PTS+{}/TB,", num(lead)) } else { String::new() };
+    let seek = num((at + lead * 1_000_000) as f64 / 1e6);
+    let args = ["-threads", &threads, "-ss", &seek, "-t", &num(end - lead as f64 + 1.0), "-i", &path].map(String::from).to_vec();
+    // `round`: setpts truncates, and lead/TB worked out in floating point can fall a unit short.
+    let shift = if lead > 0 { format!("setpts=PTS+round({lead}/TB),") } else { String::new() };
     // At the file's end the last frame has nothing after it, and `fps` would drop it; a copy of
     // it one frame later (cut off by `trim=end_frame`) keeps it.
     (args, format!("{shift}trim=start=0:end={},tpad=stop_mode=clone:stop=1", num(end)))

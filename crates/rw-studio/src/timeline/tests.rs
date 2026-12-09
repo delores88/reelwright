@@ -1319,12 +1319,13 @@ fn render_windows_cut_clips_and_titles_on_their_own_frames() {
     let f = &g.filter;
     assert_eq!(g.frames, 470);
     assert!(f.starts_with("color=c=black:s=1920x1080:r=30000/1001,trim=end_frame=470,format=yuv420p[base]"), "{f}");
-    // A from 60 frames (2.002 s) in: read from half a second before (so `fps` sees the frames
-    // before its first), moved back to count from its in point, its first frame the one at
-    // 2.002 s, 90 frames.
+    // A from 60 frames (2.002 s) in: read from a whole second after its in point (2.002 s in
+    // from 2.002 s, so 1.002 s before its first frame and `fps` sees the frames before it), moved
+    // back that whole second (rounded, as setpts truncates) to count from its in point, its first
+    // frame the one at 2.002 s, 90 frames.
     let a = source_path(film, "assets/A.mov").to_string_lossy().into_owned();
-    assert_eq!(g.inputs[0], ["-threads", "2", "-ss", "3.504", "-t", "4.536367", "-i", a.as_str()]);
-    assert!(f.contains("\n[0:v]setpts=PTS+1.502/TB,trim=start=0:end=5.038367,tpad=stop_mode=clone:stop=1,settb=1/30000000,setpts=PTS-0.001/TB-60060000,fps=30000/1001:start_time=0:round=up,trim=end_frame=90,"), "{f}");
+    assert_eq!(g.inputs[0], ["-threads", "2", "-ss", "3.002", "-t", "5.038367", "-i", a.as_str()]);
+    assert!(f.contains("\n[0:v]setpts=PTS+round(1/TB),trim=start=0:end=5.038367,tpad=stop_mode=clone:stop=1,settb=1/30000000,setpts=PTS-0.001/TB-60060000,fps=30000/1001:start_time=0:round=up,trim=end_frame=90,"), "{f}");
     // B still dissolves in over A's last 15 frames, now 75 frames into the window.
     assert!(f.contains("\n[v1][v2]xfade=transition=fade:duration=0.5005:offset=2.5025[x3]"), "{f}");
     assert!(f.contains("[base][p4]overlay=x=0:y=0:format=yuv420:eof_action=pass:enable='between(t,-0.016683,7.490817)'[c5]"), "{f}");
@@ -2455,24 +2456,27 @@ mod real {
     }
 
     /// Clips from sources at 23.976, 25, 29.97, 30 and 60 fps, at 0.5x, 1x, 1.5x, 2x and 3x in a
-    /// 29.97 edit, from MP4 (exact timestamps) and Matroska (whole milliseconds): each edit frame
-    /// shows the source frame on screen at its time, from + floor(k x speed x edit frame x
-    /// source fps), the in point's frame first; and cut into windows at every frame (odd joins,
-    /// then even ones), each piece starting on its own frame, every frame is the one window's.
-    /// Each source frame's brightness is 4 x its number (mod 64).
+    /// 29.97 edit, 300 frames each (a piece is read from a lead only from half a second in, and
+    /// a lead's rounding first showed at frame 91), from MP4 (exact timestamps) and Matroska
+    /// (whole milliseconds): each edit frame shows the source frame on screen at its time, from +
+    /// floor(k x speed x edit frame x source fps), the in point's frame first (or the next one,
+    /// when it starts within 2 ms after: the render's 1 ms advance, plus Matroska's
+    /// milliseconds); and cut into windows at every frame (odd joins, then even ones), each piece
+    /// starting on its own frame, every frame is the one window's. Each source frame's
+    /// brightness is 4 x its number (mod 64).
     #[test]
     #[ignore]
     fn real_render_speeds_and_rates_show_the_frame_on_screen_across_joins() {
         let ff = ff();
         let dir = tempfile::tempdir().unwrap();
         let film = dir.path();
-        let (len, speeds, froms) = (60i64, [0.5, 1.0, 1.5, 2.0, 3.0], [5i64, 40, 150, 300, 500]);
+        let (len, speeds, froms) = (300i64, [0.5, 1.0, 1.5, 2.0, 3.0], [5i64, 40, 150, 300, 500]);
         let total = len * speeds.len() as i64;
         let odd: Vec<i64> = (1..total).step_by(2).collect();
         let even: Vec<i64> = (2..total).step_by(2).collect();
         let (mut wrong, mut moved) = (Vec::new(), Vec::new());
         for (rate, src_fps) in [("24000/1001", 24000.0 / 1001.0), ("25", 25.0), ("30000/1001", 30000.0 / 1001.0), ("30", 30.0), ("60", 60.0)] {
-            let numbered = format!("color=c=black:s=64x36:r={rate}:d=40,format=gray,geq=lum='mod(N*4,256)'");
+            let numbered = format!("color=c=black:s=64x36:r={rate}:d=60,format=gray,geq=lum='mod(N*4,256)'");
             for (ext, codec) in [("mkv", vec!["-c:v", "ffv1"]), ("mp4", vec!["-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"])] {
                 let name = format!("assets/r{}.{ext}", rate.replace('/', "_"));
                 let mut args = vec!["-f", "lavfi", "-i", &numbered];
@@ -2498,16 +2502,20 @@ mod real {
                 let (want_md5, colors) = cut_at(&[]);
                 assert_eq!(colors.len() as i64, total, "{name}");
                 for (k, (speed, from)) in speeds.iter().zip(froms).enumerate() {
-                    let (mut bad, mut line) = (Vec::new(), String::new());
+                    let (mut bad, mut line, mut soon) = (Vec::new(), String::new(), 0);
                     for n in 0..len {
-                        let want = (from + (n as f64 * speed * 1001.0 / 30000.0 * src_fps + 1e-6).floor() as i64) % 64;
+                        let x = n as f64 * speed * 1001.0 / 30000.0 * src_fps;
+                        let on = (x + 1e-6).floor();
+                        let want = (from + on as i64) % 64;
                         let got = ((colors[k * len as usize + n as usize][1] as f64 / 4.0).round() as i64) % 64;
                         line.push_str(&format!("{got} "));
-                        if got != want {
+                        let next_soon = (on + 1.0 - x) / src_fps <= 0.002 && got == (want + 1) % 64;
+                        soon += usize::from(got != want && next_soon);
+                        if got != want && !next_soon {
                             bad.push(format!("{n}: {got} for {want}"));
                         }
                     }
-                    println!("{name} {speed}x from {from}: {} of {len} off {bad:?}; shows {line}", bad.len());
+                    println!("{name} {speed}x from {from}: {} of {len} off {bad:?}, {soon} the next frame within 2 ms; shows {line}", bad.len());
                     wrong.extend(bad.into_iter().map(|b| format!("{name} {speed}x frame {b}")));
                 }
                 for (which, cuts) in [("odd", &odd), ("even", &even)] {
@@ -2521,5 +2529,44 @@ mod real {
             }
         }
         assert!(wrong.is_empty() && moved.is_empty(), "{} off the frame on screen: {wrong:?}; joins changed frames: {moved:?}", wrong.len());
+    }
+
+    /// A case worked out by hand: a 25 fps MP4 with a 1/90000 time base, at 1x from 509/90000 s,
+    /// in a 29.97 edit. Source frame 167 starts 1.0111 ms after edit frame 200, a tick past the
+    /// render's 1 ms advance, so frame 200 shows 166. A piece read from a lead of 6.173333 s
+    /// seeked a tick further than the lead put back (the seek rounds to the nearest tick,
+    /// setpts truncated) and showed 167 there; a join at 200, or at 199, changes no frame.
+    #[test]
+    #[ignore]
+    fn real_render_a_join_in_a_90000_time_base_changes_no_frame() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        let name = "assets/n25-90k.mp4";
+        let numbered = "color=c=black:s=64x36:r=25:d=12,format=gray,geq=lum='mod(N*4,256)'";
+        make(&ff, &film.join(name), &["-f", "lavfi", "-i", numbered, "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p", "-video_track_timescale", "90000"]);
+        let len = 240i64;
+        let mut t = Timeline { fps: 29.97, width: 64, height: 36, ..Timeline::default() };
+        let from = 509.0 / 90000.0;
+        t.tracks[0].items.push(Item::Clip(clip("c", name, from, from + len as f64 * 1001.0 / 30000.0, 0.0)));
+        validate(&t).unwrap();
+        let cut_at = |cuts: &[i64]| {
+            let scratch = tempfile::tempdir().unwrap();
+            let rel = render::render_cut(scratch.path(), &ff, film, &t, Quality::Final, Format::ProresHq, Some(cuts), |_| {}).unwrap();
+            let out = film.join(rel);
+            let got = (frame_md5s(&ff, &out), frame_colors(&ff, &out));
+            std::fs::remove_file(out).unwrap();
+            got
+        };
+        let (whole, colors) = cut_at(&[]);
+        assert_eq!(colors.len() as i64, len);
+        let shown = |colors: &[[u8; 3]], n: usize| ((colors[n][1] as f64 / 4.0).round() as i64) % 64;
+        assert_eq!(shown(&colors, 200), 166 % 64, "one window, frame 200");
+        for join in [200i64, 199] {
+            let (md5s, cut_colors) = cut_at(&[join]);
+            let differ: Vec<usize> = (0..whole.len().max(md5s.len())).filter(|f| whole.get(*f) != md5s.get(*f)).collect();
+            println!("join at {join}: {} frames, {} differ from one window {differ:?}; frame 200 shows {}", md5s.len(), differ.len(), shown(&cut_colors, 200));
+            assert!(differ.is_empty() && md5s.len() == whole.len(), "join at {join} changed {differ:?}");
+        }
     }
 }
