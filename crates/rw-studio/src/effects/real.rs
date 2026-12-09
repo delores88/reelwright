@@ -1033,6 +1033,86 @@ fn stabilizing_lines_up_with_the_frames_the_edit_shows() {
     assert!(shakier.is_empty(), "stabilizing left at least half the motion: {shakier:?}");
 }
 
+/// Each picture frame of a video, as framemd5 hashes it.
+fn frame_md5s(video: &Path) -> Vec<String> {
+    let out = Command::new(ff()).args(["-v", "error", "-i"]).arg(video).args(["-map", "0:v", "-f", "framemd5", "pipe:1"]).stdin(Stdio::null()).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(|l| l.rsplit(',').next().unwrap_or("").trim().to_owned()).collect()
+}
+
+/// Clips whose look carries from frame to frame, cut by window joins (each window of the render
+/// its own ffmpeg), show the frames they show whole. A stabilized clip is read from its in point
+/// in every window, so vid.stab gets every frame it would whole and the clip's one measurement
+/// fits each piece; a noise-reduced clip's look (`hqdn3d`) sees each piece's half-second
+/// read-ahead first. Joins 10 frames into a clip (inside the read-ahead), halfway (past it) and
+/// 3 frames from its end, in a 1x and a 2x stabilized clip and a noise-reduced one, at 30 and
+/// 29.97 fps; one measurement per stabilized clip however the windows cut it.
+#[test]
+#[ignore]
+fn effects_that_carry_across_frames_cross_a_window_join_unchanged() {
+    use crate::timeline::{Item, render::{self as tl, Quality}};
+    let (w, h) = (280, 150);
+    let mut wrong = Vec::new();
+    for (rate, fps) in [("30", 30.0), ("30000/1001", 29.97)] {
+        let make = shaky_source(rate);
+        let (film, _) = film_with("shaky.mov", &make.iter().map(String::as_str).collect::<Vec<_>>());
+        // A still scene with grain that changes every frame, for the noise reduction.
+        let noisy = film.path().join("assets").join("noisy.mov").to_string_lossy().into_owned();
+        let grain = format!("testsrc2=s=560x300:r={rate},trim=end_frame=1,loop=loop=149:size=1,setpts=N/({rate})/TB,noise=alls=24:allf=t");
+        ffmpeg(&["-f", "lavfi", "-i", &grain, "-c:v", "libx264", "-crf", "14", "-pix_fmt", "yuv420p", &noisy]);
+        // 0.5-3.5 s of the shaky source at 1x (frames 0-89), 1.0-5.0 s of it at 2x (90-149),
+        // then 0.5-3.5 s of the noisy one (150-239).
+        let edit = |on: bool| {
+            let fx = |v: serde_json::Value| if on { v } else { serde_json::json!({}) };
+            let stab = || fx(serde_json::json!({ "motion": { "stabilize": 1.0 } }));
+            let mut t = edit_of(fps, "assets/shaky.mov", &[(0.5, 3.0, stab()), (1.0, 4.0, stab()), (0.5, 3.0, fx(serde_json::json!({ "color": { "denoise": 1.0 } })))]);
+            if let Item::Clip(c) = &mut t.tracks[0].items[1] {
+                c.speed = 2.0;
+            }
+            if let Item::Clip(c) = &mut t.tracks[0].items[2] {
+                // Straight after the 2x clip's 2 s (edit_of placed it after 4 s of source).
+                c.at = 5.0;
+                c.source = "assets/noisy.mov".into();
+            }
+            t
+        };
+        let (fx, plain) = (edit(true), edit(false));
+        let total = fx.rate().frames(fx.duration());
+        assert_eq!(total, 240);
+        let cut = |t: &crate::timeline::Timeline, cuts: &[i64]| {
+            let scratch = tempfile::tempdir().unwrap();
+            // ProRes: each frame encoded on its own, so equal frames in are equal frames out.
+            let rel = tl::render_cut(scratch.path(), &ff(), film.path(), t, Quality::Final, finish::Format::ProresHq, Some(cuts), |_| {}).unwrap();
+            film.path().join(rel)
+        };
+        let whole = cut(&fx, &[]);
+        let want = frame_md5s(&whole);
+        assert_eq!(want.len(), 240, "{fps} fps: every frame of the edit");
+        // The effects did their work (vid.stab, not deshake or nothing; the noise reduction), so
+        // equal frames mean something: less frame-to-frame change in both (the grain at full
+        // size, which a smaller picture would average away; hqdn3d at full strength takes about
+        // a fifth of this grain).
+        let bare = cut(&plain, &[]);
+        let (before, after) = (grey_frames(&bare, w, h), grey_frames(&whole, w, h));
+        let (shaky, still) = (motion(&before[..150], w, h), motion(&after[..150], w, h));
+        let (before, after) = (grey_frames(&bare, 560, 300), grey_frames(&whole, 560, 300));
+        let (grainy, clean) = (motion(&before[150..], 560, 300), motion(&after[150..], 560, 300));
+        println!("{fps} fps: frame-to-frame change {shaky:.2} -> {still:.2} stabilized ({:.0}% less), {grainy:.2} -> {clean:.2} noise-reduced ({:.0}% less)", 100.0 * (1.0 - still / shaky), 100.0 * (1.0 - clean / grainy));
+        assert!(still < shaky * 0.5 && clean < grainy * 0.85, "{fps} fps: {shaky:.2} -> {still:.2}, {grainy:.2} -> {clean:.2}");
+        for cuts in [vec![10, 100, 160], vec![45, 120, 195], vec![87, 147, 237], vec![10, 45, 87, 100, 120, 147, 160, 195, 237]] {
+            let got = frame_md5s(&cut(&fx, &cuts));
+            let differ: Vec<usize> = (0..want.len().max(got.len())).filter(|f| want.get(*f) != got.get(*f)).collect();
+            println!("{fps} fps, joins {cuts:?}: {} frames, {} differ from one window: {differ:?}", got.len(), differ.len());
+            if got.len() != 240 || !differ.is_empty() {
+                wrong.push(format!("{fps} fps, joins {cuts:?}: {} frames, frames {differ:?} differ", got.len()));
+            }
+        }
+        let trf = std::fs::read_dir(film.path().join("work/.stabilize")).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|x| x == "trf")).count();
+        println!("{fps} fps: {trf} measurements for 2 stabilized clips over 5 renders");
+        assert_eq!(trf, 2, "{fps} fps: a measurement per piece, not per clip");
+    }
+    assert!(wrong.is_empty(), "a window join changed frames: {wrong:?}");
+}
+
 /// An edit with more stabilized clips than a film keeps measurements of (24): none is removed
 /// before the render reads it, rendering again measures nothing, and the extras go only once a
 /// later render no longer uses them.

@@ -539,10 +539,10 @@ pub enum Frames<'a> {
     /// From `e.start` to `e.end`, seeking the file to the millisecond, as a Finish save does.
     /// Older measurements are pruned straight after a new one.
     Seek,
-    /// The frames a filter chain gives (a timeline clip's own picture chain, from a `movie`
-    /// source), `seconds` long. The caller prunes once its render's measurements are all made
-    /// (`prune_motion`), so none of them goes before the render reads it.
-    Chain { filter: &'a str, seconds: f64 },
+    /// The frames a timeline clip's own input gives: `args` (its `-ss`, `-t` and `-i` options),
+    /// then `filter` on that input's picture, `seconds` long. The caller prunes once its
+    /// render's measurements are all made (`prune_motion`), so none goes before the render reads it.
+    Input { args: &'a [String], filter: &'a str, seconds: f64 },
 }
 
 /// The measurements kept in a film's `work/.stabilize` at most, besides those in use.
@@ -598,11 +598,15 @@ pub fn prepare_frames(ffmpeg: &Path, film: &Path, input: &Path, p: &Probe, e: &m
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
     let rel = input.strip_prefix(film).unwrap_or(input).to_string_lossy().replace('\\', "/");
     let shaky = motion::detect(s, Path::new("x"));
-    // The key names exactly the frames measured: Finish's millisecond seek, or the timeline's
-    // whole picture chain (its seek point, trim start and length to the microsecond).
+    // The key names exactly the frames measured: Finish's millisecond seek, or the timeline
+    // clip's input and chain (its seek point and lengths to the microsecond; not where the
+    // film's folder is, which the file's own name above stands for).
     let cut = match &frames {
         Frames::Seek => format!("{start:.3}|{end:.3}"),
-        Frames::Chain { filter, .. } => format!("chain|{filter}"),
+        Frames::Input { args, filter, .. } => {
+            let opts: Vec<&str> = args.iter().map(String::as_str).filter(|a| Path::new(a) != input).collect();
+            format!("input|{}|{filter}", opts.join(" "))
+        }
     };
     let key: String = sha2::Sha256::digest(format!("{rel}|{}|{mtime}|{cut}|{shaky}", meta.len()).as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
     let dir = film.join("work").join(".stabilize");
@@ -625,8 +629,9 @@ pub fn prepare_frames(ffmpeg: &Path, film: &Path, input: &Path, p: &Probe, e: &m
                 a.extend(["-map".into(), "0:v:0".into(), "-vf".into(), motion::detect(s, &part)]);
                 end - start
             }
-            Frames::Chain { filter, seconds } => {
-                a.extend(["-filter_complex".into(), format!("{filter},{}", motion::detect(s, &part))]);
+            Frames::Input { args, filter, seconds } => {
+                a.extend(args.iter().cloned());
+                a.extend(["-filter_complex".into(), format!("[0:v]{filter},{}[m]", motion::detect(s, &part)), "-map".into(), "[m]".into()]);
                 *seconds
             }
         };

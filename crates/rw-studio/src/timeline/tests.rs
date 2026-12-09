@@ -758,21 +758,47 @@ fn clip_effects_render_with_what_prepare_found() {
         ("c".to_owned(), Ready { look_lut: Some(film.join("assets/Film.cube")), transforms: Some(film.join("work/.stabilize/k.trf")), ..Default::default() }),
         ("cs".to_owned(), Ready { noise_floor: Some(-41.0), ..Default::default() }),
     ]);
-    let g = render::graph_ready(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), &ready).unwrap();
+    let all = (0, i64::MAX);
+    let g = render::video_ready(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), &ready, all).unwrap();
     let f = &g.filter;
-    // The look right after the trim, before the clip's own 2x (and no 3x from Fix), the frame rate and the scale.
+    // C's look right after its input's trim, on its source frames: before the clip's own 2x (and
+    // no 3x from Fix), the frame rate and the scale.
     assert!(
-        f.contains("setpts=PTS-STARTPTS,colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892,lut3d=file=C\\\\:/films/demo/assets/Film.cube:interp=tetrahedral,format=pix_fmts=yuv444p|yuv422p|yuv420p,vidstabtransform=input=C\\\\:/films/demo/work/.stabilize/k.trf:smoothing=26:optzoom=1:interpol=bicubic,unsharp=5:5:0.3:3:3:0.15,setpts=PTS/2,fps=30000/1001,trim=end_frame=45,scale="),
+        f.contains("\n[2:v]trim=start=0:end=3.036367,tpad=stop_mode=clone:stop=1,colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892,lut3d=file=C\\\\:/films/demo/assets/Film.cube:interp=tetrahedral,format=pix_fmts=yuv444p|yuv422p|yuv420p,vidstabtransform=input=C\\\\:/films/demo/work/.stabilize/k.trf:smoothing=26:optzoom=1:interpol=bicubic,unsharp=5:5:0.3:3:3:0.15,setpts=PTS/2,fps=30000/1001:start_time=0,trim=end_frame=45,scale="),
         "{f}"
     );
     assert!(!f.contains("setpts=PTS/3") && !f.contains("minterpolate"), "{f}");
-    // The sound's cleanup at its measured floor.
-    assert!(f.contains("afftdn=nr=21:nf=-41"), "{f}");
     // The blur box counts from A's in point: 3-4 s of the source is 0.998-1.998 s of the clip.
     assert!(f.contains("enable='between(t,0.998,1.998)'"), "{f}");
-    // Without prepare's findings: no LUT, and stabilizing falls back to deshake.
-    let bare = render::graph(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path()).unwrap().filter;
-    assert!(!bare.contains("Film.cube") && bare.contains("deshake=rx=32:ry=32:edge=mirror") && bare.contains("afftdn=nr=21:nf=-50"), "{bare}");
+    // A window that starts 20 frames into stabilized C still reads C from its in point, so
+    // vid.stab gets every frame it would whole and its one measurement lines up; the window
+    // shows C from frame 20 (0.667333 s on the edit's grid).
+    let c = source_path(film, "assets/C.mov").to_string_lossy().into_owned();
+    let w = render::video_ready(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), &ready, (420, 530)).unwrap();
+    let k = w.inputs.iter().position(|i| i.last() == Some(&c)).expect("C is in the window");
+    assert_eq!(w.inputs[k], ["-threads", "2", "-ss", "0", "-t", "4.036367", "-i", c.as_str()]);
+    assert!(w.filter.contains(&format!("\n[{k}:v]trim=start=0:end=3.036367,tpad=stop_mode=clone:stop=1,colorchannelmixer=")), "{}", w.filter);
+    assert!(w.filter.contains("unsharp=5:5:0.3:3:3:0.15,setpts=PTS/2,fps=30000/1001:start_time=0.667333,trim=end_frame=25,"), "{}", w.filter);
+    // The sound's cleanup at its measured floor.
+    let s = render::sound_ready(film, &t, &media(), scratch.path(), &ready).unwrap().filter;
+    assert!(s.contains("afftdn=nr=21:nf=-41"), "{s}");
+    // Without prepare's findings: no LUT, stabilizing falls back to deshake, the default floor.
+    let bare = render::video(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), all).unwrap().filter;
+    let bare_sound = render::sound(film, &t, &media(), scratch.path()).unwrap().filter;
+    assert!(!bare.contains("Film.cube") && bare.contains("deshake=rx=32:ry=32:edge=mirror") && bare_sound.contains("afftdn=nr=21:nf=-50"), "{bare}");
+    // The fast noise reduction (hqdn3d) carries from frame to frame, so it goes on B's source
+    // frames too, where a piece's read-ahead reaches it; the slower nlmeans doesn't.
+    let denoised = |hq: bool| {
+        let mut d = t.clone();
+        if let Item::Clip(c) = &mut d.tracks[0].items[1] {
+            c.effects.insert("color".into(), json!({ "denoise": 0.5, "denoise_hq": hq }));
+        }
+        render::video(film, &d, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), all).unwrap().filter
+    };
+    let fast = denoised(false);
+    assert!(fast.contains("\n[1:v]trim=start=0:end=5.038367,tpad=stop_mode=clone:stop=1,hqdn3d=4.5:3.375:6.75:5.0625,fps="), "{fast}");
+    let slow = denoised(true);
+    assert!(slow.contains("setsar=1,nlmeans=s=3.5:p=7:r=15,format="), "{slow}");
 }
 
 /// The graphics card: previews whenever it works, finals only when asked and only for an 8-bit
@@ -783,7 +809,7 @@ fn the_card_takes_previews_and_asked_for_4_2_0_finals() {
     let film = Path::new("C:/films/demo");
     let fonts = Fonts { regular: None, semibold: None, bold: None };
     let t = sample(29.97);
-    let g = |q, f| render::graph(film, &t, q, f, &media(), &fonts, scratch.path()).unwrap();
+    let g = |q, f| render::video(film, &t, q, f, &media(), &fonts, scratch.path(), (0, i64::MAX)).unwrap();
     let (preview, h264, hevc, prores) = (g(Quality::Preview, Format::H264), g(Quality::Final, Format::H264), g(Quality::Final, Format::Hevc10), g(Quality::Final, Format::ProresHq));
     assert_eq!(render::card_encoder(&preview, Quality::Preview, Format::H264, false), Some("h264_nvenc"));
     assert_eq!(render::card_encoder(&h264, Quality::Final, Format::H264, false), None);
@@ -803,7 +829,7 @@ fn the_card_takes_previews_and_asked_for_4_2_0_finals() {
     if let Item::Clip(c) = &mut ten.tracks[0].items[0] {
         c.source = "assets/ten.mov".into();
     }
-    let ten = render::graph(film, &ten, Quality::Final, Format::H264, &media(), &fonts, scratch.path()).unwrap();
+    let ten = render::video(film, &ten, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), (0, i64::MAX)).unwrap();
     assert_eq!(render::card_encoder(&ten, Quality::Final, Format::H264, true), None);
     let args = |g: &render::Graph, q, card| render::arguments_on(g, q, Format::H264, 48000, Path::new("g.txt"), Path::new("o.mp4"), card).join(" ");
     let p = args(&preview, Quality::Preview, true);
@@ -816,85 +842,112 @@ fn the_card_takes_previews_and_asked_for_4_2_0_finals() {
 }
 
 #[test]
-fn render_builds_one_filter_graph() {
+fn render_builds_a_window_graph_and_the_sound_graph() {
     let scratch = tempfile::tempdir().unwrap();
     let film = Path::new("C:/films/demo");
     let fonts = Fonts { regular: Some("C:/Windows/Fonts/segoeui.ttf".into()), semibold: Some("C:/Windows/Fonts/seguisb.ttf".into()), bold: None };
     let t = sample(29.97);
-    let g = render::graph(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path()).unwrap();
+    let path = |s: &str| source_path(film, s).to_string_lossy().into_owned();
+    let g = render::video(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), (0, 530)).unwrap();
     let f = &g.filter;
-    // 530 frames at 30000/1001 on a black 1920x1080 canvas.
-    assert!(f.starts_with("color=c=black:s=1920x1080:r=30000/1001:d=17.684333,format=yuv420p[base]"), "{f}");
+    // All 530 frames in one window, at 30000/1001 on a black 1920x1080 canvas.
+    assert!(f.starts_with("color=c=black:s=1920x1080:r=30000/1001,trim=end_frame=530,format=yuv420p[base]"), "{f}");
+    assert_eq!(g.frames, 530);
     assert!((g.seconds - 530.0 * 1001.0 / 30000.0).abs() < 1e-9);
-    // Clip A: seek to its in point, trim to the frame, normalise, place at 0.
-    // Read in the graph (no -i), the path escaped for the option and again for the graph.
-    assert!(f.contains("\nmovie=C\\\\:/films/demo/assets/A.mov:seek_point=2.002:dec_threads=2,trim=start=2.002:duration=5.005,tpad=stop_mode=clone:stop=1,setpts=PTS-STARTPTS,fps=30000/1001,trim=end_frame=150,scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1,format=yuva420p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black@0[v1]"), "{f}");
-    // A and B are one run: B dissolves in at 135 frames (4.5045 s) for 15 frames (0.5005 s).
-    assert!(f.contains("xfade=transition=fade:duration=0.5005:offset=4.5045"), "{f}");
-    // B's in point counts from its first timestamp, for its picture and its sound.
-    assert!(f.contains("movie=C\\\\:/films/demo/assets/B.mov:seek_point=1.001:dec_threads=2,trim=start=2.401:duration=5.005,"), "{f}");
-    assert!(f.contains("amovie=C\\\\:/films/demo/assets/B.mov:seek_point=1.001:dec_threads=2,atrim=start=2.401:duration=5.005,asetpts=PTS-STARTPTS,"), "{f}");
-    // C plays at 2x: twice the source per frame. Its look (exposure, from Finish's builder)
-    // neither stabilizes nor blurs, so it comes after the speed, the frame rate and the scale,
-    // at the edit's size and rate, as in 0.7.0.
-    assert!(f.contains("trim=start=0:duration=3.003,tpad=stop_mode=clone:stop=1,setpts=PTS-STARTPTS,setpts=PTS/2,fps=30000/1001,trim=end_frame=45,scale="), "{f}");
-    assert!(f.contains(":force_original_aspect_ratio=decrease,setsar=1,colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892,format=yuva420p,pad="), "{f}");
-    assert!(f.contains("setpts=PTS-STARTPTS+400["), "{f}");
-    assert!(f.contains(":eof_action=pass:enable='between(t,13.329983,14.831483)'"), "{f}");
-    // The title is drawn like Finish's Layers, from text files, sliding in.
+    // Each clip is an input, seeked to its in point and read to one source frame past its last
+    // frame (and a second more): A from 2.002 s for 150 frames (5.005 s).
+    let a = path("assets/A.mov");
+    assert_eq!(g.inputs[0], ["-threads", "2", "-ss", "2.002", "-t", "6.038367", "-i", a.as_str()]);
+    // Its times count from the in point (frames before it are trimmed), put on the edit's grid
+    // from 0, the last kept for `fps`, then sized and padded: 4:4:4, as xfade takes it, since it
+    // dissolves into B.
+    assert!(f.contains("\n[0:v]trim=start=0:end=5.038367,tpad=stop_mode=clone:stop=1,fps=30000/1001:start_time=0,trim=end_frame=150,scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1,format=yuva444p,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black@0[v1]"), "{f}");
+    // B's file starts at 1.4 s; `-ss` counts from there, so it seeks to its in point as is.
+    let b = path("assets/B.mov");
+    assert_eq!(g.inputs[1], ["-threads", "2", "-ss", "1.001", "-t", "6.038367", "-i", b.as_str()]);
+    // A and B are one run: B dissolves in at 135 frames (4.5045 s) for 15 frames (0.5005 s),
+    // placed from frame 0 to frame 284.
+    assert!(f.contains("\n[v1][v2]xfade=transition=fade:duration=0.5005:offset=4.5045[x3]"), "{f}");
+    assert!(f.contains("\n[x3]setpts=PTS-STARTPTS+0[p4];\n[base][p4]overlay=x=0:y=0:format=yuv420:eof_action=pass:enable='between(t,-0.016683,9.492817)'[c5]"), "{f}");
+    // C plays at 2x: 90 source frames for 45, its look from Finish's builder.
+    let c = path("assets/C.mov");
+    assert_eq!(g.inputs[2], ["-threads", "2", "-ss", "0", "-t", "4.036367", "-i", c.as_str()]);
+    assert!(f.contains("\n[2:v]trim=start=0:end=3.036367,tpad=stop_mode=clone:stop=1,setpts=PTS/2,fps=30000/1001:start_time=0,trim=end_frame=45,"), "{f}");
+    assert!(f.contains("colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892,format=yuva420p,pad="), "{f}");
+    assert!(f.contains("setpts=PTS-STARTPTS+400[") && f.contains(":eof_action=pass:enable='between(t,13.329983,14.831483)'"), "{f}");
+    // The title is drawn like Finish's Layers, from text files, sliding in and out.
     assert!(f.contains("drawbox=") && f.contains("color=0x080f26@0.84:t=fill:replace=1"), "{f}");
     assert!(f.contains("drawtext=fontfile=C\\\\:/Windows/Fonts/seguisb.ttf:textfile="), "{f}");
     assert!(f.contains("expansion=none:fontsize=49:fontcolor=0xf3f6ff"), "{f}");
-    assert!(f.contains("fade=t=in:st=0:d=0.4:alpha=1"), "{f}");
-    assert!(f.contains("overlay=x=0:y='H*0.04*(1-min(1,max(0,(t-1.001)/0.4)))"), "{f}");
-    assert_eq!(g.files.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(), ["Ada Lovelace", "Engineer"]);
+    assert!(f.contains("fade=t=in:st=0:d=0.4:alpha=1,fade=t=out:st=1.602:d=0.4:alpha=1,trim=end_frame=60[t9]"), "{f}");
+    assert!(f.contains("overlay=x=0:y='H*0.04*(1-min(1,max(0,(t-1.001)/0.4)))+H*0.04*min(1,max(0,(t-2.603)/0.4))'"), "{f}");
+    let names = |g: &render::Graph| g.files.iter().map(|(p, t)| (p.file_name().unwrap().to_string_lossy().into_owned(), t.clone())).collect::<Vec<_>>();
+    assert_eq!(names(&g), [("title-0-0-0.txt".to_owned(), "Ada Lovelace".to_owned()), ("title-0-0-1.txt".into(), "Engineer".into())]);
+    // V2's clip, from 10 frames into C.
+    assert_eq!(g.inputs[3], ["-threads", "2", "-ss", "0.333667", "-t", "3.035367", "-i", c.as_str()]);
+    assert_eq!(g.inputs.len(), 4);
     // The logo, one picture repeated at the edit's rate, scaled, at its place and opacity.
     assert!(f.contains("movie=C\\\\:/films/demo/assets/logo.png,loop=loop=-1:size=1,settb=expr=1001/30000,setpts=N,trim=end_frame=30,"), "{f}");
     assert!(f.contains("scale=180:80,setsar=1,format=rgba,colorchannelmixer=aa=0.85"), "{f}");
     assert!(f.contains("overlay=x=1700:y=40:format=yuv420"), "{f}");
-    // Sound: trimmed, retimed with atempo, delayed to its place in samples, mixed over silence.
-    assert!(f.contains("atempo=2,aresample=48000"), "{f}");
-    assert!(f.contains("adelay=delays=640640S:all=1"), "{f}");
+    assert!(f.ends_with("format=yuv420p[vout]"), "{f}");
+    // The window's ffmpeg writes its frames raw.
+    let w = render::window_arguments(&g, Path::new("w.txt")).join(" ");
+    assert!(w.starts_with(&format!("-hide_banner -nostats -loglevel error -threads 2 -ss 2.002 -t 6.038367 -i {a} -threads 2")), "{w}");
+    assert!(w.ends_with("-/filter_complex w.txt -map [vout] -fps_mode passthrough -frames:v 530 -thread_queue_size 1 -f rawvideo pipe:1"), "{w}");
+
+    // Sound: each clip read in the graph, trimmed, retimed with atempo, delayed to its place in
+    // samples, mixed over silence as long as the edit.
+    let s = render::sound(film, &t, &media(), scratch.path()).unwrap();
+    let f = &s.filter;
+    assert!(s.inputs.is_empty() && s.frames == 530);
+    // B's sound counts from its first timestamp.
+    assert!(f.contains("amovie=C\\\\:/films/demo/assets/B.mov:seek_point=1.001:dec_threads=2,atrim=start=2.401:duration=5.005,asetpts=PTS-STARTPTS,"), "{f}");
+    assert!(f.contains("adelay=delays=216216S:all=1"), "{f}");
+    assert!(f.contains("atempo=2,aresample=48000") && f.contains("adelay=delays=640640S:all=1"), "{f}");
     assert!(f.contains("volume=-6dB"), "{f}");
     // The crossfade: A's sound fades out over the overlap, B's fades in.
-    assert!(f.contains("afade=t=out:st=4.5045:d=0.5005"), "{f}");
-    assert!(f.contains("afade=t=in:st=0:d=0.5005"), "{f}");
-    assert!(f.contains("[silence]") && f.contains("amix=inputs=5:duration=first:dropout_transition=0:normalize=0[aout]"), "{f}");
-    // Encoded like Finish: H.264 delivery, or a master's codec and depth.
+    assert!(f.contains("afade=t=out:st=4.5045:d=0.5005") && f.contains("afade=t=in:st=0:d=0.5005"), "{f}");
+    assert!(f.contains("anullsrc=r=48000:cl=stereo,atrim=end_sample=848848[silence]"), "{f}");
+    assert!(f.contains("[silence][a1][a2][a3][a4]amix=inputs=5:duration=first:dropout_transition=0:normalize=0[aout]"), "{f}");
+    let a = render::sound_arguments(Path::new("s.txt"), Path::new("sound.f32")).join(" ");
+    assert_eq!(a, "-hide_banner -y -nostats -loglevel error -/filter_complex s.txt -map [aout] -c:a pcm_f32le -f f32le sound.f32");
+
+    // The encoder reads the windows' frames and the sound, encoded like Finish: H.264 delivery,
+    // or a master's codec and depth.
     let out = Path::new("out/timeline-1.mp4");
-    let a = render::arguments(&g, Quality::Final, Format::H264, 48000, Path::new("g.txt"), out).join(" ");
-    assert!(a.starts_with("-hide_banner -y -nostats -progress pipe:1 -/filter_complex g.txt -map"), "{a}");
-    assert!(a.contains("-/filter_complex g.txt -map [vout] -map [aout] -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -c:a aac -b:a 320k -ar 48000 -t 17.684333"), "{a}");
-    let g10 = render::graph(film, &t, Quality::Final, Format::ProresHq, &media(), &fonts, scratch.path()).unwrap();
+    let a = render::arguments(&g, Quality::Final, Format::H264, 48000, Path::new("sound.f32"), out).join(" ");
+    assert_eq!(a, "-hide_banner -y -nostats -progress pipe:1 -f rawvideo -pixel_format yuv420p -video_size 1920x1080 -framerate 30000/1001 -i pipe:0 -f f32le -sample_rate 48000 -ch_layout stereo -i sound.f32 -map 0:v -map 1:a -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p -c:a aac -b:a 320k -ar 48000 -t 17.684333 -movflags +faststart out/timeline-1.mp4");
+    let g10 = render::video(film, &t, Quality::Final, Format::ProresHq, &media(), &fonts, scratch.path(), (0, 530)).unwrap();
     assert!(g10.filter.contains("format=yuva422p10le") && g10.filter.contains("format=yuv422p10"), "{}", g10.filter);
-    let a = render::arguments(&g10, Quality::Final, Format::ProresHq, 48000, Path::new("g.txt"), Path::new("o.mov")).join(" ");
-    assert!(a.contains("-c:v prores_ks -profile:v 3") && a.contains("-c:a pcm_s24le"), "{a}");
+    let a = render::arguments(&g10, Quality::Final, Format::ProresHq, 48000, Path::new("sound.f32"), Path::new("o.mov")).join(" ");
+    assert!(a.contains("-pixel_format yuv422p10le") && a.contains("-c:v prores_ks -profile:v 3") && a.contains("-c:a pcm_s24le"), "{a}");
     // The preview: 960 wide, fast, 8-bit; image sizes scale with it.
-    let p = render::graph(film, &t, Quality::Preview, Format::ProresHq, &media(), &fonts, scratch.path()).unwrap();
+    let p = render::video(film, &t, Quality::Preview, Format::ProresHq, &media(), &fonts, scratch.path(), (0, 530)).unwrap();
     assert_eq!((p.width, p.height, p.pix_fmt), (960, 540, "yuv420p"));
     assert!(p.filter.contains("scale=90:40") && p.filter.contains("overlay=x=850:y=20"), "{}", p.filter);
-    let a = render::arguments(&p, Quality::Preview, Format::ProresHq, 48000, Path::new("g.txt"), Path::new("p.mp4")).join(" ");
-    assert!(a.contains("-preset veryfast -crf 23 -pix_fmt yuv420p"), "{a}");
+    let a = render::arguments(&p, Quality::Preview, Format::ProresHq, 48000, Path::new("sound.f32"), Path::new("p.mp4")).join(" ");
+    assert!(a.contains("-video_size 960x540") && a.contains("-preset veryfast -crf 23 -pix_fmt yuv420p"), "{a}");
     // A 10-bit source keeps H.264 at 10-bit.
     let mut ten = t.clone();
     if let Item::Clip(c) = &mut ten.tracks[0].items[0] {
         c.source = "assets/ten.mov".into();
     }
-    let g = render::graph(film, &ten, Quality::Final, Format::H264, &media(), &fonts, scratch.path()).unwrap();
+    let g = render::video(film, &ten, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), (0, 530)).unwrap();
     assert_eq!(g.pix_fmt, "yuv420p10le");
     // Log footage gets the LUT first.
     let mut log = t.clone();
     if let Item::Clip(c) = &mut log.tracks[0].items[0] {
         c.effects.insert("log".into(), json!("slog3_cine"));
     }
-    let g = render::graph(film, &log, Quality::Final, Format::H264, &media(), &fonts, scratch.path()).unwrap();
+    let g = render::video(film, &log, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), (0, 530)).unwrap();
     assert!(g.filter.contains("lut3d=file=") && scratch.path().join("slog3-sgamut3cine-to-rec709.cube").is_file());
     // A missing source is named.
     let mut gone = t.clone();
     if let Item::Clip(c) = &mut gone.tracks[0].items[0] {
         c.source = "assets/gone.mov".into();
     }
-    let e = render::graph(film, &gone, Quality::Final, Format::H264, &media(), &fonts, scratch.path()).unwrap_err();
+    let e = render::video(film, &gone, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), (0, 530)).unwrap_err();
     assert!(e.detail.contains("assets/gone.mov"), "{e:?}");
     assert_eq!(render::output_for(Path::new("C:/nowhere"), &t, Quality::Final, Format::ProresHq).unwrap(), "out/timeline-1.mov");
     assert!(render::output_for(Path::new("C:/nowhere"), &t, Quality::Preview, Format::H264).unwrap().starts_with("edit/previews/preview-"));
@@ -919,6 +972,158 @@ fn a_changed_lut_file_makes_a_new_preview() {
     assert_eq!(name(&t), with_lut, "the same files gave another name");
     std::fs::write(&cube, "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n0.5 0.5 0.5\n").unwrap();
     assert_ne!(name(&t), with_lut, "the LUT changed and the preview kept its name");
+}
+
+/// A window that starts inside a clip and a title shows the frames they show whole: the clip
+/// seeks further in and keeps its times from its in point; the title skips its first frames and
+/// its slide keeps its times.
+#[test]
+fn render_windows_cut_clips_and_titles_on_their_own_frames() {
+    let scratch = tempfile::tempdir().unwrap();
+    let film = Path::new("C:/films/demo");
+    let fonts = Fonts { regular: None, semibold: None, bold: None };
+    let t = sample(29.97);
+    let g = render::video(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), (60, 530)).unwrap();
+    let f = &g.filter;
+    assert_eq!(g.frames, 470);
+    assert!(f.starts_with("color=c=black:s=1920x1080:r=30000/1001,trim=end_frame=470,format=yuv420p[base]"), "{f}");
+    // A from 60 frames (2.002 s) in: read from half a second before (so `fps` sees the frames
+    // before its first), moved back to count from its in point, its first frame the one at
+    // 2.002 s, 90 frames.
+    let a = source_path(film, "assets/A.mov").to_string_lossy().into_owned();
+    assert_eq!(g.inputs[0], ["-threads", "2", "-ss", "3.504", "-t", "4.536367", "-i", a.as_str()]);
+    assert!(f.contains("\n[0:v]setpts=PTS+1.502/TB,trim=start=0:end=5.038367,tpad=stop_mode=clone:stop=1,fps=30000/1001:start_time=2.002,trim=end_frame=90,"), "{f}");
+    // B still dissolves in over A's last 15 frames, now 75 frames into the window.
+    assert!(f.contains("\n[v1][v2]xfade=transition=fade:duration=0.5005:offset=2.5025[x3]"), "{f}");
+    assert!(f.contains("[base][p4]overlay=x=0:y=0:format=yuv420:eof_action=pass:enable='between(t,-0.016683,7.490817)'[c5]"), "{f}");
+    // C moves with the window.
+    assert!(f.contains("setpts=PTS-STARTPTS+340["), "{f}");
+    // The title's last 30 frames, only those drawn, from its frame 30; its fades where they
+    // were, its slide from 1.001 s before the window to 0.601 s into it.
+    assert!(f.contains("color=c=black@0:s=1920x1080:r=30000/1001:d=1.001,format=rgba,setpts=PTS+30,drawbox="), "{f}");
+    assert!(f.contains("fade=t=in:st=0:d=0.4:alpha=1,fade=t=out:st=1.602:d=0.4:alpha=1,trim=end_frame=30[t"), "{f}");
+    assert!(f.contains(":y='H*0.04*(1-min(1,max(0,(t+1.001)/0.4)))+H*0.04*min(1,max(0,(t-0.601)/0.4))':format=yuv420:eof_action=pass:enable='between(t,-0.016683,0.984317)'"), "{f}");
+    assert!(g.files.iter().all(|(p, _)| p.file_name().unwrap().to_string_lossy().starts_with("title-60-")), "{:?}", g.files);
+    // A window with A and not B still makes A 4:4:4, as the whole edit does (xfade would).
+    let g = render::video(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), (0, 100)).unwrap();
+    assert!(g.filter.contains("trim=end_frame=100,scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1,format=yuva444p,pad=") && !g.filter.contains("xfade"), "{}", g.filter);
+    // A window after the title has none of it, and no input for what it doesn't show.
+    let g = render::video(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), (300, 530)).unwrap();
+    assert!(g.files.is_empty() && !g.filter.contains("drawbox"), "{}", g.filter);
+    assert_eq!(g.inputs.len(), 1, "{:?}", g.inputs);
+}
+
+/// The picture is cut into windows, each its own ffmpeg: what a window holds doesn't grow with
+/// the edit, no cut falls inside a dissolve, and the windows cover every frame once.
+#[test]
+fn render_windows_hold_a_few_clips_however_long_the_edit() {
+    let scratch = tempfile::tempdir().unwrap();
+    let film = Path::new("C:/films/demo");
+    let fonts = Fonts { regular: None, semibold: None, bold: None };
+    let rate = Rate::of(30.0);
+    // n two-second clips from one source, every fifth dissolving in from the one before over 15
+    // frames, a lower third over every tenth: the edit, its dissolves, its length.
+    let long = |n: i64, source: &str| {
+        let mut t = Timeline::default();
+        let mut v2 = Track::new("V2", TrackKind::Video);
+        let (mut end, mut dissolves) = (0, Vec::new());
+        for k in 0..n {
+            let dissolve = k % 5 == 4;
+            let at = if dissolve { end - 15 } else { end };
+            let mut c = clip(&format!("c{k}"), source, 30, 90, at, rate);
+            if dissolve {
+                c.transition_in = Some(Transition::dissolve(rate.seconds(15)));
+                dissolves.push((at, end));
+            }
+            t.tracks[0].items.push(Item::Clip(c));
+            if k % 10 == 0 {
+                v2.items.push(Item::Title(Title { id: format!("t{k}"), text: "Name".into(), sub: String::new(), style: "lower".into(), pos: "bl".into(), at: rate.seconds(at + 10), duration: rate.seconds(45), anim: "slide".into(), extra: Map::new() }));
+            }
+            end = at + 60;
+        }
+        t.tracks.insert(1, v2);
+        validate(&t).unwrap();
+        (t, dissolves, end)
+    };
+    let mut media = media();
+    media.insert("assets/uhd.mov".into(), Media { width: 3840, height: 2160, pix_fmt: Some("yuv420p10le".into()), ..media["assets/A.mov"].clone() });
+    // The windows of an edit of n clips: how many, and the most inputs one has.
+    let plan = |n: i64, source: &str, format: Format| {
+        let (t, dissolves, end) = long(n, source);
+        let w = render::windows(&t, &media, Quality::Final, format);
+        assert_eq!((w[0].0, w[w.len() - 1].1), (0, end));
+        assert!(w.windows(2).all(|p| p[0].0 < p[0].1 && p[0].1 == p[1].0), "{w:?}");
+        for (_, cut) in &w {
+            assert!(!dissolves.iter().any(|(s, e)| s < cut && cut < e), "a cut at {cut} inside a dissolve");
+        }
+        let (mut frames, mut most) = (0, 0);
+        for &span in &w {
+            let g = render::video(film, &t, Quality::Final, format, &media, &fonts, scratch.path(), span).unwrap();
+            frames += g.frames;
+            most = most.max(g.inputs.len());
+        }
+        assert_eq!(frames, end, "every frame once");
+        (w.len(), most)
+    };
+    let (n100, most100) = plan(100, "assets/A.mov", Format::H264);
+    let (n300, most300) = plan(300, "assets/A.mov", Format::H264);
+    println!("1080p: 100 clips in {n100} windows (at most {most100} inputs), 300 in {n300} (at most {most300})");
+    // Three times the clips: about three times the windows, the same few clips in each.
+    assert!(n100 > 1 && n300 >= 3 * n100 - 2, "{n100} {n300}");
+    assert!(most300 <= most100 + 1 && most300 < 40, "{most100} {most300}");
+    // 4K 10-bit sources hold more each: fewer to a window.
+    let (n4k, most4k) = plan(300, "assets/uhd.mov", Format::Hevc10);
+    println!("4K 10-bit: 300 clips in {n4k} windows (at most {most4k} inputs)");
+    assert!(most4k < most300 && n4k > n300, "{most4k} {most300}");
+}
+
+/// Titles count in a window's budget as the RGBA frames they hold: a long clip under 360 five-frame
+/// titles (burned-in captions) is cut so a window holds at most 7 of them at 1080p and 18 at the
+/// preview's size (18 at 1080p when a title counted as two 4:2:0 frames).
+#[test]
+fn render_windows_count_titles_as_what_they_hold() {
+    let rate = Rate::of(30.0);
+    let mut t = Timeline::default();
+    t.tracks[0].items.push(Item::Clip(clip("long", "assets/A.mov", 0, 1800, 0, rate)));
+    let mut v2 = Track::new("V2", TrackKind::Video);
+    for k in 0..360 {
+        v2.items.push(Item::Title(Title { id: format!("t{k}"), text: "A caption".into(), sub: String::new(), style: "lower".into(), pos: "bc".into(), at: rate.seconds(5 * k), duration: rate.seconds(5), anim: "none".into(), extra: Map::new() }));
+    }
+    t.tracks.insert(1, v2);
+    validate(&t).unwrap();
+    for (quality, limit) in [(Quality::Final, 7), (Quality::Preview, 18)] {
+        let w = render::windows(&t, &media(), quality, Format::H264);
+        assert_eq!((w[0].0, w[w.len() - 1].1), (0, 1800));
+        let most = w.iter().map(|&(s, e)| (0..360).filter(|k| 5 * k < e && 5 * k + 5 > s).count()).max().unwrap();
+        println!("{quality:?}: {} windows, at most {most} titles in one", w.len());
+        assert!(most <= limit, "{quality:?}: {most} titles in a window");
+    }
+}
+
+/// A clip decodes on threads by its source's size and the render: in a final the encoder sets the
+/// pace, 2; in a preview the decoders do, 4 per 1080p of source, 8 at most (a 4K source).
+#[test]
+fn render_decodes_a_clip_on_threads_by_its_source_and_the_render() {
+    let scratch = tempfile::tempdir().unwrap();
+    let film = Path::new("C:/films/demo");
+    let fonts = Fonts { regular: None, semibold: None, bold: None };
+    let rate = Rate::of(30.0);
+    let mut media = media();
+    media.insert("assets/uhd.mov".into(), Media { width: 3840, height: 2160, ..media["assets/A.mov"].clone() });
+    media.insert("assets/small.mov".into(), Media { width: 640, height: 360, ..media["assets/A.mov"].clone() });
+    let threads = |source: &str, quality: Quality| {
+        let mut t = Timeline::default();
+        t.tracks[0].items.push(Item::Clip(clip("c", source, 0, 60, 0, rate)));
+        let g = render::video(film, &t, quality, Format::H264, &media, &fonts, scratch.path(), (0, 60)).unwrap();
+        assert_eq!(g.inputs[0][0], "-threads");
+        g.inputs[0][1].clone()
+    };
+    assert_eq!(threads("assets/small.mov", Quality::Final), "2");
+    assert_eq!(threads("assets/A.mov", Quality::Final), "2");
+    assert_eq!(threads("assets/uhd.mov", Quality::Final), "2");
+    assert_eq!(threads("assets/small.mov", Quality::Preview), "4");
+    assert_eq!(threads("assets/A.mov", Quality::Preview), "4");
+    assert_eq!(threads("assets/uhd.mov", Quality::Preview), "8");
 }
 
 /// Every clip on every track (or the first video track) as frames: (track, source, at, in, out, dissolve).
@@ -1409,7 +1614,8 @@ mod real {
         let out = film.join(rel);
         let got = frame_colors(&ff, &out);
         assert_eq!(got.len(), 1200);
-        for k in [0usize, 1, 137, 298, 299] {
+        // Every clip's first and last frame (the edit is cut into windows of a few dozen).
+        for k in 0..300usize {
             for f in [4 * k, 4 * k + 3] {
                 let c = got[f];
                 let ok = if k % 2 == 0 { c[0] > 150 && c[2] < 80 } else { c[2] > 150 && c[0] < 80 };
@@ -1421,6 +1627,117 @@ mod real {
         assert!(rms > 0.05 && (800.0..960.0).contains(&zc), "red's 440 Hz at clip 100: {rms} {zc}");
         let (rms, zc) = sound(&ff, &out, rate.seconds(4 * 101) + 0.01, 0.1);
         assert!(rms > 0.05 && (1650.0..1900.0).contains(&zc), "blue's 880 Hz at clip 101: {rms} {zc}");
+    }
+
+    /// Each decoded video frame's md5 (ffmpeg's framemd5), in order.
+    fn frame_md5s(ff: &Path, video: &Path) -> Vec<String> {
+        let out = Command::new(ff).args(["-v", "error", "-i"]).arg(video).args(["-map", "0:v", "-f", "framemd5", "pipe:1"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(|l| l.rsplit(',').next().unwrap().trim().to_owned()).collect()
+    }
+
+    /// When the mono sound first passes `level` after `from` seconds, in seconds.
+    fn onset(ff: &Path, video: &Path, from: f64, level: f64) -> f64 {
+        let out = Command::new(ff).args(["-v", "error", "-i"]).arg(video).args(["-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1"]).output().unwrap();
+        let s: Vec<f64> = out.stdout.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b) as f64 / 32768.0).collect();
+        let k = (from * 48000.0) as usize + s[(from * 48000.0) as usize..].iter().position(|v| v.abs() > level).expect("a sound past the level");
+        k as f64 / 48000.0
+    }
+
+    /// Cutting the picture into windows, each its own ffmpeg, changes no frame. With joins just
+    /// before, at and just after a dissolve, a title, a hard cut and a flash frame (and one
+    /// through the middle of a clip), every frame is the one a single window makes, the edit
+    /// keeps its frame count, and the flash's beep stays on the flash.
+    #[test]
+    #[ignore]
+    fn real_render_window_joins_change_no_frame() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        let r = "30000/1001";
+        for (name, src, hz) in [("a", "testsrc2", 440), ("b", "testsrc", 880)] {
+            make(&ff, &film.join(format!("assets/{name}.mp4")), &["-f", "lavfi", "-i", &format!("{src}=s=160x90:r={r}:d=12"), "-f", "lavfi", "-i", &format!("sine=frequency={hz}:sample_rate=48000:duration=12"), "-c:v", "libx264", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"]);
+        }
+        // Black with one white frame, frame 45 (1.5015 s), and a beep from then for 0.1 s.
+        make(&ff, &film.join("assets/flash.mp4"), &[
+            "-f", "lavfi", "-i", &format!("color=c=black:s=160x90:r={r}:d=4,geq=lum='255*eq(N\\,45)':cb=128:cr=128"),
+            "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000:duration=4,volume=volume=0:enable='not(between(t\\,1.5015\\,1.6015))'",
+            "-c:v", "libx264", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+        ]);
+        // V1: a (0-90) dissolving into b (75-195) over 15 frames, a hard cut to the flash clip
+        // (195-255, its flash at 225), a again (255-405). V2: a sliding lower third (140-230).
+        // A1: their sound, with the same crossfade.
+        let mut t = Timeline { fps: 29.97, width: 320, height: 180, ..Timeline::default() };
+        let rate = t.rate();
+        let s = |f: i64| rate.seconds(f);
+        let mut b = clip("b", "assets/b.mp4", s(30), s(150), s(75));
+        b.transition_in = Some(Transition::dissolve(s(15)));
+        let v1 = vec![clip("a", "assets/a.mp4", s(30), s(120), 0.0), b, clip("f", "assets/flash.mp4", s(15), s(75), s(195)), clip("a2", "assets/a.mp4", s(60), s(210), s(255))];
+        let mut a1 = v1.clone();
+        for (v, au) in v1.iter().zip(a1.iter_mut()) {
+            au.id = format!("{}s", v.id);
+        }
+        t.tracks[0].items = v1.into_iter().map(Item::Clip).collect();
+        t.tracks[1].items = a1.into_iter().map(Item::Clip).collect();
+        let mut v2 = Track::new("V2", TrackKind::Video);
+        v2.items = vec![Item::Title(Title { id: "n".into(), text: "Join".into(), sub: "Here".into(), style: "lower".into(), pos: "bl".into(), at: s(140), duration: s(90), anim: "slide".into(), extra: Map::new() })];
+        t.tracks.insert(1, v2);
+        validate(&t).unwrap();
+        let cut_at = |cuts: &[i64]| {
+            let scratch = tempfile::tempdir().unwrap();
+            // ProRes: each frame encoded on its own, so equal frames in are equal frames out.
+            let rel = render::render_cut(scratch.path(), &ff, film, &t, Quality::Final, Format::ProresHq, Some(cuts), |_| {}).unwrap();
+            film.join(rel)
+        };
+        let whole = cut_at(&[]);
+        let want = frame_md5s(&ff, &whole);
+        assert_eq!(want.len(), 405, "every frame of the edit");
+        let flash_at = |video: &Path| frame_colors(&ff, video).iter().position(|c| c[0] > 128).expect("the flash");
+        assert_eq!(flash_at(&whole), 225);
+        // No cut falls inside the dissolve (76-89): the planner never puts one there.
+        for (what, cuts) in [("before", vec![74, 139, 194, 224, 300]), ("at", vec![75, 90, 140, 195, 225, 230]), ("after", vec![91, 141, 196, 226, 231, 301])] {
+            let out = cut_at(&cuts);
+            let got = frame_md5s(&ff, &out);
+            let wrong: Vec<usize> = (0..want.len().max(got.len())).filter(|f| want.get(*f) != got.get(*f)).collect();
+            println!("joins {what} {cuts:?}: {} frames, {} differ from one window: {wrong:?}", got.len(), wrong.len());
+            assert!(got.len() == 405 && wrong.is_empty(), "joins {what} {cuts:?}: frames {wrong:?} differ (of {})", got.len());
+            // The beep starts on the flash frame (within a frame).
+            let flash = rate.seconds(flash_at(&out) as i64);
+            let beep = onset(&ff, &out, s(200), 0.05);
+            println!("  flash at {flash:.4} s, beep at {beep:.4} s");
+            assert!((beep - flash).abs() < rate.seconds(1), "beep {beep} vs flash {flash}");
+        }
+    }
+
+    /// A phone's portrait clip (landscape frames with a display rotation of 90 or 270 degrees) is
+    /// turned upright like any ffmpeg input: pillarboxed in a landscape edit, its left edge black,
+    /// its halves top and bottom, the other way up for the other angle.
+    #[test]
+    #[ignore]
+    fn real_render_turns_a_rotated_phone_clip_upright() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        // Stored 320x180: red left half, blue right half.
+        let stored = film.join("work/stored.mp4");
+        make(&ff, &stored, &["-f", "lavfi", "-i", "color=c=red:s=160x180:r=30:d=1[l];color=c=blue:s=160x180:r=30:d=1[r];[l][r]hstack", "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+        let blue = |c: [u8; 3]| c[2] > 150 && c[0] < 80;
+        let red = |c: [u8; 3]| c[0] > 150 && c[2] < 80;
+        let mut tops = Vec::new();
+        for angle in ["90", "270"] {
+            let phone = film.join(format!("assets/phone{angle}.mp4"));
+            make(&ff, &phone, &["-display_rotation:v:0", angle, "-i", &stored.to_string_lossy(), "-c", "copy"]);
+            let mut t = Timeline { fps: 30.0, width: 320, height: 180, ..Timeline::default() };
+            t.tracks[0].items = vec![Item::Clip(clip("p", &format!("assets/phone{angle}.mp4"), 0.0, 1.0, 0.0))];
+            let rel = render::render(&ff, film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
+            let out = film.join(rel);
+            let (left, top, bottom) = (color(&ff, &out, 10, (0, 60, 30, 60)), color(&ff, &out, 10, (130, 10, 60, 40)), color(&ff, &out, 10, (130, 130, 60, 40)));
+            println!("rotated {angle}: left edge {left:?}, top {top:?}, bottom {bottom:?}");
+            assert!(left.iter().all(|v| *v < 40), "{angle}: pillarboxed, so the left edge is black: {left:?}");
+            assert!((blue(top) && red(bottom)) || (red(top) && blue(bottom)), "{angle}: top {top:?}, bottom {bottom:?}");
+            tops.push(blue(top));
+        }
+        assert_ne!(tops[0], tops[1], "90 and 270 degrees turn opposite ways");
     }
 
     /// Folders with an apostrophe, brackets, a comma and a semicolon in their names: the film's,
@@ -1450,5 +1767,76 @@ mod real {
         assert!(converted[0] as i32 - plain[0] as i32 > 20, "log conversion: {converted:?} vs {plain:?}");
         assert!(color(&ff, &out, 45, (142, 84, 36, 11))[1] > 160, "the title's white text over grey");
         assert!(sound(&ff, &out, 0.5, 1.0).0 > 0.05, "the sound");
+    }
+
+    /// A path that starts with letters and slashes up to an '=' (a share like
+    /// \\nas\video\my=film, or a relative my=film) reaches ffmpeg as one file name: a real file
+    /// opens, and a share that isn't there fails on that whole name, not as an unknown option.
+    #[test]
+    #[ignore]
+    fn real_filter_paths_with_an_equals_sign_reach_the_file() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        make(&ff, &dir.path().join("my=film/a.mp4"), &["-f", "lavfi", "-i", "color=c=red:s=64x36:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+        let run = |graph: String| {
+            let out = Command::new(&ff).current_dir(dir.path()).args(["-hide_banner", "-v", "error", "-filter_complex", &graph, "-frames:v", "1", "-f", "null", "-"]).output().unwrap();
+            (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+        };
+        let (ok, said) = run(format!("movie={},trim=end_frame=1", crate::logfootage::filter_path(Path::new("my=film/a.mp4"))));
+        assert!(ok, "the relative file: {said}");
+        let share = Path::new(r"\\localhost\rw-no-such-share\my=film\a.mp4");
+        let (ok, said) = run(format!("movie={},trim=end_frame=1", crate::logfootage::filter_path(share)));
+        println!("{said}");
+        assert!(!ok && !said.contains("Option not found") && said.contains("//localhost/rw-no-such-share/my=film/a.mp4"), "{said}");
+    }
+
+    /// Measuring harness for a long edit (prints, checks only the frame count): RW_MEASURE_CLIPS
+    /// (150) clips of 60 frames at 29.97, each with its sound, cut out of order from
+    /// RW_MEASURE_FILM's assets/src.mp4 (RW_MEASURE_SOURCE_SECONDS long, 600), at RW_MEASURE_SIZE
+    /// (1920x1080), RW_MEASURE_QUALITY final|preview, RW_MEASURE_FORMAT h264|hevc10. Memory is
+    /// read from outside, by following the ffmpeg processes this test starts.
+    #[test]
+    #[ignore]
+    fn measure_long_edit_from_one_source() {
+        let ff = ff();
+        let var = |k: &str| std::env::var(k).ok();
+        let film = PathBuf::from(var("RW_MEASURE_FILM").expect("RW_MEASURE_FILM"));
+        let size = var("RW_MEASURE_SIZE").unwrap_or("1920x1080".into());
+        let (w, h) = size.split_once('x').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap())).unwrap();
+        let quality = if var("RW_MEASURE_QUALITY").as_deref() == Some("preview") { Quality::Preview } else { Quality::Final };
+        let format = if var("RW_MEASURE_FORMAT").as_deref() == Some("hevc10") { Format::Hevc10 } else { Format::H264 };
+        let n: i64 = var("RW_MEASURE_CLIPS").and_then(|v| v.parse().ok()).unwrap_or(150);
+        let src_seconds: f64 = var("RW_MEASURE_SOURCE_SECONDS").and_then(|v| v.parse().ok()).unwrap_or(600.0);
+        let mut t = Timeline { fps: 29.97, width: w, height: h, ..Timeline::default() };
+        let rate = t.rate();
+        let src_frames = rate.frames(src_seconds);
+        let (mut v, mut a) = (Vec::new(), Vec::new());
+        for k in 0..n {
+            // In points spread over the whole source, out of order.
+            let from = (k * 7919) % (src_frames - 180);
+            let mut c = clip(&format!("v{k}"), "assets/src.mp4", rate.seconds(from), rate.seconds(from + 60), rate.seconds(60 * k));
+            let mut s = c.clone();
+            s.id = format!("a{k}");
+            c.link = Some(s.id.clone());
+            s.link = Some(c.id.clone());
+            v.push(Item::Clip(c));
+            a.push(Item::Clip(s));
+        }
+        t.tracks[0].items = v;
+        t.tracks[1].items = a;
+        let _ = std::fs::remove_dir_all(film.join("out"));
+        let _ = std::fs::remove_dir_all(film.join("edit"));
+        let started = std::time::Instant::now();
+        let mut first: Option<f64> = None;
+        let rel = render::render(&ff, &film, &t, quality, format, |p| {
+            if p > 0 {
+                first.get_or_insert(started.elapsed().as_secs_f64());
+            }
+        })
+        .unwrap();
+        let took = started.elapsed().as_secs_f64();
+        let frames = frame_count(&ff, &film.join(&rel));
+        println!("MEASURE {size} {quality:?} {format:?} {n} clips: rendered in {took:.1} s (first progress at {:.1} s), {frames} frames -> {rel}", first.unwrap_or(-1.0));
+        assert_eq!(frames, 60 * n as u64);
     }
 }
