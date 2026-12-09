@@ -63,9 +63,10 @@ let gen = 0;
 let chain: Promise<void> = Promise.resolve();
 const settled = () => chain;
 
+/** What the engine said, whole: what happened, why, and what to do about it ("close it, then press Undo again"). */
 const why = (e: unknown, fallback: string) => {
-  const err = e as { title?: string; detail?: string } | null;
-  return err?.title ? `${err.title}. ${err.detail ?? ""}`.trim() : fallback;
+  const err = e as { title?: string; detail?: string; fix?: string } | null;
+  return err?.title ? [`${err.title}.`, err.detail, err.fix].filter(Boolean).join(" ") : fallback;
 };
 export const say = (note: string | null) => setEd("note", note);
 

@@ -665,12 +665,32 @@ pub fn load(film: &Path) -> Result<Opened> {
 /// Reelwright can read is a step back. One it can't make sense of (Undo sets it aside) or that has
 /// gone is none, and the look goes on. One that is there but can't be opened (another program has
 /// it open) stops Undo, which says so rather than skip it: that counts too, so Undo is offered and
-/// Ctrl+Z says why instead of "Nothing to undo".
+/// Ctrl+Z says why instead of "Nothing to undo". (Both read the versions with `read_kept`.)
 pub fn can_undo(film: &Path) -> bool {
-    versions(film).iter().rev().any(|(_, f)| match std::fs::read(f) {
-        Ok(b) => parse(&b).is_ok(),
-        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    versions(film).iter().rev().any(|(_, f)| match read_kept(f) {
+        Kept::Read(b) => parse(&b).is_ok(),
+        Kept::Gone => false,
+        Kept::Shut(_) => true,
     })
+}
+
+/// A kept version as Undo finds it.
+enum Kept {
+    Read(Vec<u8>),
+    /// Not there: gone since the versions were listed, or a link to something that isn't there.
+    Gone,
+    /// There, but it can't be opened now (another program has it open, it is a folder, ...).
+    Shut(std::io::Error),
+}
+
+fn read_kept(f: &Path) -> Kept {
+    match std::fs::read(f) {
+        Ok(b) => Kept::Read(b),
+        // A link to nothing reads as not found, or (a folder junction) as not allowed: what it
+        // points at isn't there either way.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound || std::fs::metadata(f).is_err_and(|m| m.kind() == std::io::ErrorKind::NotFound) => Kept::Gone,
+        Err(e) => Kept::Shut(e),
+    }
 }
 
 /// The saved earlier versions, oldest first: (n, file).
@@ -781,22 +801,28 @@ pub fn undo(film: &Path) -> Result<Opened> {
     // A change made outside since (and not yet seen) is what this Undo takes back.
     keep_before_outside_change(&seen, film, read(film)?.as_deref());
     // The newest version this Reelwright can read; any it can't (torn, hand-edited, or from a
-    // newer Reelwright) is set aside as `unreadable-timeline-<n>.json`, out of Undo's way.
-    let (newest, bytes, timeline) = loop {
-        let Some((n, newest)) = versions(film).pop() else {
-            return Err(StudioError::new("timeline", "Nothing to undo", "The edit has no earlier version.", "Make a change first."));
-        };
-        let bytes = match std::fs::read(&newest) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+    // newer Reelwright) is set aside as `unreadable-timeline-<n>.json`, out of Undo's way. One
+    // listing, newest first, each version looked at once: Undo always comes to an end (0.8.1; it
+    // listed again after each, and a link to nothing stayed listed, so Undo went round for ever).
+    let mut found = None;
+    for (n, newest) in versions(film).into_iter().rev() {
+        let bytes = match read_kept(&newest) {
+            Kept::Read(b) => b,
+            Kept::Gone => continue,
             // There, but not to be opened now: Undo stops and says so. Skipping it would put back an
             // older edit, and this one would come back after that once it could be opened.
-            Err(e) => return Err(cant_open_version(n, &e)),
+            Kept::Shut(e) => return Err(cant_open_version(n, &newest, &e)),
         };
         match parse(&bytes) {
-            Ok(t) => break (newest, bytes, t),
+            Ok(t) => {
+                found = Some((newest, bytes, t));
+                break;
+            }
             Err(_) => std::fs::rename(&newest, versions_dir(film).join(format!("unreadable-timeline-{n}.json"))).map_err(io("Setting aside an unreadable earlier edit"))?,
         }
+    }
+    let Some((newest, bytes, timeline)) = found else {
+        return Err(StudioError::new("timeline", "Nothing to undo", "The edit has no earlier version.", "Make a change first."));
     };
     write_atomic(film, &bytes)?;
     let revision = revision_of(&bytes);
@@ -806,20 +832,31 @@ pub fn undo(film: &Path) -> Result<Opened> {
 }
 
 /// Undo's answer when the newest kept version is there but can't be opened.
-fn cant_open_version(n: u64, e: &std::io::Error) -> StudioError {
+fn cant_open_version(n: u64, f: &Path, e: &std::io::Error) -> StudioError {
+    const TITLE: &str = "Undo can't open the earlier edit";
+    let name = format!("edit\\.versions\\timeline-{n}.json");
+    // A folder by a version's name (made by hand, or by another program) is no edit at all.
+    if std::fs::metadata(f).is_ok_and(|m| m.is_dir()) {
+        return StudioError::new(
+            "timeline",
+            TITLE,
+            format!("{name} is a folder, not an earlier edit."),
+            "Move that folder out of edit\\.versions, then press Undo again. Undo doesn't skip it, so your edits stay in order.",
+        );
+    }
     // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION: another program has the file open.
-    let why = if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)) {
-        "another program has it open"
+    let (why, fix) = if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)) {
+        ("another program has it open", "Close the program that has it open, then press Undo again.")
     } else if e.kind() == std::io::ErrorKind::PermissionDenied {
-        "Windows did not allow reading it"
+        ("Windows did not allow reading it", "Check that your Windows account can open that file, then press Undo again.")
     } else {
-        "the disk reported a problem reading it"
+        ("the disk reported a problem reading it", "Check that the drive is connected and working, then press Undo again.")
     };
     StudioError::new(
         "timeline",
-        "Undo can't open the earlier edit",
-        format!("The earlier edit (edit\\.versions\\timeline-{n}.json) is there, but {why}."),
-        "If another program has it open, close it, then press Undo again. Undo doesn't skip it, so your edits stay in order.",
+        TITLE,
+        format!("The earlier edit ({name}) is there, but {why}."),
+        format!("{fix} Undo doesn't skip it, so your edits stay in order."),
     )
 }
 

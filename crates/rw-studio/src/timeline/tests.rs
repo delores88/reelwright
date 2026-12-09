@@ -295,6 +295,133 @@ fn a_version_another_program_has_open_stops_undo_and_still_counts() {
     assert!(!u.can_undo);
 }
 
+/// A folder by a version's name stops Undo like a version it can't open, in its own words (move the
+/// folder, not "close the other program"), and counts for can_undo the same way.
+#[test]
+fn a_folder_named_as_a_version_stops_undo_in_its_own_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let mut t = parse(SAMPLE.as_bytes()).unwrap();
+    let first = save(film, &t, "").unwrap();
+    t.markers[0].name = "Second".into();
+    let second = save(film, &t, &first.revision).unwrap();
+    let folder = film.join(VERSIONS).join("timeline-9.json");
+    std::fs::create_dir(&folder).unwrap();
+    assert!(can_undo(film) && load(film).unwrap().can_undo, "Undo is offered, so Ctrl+Z says why");
+    let e = undo(film).unwrap_err();
+    assert_eq!(e.title, "Undo can't open the earlier edit");
+    assert!(e.detail.contains("timeline-9.json is a folder"), "{}", e.detail);
+    assert!(e.fix.starts_with("Move that folder out of edit") && !e.fix.contains("another program"), "{}", e.fix);
+    // Nothing skipped: the edit is as it was, and the earlier edit is still kept.
+    assert_eq!(load(film).unwrap().revision, second.revision);
+    assert_eq!(versions(film).len(), 2);
+    std::fs::remove_dir(&folder).unwrap();
+    let u = undo(film).unwrap();
+    assert_eq!(u.revision, first.revision);
+    assert!(!u.can_undo);
+}
+
+/// Set for the copy of this test program that `run_on_its_own` starts.
+const ON_ITS_OWN: &str = "RW_TIMELINE_TEST_ON_ITS_OWN";
+
+/// Runs `test` (an ignored test in this module) in a copy of this test program, and stops it if it
+/// hasn't finished in `secs`: an Undo that went round for ever would otherwise hold the timeline's
+/// lock and stall every test after it. Panics with the copy's output when it fails or runs over.
+fn run_on_its_own(test: &str, secs: u64) -> String {
+    let module = module_path!().split_once("::").map_or(module_path!(), |(_, m)| m);
+    let name = format!("{module}::{test}");
+    let out = tempfile::NamedTempFile::new().unwrap();
+    let mut copy = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name.as_str(), "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+        .env(ON_ITS_OWN, "1")
+        // One handle for both (a clone shares its place in the file), so neither writes over the other.
+        .stdout(out.as_file().try_clone().unwrap())
+        .stderr(out.as_file().try_clone().unwrap())
+        .spawn()
+        .unwrap();
+    let began = std::time::Instant::now();
+    let finished = loop {
+        if let Some(status) = copy.try_wait().unwrap() {
+            break Some(status);
+        }
+        if began.elapsed() > std::time::Duration::from_secs(secs) {
+            let _ = copy.kill();
+            let _ = copy.wait();
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let said = std::fs::read_to_string(out.path()).unwrap_or_default();
+    match finished {
+        Some(s) if s.success() && said.contains("1 passed") => said,
+        Some(s) => panic!("{name} failed on its own ({s}):\n{said}"),
+        None => panic!("{name} was still going after {secs} s, so it was stopped (an Undo that never ends would do this):\n{said}"),
+    }
+}
+
+/// The newest kept versions are links to nothing (listed, but what they point at isn't there): a
+/// folder junction always, and a file link where the account may make one. Undo passes each by once
+/// and puts back the one before, within a few seconds, and can_undo agrees
+/// with Undo before and after. Undo used to list the versions again after each one it passed, find
+/// the link again, and go round for ever holding the timeline's lock.
+#[cfg(windows)]
+#[test]
+fn undo_passes_a_link_to_nothing_once() {
+    let said = run_on_its_own("undo_with_a_link_to_nothing", 10);
+    print!("{said}");
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "run on its own, with a time limit, by undo_passes_a_link_to_nothing_once"]
+fn undo_with_a_link_to_nothing() {
+    if std::env::var_os(ON_ITS_OWN).is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let mut t = parse(SAMPLE.as_bytes()).unwrap();
+    let first = save(film, &t, "").unwrap();
+    t.markers[0].name = "Second".into();
+    let second = save(film, &t, &first.revision).unwrap();
+    // The newest versions are links to nothing, of both kinds Undo meets: timeline-8.json a folder
+    // junction (anyone can make one; it reads as not allowed, and only its target says it's gone),
+    // and timeline-9.json a file link (it reads as not found), where the account may make one
+    // (Windows wants Developer Mode or an elevated prompt for it).
+    let gone = film.join("not-there.json");
+    let junction = film.join(VERSIONS).join("timeline-8.json");
+    // cmd reads the "/" in edit/.versions as a switch: give it the path with "\" only.
+    let win = |p: &Path| p.to_string_lossy().replace('/', "\\");
+    let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(win(&junction)).arg(win(&gone)).output().unwrap();
+    assert!(made.status.success(), "mklink /J: {}", String::from_utf8_lossy(&made.stderr));
+    let file_link = film.join(VERSIONS).join("timeline-9.json");
+    let mut links = vec![junction];
+    match std::os::windows::fs::symlink_file(&gone, &file_link) {
+        Ok(()) => {
+            links.push(file_link);
+            println!("timeline-8.json is a folder junction to nothing, timeline-9.json a file link to nothing");
+        }
+        Err(e) if e.raw_os_error() == Some(1314) => println!("timeline-8.json is a folder junction to nothing (this account may not make file links)"),
+        Err(e) => panic!("making the file link: {e}"),
+    }
+    for l in &links {
+        assert!(std::fs::symlink_metadata(l).is_ok() && std::fs::metadata(l).is_err(), "{} points at something", l.display());
+    }
+    let newest = if links.len() == 2 { 9 } else { 8 };
+    assert_eq!(versions(film).last().map(|(n, _)| *n), Some(newest), "a link is the newest version listed");
+    // The first edit is kept behind them: a step back, which Undo takes.
+    let opened = load(film).unwrap();
+    assert!(opened.revision == second.revision && opened.can_undo && can_undo(film));
+    let u = undo(film).unwrap();
+    assert_eq!(u.revision, first.revision, "Undo put back the edit before the links");
+    // Only the links are left: no step back, and Undo says so.
+    assert!(!u.can_undo && !can_undo(film) && !load(film).unwrap().can_undo);
+    assert_eq!(undo(film).unwrap_err().title, "Nothing to undo");
+    assert_eq!(load(film).unwrap().revision, first.revision);
+    // The links are left where they were: Undo doesn't tidy what it didn't make.
+    assert!(links.iter().all(|l| std::fs::symlink_metadata(l).is_ok()));
+}
+
 /// Undo never gets stuck on a version it can't read, the chat's broken writes are never kept as
 /// versions, and a save that can't replace the file leaves no Undo step behind.
 #[test]
