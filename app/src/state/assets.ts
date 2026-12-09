@@ -47,7 +47,7 @@ const end = (path: string) => {
 
 /**
  * What the film engine is doing on a film (0.8.1): it reports each file and each step of reading it, and the host
- * passes each on as "assets-step" (the browser preview sends the same on the window). The bin says so once a step has
+ * passes each on as "assets-step" (the browser preview, in development only, sends the same on the window). The bin says so once a step has
  * run a while, so a long read can be told from a stuck one; the host stops an engine that goes quiet past a step's limit.
  */
 export const ASSET_STEP = "rw-assets-step";
@@ -63,7 +63,8 @@ function heardStep(s: StepNote | undefined) {
   const limitMs = s.limit_ms ?? null;
   set(s.path, { step: { doing: s.doing, limitMs, at: was && was.doing === s.doing && was.limitMs === limitMs ? was.at : Date.now() } });
 }
-if (typeof window !== "undefined") window.addEventListener(ASSET_STEP, (ev) => heardStep((ev as CustomEvent<StepNote>).detail));
+// Only the browser preview sends it on the window: a production build leaves this out.
+if (import.meta.env.DEV && typeof window !== "undefined") window.addEventListener(ASSET_STEP, (ev) => heardStep((ev as CustomEvent<StepNote>).detail));
 if (inTauri()) void import("@tauri-apps/api/event").then(({ listen }) => void listen<StepNote>("assets-step", (e) => heardStep(e.payload)));
 
 /** A limit in words, as the host says it: "45 s", "2 min", "2 min 23 s". */
