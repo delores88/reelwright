@@ -1,15 +1,22 @@
-// Headless checks of a clip picked in the Scenes dock (0.8.3), driven through the browser preview on a film
-// made by its chats (?chats=1&clip=1), in the light and the dark theme. A clip clicked there starts playing a
-// moment (0.3 s) after it's in the player. That start used to toggle the player, so whatever the user did in
-// that moment was undone: Play pressed at once played a few frames and stopped, a double-click did the same,
-// and Pause (or a seek) was followed by playing anyway (studio/player-state.ts, pickStart). Each theme:
+// Headless checks of the player's own start (0.8.3), driven through the browser preview on a film made by its
+// chats (?chats=1&clip=1), in the light and the dark theme. A clip clicked in the Scenes dock starts playing a
+// moment (0.3 s) after it's in the player, and so does the edit's preview once it's rendered (0.35 s). The clip's
+// start used to toggle the player, so whatever the user did in that moment was undone: Play pressed at once played
+// a few frames and stopped, a double-click did the same, and Pause (or a seek) was followed by playing anyway. The
+// preview's start played whenever the player wasn't playing, so a stop, a frame step or a Pause in that moment was
+// followed by playing anyway (studio/player-state.ts, pickStart). Each theme:
 //   - a clip picked and left alone starts playing by itself;
 //   - a clip picked, then Play at once (inside the 0.3 s), keeps playing;
 //   - a double-click on a clip keeps it playing;
 //   - with a clip playing, another picked, then Pause inside the 0.3 s: it stays paused;
-//   - a clip picked, then a frame step (Right) inside the 0.3 s: it stays paused on that frame.
+//   - a clip picked, then a frame step (Right) inside the 0.3 s: it stays paused on that frame;
+//   - the edit's preview rendered and left alone starts playing by itself;
+//   - the preview rendered, then Space in the Edit dock at once (inside the 0.35 s): it keeps playing;
+//   - the preview rendered, then K (stop) inside the 0.35 s: it stays stopped;
+//   - the preview rendered, then a frame step (Right) in the Edit dock inside the 0.35 s: it holds that frame;
+//   - with the preview playing, Preview again, then Pause inside the 0.35 s once it's in: it stays paused.
 // Two clips are dropped on the Assets dock first, so the Scenes dock lists them as work files (the preview plays
-// its sample clip for each). A screenshot of each check goes to RW_SHOTS.
+// its sample clip for each, and for the edit's preview). A screenshot of each check goes to RW_SHOTS.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/autoplay.e2e.mjs
@@ -45,6 +52,8 @@ function assert(cond, msg) {
 
 /** The app's own start comes this long after a pick lands (studio/SessionClips.tsx). */
 const START_MS = 300;
+/** And this long after the edit's preview lands (studio/Edit.tsx). */
+const PREVIEW_START_MS = 350;
 
 const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
 
@@ -135,9 +144,50 @@ const pickThen = (page, name, then) =>
   );
 /** How long since the last pick landed, in ms (for a key pressed straight after it). */
 const sinceLanded = (page) => page.evaluate(() => performance.now() - window.__landed);
+/**
+ * Clicks the Edit dock's Preview and waits in the page until its render is in the player (the button stops saying
+ * Rendering: the preview's start is armed by then, state/edit.ts renderEdit), then clicks `then` (a selector) at once.
+ * Returns how long after it landed `then` was clicked, in ms; the Edit dock's clock as it landed is kept.
+ */
+const previewThen = (page, then) =>
+  page.evaluate(async (then) => {
+    const btn = document.querySelector(".edprev");
+    if (!btn) throw new Error("the Edit dock has no Preview button");
+    if (btn.disabled) throw new Error(`the Edit dock's Preview can't be pressed (it says ${JSON.stringify(btn.textContent.trim())})`);
+    const rendering = () => btn.disabled || /Rendering/.test(btn.textContent);
+    const t0 = performance.now();
+    btn.click();
+    for (const want of [true, false]) {
+      while (rendering() !== want) {
+        if (performance.now() - t0 > 20000) throw new Error(want ? "the preview didn't start rendering" : "the preview didn't finish rendering");
+        await new Promise((r) => setTimeout(r, 2));
+      }
+    }
+    const landed = performance.now();
+    window.__landed = landed;
+    window.__edAt = document.querySelector(".edcorner .num")?.textContent?.trim() ?? "";
+    if (then) document.querySelector(then).click();
+    return performance.now() - landed;
+  }, then);
+/** The Edit dock's clock. */
+const edClock = async (page) => (await page.locator(".edcorner .num").first().innerText()).trim();
+/** A clock's reading as frames (30 fps). */
+const frames = (tc) => {
+  const [h, m, s, f] = tc.split(":").map(Number);
+  return ((h * 60 + m) * 60 + s) * 30 + f;
+};
+async function editDock(page) {
+  if (await page.locator(".edtl").count()) return;
+  await page.locator('button[data-menu="Docks"]').click();
+  await page.locator(".pop.menu-dd button, .pop.menu-dd [role=menuitem]", { hasText: "Edit timeline" }).first().click();
+  await page.waitForSelector(".edtl", { timeout: 10000 });
+}
+/** Keys go to the Edit dock (a click on its Preview in the page doesn't move the focus). */
+const keysToEdit = (page) => page.locator(".edtl").focus();
+
 /** Well past the app's own start: the player is `want` and stays so (its time moves on only if playing). */
-async function settles(page, what, want) {
-  await page.waitForTimeout(START_MS + 900);
+async function settles(page, what, want, startMs = START_MS) {
+  await page.waitForTimeout(startMs + 900);
   const a = await player(page);
   await page.waitForTimeout(500);
   const b = await player(page);
@@ -200,6 +250,66 @@ for (const theme of ["light", "dark"]) {
       assert(!errors.length, errors.join(" | "));
       await shot("5-step-at-once");
       return `Right by ${ms.toFixed(0)} ms after the pick; ${said(b)}, the clock at ${at}`;
+    });
+
+    await check(`${theme}: the edit's preview rendered and left alone starts playing by itself`, async () => {
+      await editDock(page);
+      await stopped(page);
+      await previewThen(page, null);
+      const b = await settles(page, "the preview, nothing pressed", "playing", PREVIEW_START_MS);
+      await shot("6-preview-alone");
+      return said(b);
+    });
+
+    await check(`${theme}: the preview rendered, then Space in the Edit dock at once (inside 0.35 s): it keeps playing`, async () => {
+      await stopped(page);
+      await keysToEdit(page);
+      await previewThen(page, null);
+      await page.keyboard.press("Space");
+      const ms = await sinceLanded(page);
+      assert(ms < PREVIEW_START_MS, `Space was pressed ${ms.toFixed(0)} ms after the preview landed, not inside its ${PREVIEW_START_MS} ms`);
+      const b = await settles(page, "Space right after the preview", "playing", PREVIEW_START_MS);
+      await shot("7-preview-space-at-once");
+      return `Space by ${ms.toFixed(0)} ms after it landed; ${said(b)}`;
+    });
+
+    await check(`${theme}: the preview rendered, then K (stop) inside 0.35 s: it stays stopped`, async () => {
+      await stopped(page);
+      await keysToEdit(page);
+      await previewThen(page, null);
+      await page.keyboard.press("k");
+      const ms = await sinceLanded(page);
+      assert(ms < PREVIEW_START_MS, `K was pressed ${ms.toFixed(0)} ms after the preview landed, not inside its ${PREVIEW_START_MS} ms`);
+      const b = await settles(page, "K right after the preview", "paused", PREVIEW_START_MS);
+      await shot("8-preview-k-at-once");
+      return `K by ${ms.toFixed(0)} ms after it landed; ${said(b)}`;
+    });
+
+    await check(`${theme}: the preview rendered, then a frame step (Right) in the Edit dock inside 0.35 s: it holds that frame`, async () => {
+      await stopped(page);
+      await keysToEdit(page);
+      await previewThen(page, null);
+      await page.keyboard.press("ArrowRight");
+      const ms = await sinceLanded(page);
+      assert(ms < PREVIEW_START_MS, `Right was pressed ${ms.toFixed(0)} ms after the preview landed, not inside its ${PREVIEW_START_MS} ms`);
+      const from = await page.evaluate(() => window.__edAt);
+      const b = await settles(page, "a frame step right after the preview", "paused", PREVIEW_START_MS);
+      const at = await edClock(page);
+      assert(frames(at) === frames(from) + 1, `the Edit dock reads ${at} after one frame step from ${from}`);
+      await shot("9-preview-step-at-once");
+      return `Right by ${ms.toFixed(0)} ms after it landed; ${said(b)}, the Edit dock at ${at} (from ${from})`;
+    });
+
+    await check(`${theme}: with the preview playing, Preview again, then Pause inside 0.35 s once it's in: it stays paused`, async () => {
+      await playingNow(page);
+      const before = await player(page);
+      assert(before.button === "Pause", `the player's button says ${before.button} while it plays`);
+      const ms = await previewThen(page, "button.playb");
+      assert(ms < PREVIEW_START_MS, `Pause was pressed ${ms.toFixed(0)} ms after the preview landed, not inside its ${PREVIEW_START_MS} ms`);
+      const b = await settles(page, "Pause right after the preview", "paused", PREVIEW_START_MS);
+      assert(!errors.length, errors.join(" | "));
+      await shot("10-preview-pause-at-once");
+      return `Pause ${ms.toFixed(0)} ms after it landed; ${said(b)}`;
     });
   } finally {
     await ctx.close();

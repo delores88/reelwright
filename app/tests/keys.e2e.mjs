@@ -106,6 +106,19 @@ const edPlaying = (page) => page.evaluate(() => {
   const c = document.querySelector(".edcorner");
   return (c?.getAttribute("data-tip") ?? c?.getAttribute("title") ?? "") === "Playing";
 });
+/**
+ * The Edit dock's clock as each key reached the page: a frame step goes from where the edit was at that moment
+ * (studio/Edit.tsx stepFrames), which the test can't read from outside without the preview moving on meanwhile.
+ */
+const edClockAtKeys = (page) =>
+  page.evaluate(() => {
+    if (!window.__rwKeys) {
+      window.__rwKeys = [];
+      window.addEventListener("keydown", (e) => window.__rwKeys.push({ key: e.key, ed: document.querySelector(".edcorner .num")?.textContent?.trim() ?? "" }), true);
+    }
+    return window.__rwKeys.length;
+  });
+const lastKeyAt = (page) => page.evaluate(() => window.__rwKeys.at(-1));
 /** Waits until the edit's preview plays in the player. */
 async function untilPlaying(page) {
   await page.waitForFunction(() => {
@@ -201,16 +214,21 @@ for (const theme of ["light", "dark"]) {
         await untilPlaying(page);
         const before = await picture(page);
         await page.locator(".edtl").focus();
+        await edClockAtKeys(page);
         await press(page, key);
+        const at = await lastKeyAt(page);
+        assert(at && at.ed, `${label}: the key's moment wasn't heard`);
         const step = { Right: 1, Left: -1, "Shift+Right": 30 }[label];
-        // Where the step lands: the frame the preview was on when the key went in, give or take one it moved on meanwhile.
+        // Where the step lands: the frame the edit was on when the key went in (its clock then), plus the step. The
+        // clock shows the playhead's frame and the step rounds it, so one frame either way is the same moment.
         const got = await holds(page, `${label} in the Edit dock`, label === "Home" ? "00:00:00:00" : null);
+        const frameOf = (tc) => Number(tc.split(":")[3]) + 30 * Number(tc.split(":")[2]) + 1800 * Number(tc.split(":")[1]);
         if (step) {
-          const from = Math.round(before.t * 30) + step;
-          const n = Number(got.split(":")[3]) + 30 * Number(got.split(":")[2]);
-          assert(n >= from && n <= from + 3, `${label}: the Edit dock reads ${got}, not about ${edFrame(from / 30)} (the preview was at ${before.t.toFixed(3)} s)`);
+          const from = frameOf(at.ed) + step;
+          const n = frameOf(got);
+          assert(Math.abs(n - from) <= 1, `${label}: the Edit dock reads ${got}, not ${edFrame(from / 30)} (it read ${at.ed} as the key went in; the picture was at ${before.t.toFixed(3)} s before)`);
         }
-        said.push(`${label} from ${before.t.toFixed(2)} s: held at ${got}`);
+        said.push(`${label} from ${at.ed} (picture ${before.t.toFixed(2)} s before): held at ${got}`);
       }
       await page.screenshot({ path: join(SHOTS, `keys-edit-held-${theme}.png`) });
       assert(!errors.length, errors.join(" | "));

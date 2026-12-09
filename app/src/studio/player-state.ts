@@ -125,9 +125,10 @@ function tick() {
 }
 
 /*
- * A clip picked in the Scenes dock starts a moment after it's in the player (0.8.3). That start is
- * play, never a toggle, so a Play the user pressed meanwhile isn't undone; and the user's own Play,
- * Pause, J/K/L or seek, or another pick, cancels it, so a Pause they pressed meanwhile holds.
+ * A clip picked in the Scenes dock, and the edit's preview once it's rendered, start a moment after
+ * they're in the player (0.8.3). That start is play, never a toggle, so a Play the user pressed
+ * meanwhile isn't undone; and the user's own Play, Pause, J/K/L, frame step or seek, or another pick,
+ * cancels it, so a Pause or a frame they stopped on meanwhile holds.
  */
 let startGen = 0;
 let startTimer: ReturnType<typeof setTimeout> | undefined;
@@ -138,7 +139,7 @@ function cancelStart() {
   clearTimeout(startTimer);
   startTimer = undefined;
 }
-/** A clip is picked: a start pending from an earlier pick is forgotten, and this pick's own start is armed once its clip is in the player. */
+/** A clip is picked (or the edit's preview arrives): a start pending from an earlier one is forgotten, and this one's own start is armed once it's in the player. */
 export function pickStart() {
   cancelStart();
   const mine = startGen;
