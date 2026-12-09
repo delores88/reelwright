@@ -191,6 +191,40 @@ await check("selecting another clip shows its own effects; a chat change reloads
   return "clip-3's cleanup 0; the chat's exposure +0.50 shown";
 });
 
+// A save blurs a box's end frame ("To here" puts the end on the frame under the playhead), so
+// the player shows the box on that frame too, and not on a later one.
+await check("a blur box set to end at the playhead (To here) is on in the player at that frame, as a save blurs it, and off after it", async () => {
+  await select("clip-2");
+  await page.waitForFunction(() => !document.querySelector("[data-session-look] fieldset.pp-fs")?.disabled, null, { timeout: 3000 });
+  const c = await box('[data-item="clip-2"]');
+  const ruler = await box(".edruler");
+  const at = async (f) => {
+    await page.mouse.click(c.x + c.width * f, ruler.y + ruler.height / 2);
+    await page.waitForTimeout(250);
+  };
+  await at(0.3);
+  const fix = look.locator('[data-group="fix"]');
+  if (!(await fix.evaluate((d) => d.open))) await fix.locator("summary").first().click();
+  await fix.locator("button", { hasText: "Blur box" }).click();
+  await page.waitForTimeout(300);
+  await at(0.6);
+  // Moving the playhead leaves no box selected: pick it in the list, as a user would.
+  await fix.locator(".lyl-row").last().click();
+  const r0 = await rev();
+  await fix.locator("button", { hasText: "To here" }).click();
+  const tl = await saved(r0);
+  const b = find(tl, "clip-2").effects?.motion?.blur?.at(-1);
+  assert(b && b.end > b.start, `clip-2's blur boxes: ${JSON.stringify(find(tl, "clip-2").effects?.motion?.blur)}`);
+  const sel = page.locator(".pp-blur.sel");
+  const onAtEnd = await sel.evaluate((el) => !el.classList.contains("idle"));
+  await page.screenshot({ path: join(SHOTS, `clipfx-blur-end-${THEME}.png`) });
+  await at(0.8);
+  const offAfter = await sel.evaluate((el) => el.classList.contains("idle"));
+  assert(onAtEnd, `the box (${b.start.toFixed(3)}-${b.end.toFixed(3)} s of the source) is off in the player on its end frame`);
+  assert(offAfter, "the box is still on in the player after its end");
+  return `box ${b.start.toFixed(3)}-${b.end.toFixed(3)} s of the source: on at its end frame, off after`;
+});
+
 /* ------------------------------------------------------------ the narrow Look dock */
 
 // Beside the Director the Look dock is 256 px wide. 0.8.0's Log footage row let the browser's own

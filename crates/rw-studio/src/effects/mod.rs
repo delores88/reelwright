@@ -34,8 +34,10 @@ pub struct Ready {
     pub look_lut: Option<PathBuf>,
     /// The camera motion measured by `vidstabdetect` for the part being saved.
     pub transforms: Option<PathBuf>,
-    /// The clip's frame rate, for smooth slow motion.
+    /// The clip's frame rate, for smooth slow motion (and blur boxes whose frames weren't read).
     pub fps: Option<f64>,
+    /// When the source's frames start around timed blur boxes (`motion::frame_times`).
+    pub frames: Vec<f64>,
     /// Encode on the graphics card (NVIDIA NVENC), checked to work on this PC.
     pub nvenc: bool,
     /// The sound's noise floor in dBFS, measured for noise reduction.

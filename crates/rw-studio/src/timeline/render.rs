@@ -256,7 +256,7 @@ pub fn edits(id: &str, effects: &Map<String, Value>) -> Result<Edits, StudioErro
 /// Whether a clip's effects need `finish::prepare` before a render: its LUT found, its noise
 /// floor measured, or the camera's motion measured for stabilizing.
 fn needs_prepare(e: &Edits) -> bool {
-    e.color.lut.is_some() || e.audio.cleanup > 1e-3 || e.motion.stabilize > 1e-3
+    e.color.lut.is_some() || e.audio.cleanup > 1e-3 || e.motion.stabilize > 1e-3 || e.motion.blur.iter().any(|b| b.end > b.start + 1e-3)
 }
 
 /// `atempo` steps for a speed (each step between 0.5 and 2).

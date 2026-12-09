@@ -104,7 +104,8 @@ export function GradeSvg() {
 
 const live = (b: BlurBox) => {
   const k = blurClock();
-  return k.on && (b.end <= b.start || (k.now >= b.start && k.now < b.end));
+  // The box's end frame is inside it, as a save blurs it ("End at the playhead" sets the end there).
+  return k.on && (b.end <= b.start || (k.now >= b.start && k.now <= b.end));
 };
 
 /** Blur boxes over the player, blurred live while their time is on; the selected one drags and sizes. */

@@ -332,7 +332,8 @@ pub(crate) fn video_filter(e: &Edits) -> Option<String> {
     // 0.8.0 (rw_studio::effects): color, then the blur boxes (on what the user drew them
     // over), then stabilizing. A speed change is Finish's own and comes in `arguments`.
     f.extend(crate::effects::color::filter(&e.color, e.ready.look_lut.as_deref()));
-    f.extend(crate::effects::motion::blur(&e.motion.blur, e.start.unwrap_or(0.0), e.ready.fps, &blur_tag()));
+    let mixed = e.motion.smooth && e.motion.factor() < 1.0 - 1e-3;
+    f.extend(crate::effects::motion::blur(&e.motion.blur, e.start.unwrap_or(0.0), e.ready.fps, &e.ready.frames, mixed, &blur_tag()));
     f.extend(crate::effects::motion::stabilize(e.motion.stabilize, e.ready.transforms.as_deref()));
     (!f.is_empty()).then(|| f.join(","))
 }
@@ -581,16 +582,30 @@ pub fn prune_motion(film: &Path, keep: &[PathBuf]) {
 /// `prepare`, with the stabilizing measurement read from `frames`.
 pub fn prepare_frames(ffmpeg: &Path, film: &Path, input: &Path, p: &Probe, e: &mut Edits, frames: Frames, mut progress: impl FnMut(u8)) -> Result<()> {
     use crate::effects::{gpu, has_filter, motion};
+    // Finish's In is where the playhead stopped (or the chat put it), inside the frame on screen
+    // there. ffmpeg's seek keeps only the frames starting at or after it, so the save lost that
+    // frame and ran a frame early from then on. In moves back to the frame's start, and the
+    // save, its stabilize measurement and its blur boxes all count from there.
+    if matches!(frames, Frames::Seek)
+        && let Some(at) = e.start.filter(|s| s.is_finite() && *s > 0.0)
+        && let Some(t) = motion::frame_start(ffmpeg, input, at)
+    {
+        e.start = Some(t.max(0.0));
+    }
     e.ready.look_lut = match &e.color.lut {
         Some(rel) => Some(crate::effects::color::find_lut(film, rel)?),
         None => None,
     };
     let retimed = (e.motion.factor() - 1.0).abs() > 1e-3;
-    // A blur box for a while reaches back a frame, so it needs the rate too.
+    // A blur box for a while covers the frames on screen while it is: their times, and the
+    // rate for when they can't be read.
     let timed_blur = e.motion.blur.iter().any(|b| b.end > b.start + 1e-3);
     if (retimed || timed_blur) && e.ready.fps.is_none() {
         let out = command(ffmpeg).arg("-hide_banner").arg("-i").arg(input).stdin(Stdio::null()).output();
         e.ready.fps = out.ok().and_then(|o| crate::effects::parse_fps(&String::from_utf8_lossy(&o.stderr)));
+    }
+    if timed_blur && e.ready.frames.is_empty() {
+        e.ready.frames = motion::frame_times(ffmpeg, input, &e.motion.blur);
     }
     if e.audio.cleanup > 1e-3 && p.audio && e.ready.noise_floor.is_none() {
         let start = e.start.unwrap_or(0.0).clamp(0.0, p.seconds);
@@ -829,8 +844,8 @@ At least one output file must be specified
         let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &e, &p, &[]).unwrap().join(" ");
         let at = |s: &str| a.find(s).unwrap_or_else(|| panic!("{s} missing: {a}"));
         assert!(at("colorchannelmixer=rr=1.0600") < at("curves=interp=pchip") && at("curves=") < at("split[rwblur") && at("split[rwblur") < at("deshake"), "{a}");
-        // From a frame before the box (a 24 fps one: the rate isn't known here) to 2 ms after it.
-        assert!(a.contains("enable='between(t,0.9588,2.002)'"), "{a}");
+        // Its frames' times and rate unknown here: from two 24 fps frames before the box to 2 ms after it.
+        assert!(a.contains("enable='between(t,0.9172,2.002)'"), "{a}");
         // The voice tools come before the level, the fades and the leveller.
         let v = Edits { gain_db: -2.0, loudness: Some(-16.0), audio: Audio::voice(), ..Default::default() };
         let a = arguments(Path::new("in.mp4"), Path::new("o.mp4"), &v, &p, &[]).unwrap().join(" ");
