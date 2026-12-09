@@ -955,6 +955,8 @@ export async function recycleFilms(films: LibFilm[]) {
   }
   const shown = ask.films;
   const one = shown.length === 1;
+  /** Keep the rest was pressed: a later word to close the film open here is not acted on. */
+  let kept = false;
   const names = shown.slice(0, 4).map((f) => `"${f.name}"`).join(", ") + (shown.length > 4 ? ` and ${shown.length - 4} more` : "");
   setConfirm({
     title: one ? `Delete "${shown[0].name}"?` : `Delete ${shown.length} films?`,
@@ -973,7 +975,10 @@ export async function recycleFilms(films: LibFilm[]) {
           label: "Keep the rest",
           note: "They go one at a time. Keep the rest stops before the next film: the one being moved finishes, and the films after it stay in the Library.",
           stopping: "Stopping before the next film. The one being moved finishes first.",
-          run: () => void studio.recycleCancel(ask.token).catch(() => {}),
+          run: () => {
+            kept = true;
+            void studio.recycleCancel(ask.token).catch(() => {});
+          },
         },
     run: async () => {
       // The film open here goes in its turn: the delete asks for it to be closed when it gets to it, and moves it once
@@ -983,7 +988,8 @@ export async function recycleFilms(films: LibFilm[]) {
       const off = open
         ? await studio
             .onRecycleClosing((e) => {
-              if (e.token !== ask.token) return;
+              // Asked to close it after Keep the rest was pressed: the delete stops before this film, so it stays open.
+              if (e.token !== ask.token || kept) return;
               letFilmGo();
               void studio.recycleClosed(ask.token).catch(() => {});
             })

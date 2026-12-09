@@ -7,7 +7,8 @@
 // - A single film's delete keeps Keep it locked while the film moves: there is no next film to stop before.
 // - A delete of several films nobody stops moves them all.
 // - The film open here is closed only when the delete gets to it (0.8.2): Keep the rest before it leaves it open,
-//   and it stays open while the films before it move, then goes in its turn.
+//   and it stays open while the films before it move, then goes in its turn. Keep the rest pressed while the delete
+//   waits for it to close ends the wait at once, and the word to close it, if it comes after, leaves it open.
 // Esc and the dialog's × never stop a running delete.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -99,6 +100,27 @@ async function openLast(back = 1) {
   assert((await backTo()) === name, `the title bar says Back to ${JSON.stringify(await backTo())}, not ${name}`);
   return name;
 }
+/**
+ * Holds the page's copy of the delete's word to close the film open here, as a close still on its way does: every
+ * event reaches the page through __TAURI_INTERNALS__.callbacks (the installed app's and the preview's alike), so its
+ * get hands back a stand-in that keeps the word until letGo(). Nothing else is held.
+ */
+const holdCloseWord = () =>
+  page.evaluate(() => {
+    const map = window.__TAURI_INTERNALS__.callbacks;
+    window.__rwHeld = [];
+    map.get = function (id) {
+      const cb = Map.prototype.get.call(this, id);
+      return cb && ((data) => (data?.event === "library-recycle-closing" ? window.__rwHeld.push(() => cb(data)) : cb(data)));
+    };
+  });
+const heldWords = () => page.evaluate(() => window.__rwHeld?.length ?? 0);
+/** Hands over the held words and stops holding. */
+const letGo = () =>
+  page.evaluate(() => {
+    delete window.__TAURI_INTERNALS__.callbacks.get;
+    for (const f of (window.__rwHeld ?? []).splice(0)) f();
+  });
 /** Waits until the dialog has gone and the Library has been read again. */
 async function settled() {
   await dialog.waitFor({ state: "detached", timeout: 15000 });
@@ -238,24 +260,29 @@ await check("when the film open here can't be closed in its turn, the delete sto
   }
 });
 
-await check("Keep the rest, pressed while the delete waits for the film open here to close, stops at once and keeps it", async () => {
+await check("Keep the rest, pressed while the delete waits for the film open here to close, stops at once and keeps it open, even when the word to close it comes after", async () => {
   await hold(300);
-  // The app isn't asked to close the film, so the delete waits for it until Keep the rest.
-  await page.evaluate(() => window.__rwPreview.recycleUnanswered(8000));
+  // The word to close the film is held, so the delete waits for it (10 s at most) until Keep the rest.
+  await holdCloseWord();
   try {
     const open = await openLast();
     const picked = await deleteLast(2);
     assert(picked[1] === open, `the second film picked is ${picked[1]}, not the open ${open}`);
     await move.click();
-    await page.waitForFunction(() => /Keep the rest/.test(document.querySelector("[data-confirm-keep]")?.textContent ?? ""), null, { timeout: 2000 });
-    // The first film takes 300 ms; then the delete waits on the open film.
-    await page.waitForTimeout(900);
+    await page.waitForFunction(() => (window.__rwHeld?.length ?? 0) > 0, null, { timeout: 5000 });
+    assert((await backTo()) === open, `${open} closed before the word to close it reached the page`);
+    await page.waitForTimeout(300);
     const pressed = Date.now();
     await keep.click();
     await dialog.waitFor({ state: "detached", timeout: 15000 });
     const took = Date.now() - pressed;
+    // The word comes now, after the delete stopped: the film stays open.
+    const late = await heldWords();
+    await letGo();
     await page.waitForTimeout(400);
     assert(took < 4000, `the delete went on ${took} ms after Keep the rest`);
+    assert(late === 1, `${late} words to close the film were held`);
+    assert((await backTo()) === open, `the word to close ${open}, coming after Keep the rest, closed it (the title bar says Back to ${JSON.stringify(await backTo())})`);
     const told = (await notice()).trim();
     assert(
       told === "Delete stopped. 1 of 2 films went to the Recycle Bin. The other one stays in the Library. You can put them back from the Recycle Bin until it is emptied.",
@@ -263,9 +290,9 @@ await check("Keep the rest, pressed while the delete waits for the film open her
     );
     const now = await names();
     assert(!now.includes(picked[0]) && now.includes(open), `${picked[0]} should have gone and ${open} stayed: the Library shows ${now.join(", ")}`);
-    return `${picked[0]} went; Keep the rest ended the wait ${took} ms later and ${open} stayed`;
+    return `${picked[0]} went; Keep the rest ended the wait ${took} ms later and ${open} stayed, still open after the late word`;
   } finally {
-    await page.evaluate(() => window.__rwPreview.recycleUnanswered(0));
+    await letGo();
   }
 });
 
