@@ -12,6 +12,8 @@
 //   - make a 30 s test clip with ffmpeg (a moving test picture with a 440 Hz tone);
 //   - File > New film > Just make the folder, twice ("realtest-082-<time>-a" and "-b"); the one the Library lists
 //     second is opened from the Library, the clip dropped on its Assets dock, picked in the Scenes dock and played;
+//     Play is pressed straight after the pick, inside the app's own 0.3 s start of it, and the clip has to keep
+//     playing (0.8.2's start toggled the player, so that Play stopped a few frames in; fixed in 0.8.3);
 //   - with the clip playing, Ctrl+L to the Library, both films picked and deleted: the dialog names the other film
 //     first and the open one second, so the open one is closed only when its turn comes, right before it moves.
 //     Both folders leave the Library for the Windows Recycle Bin (its own list names them, deleted from the
@@ -225,7 +227,7 @@ async function dropOnBin(m) {
     });
 }
 
-/** Puts the dropped clip in the player from the Scenes dock (its work files), as a person does. */
+/** Puts the dropped clip in the player from the Scenes dock (its work files), as a person does. Returns when the pick landed. */
 async function pickInScenes(rel) {
   await dock("Scenes", '[data-dock="scenes"]');
   const row = () => page.locator(`[data-dock="scenes"] ${tipped(".sclip", "^=", `${rel} `)}`).first();
@@ -240,14 +242,33 @@ async function pickInScenes(rel) {
   }
   await row().click();
   await page.waitForFunction((s) => !!document.querySelector(s), `[data-dock="scenes"] ${tipped(".sclip.on", "^=", `${rel} `)}`, { timeout: 10000 });
+  return Date.now();
 }
 
-/** Presses the player's Play and waits until the clip plays: its time moves on by half a second. */
-async function playClip() {
-  await playerReady();
+/** The app's own start of a clip picked in the Scenes dock comes this long after the pick (studio/SessionClips.tsx). */
+const PICK_START_MS = 300;
+/**
+ * Presses the player's Play and waits until the clip plays: its time moves on by half a second. Given when a clip
+ * was just picked in the Scenes dock (`pickedAt`), Play is pressed straight away, inside the app's own start of the
+ * pick, as a person who picks and presses Play does: 0.8.2's start toggled the player, so that Play stopped a few
+ * frames in (0.8.3 fixes it). Returns where the clip is, and how long after the pick Play was pressed.
+ */
+async function playClip(pickedAt = 0) {
   const btn = page.locator("button.playb");
-  await btn.waitFor({ timeout: 10000 });
-  if ((await btn.getAttribute("aria-label")) === "Play") await btn.click();
+  let pressMs = null;
+  if (pickedAt) {
+    await btn.waitFor({ timeout: 10000 });
+    const label = await btn.getAttribute("aria-label");
+    assert(label === "Play", `the clip was already playing ${Date.now() - pickedAt} ms after the pick, before Play could be pressed, so this run can't show that Play straight after a pick keeps playing`);
+    await btn.click();
+    pressMs = Date.now() - pickedAt;
+    assert(pressMs < PICK_START_MS, `Play was pressed ${pressMs} ms after the pick, after the app's own start at ${PICK_START_MS} ms, so this run can't show that Play straight after a pick keeps playing`);
+    await playerReady();
+  } else {
+    await playerReady();
+    await btn.waitFor({ timeout: 10000 });
+    if ((await btn.getAttribute("aria-label")) === "Play") await btn.click();
+  }
   const from = await page.evaluate(() => document.querySelector(".stage video, video")?.currentTime ?? 0);
   await page
     .waitForFunction((t0) => {
@@ -259,9 +280,9 @@ async function playClip() {
         const v = document.querySelector(".stage video, video");
         return v ? `${v.paused ? "paused" : "playing"} at ${v.currentTime.toFixed(2)} s` : "no video";
       });
-      throw new Error(`the clip doesn't play after Play: the player's video is ${at}`);
+      throw new Error(`the clip doesn't play after Play${pressMs === null ? "" : ` pressed ${pressMs} ms after the pick`}: the player's video is ${at}`);
     });
-  return page.evaluate(() => document.querySelector(".stage video, video").currentTime);
+  return { at: await page.evaluate(() => document.querySelector(".stage video, video").currentTime), pressMs };
 }
 
 /* --- the Library */
@@ -485,11 +506,10 @@ async function openAndPlay(second) {
     const asset = (await invoke("assets_index", { path: f.path })).assets.find((a) => a.file.endsWith(CLIP.name));
     assert(asset, `${second}'s asset index has no ${CLIP.name}`);
     assert(fs.existsSync(path.join(f.path, asset.file)), `${asset.file} is not in ${f.path}`);
-    await pickInScenes(asset.file);
-    const at = await playClip();
-    return `${asset.file} playing in ${second}, at ${at.toFixed(1)} s`;
+    const { at, pressMs } = await playClip(await pickInScenes(asset.file));
+    return `${asset.file} playing in ${second}, at ${at.toFixed(1)} s (Play pressed ${pressMs} ms after the pick)`;
   }
-  const at = await playClip();
+  const { at } = await playClip();
   return `the bin lists ${CLIP.name} (the preview's mock); the preview's own clip playing in ${second}, at ${at.toFixed(1)} s`;
 }
 
