@@ -340,6 +340,70 @@ fn render_puts_a_boxed_clip_in_its_box() {
     assert!(f.contains("pad=320:180:240+(80-iw)/2:0+(45-ih)/2"), "{f}");
 }
 
+/// A 1920 x 1080 edit with the camera boxed at (1400, 760, 480 x 270), in the edit's pixels.
+fn boxed_wide() -> Timeline {
+    let mut t = boxed_edit(true);
+    (t.width, t.height) = (1920, 1080);
+    if let Item::Clip(c) = &mut t.tracks[1].items[0] {
+        for (k, v) in [("x", 1400.0), ("y", 760.0), ("w", 480.0), ("h", 270.0)] {
+            c.extra.insert(k.into(), serde_json::json!(v));
+        }
+    }
+    crate::timeline::validate(&t).unwrap();
+    t
+}
+
+/// The player shows a preview, which is 960 pixels wide: a 1920 x 1080 edit is previewed at
+/// half its size, and the camera's box with it, (1400, 760, 480 x 270) to (700, 380, 240 x 135).
+/// The final keeps the edit's own pixels.
+#[test]
+fn a_previews_box_is_scaled_to_the_previews_size() {
+    use crate::timeline::render::{self, Fonts, Quality};
+    let dir = tempfile::tempdir().unwrap();
+    let media: HashMap<String, Media> = ["assets/red.mp4", "assets/blue.mp4"]
+        .iter()
+        .map(|s| (s.to_string(), Media { seconds: 1.0, width: 1920, height: 1080, fps: Some(30.0), video: true, pix_fmt: Some("yuv420p".into()), ..Media::default() }))
+        .collect();
+    let fonts = Fonts { regular: None, semibold: None, bold: None };
+    let graph = |q| render::video(dir.path(), &boxed_wide(), q, crate::finish::Format::H264, &media, &fonts, dir.path(), (0, i64::MAX)).unwrap().filter;
+    let f = graph(Quality::Preview);
+    assert!(f.contains("scale=240:135:force_original_aspect_ratio=decrease"), "{f}");
+    assert!(f.contains("pad=960:540:700+(240-iw)/2:380+(135-ih)/2:color=black@0"), "{f}");
+    assert!(f.contains("scale=960:540:force_original_aspect_ratio=decrease") && f.contains("pad=960:540:(ow-iw)/2:(oh-ih)/2:color=black@0"), "the screen under it fills the preview: {f}");
+    let f = graph(Quality::Final);
+    assert!(f.contains("scale=480:270:force_original_aspect_ratio=decrease") && f.contains("pad=1920:1080:1400+(480-iw)/2:760+(270-ih)/2:color=black@0"), "{f}");
+}
+
+/// A real preview render (RW_FFMPEG) of that edit, as the player shows it: the scaled box's middle
+/// is blue, and red just left of it, just above it and in the top left.
+#[test]
+#[ignore = "needs RW_FFMPEG"]
+fn real_a_preview_shows_the_boxed_clip_in_its_scaled_box() {
+    use crate::timeline::render::{self, Quality};
+    let ffmpeg = PathBuf::from(std::env::var("RW_FFMPEG").expect("RW_FFMPEG names an ffmpeg.exe"));
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    std::fs::create_dir_all(film.join("assets")).unwrap();
+    for (name, color) in [("red", "red"), ("blue", "blue")] {
+        let ok = crate::finish::command(&ffmpeg).args(["-v", "error", "-y", "-f", "lavfi", "-i", &format!("color=c={color}:s=1920x1080:r=30:d=1"), "-c:v", "libx264", "-pix_fmt", "yuv420p"]).arg(film.join(format!("assets/{name}.mp4"))).status().unwrap();
+        assert!(ok.success());
+    }
+    let rel = render::render(&ffmpeg, film, &boxed_wide(), Quality::Preview, crate::finish::Format::H264, |_| {}).unwrap();
+    let size = crate::timeline::probe(&ffmpeg, &film.join(&rel)).map(|m| (m.width, m.height));
+    assert_eq!(size, Some((960, 540)), "{rel}");
+    let color = |x: u32, y: u32, w: u32, h: u32| -> [u8; 3] {
+        let vf = format!("select=eq(n\\,10),crop={w}:{h}:{x}:{y},scale=1:1:flags=area,format=rgb24");
+        let out = crate::finish::command(&ffmpeg).args(["-v", "error", "-i"]).arg(film.join(&rel)).args(["-vf", &vf, "-frames:v", "1", "-f", "rawvideo", "pipe:1"]).output().unwrap();
+        [out.stdout[0], out.stdout[1], out.stdout[2]]
+    };
+    let blue = |c: [u8; 3]| c[2] > 180 && c[0] < 60;
+    let red = |c: [u8; 3]| c[0] > 180 && c[2] < 60;
+    assert!(blue(color(720, 400, 200, 95)), "inside the box: {:?}", color(720, 400, 200, 95));
+    assert!(red(color(560, 400, 120, 95)), "just left of the box: {:?}", color(560, 400, 120, 95));
+    assert!(red(color(720, 290, 200, 70)), "just above the box: {:?}", color(720, 290, 200, 70));
+    assert!(red(color(20, 20, 200, 120)), "top left: {:?}", color(20, 20, 200, 120));
+}
+
 /// A real render (RW_FFMPEG): a blue camera boxed at (200, 100, 80 x 45) over a red screen; the
 /// box's middle is blue, the rest of the frame red.
 #[test]
