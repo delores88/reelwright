@@ -137,7 +137,7 @@ pub fn explain(r: &Value) -> Verdict {
     };
 
     let rendering = match chosen {
-        Some(a) if a["software"] != true => format!("Rendering uses the {gpu_name} ({:.1} GiB). Recommended quality: {quality}.", gib(if nvidia.is_some() { &nvidia.unwrap()["total_memory_bytes"] } else { &a["dedicated_memory_bytes"] })),
+        Some(a) if a["software"] != true => format!("Rendering uses the {gpu_name} ({:.1} GiB). Recommended quality: {quality}.", gib(if let Some(n) = nvidia { &n["total_memory_bytes"] } else { &a["dedicated_memory_bytes"] })),
         _ => format!("Rendering uses the processor, which is slow for 3D. Recommended quality: {quality}."),
     };
     let headline = match code.as_str() {
