@@ -798,7 +798,7 @@ const KNOWN = {
     "The exports are read back to the frame by the official OpenTimelineIO readers (OTIO, Premiere XML and EDL at 23.976, 25 and 29.97 fps; FCPXML at 25), but haven't been opened in DaVinci Resolve, Final Cut Pro or Premiere Pro themselves yet. The Premiere XML leaves out titles and pictures, and the EDL carries one video track.",
     "An EDL is always written in non-drop-frame timecode, so a clip from a drop-frame camera (29.97 or 59.94) lands on the right frame, but its source timecode reads differently from the camera's.",
     "Titles in a rendered edit are drawn by ffmpeg, so their box and bar can differ slightly from the timeline's own drawing.",
-    "A 4K HEVC 10-bit final needs about 6-7 GB of free memory, most of it the encoder's.",
+    "A 4K final's encoder takes most of the memory it needs: about 4.5 GB for HEVC 10-bit, and more for 10-bit H.264 on a PC with many cores (about 11 GB on 32). The edit itself stays under 2 GB however many clips it has.",
     "Word times come from Windows' own speech recognizer, so a cut can land a little before or after a word. The recognizer may not write \"um\" or \"uh\" at all, so Remove filler words can find few on real footage.",
     "The Transcript dock has words for footage you added to the film, not for shots Reelwright rendered itself.",
     "Camera RAW (BRAW, R3D, ARRIRAW) isn't supported yet: export ProRes or DNxHR from your camera's software first.",
