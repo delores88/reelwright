@@ -436,7 +436,7 @@ fn render_builds_a_window_graph_and_the_sound_graph() {
     assert!(one.filter.contains("atempo=2,aresample=48000"), "{}", one.filter);
     assert_eq!(one.outputs.iter().map(|(_, at)| *at).collect::<Vec<_>>(), [0, 216216, 640640, 0]);
     for (label, _) in &one.outputs {
-        assert!(one.filter.contains(&format!("aformat=sample_fmts=fltp[{label}]")), "{label}: {}", one.filter);
+        assert!(one.filter.contains(&format!("aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[{label}]")), "{label}: {}", one.filter);
     }
     let a = render::sound_arguments(Path::new("s0.txt"), &[("a1", Path::new("c0.f32")), ("a2", Path::new("c1.f32"))]).join(" ");
     assert_eq!(a, "-hide_banner -y -nostats -loglevel error -/filter_complex s0.txt -map [a1] -c:a pcm_f32le -f f32le c0.f32 -map [a2] -c:a pcm_f32le -f f32le c1.f32");
@@ -1367,9 +1367,9 @@ mod real {
     /// `n` audio clips of 12 frames on A1 from a 48 kHz noise, every 5th dissolving over 3 frames
     /// into the one before, every 7th at double speed, every 11th at -6 dB, every 13th levelled
     /// to -16 LUFS; under them on A2 a 44.1 kHz noise in clips of 20 s; then a second of silence
-    /// and a last clip of 15 frames. Where the last clip starts, in frames.
-    fn sound_edit(n: usize) -> (Timeline, i64) {
-        let mut t = Timeline { fps: 30.0, width: 320, height: 180, ..Timeline::default() };
+    /// and a last clip of 15 frames, at `rate` Hz. Where the last clip starts, in frames.
+    fn sound_edit(n: usize, rate: u32) -> (Timeline, i64) {
+        let mut t = Timeline { fps: 30.0, width: 320, height: 180, sample_rate: rate, ..Timeline::default() };
         let s = |f: i64| f as f64 / 30.0;
         let (mut a1, mut at) = (Vec::new(), 0i64);
         for k in 0..n {
@@ -1411,7 +1411,8 @@ mod real {
     /// The sound pass in batches makes the mix one ffmpeg with every clip makes, to the sample,
     /// and holds what a batch holds however many clips there are: 150 and 600 audio clips with
     /// crossfades, double speed, a level change, a loudness target and a 44.1 kHz source, against
-    /// one `amix`. A render of it keeps the last clip's sound on its first frame.
+    /// one `amix`, in a 48 kHz edit and a 44.1 kHz one (the loudness filter ends at 48 kHz). A
+    /// render of it keeps the last clip's sound on its first frame.
     #[test]
     #[ignore]
     fn real_render_sound_batches_mix_what_one_ffmpeg_mixes() {
@@ -1422,8 +1423,8 @@ mod real {
         make(&ff, &film.join("assets/music.wav"), &["-f", "lavfi", "-i", "anoisesrc=d=100:c=pink:r=44100:a=0.1:s=5"]);
         let media: HashMap<String, Media> = ["assets/talk.wav", "assets/music.wav"].into_iter().map(|p| (p.to_owned(), crate::timeline::probe(&ff, &film.join(p)).unwrap())).collect();
         let mut batched_peaks = Vec::new();
-        for n in [150, 600] {
-            let (t, _) = sound_edit(n);
+        for (n, rate) in [(150, 48000), (600, 48000), (150, 44100)] {
+            let (t, _) = sound_edit(n, rate);
             let scratch = tempfile::tempdir().unwrap();
             let sc = scratch.path();
             // One ffmpeg with every clip: what the batches must make.
@@ -1456,7 +1457,7 @@ mod real {
             let differ = want.iter().zip(&got).filter(|(a, b)| a != b).count();
             let most = want.iter().zip(&got).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
             println!(
-                "SOUND {n} clips: one ffmpeg {one_peak:.0} MB in {one_took:.1} s; {} batches, at most {peak:.0} MB each, {took:.1} s; {} samples, {differ} differ (most by {most})",
+                "SOUND {n} clips at {rate} Hz: one ffmpeg {one_peak:.0} MB in {one_took:.1} s; {} batches, at most {peak:.0} MB each, {took:.1} s; {} samples, {differ} differ (most by {most})",
                 sound.batches.len(),
                 got.len() / 2
             );
@@ -1469,7 +1470,7 @@ mod real {
         assert!(batched_peaks[1] < batched_peaks[0] * 1.15 + 20.0, "{batched_peaks:?}");
 
         // A render: the last clip's sound starts on its first frame, after a second of silence.
-        let (t, last) = sound_edit(150);
+        let (t, last) = sound_edit(150, 48000);
         let rel = render::render(&ff, film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
         let out = film.join(&rel);
         let p = crate::finish::probe(&ff, &out).unwrap();
