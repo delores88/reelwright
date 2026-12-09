@@ -367,7 +367,7 @@ pub fn list(root: &Path) -> Vec<SetupChat> {
         }
         c.last_ms = c.last_ms.max(c.created_ms);
     }
-    chats.sort_by(|a, b| b.last_ms.cmp(&a.last_ms));
+    chats.sort_by_key(|c| std::cmp::Reverse(c.last_ms));
     chats
 }
 

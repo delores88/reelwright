@@ -146,7 +146,7 @@ pub fn chats(dir: &Path, turns: &[Turn]) -> Vec<Chat> {
             c.title = n.clone();
         }
     }
-    out.sort_by(|a, b| b.last_ms.cmp(&a.last_ms));
+    out.sort_by_key(|c| std::cmp::Reverse(c.last_ms));
     out
 }
 
