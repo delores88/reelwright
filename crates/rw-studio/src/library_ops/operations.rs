@@ -77,7 +77,15 @@ fn meta_object(dir: &Path) -> Result<Value> {
     ensure!(existing.is_object(), "film.json must be an object");
     Ok(existing)
 }
-fn copy_tree(source: &disk::ProjectDir, target: &disk::ProjectDir) -> Result<()> {
+/// Copy a film's folder. `depth` is 0 for the film itself. The film's `.reelwright/originals/`
+/// is left out: its files are second names of the originals in `assets/` (rw_core::originals),
+/// and `rw_core::originals::relink_copy` gives the copy its own afterwards.
+fn copy_tree(source: &disk::ProjectDir, target: &disk::ProjectDir, depth: u32) -> Result<()> {
+    let in_film_state = depth == 1
+        && source
+            .path()
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case(".reelwright"));
     for entry in fs::read_dir(source.path())? {
         let e = entry?;
         let name = e.file_name();
@@ -93,12 +101,15 @@ fn copy_tree(source: &disk::ProjectDir, target: &disk::ProjectDir) -> Result<()>
         {
             continue;
         }
+        if in_film_state && name.eq_ignore_ascii_case("originals") && meta.is_dir() {
+            continue;
+        }
         let to = target.path().join(&name);
         if meta.is_dir() {
             let nested = source.sub(Path::new(&name), false)?;
             fs::create_dir(&to)?;
             let target_child = target.sub(Path::new(&name), false)?;
-            copy_tree(&nested, &target_child)?;
+            copy_tree(&nested, &target_child, depth + 1)?;
         } else {
             let _original = disk::project_regular(&e.path(), false, false, false)?;
             win::copy_new(&e.path(), &to)?;
@@ -136,7 +147,8 @@ fn stage_copy(
         )?
         .for_publish()?;
     let staged_id = win::folder_id(staged.path())?;
-    copy_tree(&source, &staged)?;
+    copy_tree(&source, &staged, 0)?;
+    rw_core::originals::relink_copy(source.path(), staged.path());
     // A source ancestor may also be the chosen destination directory.
     // Release its read-only directory handles before publishing the copy.
     drop(source);
@@ -296,6 +308,54 @@ pub(super) fn apply_indexed(film: &Path, expected_id: &str, action: FilmAction, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (volume, file index, links) of a name.
+    fn file_id(p: &Path) -> (u32, u64, u32) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+        let f = File::open(p).unwrap();
+        let mut i = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: f is live and i is writable.
+        assert_ne!(unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut i) }, 0);
+        (i.dwVolumeSerialNumber, (u64::from(i.nFileIndexHigh) << 32) | u64::from(i.nFileIndexLow), i.nNumberOfLinks)
+    }
+
+    /// A duplicated film's originals are paired in the copy as in the source (rw_core::originals):
+    /// the copy holds one file per original, not a second full copy, and nothing in it reads as
+    /// replaced; an original the source keeps but no longer has stays with the source.
+    #[test]
+    fn a_duplicate_pairs_its_own_originals_without_copying_them_twice() -> Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let film = scratch.path().join("Draft");
+        let (assets, store) = (film.join("assets"), film.join(".reelwright/originals"));
+        fs::create_dir_all(&assets)?;
+        fs::create_dir_all(&store)?;
+        fs::write(film.join("brief.md"), "fixture")?;
+        fs::write(film.join(".reelwright/notes.txt"), "the film's own state")?;
+        fs::write(assets.join("take.wav"), b"the user's take")?;
+        fs::hard_link(assets.join("take.wav"), store.join("take.wav"))?;
+        let mut ro = fs::metadata(assets.join("take.wav"))?.permissions();
+        ro.set_readonly(true);
+        fs::set_permissions(assets.join("take.wav"), ro)?;
+        // Deleted outside the app: only its second name is left.
+        fs::write(store.join("gone.wav"), b"deleted by a chat")?;
+        let id = win::folder_id(&film)?;
+        let copy = apply(&film, &id, FilmAction::Duplicate { project: scratch.path().to_owned(), name: "Copy".into(), short: false })?.unwrap();
+
+        let (asset, kept) = (copy.join("assets/take.wav"), copy.join(".reelwright/originals/take.wav"));
+        assert_eq!(fs::read(&asset)?, b"the user's take");
+        assert!(fs::metadata(&asset)?.permissions().readonly(), "the copy's original is read-only too");
+        let (a, k) = (file_id(&asset), file_id(&kept));
+        assert_eq!((a.0, a.1), (k.0, k.1), "the copy's second name is its own original");
+        assert_eq!(a.2, 2, "one file, two names: no second full copy");
+        assert_ne!(file_id(&assets.join("take.wav")).1, a.1, "the copy is not linked to the source");
+        assert_eq!(file_id(&assets.join("take.wav")).2, 2, "the source's pair is as it was");
+        assert!(!copy.join(".reelwright/originals/gone.wav").exists());
+        assert!(store.join("gone.wav").exists());
+        assert_eq!(fs::read_to_string(copy.join(".reelwright/notes.txt"))?, "the film's own state");
+        Ok(())
+    }
+
     #[test]
     fn linked_media_is_refused_before_a_copy_is_published() -> Result<()> {
         let scratch = tempfile::tempdir()?;

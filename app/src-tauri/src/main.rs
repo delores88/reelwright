@@ -875,6 +875,7 @@ fn main() {
             assets::assets_add_pick,
             assets::assets_add_staged,
             assets::assets_remove,
+            assets::assets_original,
             assets::tray_preferences,
             transcript::transcript_words,
             transcript::transcript_cut,

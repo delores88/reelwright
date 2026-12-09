@@ -58,6 +58,18 @@ pub fn remove_args(film: &Path, file: &str, expected_id: &str, ffmpeg: Option<&P
     Ok(a)
 }
 
+/// `rw assets restore|forget PROJECT --file=assets/NAME [--ffmpeg=EXE]`: put a kept original back,
+/// or let it go (rw_core::originals). Only a file directly inside `assets/`.
+pub fn original_args(action: &str, film: &Path, file: &str, ffmpeg: Option<&Path>) -> Result<Vec<OsString>> {
+    absolute(film)?;
+    if !matches!(action, "restore" | "forget") || !file_ok(file) || file["assets/".len()..].contains('/') {
+        return Err(StudioError::refused("That is not one of this film's originals."));
+    }
+    let mut a = vec![arg("assets"), arg(action), arg(film), flag("file", file)];
+    a.extend(ffmpeg.map(|f| flag("ffmpeg", f)));
+    Ok(a)
+}
+
 fn absolute(p: &Path) -> Result<()> {
     if p.is_absolute() { Ok(()) } else { Err(StudioError::refused("Reelwright needs the whole path to that file.")) }
 }
@@ -100,7 +112,10 @@ fn run(rw: &Path, film: &Path, args: Vec<OsString>, what: &str) -> Result<Value>
     })?;
     let last = String::from_utf8_lossy(&out.stdout).lines().rev().find_map(|l| serde_json::from_str::<Value>(l.trim()).ok()).unwrap_or(Value::Null);
     if out.status.success() && last["ok"] == true {
-        return Ok(with_posters(film, last["index"].clone()));
+        let mut index = with_posters(film, last["index"].clone());
+        // The originals deleted or replaced outside the app, which the bin offers to put back.
+        index["originals"] = if last["originals"].is_array() { last["originals"].clone() } else { serde_json::json!([]) };
+        return Ok(index);
     }
     if out.status.code() == Some(2) {
         // A usage error: this film engine does not know `rw assets` yet.
@@ -132,6 +147,12 @@ fn asset_error(what: &str, message: &str) -> StudioError {
     if m.contains("used by the current composition") || m.contains("last copy") {
         return StudioError::new("assets", "The film still uses this file", "A scene shows or plays it, and it is the only copy.", "Ask the Director to take it out of the film first, then remove it.");
     }
+    if m.contains("keeps no original") {
+        return StudioError::new("assets", "There is no original to put back", "Reelwright no longer keeps that file.", "Look at the bin again.");
+    }
+    if m.contains("still in the film") {
+        return StudioError::new("assets", "That original is still in the film", "Its file in the assets folder is the original.", "Remove it from the bin instead.");
+    }
     if m.contains("changed") && m.contains("hash") || m.contains("expected") && m.contains("id") {
         return StudioError::new("assets", "The file changed on disk", "It is not the file the bin showed, so it was left alone.", "Look at the bin again, then remove it if you still want to.");
     }
@@ -148,6 +169,12 @@ pub fn add(rw: &Path, ffmpeg: Option<&Path>, film: &Path, source: &Path) -> Resu
     run(rw, film, add_args(film, source, ffmpeg)?, "The file could not be added")
 }
 
+/// Put a kept original back in the film's assets (`restore`), or let it go (`forget`).
+pub fn original(rw: &Path, ffmpeg: Option<&Path>, film: &Path, action: &str, file: &str) -> Result<Value> {
+    let what = if action == "restore" { "The original could not be put back" } else { "The original could not be let go" };
+    run(rw, film, original_args(action, film, file, ffmpeg)?, what)
+}
+
 /// Take one indexed file out of the film's assets (checked against the id the bin showed).
 pub fn remove(rw: &Path, ffmpeg: Option<&Path>, film: &Path, file: &str, expected_id: &str) -> Result<Value> {
     run(rw, film, remove_args(film, file, expected_id, ffmpeg)?, "The file could not be removed")
@@ -158,6 +185,17 @@ mod tests {
     use super::*;
 
     const ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn put_back_and_let_go_send_one_original_directly_in_assets() {
+        let film = Path::new(r"C:\Films\Film");
+        assert_eq!(original_args("restore", film, "assets/take.wav", None).unwrap(), vec![arg("assets"), arg("restore"), arg(film), arg("--file=assets/take.wav")]);
+        assert_eq!(original_args("forget", film, "assets/a b.mov", None).unwrap()[3], arg("--file=assets/a b.mov"));
+        for bad in ["assets/shop/take.wav", "assets/../script.json", "script.json", "assets/"] {
+            assert!(original_args("restore", film, bad, None).is_err(), "{bad}");
+        }
+        assert!(original_args("remove", film, "assets/take.wav", None).is_err());
+    }
 
     #[test]
     fn index_and_add_send_the_film_the_source_and_ffmpeg() {

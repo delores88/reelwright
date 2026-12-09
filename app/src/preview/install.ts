@@ -556,6 +556,8 @@ export function installPreview() {
     soundCalls: () => snd.previewSoundCalls(),
     /** Every Director text sent (with its preamble) and every tray and asset call (preview/tray.ts). */
     tray: () => trayp.previewTray(),
+    /** A chat deletes an original in assets/, or writes another file in its place (rw_core::originals). */
+    outsideChange: (path: string, file: string, how: "deleted" | "changed") => trayp.outsideChange(path, file, how),
     /** Every timeline and transcript call with its answer, and the edit as it is now (preview/transcript.ts). */
     transcript: (path?: string) => txp.previewTranscript(path),
     /** The chat saves the edit behind the window's back. */

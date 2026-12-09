@@ -1,5 +1,5 @@
 //! The asset bin and the tool tray (0.3), over `rw_studio::assets`
-//! (`rw assets index|add|remove`) and `rw_studio::tray` (standing
+//! (`rw assets index|add|remove|restore|forget`) and `rw_studio::tray` (standing
 //! preferences per Library). Films are checked by `intake::film_dir` before
 //! anything runs. A picked file comes from the Windows picker opened here; a
 //! dropped file only from its copy in the app's inbox (`attachment_stage`),
@@ -107,6 +107,25 @@ pub async fn assets_remove(app: tauri::AppHandle, path: String, file: String, ex
     blocking(move || {
         let dir = intake::film_dir(&root, &path)?;
         assets::remove(&tools::find(&places, "rw")?, ffmpeg(&places).as_deref(), &dir, &file, &expected_id)
+    })
+    .await
+}
+
+/// Put back an original the chat (or anything outside the app) deleted or replaced in the film's
+/// assets, or let it go and free its space: `action` is "restore" or "forget" (rw_core::originals).
+#[tauri::command]
+pub async fn assets_original(app: tauri::AppHandle, path: String, file: String, action: String) -> StudioResult<Value> {
+    let _permit = ADMISSION.enter(work::EDIT)?;
+    let root = library_root(&app)?;
+    let places = places(&app);
+    blocking(move || {
+        let dir = intake::film_dir(&root, &path)?;
+        let ff = ffmpeg(&places);
+        let index = assets::original(&tools::find(&places, "rw")?, ff.as_deref(), &dir, &action, &file)?;
+        if action == "restore" {
+            warm_previews(&app, ff, &dir, &index);
+        }
+        Ok(index)
     })
     .await
 }
