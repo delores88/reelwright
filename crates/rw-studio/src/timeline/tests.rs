@@ -845,6 +845,40 @@ fn the_card_takes_previews_and_asked_for_4_2_0_finals() {
     assert!(args(&h264, Quality::Final, false).contains("-c:v libx264 -preset medium -crf 16"));
 }
 
+/// The sound's batches close at 32 clips or about 1 GB of raw sound (32-bit float stereo, saved
+/// in the scratch folder before it is added in), whichever comes first, and keep the clips in
+/// order: four 2-hour clips are four batches; 40 short ones are 32 and 8; short clips around a
+/// 2-hour one and three of 20 minutes (460.8 MB each at 48 kHz: two fit) split at each.
+#[test]
+fn sound_batches_close_at_32_clips_or_a_gigabyte() {
+    let scratch = tempfile::tempdir().unwrap();
+    let film = Path::new("C:/films/demo");
+    let edit = |lengths: &[f64]| {
+        let mut t = Timeline { fps: 30.0, ..Timeline::default() };
+        let mut at = 0.0;
+        t.tracks[1].items = lengths
+            .iter()
+            .enumerate()
+            .map(|(k, len)| {
+                let c = Clip { id: format!("s{k}"), source: "assets/music.wav".into(), src_in: 0.0, out: *len, at, speed: 1.0, volume_db: 0.0, muted: false, link: None, transition_in: None, effects: Map::new(), extra: Map::new() };
+                at += len;
+                Item::Clip(c)
+            })
+            .collect();
+        validate(&t).unwrap();
+        let b = render::sound_batches(film, &t, &media(), scratch.path()).unwrap();
+        // Every clip once, in the edit's order.
+        let starts: Vec<i64> = b.batches.iter().flat_map(|b| b.outputs.iter().map(|(_, at)| *at)).collect();
+        assert!(starts.len() == lengths.len() && starts.windows(2).all(|w| w[0] < w[1]), "{starts:?}");
+        b.batches.iter().map(|b| b.outputs.len()).collect::<Vec<_>>()
+    };
+    let (short, two_hours, twenty_minutes) = (2.0, 7200.0, 1200.0);
+    assert_eq!(edit(&[two_hours; 4]), [1, 1, 1, 1]);
+    assert_eq!(edit(&[short; 40]), [32, 8]);
+    let mixed: Vec<f64> = [vec![short; 5], vec![two_hours], vec![twenty_minutes; 3], vec![short; 5]].concat();
+    assert_eq!(edit(&mixed), [5, 1, 2, 6]);
+}
+
 #[test]
 fn render_builds_a_window_graph_and_the_sound_graph() {
     let scratch = tempfile::tempdir().unwrap();
