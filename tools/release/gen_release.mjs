@@ -872,7 +872,7 @@ const KNOWN = {
     "Keep the rest stops a delete of several films only between films: the film being moved always finishes. A single film's delete can't be stopped once it starts.",
     "An earlier edit Reelwright couldn't keep with the edit's earlier versions (Windows didn't let it write there) is held only while Reelwright is open: Undo goes back to it until you close Reelwright, and the Edit dock says so.",
     "One message runs at a time: a message in another chat waits until the running one finishes.",
-    "A film you put back from the Recycle Bin doesn't show in the Library again: Windows returns it to a hidden folder in the Library's folder whose name starts .rw-recycle-, and Reelwright doesn't move it back yet. The film is whole there; move its folder up into the Library's folder and it shows again. A fix is coming in 0.8.3.",
+    "A film you put back from the Recycle Bin doesn't come back to the Library, and Windows may refuse to open its folder: Windows returns it to the hidden .rw-recycle- folder Reelwright deleted it from, and that folder passes on no access rights. Nothing in the film is lost. Leave it where it is: 0.8.3 moves it back into the Library and gives it its normal access rights by itself.",
     "If the chat rewrites a clip's settings and leaves out the list of values you set by hand, Reelwright reads that as the chat taking those values over, so they change to what the chat wrote or back to their defaults. The chat normally keeps the list. A fix is coming in 0.8.3: leaving the list out will change nothing.",
     "Picking a clip in the Scenes dock starts it playing a moment later; pressing Play or Space in that moment, or double-clicking the clip, stops it again. Press Play once more. A fix is coming in 0.8.3.",
   ],
