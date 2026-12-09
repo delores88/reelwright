@@ -70,6 +70,9 @@ function setCurrent(tl: Timeline | null) {
   setVersion((v) => v + 1);
   // Items that are gone leave the selection; the rest of it stays.
   if (tl) {
+    // An edit made shorter (the chat, Undo, a change by hand) takes the playhead back to its new end.
+    const end = ops.total(tl);
+    if (ph() > end) setPh(end);
     const ids = ops.allIds(tl);
     setSel((s) => (s.every((id) => ids.has(id)) ? s : s.filter((id) => ids.has(id))));
   } else setSel([]);

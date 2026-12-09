@@ -379,13 +379,19 @@ await check("Remove behind a long read says Removing… until it's done, and Kee
     await row.locator(`button:is([data-tip="Remove from the film's assets"], [title="Remove from the film's assets"])`).click();
     const keep = page.getByRole("button", { name: "Keep it", exact: true });
     await keep.waitFor({ timeout: 3000 });
+    const close = page.locator('[role="dialog"] .dt button[aria-label="Close (Esc)"]');
+    assert(!(await close.isDisabled()), "the dialog's × can't be pressed before Remove is");
     await page.getByRole("button", { name: "Remove", exact: true }).click();
     const removing = page.getByRole("button", { name: "Removing…", exact: true });
     await removing.waitFor({ timeout: 1000 });
     assert(await keep.isDisabled(), "Keep it can still be pressed while the remove waits its turn");
+    assert(await close.isDisabled(), "the dialog's × still looks like it can be pressed while the remove waits its turn");
+    const dim = Number(await close.evaluate((el) => getComputedStyle(el).opacity));
+    assert(dim < 0.6, `the dialog's × is drawn at opacity ${dim} while it can't be pressed`);
     await page.screenshot({ path: join(SHOTS, `assets-removing-${THEME}.png`) });
     // Neither Keep it nor Esc closes the dialog while the remove is going ahead.
     await keep.click({ force: true, timeout: 1000 }).catch(() => {});
+    await close.click({ force: true, timeout: 1000 }).catch(() => {});
     await page.keyboard.press("Escape");
     assert(await removing.count(), "the dialog closed while the remove still waited its turn");
     assert((await binNames()).includes("held.png"), "held.png left the bin before its remove ran");
@@ -395,7 +401,7 @@ await check("Remove behind a long read says Removing… until it's done, and Kee
     const order = after.calls.slice(before.calls.length).filter((c) => c.cmd.startsWith("assets_")).map((c) => c.cmd);
     assert(order.join(" > ") === "assets_index > assets_remove", `the calls: ${order.join(" > ")}`);
     assert(after.refusedBusy === before.refusedBusy, `${after.refusedBusy - before.refusedBusy} call(s) found the film held`);
-    return `"Removing…" with Keep it off while the read held the film; then the dialog closed and held.png left the bin; calls ${order.join(" > ")}`;
+    return `"Removing…" with Keep it and the × off (× at opacity ${dim}) while the read held the film; then the dialog closed and held.png left the bin; calls ${order.join(" > ")}`;
   } finally {
     await page.evaluate(() => window.__rwPreview.assetLock({ holdReadMs: 0 }));
   }

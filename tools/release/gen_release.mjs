@@ -813,6 +813,8 @@ const NEWS = {
     "Fixed: on the Edit timeline, a trimmed clip whose in point fell partway through a frame started on the next frame. It now starts on the frame you see at the in point.",
     "Fixed: Render could show a clip's next frame one frame early where it splits a long edit into parts to save memory. The parts now join without changing a frame.",
     "Fixed: in Finish, a save from an In partway through a frame (where Set In at the playhead usually puts it) left out the frame you saw and ran a frame ahead from there. It now starts on the frame on screen at In, whether you or the chat set it, stabilized or not.",
+    "Fixed: when the edit got shorter (the chat rewrote it, or Undo) while you were scrolled or playing past its new end, the Edit timeline stayed out past the clips and looked empty. The view now comes back to the edit's end, and while the preview plays it follows the playhead only as far as the edit goes. The playhead and clock stop at the new end, even while an older, longer preview plays on, and a marker left past the end can still be scrolled to.",
+    "Fixed: a file dropped on the Assets dock or the chat while Reelwright was reading the film's asset list (as it does when the Assets dock opens and when a chat turn ends) could be left out, with only a notice that went after a few seconds. It's now added as soon as that read ends. If something else is working on the film, such as a make or the writer, the Assets dock keeps saying \"Not added yet … drop it again\" about that file until it's added.",
   ],
 };
 // Known issues in a release, in its notes' own words. A version without an entry lists only the standing ones.
