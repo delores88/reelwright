@@ -782,6 +782,8 @@ export interface Confirm {
   text: string;
   detail?: string;
   ok: string;
+  /** What the affirmative button says while `run` is going ("Removing…"); "Working…" when not given. */
+  working?: string;
   run: () => Promise<void>;
   /** Called when the confirmation is dismissed without the affirmative button. */
   cancel?: () => void;
