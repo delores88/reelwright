@@ -119,7 +119,7 @@ fn refuses_overlaps_outside_a_transition_and_bad_values() {
 fn saves_with_revisions_versions_and_undo() {
     let dir = tempfile::tempdir().unwrap();
     let film = dir.path();
-    assert_eq!(load(film).unwrap(), Opened { timeline: None, revision: String::new(), can_undo: false });
+    assert_eq!(load(film).unwrap(), Opened { timeline: None, revision: String::new(), can_undo: false, not_kept: None });
     let mut t = parse(SAMPLE.as_bytes()).unwrap();
     // A film with no edit saves over "".
     let r1 = save(film, &t, "").unwrap().revision;
@@ -212,6 +212,132 @@ fn undo_answers_with_what_it_took_back() {
     assert_eq!(u.revision, second.revision);
     assert_eq!(u.took_back, None);
     assert_eq!(u.took_back_revision, revision_of(b"{ torn"));
+}
+
+/// For a test: Windows refuses new files in `dir` (a deny rule for everyone) until this is dropped.
+#[cfg(windows)]
+struct NoNewFiles(std::path::PathBuf);
+
+#[cfg(windows)]
+impl NoNewFiles {
+    fn on(dir: &Path) -> Self {
+        let out = std::process::Command::new("icacls").arg(dir).args(["/deny", "*S-1-1-0:(WD)"]).output().unwrap();
+        assert!(out.status.success(), "icacls: {}", String::from_utf8_lossy(&out.stdout));
+        let guard = NoNewFiles(dir.to_path_buf());
+        assert!(std::fs::write(dir.join("probe"), b"").is_err(), "Windows still lets a file be made in {}", dir.display());
+        guard
+    }
+}
+
+#[cfg(windows)]
+impl Drop for NoNewFiles {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("icacls").arg(&self.0).args(["/remove:d", "*S-1-1-0"]).output();
+    }
+}
+
+#[cfg(windows)]
+const NOT_KEPT_BEFORE_CHAT: &str =
+    "Your edit from before the chat's change couldn't be kept in edit\\.versions: Windows did not allow it. Undo still goes back to it until you close Reelwright.";
+
+/// pp-082-kept-before-chat (0.8.2): the edit as it was before the chat's change can't be kept as a
+/// version (Windows refuses new files in edit\.versions). Reading the edit says so, and Undo still
+/// goes back to it: to your own last change, not past it to the one before (before 0.8.2 nothing
+/// said so, and Undo put back the one before).
+#[cfg(windows)]
+#[test]
+fn an_edit_before_the_chats_change_that_cant_be_kept_is_said_and_undo_still_goes_back_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let mut t = parse(SAMPLE.as_bytes()).unwrap();
+    let first = save(film, &t, "").unwrap();
+    t.markers[0].name = "Mine".into();
+    let mine = save(film, &t, &first.revision).unwrap();
+    assert_eq!(versions(film).len(), 1);
+    let mut chat = t.clone();
+    chat.markers[0].name = "The chat's".into();
+    let blocked = NoNewFiles::on(&versions_dir(film));
+    std::fs::write(file(film), to_bytes(&chat).unwrap()).unwrap();
+    let opened = load(film).unwrap();
+    assert_eq!(opened.timeline.as_ref(), Some(&chat));
+    assert_eq!(opened.not_kept.as_deref(), Some(NOT_KEPT_BEFORE_CHAT), "reading the edit didn't say the edit before the chat's change wasn't kept");
+    assert!(opened.can_undo);
+    assert_eq!(versions(film).len(), 1, "a version was kept after all");
+    let u = undo(film).unwrap();
+    assert_eq!(u.revision, mine.revision, "Undo went past your own last change");
+    assert_eq!(u.took_back.as_ref(), Some(&chat));
+    assert!(u.can_undo);
+    let u = undo(film).unwrap();
+    assert_eq!(u.revision, first.revision);
+    assert!(!u.can_undo);
+    drop(blocked);
+}
+
+/// The same through the watcher, which says it with the change it reports. Once Windows lets files
+/// be made there again, your next change keeps the held edit first and then the chat's, so Undo
+/// goes back through them in order.
+#[cfg(windows)]
+#[test]
+fn the_watcher_says_an_edit_it_couldnt_keep_and_the_next_keep_puts_it_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let mut t = parse(SAMPLE.as_bytes()).unwrap();
+    let first = save(film, &t, "").unwrap();
+    t.markers[0].name = "Mine".into();
+    let mine = save(film, &t, &first.revision).unwrap();
+    let mut chat = t.clone();
+    chat.markers[0].name = "The chat's".into();
+    let blocked = NoNewFiles::on(&versions_dir(film));
+    std::fs::write(file(film), to_bytes(&chat).unwrap()).unwrap();
+    let o = outside_change(film).expect("the watcher didn't see the chat's change");
+    assert_eq!(o.revision, revision_of(&to_bytes(&chat).unwrap()));
+    assert_eq!(o.not_kept.as_deref(), Some(NOT_KEPT_BEFORE_CHAT), "the watcher didn't say the edit before the chat's change wasn't kept");
+    drop(blocked);
+    let mut next = chat.clone();
+    next.markers[0].name = "Next".into();
+    let saved = save(film, &next, &o.revision).unwrap();
+    assert_eq!(saved.not_kept, None);
+    assert_eq!(versions(film).len(), 3, "the held edit and the chat's weren't both kept");
+    let back: Vec<String> = (0..3).map(|_| undo(film).unwrap().revision).collect();
+    assert_eq!(back, vec![o.revision.clone(), mine.revision.clone(), first.revision.clone()], "Undo didn't go back through them in order");
+}
+
+/// A save whose earlier edit can't be made a version once the new edit has replaced it (here the
+/// earlier edit written beside the versions is gone by then: another program cleared it away): the
+/// save stands and says so, and Undo goes back to that earlier edit (before 0.8.2 the save failed
+/// though it had written the edit, and Undo lost the earlier one).
+#[test]
+fn an_edit_a_save_replaced_that_cant_be_kept_is_said_and_undo_still_goes_back_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let mut t = parse(SAMPLE.as_bytes()).unwrap();
+    let first = save(film, &t, "").unwrap();
+    t.markers[0].name = "Mine".into();
+    let mine = save(film, &t, &first.revision).unwrap();
+    let versions_at = versions_dir(film);
+    WHILE_WRITING.lock().unwrap().insert(
+        film.to_path_buf(),
+        Box::new(move || {
+            for e in std::fs::read_dir(&versions_at).unwrap().flatten() {
+                if !e.file_name().to_string_lossy().starts_with("timeline-") {
+                    std::fs::remove_file(e.path()).unwrap();
+                }
+            }
+        }),
+    );
+    t.markers[0].name = "Next".into();
+    let next = save(film, &t, &mine.revision).expect("the save failed, though it wrote the edit");
+    assert_eq!(std::fs::read(file(film)).unwrap(), to_bytes(&t).unwrap());
+    let words = next.not_kept.expect("the save didn't say its earlier edit wasn't kept");
+    assert!(
+        words.starts_with("Your edit from before this change couldn't be kept in edit\\.versions: ") && words.ends_with(" Undo still goes back to it until you close Reelwright."),
+        "the save said {words:?}"
+    );
+    assert!(next.can_undo);
+    assert_eq!(versions(film).len(), 1, "the earlier edit was kept after all");
+    let u = undo(film).unwrap();
+    assert_eq!(u.revision, mine.revision, "Undo went past the edit the save replaced");
+    assert_eq!(undo(film).unwrap().revision, first.revision);
 }
 
 /// Every answer says whether Undo can go back, so the Edit dock's Undo is offered exactly when

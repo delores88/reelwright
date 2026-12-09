@@ -64,6 +64,17 @@ const madeFiles = new Map<string, { from: string; what: string }>();
 let lastPath = "";
 /** Films whose newest kept edit another program has open (hooks.holdVersion). */
 const held = new Set<string>();
+/** Films where Windows refuses new files in edit\.versions: the edit before a change can't be kept as a version (0.8.2). */
+const noNewVersions = new Set<string>();
+/** The engine's words then (rw_studio::timeline not_kept_words): it holds that edit, so Undo still goes back to it. */
+const notKept = (whose: string) =>
+  `Your edit from before ${whose} couldn't be kept in edit\\.versions: Windows did not allow it. Undo still goes back to it until you close Reelwright.`;
+/** What a silent chat write left unsaid while versions were refused: the next read (or a late report) says it, as the engine's. */
+const unsaid = new Map<string, string>();
+/** The watcher's report of the chat's change, with the engine's words when the edit before it couldn't be kept. */
+function reportChange(path: string, revision: number) {
+  void emit("timeline-changed", { path, revision, not_kept: noNewVersions.has(path) ? notKept("the chat's change") : null });
+}
 
 /** The chat-made shots the sample film's edit is cut from (each plays the preview's 12-second clip). */
 const SHOTS = [
@@ -220,15 +231,18 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
     case "timeline_get": {
       calls.push({ cmd, args: clone(args) });
       const f = filmOf(path);
-      return { timeline: clone(f.tl), revision: f.rev, can_undo: canUndo(f) };
+      const not_kept = unsaid.get(path) ?? null;
+      unsaid.delete(path);
+      return { timeline: clone(f.tl), revision: f.rev, can_undo: canUndo(f), not_kept };
     }
     case "timeline_save": {
       calls.push({ cmd, args: clone(args) });
       const f = filmOf(path);
       if (args.base !== f.rev) refuse("The edit changed since you opened it", "Someone else (the film's chat) saved the edit after you opened it.", "It reloads with the newest version.", "stale");
-      write(f, args.timeline as Timeline);
+      const had = !!f.tl;
+      const changed = write(f, args.timeline as Timeline);
       saves.push({ base: args.base, revision: f.rev, timeline: clone(f.tl!) });
-      return { revision: f.rev, can_undo: canUndo(f) };
+      return { revision: f.rev, can_undo: canUndo(f), not_kept: had && changed && noNewVersions.has(path) ? notKept("this change") : null };
     }
     case "timeline_new": {
       calls.push({ cmd, args: clone(args) });
@@ -358,6 +372,8 @@ export const hooks = {
   },
   /** Another program has the film's newest kept edit open (true), or closed it: the engine's Undo stops at it. */
   holdVersion: (on = true, path = lastPath) => void (on ? held.add(path) : held.delete(path)),
+  /** Windows refuses new files in the film's edit\.versions (true), or allows them again: the engine says it couldn't keep an edit. */
+  versionsRefused: (on = true, path = lastPath) => void (on ? noNewVersions.add(path) : noNewVersions.delete(path)),
   /** The film path the dock last asked about (what rw-timeline-saved events carry). */
   timelinePath: () => lastPath,
   /** Another writer (a transcript cut) writes the edit, as editStore.put; the revision after it. */
@@ -379,11 +395,16 @@ export const hooks = {
     v2.items.push({ id: "title-chat", kind: "title", text, sub: "", style: "text", pos: "tc", at: end + 1, duration: 3, anim: "fade" });
     write(f, next);
     // `silent`: the watcher has not noticed yet, so the dock's next save carries a stale base.
-    if (!silent) void emit("timeline-changed", { path, revision: f.rev });
+    if (!silent) reportChange(path, f.rev);
+    else if (noNewVersions.has(path)) unsaid.set(path, notKept("the chat's change"));
     return f.rev;
   },
   /** The watcher's timeline-changed event for `revision`, now: a report of a `silent` chat write that comes late. */
-  watcherReports: (revision: number, path = lastPath) => void emit("timeline-changed", { path, revision }),
+  watcherReports: (revision: number, path = lastPath) => {
+    const not_kept = unsaid.get(path) ?? null;
+    unsaid.delete(path);
+    void emit("timeline-changed", { path, revision, not_kept });
+  },
   /**
    * The film's chat saves the edit with the same bytes: the engine's revision is a hash of the file, so the
    * watcher's timeline-changed event carries the revision the dock already has.
@@ -401,7 +422,7 @@ export const hooks = {
   chatWritesTimeline: (timeline: Timeline, path = lastPath) => {
     const f = filmOf(path);
     if (!write(f, timeline)) return f.rev;
-    void emit("timeline-changed", { path, revision: f.rev });
+    reportChange(path, f.rev);
     return f.rev;
   },
   /**
@@ -420,7 +441,7 @@ export const hooks = {
       for (const k of keys.slice(0, -1)) o = (o[k] ??= {}) as Record<string, unknown>;
       o[keys[keys.length - 1]] = value;
     }
-    if (write(f, next)) void emit("timeline-changed", { path, revision: f.rev });
+    if (write(f, next)) reportChange(path, f.rev);
     return f.rev;
   },
   /**

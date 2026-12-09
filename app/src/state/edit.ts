@@ -9,7 +9,7 @@
 import { createEffect, createRoot, createSignal, on } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { inTauri, isPreview, mediaUrl, studio } from "../engine";
-import { timeline as api, isStale, type Interchange, type NewFrom, type Revision, type Timeline } from "../engine/timeline";
+import { timeline as api, isStale, type Interchange, type NewFrom, type Revision, type Timeline, type TimelineDoc } from "../engine/timeline";
 import type { Format } from "./finish";
 import { useCard } from "./card";
 import { film, seek as seekPlayer } from "./film";
@@ -91,15 +91,16 @@ function setCurrent(tl: Timeline | null) {
 
 /**
  * Read the film's edit (on opening the dock or the film, after a refused save, or when the chat changed it).
- * True when the dock now shows what it read; false when something newer (an Undo) came first, or the read failed.
+ * The edit as read when the dock now shows it; null when something newer (an Undo) came first, or the read failed.
+ * When the edit before someone else's change couldn't be kept as a version, the dock says so, after any note it keeps.
  */
-export async function load(path: string | null, keepNote = false): Promise<boolean> {
+export async function load(path: string | null, keepNote = false): Promise<TimelineDoc | null> {
   if (!path) {
     gen++;
     setEd({ path: null, loaded: false, revision: null, preview: null, previewRev: null, exports: [], note: null, canUndo: false });
     setRedo([]);
     setCurrent(null);
-    return false;
+    return null;
   }
   const g = ++gen;
   const fresh = ed.path !== path;
@@ -111,15 +112,16 @@ export async function load(path: string | null, keepNote = false): Promise<boole
   }
   try {
     const doc = await api.get(path);
-    if (g !== gen || ed.path !== path) return false;
+    if (g !== gen || ed.path !== path) return null;
     setEd({ revision: doc.revision, loaded: true, canUndo: doc.can_undo });
     setCurrent(doc.timeline);
-    return true;
+    if (doc.not_kept) say(keepNote && ed.note ? `${ed.note} ${doc.not_kept}` : doc.not_kept);
+    return doc;
   } catch (e) {
-    if (g !== gen) return false;
+    if (g !== gen) return null;
     setEd({ loaded: true });
     say(why(e, "The film's edit could not be read."));
-    return false;
+    return null;
   } finally {
     if (g === gen) setEd("loading", false);
   }
@@ -155,6 +157,8 @@ function save(tl: Timeline) {
         tookBack = null;
         setEd({ revision: r.revision, canUndo: r.can_undo });
         announce(path, tl, r.revision, r.can_undo);
+        // The edit this save replaced couldn't be kept as a version: the engine holds it, and the dock says so.
+        if (r.not_kept) say(r.not_kept);
       }
     } catch (e) {
       if (g !== gen) return;
@@ -229,7 +233,7 @@ export async function createEdit(from: NewFrom) {
     if (film.path !== path) return;
     gen++;
     setRedo([]);
-    setEd({ path, revision: doc.revision, loaded: true, canUndo: doc.can_undo, note: null });
+    setEd({ path, revision: doc.revision, loaded: true, canUndo: doc.can_undo, note: doc.not_kept ?? null });
     setCurrent(doc.timeline);
     announce(path, doc.timeline, doc.revision, doc.can_undo);
     setSel([]);
@@ -314,7 +318,7 @@ export async function importEdit(file: string) {
     setCurrent(doc.timeline);
     announce(path, doc.timeline, doc.revision, doc.can_undo);
     setSel([]);
-    say(doc.can_undo ? `Imported ${file}. Undo puts the previous edit back.` : `Imported ${file}.`);
+    say([doc.can_undo ? `Imported ${file}. Undo puts the previous edit back.` : `Imported ${file}.`, doc.not_kept].filter(Boolean).join(" "));
   } catch (e) {
     say(why(e, "That file could not be imported."));
   }
@@ -394,7 +398,9 @@ createRoot(() => {
       // The engine kept the edit from before the chat's change as a version (none when the film had no edit),
       // and its answer to this read says so: Undo, the button too, takes the change back only when it can.
       // An Undo that answered while this read was on its way said what happened; the read then shows nothing.
-      if (await load(ed.path, true)) say("The chat changed the edit. It now shows that version; your selection is kept.");
+      // When the edit before the chat's change couldn't be kept as a version, the report or the read says so, and so does the dock.
+      const doc = await load(ed.path, true);
+      if (doc) say(["The chat changed the edit. It now shows that version; your selection is kept.", e.not_kept ?? doc.not_kept].filter(Boolean).join(" "));
     });
   }
   // The Transcript panel cut words (transcript_cut saved the file): take its timeline as it is.

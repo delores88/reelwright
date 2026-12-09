@@ -76,7 +76,8 @@ pub fn watch(app: tauri::AppHandle) {
 /// are named (docs/TIMELINE.md section 2).
 fn notice(app: &tauri::AppHandle, path: &str, film: &Path) {
     if let Some(o) = timeline::outside_change(film) {
-        let _ = app.emit("timeline-changed", serde_json::json!({ "path": path, "revision": o.revision }));
+        // not_kept: the edit before the change couldn't be kept as a version; the dock says so (0.8.2).
+        let _ = app.emit("timeline-changed", serde_json::json!({ "path": path, "revision": o.revision, "not_kept": o.not_kept }));
         if !o.by_hand.is_empty() {
             let b = &o.by_hand;
             let _ = app.emit("rw-kept-by-hand", serde_json::json!({ "path": path, "kept": b.kept, "not_kept": b.not_kept, "released": b.released, "replaced": b.replaced }));

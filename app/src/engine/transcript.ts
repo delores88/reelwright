@@ -70,6 +70,8 @@ export interface CutResult {
   revision: string;
   /** As TimelineAt's, after the cut. */
   can_undo: boolean;
+  /** The words to say when the edit before the cut couldn't be kept as a version (it is held, so Undo still goes back to it). */
+  not_kept?: string | null;
   /** Seconds taken out of the timeline. */
   removed: number;
   /** Pieces the clip became. */

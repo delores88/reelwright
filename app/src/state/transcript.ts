@@ -214,7 +214,7 @@ export async function cutRanges(item: string, ranges: [number, number][], what: 
     const done = await transcript.cut(path, item, ranges, tx.revision);
     if (tx.path !== path) return false;
     // Undo is offered as the engine answered: the cut kept the edit before it as a version.
-    setTx({ timeline: done.timeline, revision: done.revision, busy: false, canUndo: done.can_undo, review: null, notice: `Cut ${what}: ${secs(done.removed)} shorter.` });
+    setTx({ timeline: done.timeline, revision: done.revision, busy: false, canUndo: done.can_undo, review: null, notice: [`Cut ${what}: ${secs(done.removed)} shorter.`, done.not_kept].filter(Boolean).join(" ") });
     announce(path, done.timeline, done.revision, done.can_undo);
     return true;
   } catch (e) {
