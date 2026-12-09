@@ -70,6 +70,26 @@ fn import_rescan_and_remove_by_reviewed_content() -> Result<()> {
     Ok(())
 }
 
+/// The engine's words for a different file under a name the film already has. The Studio's asset_error turns exactly
+/// these into the clash card (its test `the_engines_clash_refusal_is_the_clash_card` is fed this text), so a change
+/// here must change that test too.
+#[test]
+fn a_different_file_under_a_taken_name_is_refused_in_the_engines_words() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let project = dir.path().join("film");
+    fs::create_dir(&project)?;
+    let first = dir.path().join("notes.txt");
+    fs::write(&first, "take one")?;
+    assets(&project, "add", &[first.to_str().unwrap()], true)?;
+    fs::create_dir(dir.path().join("other"))?;
+    let second = dir.path().join("other/notes.txt");
+    fs::write(&second, "take two")?;
+    let refused = assets(&project, "add", &[second.to_str().unwrap()], false)?;
+    assert_eq!(refused["message"], r#"Another asset already uses the filename "notes.txt"."#, "{refused}");
+    assert_eq!(fs::read_to_string(project.join("assets/notes.txt"))?, "take one");
+    Ok(())
+}
+
 #[test]
 fn failed_scan_preserves_the_last_complete_index() -> Result<()> {
     let dir = tempfile::tempdir()?;

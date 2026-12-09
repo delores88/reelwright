@@ -322,7 +322,9 @@ fn asset_error(what: &str, message: &str) -> StudioError {
     if m.contains("another film operation is using this project") {
         return make::engine_error("busy", message);
     }
-    if m.contains("different file") || m.contains("already exists") {
+    // The engine refuses a different file under a name already in the film with "Another asset already uses the
+    // filename …" (rw-core's import_file); without this it read as "The film could not be made" and "Make it again".
+    if m.contains("already uses the filename") || m.contains("different file") || m.contains("already exists") {
         return StudioError::new("assets", "A different file already has that name", "The film keeps one file per name, and both are kept as they were.", "Rename your file, then add it again.");
     }
     if m.contains("used by the current composition") || m.contains("last copy") {
@@ -442,6 +444,17 @@ mod tests {
         assert_eq!(out["assets"][0]["poster_media"]["bytes"], 3);
         assert!(out["assets"][1]["poster_media"].is_null());
         assert!(out["assets"][2]["poster_media"].is_null());
+    }
+
+    /// The engine's own words, exactly as `rw assets add` sends them for a different file under a name the film already
+    /// has (pinned by rw-core's CLI test `a_different_file_under_a_taken_name_is_refused_in_the_engines_words`).
+    #[test]
+    fn the_engines_clash_refusal_is_the_clash_card() {
+        let card = asset_error("The file could not be added", r#"Another asset already uses the filename "notes.txt"."#);
+        assert_eq!(card.kind, "assets");
+        assert_eq!(card.title, "A different file already has that name");
+        assert_eq!(card.detail, "The film keeps one file per name, and both are kept as they were.");
+        assert_eq!(card.fix, "Rename your file, then add it again.");
     }
 
     #[test]

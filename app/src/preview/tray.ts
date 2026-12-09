@@ -201,7 +201,8 @@ function add(path: string, name: string, size: number): AssetIndex {
   const file = `assets/${name}`;
   const list = listOf(path);
   const had = list.find((a) => a.file === file);
-  // An identical file is a successful retry; a different one with the name is refused, both kept.
+  // An identical file is a successful retry; a different one with the name is refused, both kept: the engine says
+  // "Another asset already uses the filename …", which the host shows as this card (rw_studio::assets::asset_error).
   if (had && had.size !== size) refuse("A different file already has that name", "The film keeps one file per name, and both are kept as they were.", "Rename your file, then add it again.");
   if (!had) {
     list.push(row(file, size));
