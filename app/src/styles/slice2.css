@@ -63,6 +63,14 @@
 .noteadd input:focus { box-shadow: inset 0 0 0 1px var(--stroke-ctl), inset 0 -2px 0 var(--accent-fill); background: var(--raise); }
 .noteadd .t0 { color: var(--muted); font-size: var(--fs-caption); }
 .ls.notes .rw .lnk { margin-left: auto; }
+/* An Issues row: the question on its own lines (up to three), where it is and its action below. */
+.ls.notes .rw.issue { height: auto; align-items: flex-start; white-space: normal; padding: var(--sp-1) var(--sp-2); }
+.rw.issue .waitm { padding-top: 2px; }
+.rw.issue .issuebody { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rw.issue .issueq { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.rw.issue .issuemeta { display: flex; align-items: center; gap: var(--sp-2); color: var(--faint); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.rw.issue .issuemeta .lnk { padding-left: 0; color: var(--accent); }
+.rw.issue .issuemeta .lnk:hover { text-decoration: underline; }
 .sb .sbl { cursor: default; display: flex; align-items: center; gap: var(--sp-2); }
 
 /* ---------------- dialogs */

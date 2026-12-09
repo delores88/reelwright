@@ -609,6 +609,25 @@ export function addParts(key: string, ...parts: ChatPart[]) {
 
 /** A Director question whose message ended before it was answered. */
 const NOT_ANSWERED = "Not answered: the message ended";
+
+/**
+ * A question still waiting for you: not answered (nor ended), and one you can answer, by its id
+ * (every writer and Director question has one, options or typed words) or by its options. The
+ * Issues list, the number on its tab and the status bar's "Needs you" all count exactly these.
+ */
+export const waitsForAnswer = (p: ChatPart) => p.kind === "question" && p.answered == null && !!(p.qid || p.options?.length);
+
+/** Whether a question takes typed words as its answer: its card shows an answer field. A writer or
+ *  Director question with options and no allow_text, a film-edit confirmation and a command card
+ *  take only their options or buttons (rw-agents refuses other words). */
+export const takesTypedAnswer = (p: ChatPart) => p.allowText ?? !p.qid;
+
+/** A question waiting for you that is answered only by picking one of its options or buttons. */
+export const choiceOnly = (p: ChatPart) => waitsForAnswer(p) && !!p.options?.length && !takesTypedAnswer(p);
+
+/** Where the answer to a choice-only question is given, in the composer's words. */
+export const pickHint = (p: ChatPart) =>
+  p.qid?.startsWith("harness:") ? "Choose Allow or Don't run on the command above" : `Pick one of ${p.origin === "director" ? "the Director's" : "the writer's"} options above`;
 /** Retire a message's unanswered Director questions once it has ended, so no later message goes to them. */
 function retireQuestions(key: string, rid: string) {
   setChat("threads", key, (t) => (t ?? []).map((p) => (p.kind === "question" && p.origin === "director" && p.rid === rid && p.answered == null ? { ...p, answered: NOT_ANSWERED } : p)));
@@ -628,7 +647,7 @@ function recordEditResult(film: string, rid: string, qid: string, result: Direct
 /** The question card in a film's conversation still waiting for an answer, newest first. */
 export function openQuestion(key: string): ChatPart | null {
   const t = chat.threads[key] ?? [];
-  for (let i = t.length - 1; i >= 0; i--) if (t[i].kind === "question" && t[i].qid && t[i].answered == null) return t[i];
+  for (let i = t.length - 1; i >= 0; i--) if (t[i].qid && waitsForAnswer(t[i])) return t[i];
   return null;
 }
 
@@ -1010,6 +1029,9 @@ export async function send(key: string, text?: string) {
   // An open question takes the message as its answer (not an Ask for changes request, which is about the draft).
   const q = target ? null : openQuestion(key);
   if (q && body) {
+    // A question answered only by its options takes no typed words: rw-agents refuses them, and a
+    // command card would read anything but "Allow" as Don't run. The words stay in the composer.
+    if (choiceOnly(q)) return hooks.tell(`${pickHint(q)}. It takes no typed answer, so your words stay in the box.`);
     clearComposer();
     addParts(key, { kind: "user", text: body });
     return answerQuestion(key, q, body, true);

@@ -7,7 +7,7 @@
 // picks (Claude whenever it is signed in, chat.ts autoProvider).
 import { createEffect, For, on, Show } from "solid-js";
 import { inTauri, pending, studio, type Model } from "../engine";
-import { attach, attachPicked, autoProvider, chat, chatProvider, chooseModel, isHarness, chosenModel, chosenProvider, focusTick, KIND_ICON, KIND_WORD, openQuestion, WRITE_MINUTES, providers, send, setChat, sizeText, stopDirector, unattach } from "../state/chat";
+import { attach, attachPicked, choiceOnly, pickHint, autoProvider, chat, chatProvider, chooseModel, isHarness, chosenModel, chosenProvider, focusTick, KIND_ICON, KIND_WORD, openQuestion, WRITE_MINUTES, providers, send, setChat, sizeText, stopDirector, unattach } from "../state/chat";
 import { film } from "../state/film";
 import { bothSignedIn, nameOf, otherOf } from "../state/opinion";
 import { setUi, ui } from "../state/ui";
@@ -165,7 +165,8 @@ export default function Composer(props: { thread: string; width: number }) {
   };
   const asking = () => openQuestion(props.thread);
   const placeholder = () => {
-    if (asking()) return asking()!.origin === "director" ? "Type your answer to the Director" : "Type your answer to the writer";
+    const q = asking();
+    if (q) return choiceOnly(q) ? pickHint(q) : q.origin === "director" ? "Type your answer to the Director" : "Type your answer to the writer";
     if (chat.working) return "Say something while it works, or stop it";
     if (film.path && !film.scenes.length && props.thread === film.path) return `Say what ${film.name} should be`;
     return "Ask for anything";

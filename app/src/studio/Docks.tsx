@@ -8,7 +8,7 @@ import { onEdit } from "../state/clipfx";
 import { TimelineDock } from "./Timeline";
 import { createEffect, createSignal, For, type JSX, on, Show } from "solid-js";
 import { createStore } from "solid-js/store";
-import { chat, isHarness } from "../state/chat";
+import { chat, isHarness, waitsForAnswer } from "../state/chat";
 import { film, mmss, sceneAt, seek, selected, setSelected } from "../state/film";
 import { release, setByHand, settings } from "../state/settings";
 import { captionStatus, formatByName, lookNote } from "../state/film02";
@@ -470,21 +470,50 @@ export function NotesPanel() {
 }
 
 /** The film's chat questions still waiting for an answer: the Issues panel's list, and the count on its tab. */
-export const openIssues = () => (chat.threads[film.path ?? ""] ?? []).filter((p) => p.kind === "question" && p.options?.length && p.answered == null);
+export const openIssues = () => (chat.threads[film.path ?? ""] ?? []).filter(waitsForAnswer);
+
+/**
+ * From the Issues list to the question itself: the Director's chat, the question's card in view,
+ * and its answer field focused (a typed question); a card answered by its options or buttons takes
+ * the focus itself, so Tab reaches them and nothing is chosen by a stray Enter.
+ */
+export function answerInChat(qid: string) {
+  setUi("directorTab", "director");
+  requestAnimationFrame(() => {
+    const card = document.querySelector<HTMLElement>(`.director [data-qid="${CSS.escape(qid)}"]`);
+    if (!card) return;
+    card.scrollIntoView({ block: "center" });
+    const field = card.querySelector<HTMLInputElement>('input[aria-label="Your answer"]');
+    if (field) return field.focus();
+    card.tabIndex = -1;
+    card.focus();
+  });
+}
 
 export function IssuesPanel() {
   return (
     <div class="ls notes" data-issues>
       <For each={openIssues()} fallback={<div class="dempty">No issues. Checks run on every render: flicker, overlap, numbers, loudness.</div>}>
         {(q) => (
-          <div class="rw" data-issue>
+          <div class="rw issue" data-issue>
             <span class="waitm">
               <I n="quest" s="s" />
             </span>
-            <span class="ell">
-              <b>{q.who}</b> · {q.text}
+            <span class="issuebody">
+              <span class="issueq">
+                <b>{q.who}</b> · {q.text}
+              </span>
+              <span class="issuemeta">
+                <span class="issuewhere">{q.where}</span>
+                <Show when={q.qid}>
+                  {(qid) => (
+                    <button type="button" class="t lnk" data-answer-in-chat title="Show this question in the chat, ready to answer" onClick={() => answerInChat(qid())}>
+                      Answer in the chat
+                    </button>
+                  )}
+                </Show>
+              </span>
             </span>
-            <span class="t">{q.where}</span>
           </div>
         )}
       </For>

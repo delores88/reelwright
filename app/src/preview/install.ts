@@ -16,7 +16,7 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { DirectorTurn, JobView, Note, OpinionJob, OpinionReport, PreparedReport, ReportClient, ReviewPolicies, ScopeSize, ScriptReview, StageId, Writer } from "../engine";
-import { details, library, LIBRARY_CHAT, MAIN_CHAT, NOTES, PROVIDERS, REVIEW_CHAT, ROOT, sampleJob, sampleReview, sampleScenes, sampleSelectionId, shortScenes, START_CHAT } from "./sample";
+import { details, issuesChat, library, LIBRARY_CHAT, NOTES, PROVIDERS, REVIEW_CHAT, ROOT, sampleJob, sampleReview, sampleScenes, sampleSelectionId, shortScenes, START_CHAT, TYPED_QID, WRITER_QID } from "./sample";
 import * as s3 from "./slice3";
 import * as s4p from "./slice4";
 import * as s5 from "./slice5";
@@ -32,6 +32,8 @@ import { previewScopes } from "./scopes";
 
 /** Questions waiting in simulated makes, by question id. */
 const asked = new Map<string, () => void>();
+// The sample conversation's writer questions wait for one answer each, as a running make's writer does.
+for (const id of [WRITER_QID, TYPED_QID]) asked.set(id, () => {});
 /** Questions left open by a make that ended (?answerlimit=1): the answer reaches a paused writer. */
 type DetachedWriter = { path: string; provider: string; review: string; reviews: ReviewPolicies | null };
 const detachedAt = new Map<string, DetachedWriter>();
@@ -954,7 +956,7 @@ export function installPreview() {
           if (film.endsWith("Parts counter intro")) return START_CHAT;
           if (q.get("scriptgate") === "review" && film.endsWith("Shelf Reset Basics")) return REVIEW_CHAT;
           if (isE2E(film)) return e2eChat(jobsWanted === "e2e");
-          return film === "library" ? LIBRARY_CHAT : film.endsWith("Shelf Reset Basics") ? MAIN_CHAT : [];
+          return film === "library" ? LIBRARY_CHAT : film.endsWith("Shelf Reset Basics") ? issuesChat(q.get("issues")) : [];
         }
         case "film_notes": {
           const path = String(args.path);
