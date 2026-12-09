@@ -71,12 +71,13 @@ fn scope(params: &Value, thread: &str, turn: &mut Option<String>, helpers: &Help
 /// `subAgentActivity` item, or a `collabAgentToolCall`'s receivers), but the helper's own frames
 /// can come first. So a frame from a thread not known yet is held while Codex is asked
 /// (`thread/read`) which thread started it: one started by the film's thread or by a helper joins.
-/// Any other isn't the film's: Codex runs threads of its own in the chat's Codex (0.166 tidies its
-/// memories in one, with no parent, under the user's own Codex settings). The chat's Codex is
-/// started for this reply alone, so no other film's work is in it. Their work is never shown, their
-/// questions are declined, and the film's turn goes on (0.8.1 stopped it: "Codex reported work for
-/// a different film session"). They end with the reply: Codex exits as soon as its input closes,
-/// and the job ends anything it started.
+/// Any other isn't the film's: Codex can run threads of its own in the chat's Codex (0.166 tidies
+/// its memories in one, with no parent, under the user's own Codex settings; a film chat starts
+/// Codex with its memories off, see `run`). The chat's Codex is started for this reply alone, so no
+/// other film's work is in it. Their work is never shown, their questions are declined, and the
+/// film's turn goes on (0.8.1 stopped it: "Codex reported work for a different film session").
+/// They end with the reply: Codex exits as soon as its input closes, and the job ends anything it
+/// started.
 #[derive(Default)]
 struct Helpers {
     known: HashSet<String>,
@@ -275,6 +276,17 @@ pub(super) fn run(ui: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
         ];
         config.extend(SETUP_TOOLS.iter().map(|t| format!("mcp_servers.reelwright.tools.{t}.approval_mode=\"approve\"")));
         for c in config {
+            args.extend(["-c".into(), c.into()]);
+        }
+    } else {
+        // Film chats: Codex's memories are off for the reply. With them on, Codex tidies them as it
+        // starts, in a thread of its own (in its memories folder, under the user's own Codex
+        // settings) that the chat doesn't show and the film can't undo; `features.memories` stops
+        // that for this run (`memories.generate_memories` alone doesn't: 0.166 still started the
+        // thread). `memories.generate_memories` keeps the film's own thread out of the memories
+        // the user's own Codex makes later. Their Codex settings are left as they are. 0.153 and
+        // 0.166 take both keys; a Codex that doesn't know a key starts anyway.
+        for c in ["features.memories=false", "memories.generate_memories=false"] {
             args.extend(["-c".into(), c.into()]);
         }
     }

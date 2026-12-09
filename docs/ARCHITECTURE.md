@@ -239,6 +239,7 @@ The owner asked whether the voice model can be bundled with the app. **It can, b
 
 This is unchanged from the plan (§6):
 - **Harnesses:** `claude -p` with stream-json, and `codex app-server` over JSON-RPC.
+- **Film chats on Codex** (0.9.0) start it, one reply at a time, with `-c features.memories=false -c memories.generate_memories=false`. With memories on, Codex tidies them as it starts, in a thread of its own under the user's own Codex settings, which the chat doesn't show and the film can't undo; the first key stops that for the run (the second alone doesn't). The second keeps the film's thread out of the memories the user's own Codex makes later. The user's own Codex settings are left as they are. Any other thread Codex starts on its own is passed over: its work isn't shown and its questions are declined.
 - **Sessions:** one stage, one session, one provider. Files are the only hand-off.
 - **Review:** the reviewer runs on the other provider.
 - **Tools:** engine tools are exposed over MCP (`rmcp`); agents never get raw access to credentials.

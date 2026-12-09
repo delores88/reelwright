@@ -107,6 +107,8 @@ fn claude() -> Result<()> {
 
 fn codex() -> Result<()> {
     checked_env()?;
+    // How it was started, for the test to look at (its working directory is the film's).
+    fs::write("codex.args", env::args().collect::<Vec<_>>().join("\n"))?;
     let mut input = io::stdin().lock();
     let expect = |frame: &Value, m: &str| -> Result<()> {
         ensure!(frame["method"] == m, "Expected {m}");
@@ -307,6 +309,17 @@ fn main() -> Result<()> {
             "PASS {provider} {mode} {prompt}, approval {allow} reached exactly its original request"
         );
     }
+    // A film chat's Codex runs with its memories off: no thread of its own tidying them that the
+    // chat wouldn't show, and the film's thread is kept out of the user's memories.
+    let args = fs::read_to_string(film.join("codex.args"))?;
+    let lines: Vec<_> = args.lines().collect();
+    for key in ["features.memories=false", "memories.generate_memories=false"] {
+        ensure!(
+            lines.windows(2).any(|v| v == ["-c", key]),
+            "the film chat's Codex was started without {key}: {args:?}"
+        );
+    }
+    println!("PASS a film chat's Codex starts with its memories off");
     ensure!(
         exercise(film, "codex", "manual", "first", false)?[0]["code"]
             == "manual_approval_unavailable"
