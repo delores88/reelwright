@@ -33,10 +33,10 @@ bundle="$(mktemp -d)/rw-$safe.bundle"
 git -C "$repo_root" bundle create "$bundle" "refs/heads/$branch" >/dev/null 2>&1
 SSH=C:/Windows/System32/OpenSSH/ssh.exe
 SCP=C:/Windows/System32/OpenSSH/scp.exe
-"$SSH" "$host" "if not exist $root\bundles md $root\bundles" >/dev/null
+"$SSH" "$host" "if not exist $root\\bundles md $root\\bundles" >/dev/null
 "$SCP" -q "$bundle" "$host:$root_fwd/bundles/rw-$safe.bundle"
 rm -f "$bundle"
-wt="$root\$owner\$safe"
+wt="$root\\$owner\\$safe"
 ref="refs/laptop/$owner/$safe"
-"$SSH" "$host" "cd /d $root && (if not exist repo git init -q --bare repo) && git -C repo fetch -q --force $root\bundles\rw-$safe.bundle refs/heads/$branch:$ref && (if not exist $wt (git -C repo worktree add -q --force --detach $wt $tip) else (git -C $wt checkout -q --force --detach $tip && git -C $wt clean -qfd -e node_modules -e app/stage)) && git -C $wt log --oneline -1"
+"$SSH" "$host" "cd /d $root && (if not exist repo git init -q --bare repo) && git -C repo fetch -q --force $root\\bundles\\rw-$safe.bundle refs/heads/$branch:$ref && (if not exist $wt (git -C repo worktree add -q --force --detach $wt $tip) else (git -C $wt checkout -q --force --detach $tip && git -C $wt clean -qfd -e node_modules -e app/stage)) && git -C $wt log --oneline -1"
 echo "$host: $wt at $tip"
