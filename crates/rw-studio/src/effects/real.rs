@@ -1250,6 +1250,32 @@ fn finish_saves_start_on_the_frame_on_screen_at_in() {
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
+/// Finish with In inside the source's first frame (0.02 s into a 25 fps clip, whose first frame
+/// lasts to 0.04 s) and nothing else changed. The save puts In back on that frame's start, 0, so
+/// there is nothing to trim: it is refused, saying In is already on the first frame, not "trim
+/// it" (the user just did). Nothing touched at all is refused as before. In just past the first
+/// frame (0.05 s) saves from frame 1; In inside the first frame with Out earlier saves from frame 0.
+#[test]
+#[ignore]
+fn an_in_inside_the_first_frame_is_refused_in_its_own_words() {
+    let made = numbered("25", 2);
+    let (film, clip) = film_with("s25.mp4", &["-f", "lavfi", "-i", &made, "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]);
+    let src = frame_times(&clip);
+    assert!(src[0].abs() < 1e-6 && (src[1] - 0.04).abs() < 1e-4, "the source's frames start at {:?}", &src[..2]);
+    let refused = |e: Edits| finish::render(&ff(), film.path(), &clip, &e, |_| {}).unwrap_err().to_string();
+    let said = refused(Edits { start: Some(0.02), ..Default::default() });
+    println!("  In at 0.02 s: {said}");
+    assert!(said.starts_with("Nothing has changed yet: In is already on the first frame (0.02 s is still inside it)."), "{said}");
+    assert!(!said.contains("trim it"), "{said}");
+    let untouched = refused(Edits::default());
+    println!("  nothing touched: {untouched}");
+    assert!(untouched.starts_with("Nothing has changed yet: trim it,"), "{untouched}");
+    let later = numbered_frames(&save(film.path(), &clip, &Edits { start: Some(0.05), ..Default::default() }));
+    assert_eq!((later[0].0, later.len()), (1, 49), "In at 0.05 s");
+    let first = numbered_frames(&save(film.path(), &clip, &Edits { start: Some(0.02), end: Some(1.0), ..Default::default() }));
+    assert_eq!((first[0].0, first.len()), (0, 25), "In at 0.02 s, Out at 1 s");
+}
+
 /// A stabilized save from an In inside a frame starts on that frame, and its stabilize
 /// measurement reads the same frames as the save, so each frame gets its own move. The
 /// footage: the shaky camera on a still scene of `shaky_source` (which vid.stab follows), 30
