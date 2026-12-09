@@ -17,6 +17,9 @@
 //     the chat's change, not that the chat changed the edit, and Redo still brings it back.
 //   - RACE, the watcher's report comes after Undo's answer: it changes nothing (Undo already took that change
 //     back), so the dock's words and Redo stay.
+// In each, an Undo of the dock's own change says nothing, and after Ctrl+Y brings the chat's change back the dock no
+// longer says Undo took it back (pp-082-redo-pin; before, a dock that blamed the chat on every Undo, or that left
+// "Redo puts it back." up after Redo, passed every check).
 // The preview's IPC is wrapped to slow saves, Undo and reads, and the watcher's report is held back, so each race
 // happens every run; in the app the windows are the time a save takes (milliseconds) and the watcher's half second.
 // Screenshots go to RW_SHOTS.
@@ -137,6 +140,9 @@ async function twoRedoSteps(page) {
     const r = await rev(page);
     await key(page, "Control+z");
     await changed(page, r);
+    // An Undo of the dock's own change says nothing: no word of the chat (pp-082-redo-pin).
+    const s = await said(page);
+    assert(s === "", `Undo ${i + 1} of a change by hand says ${JSON.stringify(s)}`);
   }
   assert(JSON.stringify(await onDisk(page)) === JSON.stringify(start), `two Undos left V2 as ${(await onDisk(page)).join(", ")}`);
   assert(await redoOn(page), "Redo is off after two Undos");
@@ -241,12 +247,15 @@ async function unseenUndo(theme, report) {
     await quiet(page);
     const disk = await onDisk(page);
     const dock = await drawn(page);
+    const afterRedo = await said(page);
     const what = `before Ctrl+Z the dock drew ${mine.join(", ")} and the disk held ${theirs.join(", ")}; after Ctrl+Z the disk holds ${afterUndo.disk.join(", ")}, the dock draws ${afterUndo.dock.join(", ") || "no titles"}, says ${JSON.stringify(afterUndo.said)}, Redo ${afterUndo.redo ? "on" : "off"}; after Ctrl+Y the disk holds ${disk.join(", ")} and the dock draws ${dock.join(", ") || "no titles"}`;
     assert(JSON.stringify(afterUndo.disk) === JSON.stringify(mine), `Ctrl+Z didn't take back the chat's change: ${what}`);
     assert(afterUndo.said === "Undo took back a change the chat had just made, before it showed here. Redo puts it back.", `the dock doesn't say Undo took back the chat's change: ${what}`);
     assert(afterUndo.redo, `Redo is off after Undo took back the chat's change: ${what}`);
     assert(disk.includes("title-chat"), `Ctrl+Y didn't bring back the chat's change, and nothing in the app can: ${what}`);
     assert(dock.includes("title-chat"), `the dock doesn't draw the chat's change after Ctrl+Y: ${what}`);
+    // Redo put the change back, so "Undo took back … Redo puts it back." is done with and goes (pp-082-redo-pin).
+    assert(afterRedo === "", `after Ctrl+Y the dock still says ${JSON.stringify(afterRedo)}: ${what}`);
     assert(errors.length === 0, errors.join(" | "));
     return what;
   } finally {
