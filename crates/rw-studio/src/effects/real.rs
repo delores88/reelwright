@@ -832,9 +832,9 @@ fn phone_footage(name: &str, bframes: bool) -> (tempfile::TempDir, PathBuf) {
 /// 29.97 fps timeline at 0.5x to 3x, a box set from edit frame 5 to edit frame 12 (as the dock
 /// sets it) blurs those frames, with the clip's in point at 12 places across the source's frame
 /// grid; in Finish at 0.5x to 3x, every frame of the save showing a source frame on screen
-/// during the box is blurred, with the box's start at 12 places. Neither blurs a frame that
-/// shows none of the box's source frames, more than one frame outside it. The same again with
-/// the frames stored out of order (B-frames) and the file starting 1.5 s in (an edit list).
+/// during the box is blurred, with the box's start at 12 places. Neither blurs a source frame
+/// more than one away from the box's, more than one frame outside it. The same again with the
+/// frames stored out of order (B-frames) and the file starting 1.5 s in (an edit list).
 #[test]
 #[ignore]
 fn blur_boxes_cover_the_frame_before_a_dropped_one() {
@@ -856,6 +856,11 @@ fn blur_boxes_cover_the_frame_before_a_dropped_one() {
                 std::fs::remove_file(film.path().join(rel)).unwrap();
                 assert_eq!(got.len() as i64, frames, "{name} {speed}x in {src_in:.5}");
                 let inside: Vec<i64> = got[n as usize..=m as usize].iter().map(|f| f.0).collect();
+                // The source frames shown inside, and one either side (slower than 1x, one held over
+                // two edit frames).
+                let at = |f: &i64| present.iter().position(|p| p == f).unwrap();
+                let (lo, hi) = (at(inside.iter().min().unwrap()), at(inside.iter().max().unwrap()));
+                let near = &present[lo.saturating_sub(1)..=(hi + 1).min(present.len() - 1)];
                 let what = format!("timeline {name} {speed}x in {src_in:.5}");
                 let line: String = got.iter().map(|(id, sd)| format!("{id}{} ", if *sd < SHOWS { "*" } else { "" })).collect();
                 println!("{what} (box on frames {n}-{m}; * blurred): {line}");
@@ -864,7 +869,7 @@ fn blur_boxes_cover_the_frame_before_a_dropped_one() {
                     if (n..=m).contains(&i) && *sd >= SHOWS {
                         wrong.push(format!("{what}: frame {i} (source frame {id}) shows through, {sd:.0}"));
                     }
-                    if (i < n - 1 || i > m + 1) && *sd < SHOWS && !inside.contains(id) {
+                    if (i < n - 1 || i > m + 1) && *sd < SHOWS && !near.contains(id) {
                         wrong.push(format!("{what}: frame {i} (source frame {id}) blurred, outside the box"));
                     }
                 }
@@ -898,6 +903,105 @@ fn blur_boxes_cover_the_frame_before_a_dropped_one() {
         }
     }
     println!("{seen} boxes, {} wrong", wrong.len());
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+/// A box's edges a fraction of a millisecond from a frame's start. Finish: "Start at the
+/// playhead" while a frame is shown near its end puts the box's start just before the next
+/// frame's, so the frame on screen at the start is the one before (29.97 fps: frame 46 starts
+/// 0.2 ms after the box, 0.33 ms in Matroska; 60 fps: frame 55, 0.3 ms after it, 0.63 ms in
+/// Matroska); it's blurred, at 0.5x, 1x and 2x, from MP4 and Matroska. The timeline shows each
+/// frame up to a millisecond early, plus its in point rounded to the source's time base, so a
+/// frame starting 1-2 ms after the box's end shows on its last edit frame (23.976 fps Matroska
+/// at 0.5x, in 1.67564: frame 45 at 1.877, 1.16 ms after the end); every edit frame from 5 to
+/// 12 is blurred, at 0.5x, 1.5x and 3x from 23.976 fps, 3x from 29.97 and 1.5x from 60 fps
+/// Matroska, with the in point at 12 places 7.31 ms apart, in one window and cut every 3rd
+/// frame. No source frame more than one away from those shown inside is blurred.
+#[test]
+#[ignore]
+fn blur_box_edges_near_a_frame_start_cover_the_frame_on_screen() {
+    use crate::timeline::render::{self as tl, Quality};
+    let mut wrong = Vec::new();
+    let mut boxes = 0;
+    for (name, rate, codec) in [
+        ("f30.mkv", "30000/1001", &["-c:v", "ffv1"][..]),
+        ("f30.mp4", "30000/1001", &["-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]),
+        ("f60.mkv", "60", &["-c:v", "ffv1"]),
+        ("f60.mp4", "60", &["-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]),
+    ] {
+        let made = numbered(rate, 4);
+        let mut make = vec!["-f", "lavfi", "-i", &made];
+        make.extend(codec);
+        let (film, clip) = film_with(name, &make);
+        let src = frame_times(&clip);
+        let fps = if rate == "60" { 60.0 } else { 30000.0 / 1001.0 };
+        let at = 40.0 / fps;
+        let (s, e) = if rate == "60" { (0.91637, 0.91637 + 0.31) } else { (at + 0.2, at + 0.51) };
+        assert!(src.iter().any(|t| *t > s && *t < s + 0.001), "{name}: no frame starts just after {s}: {src:?}");
+        // The source frames on screen at some moment while the box is, and one either side.
+        let during: Vec<i64> = (0..src.len() - 1).filter(|k| src[*k] <= e && src[k + 1] > s).map(|k| k as i64).collect();
+        let near = during[0] - 1..=during[during.len() - 1] + 1;
+        for speed in [0.5, 1.0, 2.0] {
+            let b = BlurBox { x: 0.6, y: 0.3, w: 0.25, h: 0.4, start: s, end: e, strength: 1.0 };
+            let edits = Edits { start: Some(at), end: Some(at + 0.8), motion: Motion { speed, blur: vec![b], ..Default::default() }, ..Default::default() };
+            let out = save(film.path(), &clip, &edits);
+            let got = numbered_frames(&out);
+            std::fs::remove_file(out).unwrap();
+            let what = format!("Finish {name} {speed}x box {s:.5}-{e:.5}");
+            let line: String = got.iter().map(|(id, sd)| format!("{id}{} ", if *sd < SHOWS { "*" } else { "" })).collect();
+            println!("{what} (on screen during it: {during:?}; * blurred): {line}");
+            for (i, (id, sd)) in got.iter().enumerate() {
+                if during.contains(id) && *sd >= SHOWS {
+                    wrong.push(format!("{what}: frame {i} (source frame {id}) shows through, {sd:.0}"));
+                }
+                if *sd < SHOWS && !near.contains(id) {
+                    wrong.push(format!("{what}: frame {i} (source frame {id}) blurred, outside the box"));
+                }
+            }
+            boxes += 1;
+        }
+    }
+    let edit = |k: i64| k as f64 * 1001.0 / 30000.0;
+    let (frames, n, m) = (20i64, 5i64, 12i64);
+    for (name, rate, fps, speeds) in [
+        ("t24.mkv", "24000/1001", 24000.0 / 1001.0, &[0.5, 1.5, 3.0][..]),
+        ("t30.mkv", "30000/1001", 30000.0 / 1001.0, &[3.0]),
+        ("t60.mkv", "60", 60.0, &[1.5]),
+    ] {
+        let made = numbered(rate, 5);
+        let (film, _) = film_with(name, &["-f", "lavfi", "-i", &made, "-c:v", "ffv1"]);
+        for &speed in speeds {
+            for k in 0..12 {
+                let src_in = 40.0 / fps + k as f64 * 0.00731;
+                let b = serde_json::json!({ "x": 0.6, "y": 0.3, "w": 0.25, "h": 0.4, "start": src_in + edit(n) * speed, "end": src_in + edit(m) * speed, "strength": 1.0 });
+                let t = one_clip_edit(&format!("assets/{name}"), src_in, edit(frames) * speed, speed, serde_json::json!({ "motion": { "blur": [b] } }));
+                let every_third: Vec<i64> = (1..frames / 3 + 1).map(|j| 3 * j).filter(|j| *j < frames).collect();
+                for cuts in [None, Some(&every_third[..])] {
+                    let scratch = tempfile::tempdir().unwrap();
+                    let rel = tl::render_cut(scratch.path(), &ff(), film.path(), &t, Quality::Final, finish::Format::H264, cuts, |_| {}).unwrap();
+                    let got = numbered_frames(&film.path().join(&rel));
+                    std::fs::remove_file(film.path().join(rel)).unwrap();
+                    let what = format!("timeline {name} {speed}x in {src_in:.5}{}", if cuts.is_some() { " cut every 3rd frame" } else { "" });
+                    assert_eq!(got.len() as i64, frames, "{what}");
+                    let inside: Vec<i64> = got[n as usize..=m as usize].iter().map(|f| f.0).collect();
+                    let near = inside.iter().min().unwrap() - 1..=inside.iter().max().unwrap() + 1;
+                    let line: String = got.iter().map(|(id, sd)| format!("{id}{} ", if *sd < SHOWS { "*" } else { "" })).collect();
+                    println!("{what} (box on frames {n}-{m}; * blurred): {line}");
+                    for (i, (id, sd)) in got.iter().enumerate() {
+                        let i = i as i64;
+                        if (n..=m).contains(&i) && *sd >= SHOWS {
+                            wrong.push(format!("{what}: frame {i} (source frame {id}) shows through, {sd:.0}"));
+                        }
+                        if *sd < SHOWS && !near.contains(id) {
+                            wrong.push(format!("{what}: frame {i} (source frame {id}) blurred, outside the box"));
+                        }
+                    }
+                    boxes += 1;
+                }
+            }
+        }
+    }
+    println!("{boxes} boxes, {} wrong", wrong.len());
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
