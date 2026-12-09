@@ -108,14 +108,18 @@ export function Stage() {
       {/* The top row: the scene's name, and the running job or what plays. Nothing else on the stage comes under it. */}
       <div class="stagetop">
         <Show when={scene()}>
+          {/* The name in its own span, in its own direction: shortened, a right-to-left name keeps its first words. */}
           <div class="ov scn" title={`Scene ${pad(sceneAt(film.playhead) + 1, film.scenes.length)} · ${scene()!.name}`}>
-            Scene {pad(sceneAt(film.playhead) + 1, film.scenes.length)} · {scene()!.name}
+            <span>Scene {pad(sceneAt(film.playhead) + 1, film.scenes.length)} ·</span>
+            <span class="nm" dir="auto">
+              {scene()!.name}
+            </span>
           </div>
         </Show>
         <JobChip />
         <Show when={source() && !jobFor(film.path)}>
           {(_) => (
-            <div class="ov srcov" title={source()!.kind === "film" ? "The finished film, out\\film.mp4" : "This scene's render; the film is not joined yet, so there is no sound"}>
+            <div class="ov srcov" title={sourceTip()}>
               {source()!.kind === "film" ? "Film · 60 fps" : source()!.kind === "session" ? `Made in this film · ${sessionClip()?.title ?? ""}` : `Scene render · no sound`}
               <Show when={playing() && speed() !== 1}>
                 <b> · {speed() > 0 ? `${speed()}×` : `◀ ${-speed()}×`}</b>
@@ -127,6 +131,17 @@ export function Stage() {
       <OldPreview />
     </div>
   );
+}
+
+/** What the chip saying what plays says when the pointer rests on it: where the picture comes from, whole. */
+function sourceTip(): string {
+  const s = source();
+  if (s?.kind === "film") return "The finished film, out\\film.mp4";
+  if (s?.kind === "session") {
+    const c = sessionClip();
+    return c ? `Made in this film: ${c.title}, ${c.path.replace(/\//g, "\\")}` : "Made in this film";
+  }
+  return "This scene's render; the film is not joined yet, so there is no sound";
 }
 
 /** Per-scene work in the running (or last) job, for marks under the time strip. */
@@ -257,7 +272,9 @@ function JobChip() {
       {(j) => (
         <div class="jchip">
           <span class="dot run" />
-          <b class="ell">{j().text}</b>
+          <b class="ell" title={j().text}>
+            {j().text}
+          </b>
           <span class="bar">
             <i style={{ width: `${Math.round(j().fraction * 100)}%` }} />
           </span>

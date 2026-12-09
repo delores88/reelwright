@@ -33,12 +33,19 @@ import { previewScopes } from "./scopes";
 /**
  * ?stagebusy=1 (tests/stage.e2e.mjs): everything the player's stage can show at once, at its longest. Every scene of
  * the sample film gets a long name, and a long note the Director is acting on sits at 0:03, where the edit's preview
- * plays (the sample's own acted note is at 1:48).
+ * plays (the sample's own acted note is at 1:48), with a file's name in it that has nowhere to break.
+ * ?stagebusy=rtl: the same, the scenes named in Hebrew, which reads right to left.
  */
 const busy = () => new URLSearchParams(location.search).has("stagebusy");
+const busyRtl = () => new URLSearchParams(location.search).get("stagebusy") === "rtl";
 const stageBusy = <T extends { name: string }>(scenes: T[]): T[] =>
-  busy() ? scenes.map((sc) => ({ ...sc, name: `${sc.name}, as the bakery opens and the first orders come in` })) : scenes;
-const busyNotes = (): Note[] => (busy() ? [{ n: 5, t: 3, text: "Hold the opening shot a beat longer before the title and the music come in", state: "act" }] : []);
+  busy()
+    ? scenes.map((sc) => ({
+        ...sc,
+        name: busyRtl() ? "המאפייה נפתחת וההזמנות הראשונות של הבוקר מגיעות מהלקוחות הקבועים" : `${sc.name}, as the bakery opens and the first orders come in`,
+      }))
+    : scenes;
+const busyNotes = (): Note[] => (busy() ? [{ n: 5, t: 3, text: "Hold the opening shot (OpeningShotTakeThreeTheLongVersion.mp4) a beat longer before the title and the music come in", state: "act" }] : []);
 
 /** Questions waiting in simulated makes, by question id. */
 const asked = new Map<string, () => void>();

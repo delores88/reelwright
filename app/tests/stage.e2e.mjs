@@ -2,17 +2,21 @@
 // the scene's name, the running job's chip (or, with no job, the chip saying what plays), a note the Director
 // is acting on pinned on the picture, and the note that the edit preview is of an older edit. Driven through
 // the browser preview with the stage at its fullest (?publish=1: the film has a video; ?stagebusy=1: long
-// scene names and a long acted note at 0:03), in the light and the dark theme, in the app's smallest window
-// (960 x 1064, the player a 280 px column) and two larger ones:
+// scene names and a long acted note at 0:03, a file's name in it), in the light and the dark theme, in the app's
+// smallest window (960 x 600, tauri.conf's minimum: a short stage), a 1366 x 768 laptop at 125% (1093 x 614), a
+// tall narrow one (960 x 1064, the player a 280 px column) and four larger ones:
 //   - the film at 1:48 with a job running: the scene's name, the job chip and note 2's pin;
 //   - the edit's preview playing, the chat writes a shorter edit, K stops it at 0:01 or so: the scene's
 //     name, the job chip, note 5's pin and the older-edit note, all four at once;
 //   - Stop on the job chip takes a real click; the chip saying what plays then takes its place.
 // For each: every one of them (and everything inside it) is inside the stage, no two overlap, the scene's
 // name keeps at least 100 px (or its whole text), and the chip's Stop and the note's Preview again are on top
-// where a click lands. The words on the top row (the job chip, the scene's name, the chip saying what plays) stay
+// where a click lands; the note's words never run past its edge (a file's name breaks), and in a short stage it keeps
+// to one line. The job's words, cut short or not, are whole in its tooltip; the chip saying what plays gives way to
+// the scene's name only past 70% of the row, and its tooltip names what plays. The words on the top row (the job chip, the scene's name, the chip saying what plays) stay
 // 4.5:1 (the job's Stop 3:1) over a white frame as over a black one under their backgrounds, none of it red. Before this, in the 280 px column the job chip lay over the scene's name, its finish
 // time and Stop ran off the stage's edge, and a pinned note's text ran off the right of the picture.
+// A scene named in Hebrew (?stagebusy=rtl), shortened in the 280 px column, keeps its first words, not its last.
 // Screenshots of each window go to RW_SHOTS.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -50,7 +54,7 @@ function assert(cond, msg) {
 const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
 
 /** The studio in `theme` at `size`, the Director and the Edit timeline open, the film with a video and the stage at its fullest. */
-async function open(theme, size) {
+async function open(theme, size, busy = "1") {
   const ctx = await browser.newContext({ viewport: size });
   await ctx.addInitScript((t) => {
     localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: t, view: "studio", mode: "auto", open: { auto: ["director", "edit"], manual: ["director", "edit"] }, onboarded: true }));
@@ -62,7 +66,7 @@ async function open(theme, size) {
   // neither, so both get the 12 s test clip.
   await page.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }));
   await page.route("**/film.mp4*", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }));
-  await page.goto(`${URL0}?publish=1&stagebusy=1`);
+  await page.goto(`${URL0}?publish=1&stagebusy=${busy}`);
   await page.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
   const dark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
   assert(dark === (theme === "dark"), `the ${theme} theme did not apply`);
@@ -124,8 +128,12 @@ const layout = (page) =>
     if (found.name) {
       const n = found.name;
       const w = n.getBoundingClientRect().width;
-      if (w < 100 && n.scrollWidth > n.clientWidth + 1) bad.push(`the scene's name is squeezed to ${Math.round(w)} px`);
+      const cut = [n, ...n.querySelectorAll("*")].some((e) => e.scrollWidth > e.clientWidth + 1);
+      if (w < 100 && cut) bad.push(`the scene's name is squeezed to ${Math.round(w)} px`);
     }
+    // A pinned note's words stay inside it: a word too long for a line (a file's name) breaks rather than being cut.
+    const words = found.pin?.querySelector(".t");
+    if (words && words.scrollWidth > words.clientWidth + 1) bad.push(`the note's words run ${words.scrollWidth - words.clientWidth} px past its edge`);
     // The buttons on them are on top where a click lands.
     for (const [k, sel] of [["chip", ".jchip .jstop"], ["old", "[data-old-preview] button"]]) {
       const b = found[k] && document.querySelector(sel);
@@ -201,6 +209,31 @@ async function readable(page, sel, what) {
   return k;
 }
 
+/**
+ * The pointer rests on the element `sel` names: the words the app's tooltip shows (shell/native.ts, after 500 ms),
+ * or null when none shows, and the element's own words. The pointer comes to it from the window's corner, after any
+ * scroll a step before set off has settled (shell/native.ts drops a tooltip on any scroll: the chat's, after Stop,
+ * comes 0.35 s later), and goes back there.
+ */
+async function tipOf(page, sel) {
+  const el = page.locator(sel).first();
+  await page.mouse.move(1, 1);
+  await page.waitForTimeout(700);
+  await el.hover();
+  await page.waitForTimeout(800);
+  const r = await page.evaluate((sel) => {
+    const t = document.querySelector('.tip[role="tooltip"]');
+    const tr = t && !t.hidden ? t.getBoundingClientRect() : null;
+    return {
+      tip: tr ? t.textContent : null,
+      inside: !!tr && tr.left >= 0 && tr.top >= 0 && tr.right <= innerWidth && tr.bottom <= innerHeight,
+      text: document.querySelector(sel)?.textContent.trim() ?? "",
+    };
+  }, sel);
+  await page.mouse.move(1, 1);
+  return r;
+}
+
 async function clean(page, want, step) {
   const l = await layout(page);
   const missing = want.filter((k) => !l.parts.includes(k));
@@ -210,7 +243,11 @@ async function clean(page, want, step) {
 }
 
 const SIZES = [
+  { width: 960, height: 600 }, // the app's smallest window (tauri.conf's minWidth and minHeight)
+  { width: 1093, height: 614 }, // a 1366 x 768 laptop at 125%
   { width: 960, height: 1064 },
+  { width: 1200, height: 660 },
+  { width: 1280, height: 600 },
   { width: 1280, height: 800 },
   { width: 1600, height: 1000 },
 ];
@@ -228,6 +265,10 @@ for (const theme of ["light", "dark"]) {
         const k = await readable(page, ".stage .jchip", "the job chip");
         assert(k.count >= 2 && k.stop !== null, `the job chip shows ${k.count} pieces of text${k.stop === null ? " and no Stop" : ""}`);
         const nm = await readable(page, ".stage .ov:not(.srcov)", "the scene's name");
+        // The job's words, cut short or not, are whole in its tooltip.
+        const jt = await tipOf(page, ".stage .jchip b");
+        assert(jt.tip === jt.text, `the job chip says "${jt.text}" and resting on it shows ${JSON.stringify(jt.tip)}`);
+        assert(jt.inside, "the job chip's tooltip is not whole inside the window");
         // The edit's preview plays; the chat writes a shorter edit; K stops it before 0:07, so note 5 (0:03) is pinned.
         const own = page.locator(".edhb button", { hasText: /^\s*Preview/ }).first();
         if (await own.isVisible()) await own.click();
@@ -246,20 +287,71 @@ for (const theme of ["light", "dark"]) {
         await page.waitForFunction(() => document.querySelector(".stage video")?.paused, null, { timeout: 2000 });
         await page.waitForSelector(".stage .onpin", { timeout: 3000 });
         const b = await clean(page, ["name", "chip", "pin", "old"], "the edit's older preview stopped at 0:0x");
-        await page.screenshot({ path: join(SHOTS, `stage-${theme}-${size.width}.png`) });
+        await page.screenshot({ path: join(SHOTS, `stage-${theme}-${size.width}x${size.height}.png`) });
         // Stop on the job chip: a real click (nothing forced) ends the job, and the chip saying what plays takes its place.
         await page.locator(".jchip .jstop").click({ timeout: 3000 });
         await page.waitForSelector(".stage .jchip", { state: "detached", timeout: 5000 });
         await page.waitForSelector(".stage .srcov", { timeout: 5000 });
         const c = await clean(page, ["name", "chip", "pin", "old"], "after Stop");
         const pl = await readable(page, ".stage .srcov", "the chip saying what plays");
+        // The chip saying what plays keeps its words, short as they are (the scene's name gives way first), and its
+        // tooltip names the edit's preview, made in this film, not a scene's render.
+        const sv = await page.evaluate(() => {
+          const e = document.querySelector(".stage .srcov");
+          const row = e.parentElement.getBoundingClientRect().width;
+          return { text: e.textContent.trim(), cut: e.scrollWidth > e.clientWidth + 1, w: Math.round(e.getBoundingClientRect().width), room: Math.round(row * 0.7) };
+        });
+        assert(!sv.cut || sv.w >= sv.room - 1, `the chip saying what plays ("${sv.text}") is cut short at ${sv.w} px with ${sv.room} px of the row for it`);
+        const st = await tipOf(page, ".stage .srcov");
+        assert(/^Made in this film: Edit preview, /.test(st.tip ?? ""), `the chip says "${st.text}" and resting on it shows ${JSON.stringify(st.tip)}`);
         assert(errors.length === 0, errors.join(" | "));
-        return `${b.stage} stage; over white or black: job chip words ${k.words.toFixed(1)}:1, Stop ${k.stop.toFixed(1)}:1, scene's name ${nm.words.toFixed(1)}:1, what plays ${pl.words.toFixed(1)}:1; at 1:48 ${a.boxes}; stopped preview ${b.boxes}; after Stop ${c.boxes}`;
+        return `${b.stage} stage; job tooltip "${jt.tip}"; "${sv.text}"${sv.cut ? " (cut at 70%)" : " whole"}, its tooltip "${st.tip}"; over white or black: job chip words ${k.words.toFixed(1)}:1, Stop ${k.stop.toFixed(1)}:1, scene's name ${nm.words.toFixed(1)}:1, what plays ${pl.words.toFixed(1)}:1; at 1:48 ${a.boxes}; stopped preview ${b.boxes}; after Stop ${c.boxes}`;
       } finally {
         await ctx.close();
       }
     });
   }
+}
+
+// A scene named in Hebrew, which reads right to left: shortened, it loses its last words (on the left), not its first.
+const FIRST = "המאפייה";
+const LAST = "הקבועים";
+for (const theme of ["light", "dark"]) {
+  await check(`${theme} 960x1064: a right-to-left scene name, shortened, keeps its first words`, async () => {
+    const { page, ctx, errors } = await open(theme, { width: 960, height: 1064 }, "rtl");
+    try {
+      await page.waitForSelector(".stage .stagetop .scn", { timeout: 10000 });
+      const r = await page.evaluate(([first, last]) => {
+        const scn = document.querySelector(".stage .stagetop .scn");
+        const walk = document.createTreeWalker(scn, NodeFilter.SHOW_TEXT);
+        let node = null;
+        for (let n = walk.nextNode(); n && !node; n = walk.nextNode()) if (n.textContent.includes(first)) node = n;
+        if (!node) return null;
+        // The box that cuts the name short: the nearest one, from the name's own up, that hides what runs over.
+        let clip = node.parentElement;
+        while (clip !== scn && getComputedStyle(clip).overflowX === "visible") clip = clip.parentElement;
+        const box = clip.getBoundingClientRect();
+        const word = (w) => {
+          const i = node.textContent.indexOf(w);
+          const rg = document.createRange();
+          rg.setStart(node, i);
+          rg.setEnd(node, i + w.length);
+          const rc = rg.getBoundingClientRect();
+          return rc.left >= box.left - 0.5 && rc.right <= box.right + 0.5;
+        };
+        return { cut: clip.scrollWidth > clip.clientWidth + 1, first: word(first), last: word(last), w: Math.round(box.width) };
+      }, [FIRST, LAST]);
+      assert(r, "the stage shows no scene named in Hebrew");
+      assert(r.cut, `the name fits (${r.w} px), so this shows nothing`);
+      await page.locator(".stage .stagetop").screenshot({ path: join(SHOTS, `stage-rtl-${theme}.png`) });
+      assert(r.first, `shortened to ${r.w} px, the name lost its first word`);
+      assert(!r.last, `shortened to ${r.w} px, the name still shows its last word`);
+      assert(errors.length === 0, errors.join(" | "));
+      return `shortened to ${r.w} px, it shows its first word and not its last`;
+    } finally {
+      await ctx.close();
+    }
+  });
 }
 
 await browser.close();
