@@ -27,12 +27,38 @@ const busyLeft = { n: 0 };
  * holds the film for `holdReadMs` (a scan that probes clips and listens for speech) and an add for `holdAddMs`, and any
  * asset call that finds the film held is refused as busy at once. `refuseAdds` adds are refused as if a make or the
  * writer held the film.
+ * 0.8.1: a held read or add reports `steps` as it starts, as the host passes on the engine's (rw_studio::assets::Step),
+ * and the next `stopReads` held reads and `stopAdds` held adds end the way the host ends an engine that went quiet.
  */
-const lock = { holdReadMs: 0, holdAddMs: 0, refuseAdds: 0, held: new Set<string>(), refused: 0 };
-export function assetLock(o: { holdReadMs?: number; holdAddMs?: number; refuseAdds?: number }) {
+type PreviewStep = { doing: string; limit_ms: number | null };
+const lock = { holdReadMs: 0, holdAddMs: 0, refuseAdds: 0, held: new Set<string>(), refused: 0, steps: [] as PreviewStep[], stopReads: 0, stopAdds: 0 };
+export function assetLock(o: { holdReadMs?: number; holdAddMs?: number; refuseAdds?: number; steps?: PreviewStep[]; stopReads?: number; stopAdds?: number }) {
   if (o.holdReadMs != null) lock.holdReadMs = o.holdReadMs;
   if (o.holdAddMs != null) lock.holdAddMs = o.holdAddMs;
   if (o.refuseAdds != null) lock.refuseAdds = o.refuseAdds;
+  if (o.steps != null) lock.steps = o.steps;
+  if (o.stopReads != null) lock.stopReads = o.stopReads;
+  if (o.stopAdds != null) lock.stopAdds = o.stopAdds;
+}
+/** Hold the film for `ms` while reporting the steps, then answer, or end as stopped (rw_studio::assets::run_watched). */
+function held<T>(path: string, ms: number, stop: boolean, answer: () => T): Promise<T> {
+  lock.held.add(path);
+  for (const st of lock.steps) window.dispatchEvent(new CustomEvent("rw-assets-step", { detail: { path, ...st } }));
+  const last = lock.steps.at(-1);
+  return new Promise((done, fail) =>
+    setTimeout(() => {
+      lock.held.delete(path);
+      if (!stop) return done(answer());
+      const quiet = Math.max(1, Math.round(((last?.limit_ms ?? 600000) + 60000) / 1000));
+      const said = quiet < 60 ? `${quiet} s` : quiet % 60 ? `${Math.floor(quiet / 60)} min ${quiet % 60} s` : `${quiet / 60} min`;
+      fail({
+        kind: "assets",
+        title: "The film engine stopped answering",
+        detail: `It was ${last?.doing ?? "reading the film's assets"} and said nothing more for ${said}, so Reelwright stopped it.`,
+        fix: "Try again. If it stops at the same file again, move that file out of the film's assets folder.",
+      });
+    }, ms),
+  );
 }
 const busyError = () => {
   lock.refused++;
@@ -223,17 +249,11 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
   if (cmd !== "tray_preferences" && lock.held.has(path)) throw busyError();
   switch (cmd) {
     case "assets_index":
-      if (lock.holdReadMs > 0) {
-        lock.held.add(path);
-        return new Promise((done) => setTimeout(() => (lock.held.delete(path), done(index(path))), lock.holdReadMs));
-      }
+      if (lock.holdReadMs > 0) return held(path, lock.holdReadMs, lock.stopReads > 0 && lock.stopReads-- > 0, () => index(path));
       return index(path);
     case "assets_add_pick":
       // The Windows picker is the app's; the preview picks this file (held like an add: the copy and the rescan).
-      if (lock.holdAddMs > 0) {
-        lock.held.add(path);
-        return new Promise((done) => setTimeout(() => (lock.held.delete(path), done(add(path, "picked-photo.jpg", 254000))), lock.holdAddMs));
-      }
+      if (lock.holdAddMs > 0) return held(path, lock.holdAddMs, lock.stopAdds > 0 && lock.stopAdds-- > 0, () => add(path, "picked-photo.jpg", 254000));
       return add(path, "picked-photo.jpg", 254000);
     case "assets_add_staged": {
       const staged = String(args.staged ?? "");
@@ -242,10 +262,7 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
       const busy = new URLSearchParams(location.search).get("assetbusy");
       if (busy && (busy === "all" || busyLeft.n++ < Number(busy))) throw busyError();
       if (lock.refuseAdds > 0 && lock.refuseAdds--) throw busyError();
-      if (lock.holdAddMs > 0) {
-        lock.held.add(path);
-        return new Promise((done) => setTimeout(() => (lock.held.delete(path), done(add(path, staged.split("\\").pop() ?? "file", 1000 + staged.length))), lock.holdAddMs));
-      }
+      if (lock.holdAddMs > 0) return held(path, lock.holdAddMs, lock.stopAdds > 0 && lock.stopAdds-- > 0, () => add(path, staged.split("\\").pop() ?? "file", 1000 + staged.length));
       return add(path, staged.split("\\").pop() ?? "file", 1000 + staged.length);
     }
     case "assets_remove": {

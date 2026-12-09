@@ -420,6 +420,120 @@ await check("Add says Working… in the dock's foot while the picked files are c
   }
 });
 
+// 0.8.1: the film engine reports each file and step it reads, and the host stops an engine that goes quiet for longer
+// than the step's limit (rw_studio::assets). The preview's engine reports and stops the same way (assetLock steps/stop*).
+const refresh = async () => {
+  const reads0 = (await lockOf()).calls.filter((c) => c.cmd === "assets_index").length;
+  await page.locator('button:is([data-tip="Look at the assets folder again"], [title="Look at the assets folder again"])').first().click();
+  await page.waitForFunction((n) => window.__rwPreview.tray().calls.filter((c) => c.cmd === "assets_index").length > n, reads0, { timeout: 3000 });
+};
+const footSays = (text, timeout) =>
+  page.waitForFunction((t) => document.querySelector(".dock:has([data-asset-bin]) .tb2 .inf")?.textContent === t, text, { timeout });
+const errorText = () => page.locator("[data-asset-error]").first().textContent({ timeout: 500 }).catch(() => null);
+
+await check("a read that runs a while says what the engine is on, its clock, and when that step would be stopped", async () => {
+  await footSays("Drop files here", 10000);
+  await page.evaluate(() =>
+    window.__rwPreview.assetLock({
+      holdReadMs: 6500,
+      steps: [
+        { doing: "reading long-take.mp4", limit_ms: null },
+        { doing: "listening for speech in long-take.mp4", limit_ms: 143400 },
+      ],
+    }),
+  );
+  try {
+    await refresh();
+    const t0 = Date.now();
+    const note = page.locator("[data-asset-reading]");
+    await note.waitFor({ timeout: 5000 });
+    const first = (await note.textContent())?.trim() ?? "";
+    const shownAt = (Date.now() - t0) / 1000;
+    await page.waitForTimeout(1600);
+    const later = (await note.textContent({ timeout: 500 }).catch(() => null))?.trim() ?? "";
+    await binShot("assets-still-reading");
+    const words = /^Still listening for speech in long-take\.mp4 \(0:0(\d)\)\. If that takes more than 2 min 23 s, it's stopped and the rest is read\.$/;
+    const [a, b] = [first.match(words), later.match(words)];
+    assert(a && Number(a[1]) >= 3, `the note first said ${JSON.stringify(first)}`);
+    assert(b && Number(b[1]) > Number(a[1]), `1.6 s on, the note said ${JSON.stringify(later)}`);
+    await note.waitFor({ state: "detached", timeout: 6000 });
+    await footSays("Drop files here", 2000);
+    assert(!(await errorText()), `the read ended with ${await errorText()}`);
+    return `shown ${shownAt.toFixed(1)} s into the read: "${first}", then "${later.slice(0, 50)}…"; gone when the read ended`;
+  } finally {
+    await page.evaluate(() => window.__rwPreview.assetLock({ holdReadMs: 0, steps: [] }));
+  }
+});
+
+await check("a read the engine goes quiet on is stopped: the bin says where, and a file dropped behind it then lands", async () => {
+  const before = await lockOf();
+  await page.evaluate(() =>
+    window.__rwPreview.assetLock({ holdReadMs: 3500, holdAddMs: 1500, stopReads: 1, steps: [{ doing: "listening for speech in stuck.mp4", limit_ms: 1000 }] }),
+  );
+  try {
+    await refresh();
+    await drop([{ name: "behind.png", type: "image/png", bytes: 320 }]);
+    const adding = await page.locator("[data-asset-adding]").first().textContent({ timeout: 1500 }).catch(() => null);
+    // The read is stopped; while the drop behind it is copied in, the bin says why the read ended.
+    const err = page.locator("[data-asset-error]").first();
+    await err.waitFor({ timeout: 6000 });
+    const said = (await err.textContent())?.trim() ?? "";
+    const stillAdding = await page.locator("[data-asset-adding]").count();
+    await binShot("assets-engine-stopped");
+    await listed("behind.png", 6000);
+    const after = await lockOf();
+    const order = after.calls.slice(before.calls.length).filter((c) => c.cmd.startsWith("assets_")).map((c) => c.cmd);
+    assert(adding && /Adding behind\.png/.test(adding), `behind the read, the bin said ${JSON.stringify(adding)}`);
+    assert(
+      said === "The film engine stopped answering. It was listening for speech in stuck.mp4 and said nothing more for 1 min 1 s, so Reelwright stopped it.",
+      `the bin said ${JSON.stringify(said)}`,
+    );
+    assert(stillAdding, "the bin stopped naming behind.png before it was added");
+    assert(order.join(" > ") === "assets_index > assets_add_staged", `the calls: ${order.join(" > ")}`);
+    assert(after.refusedBusy === before.refusedBusy, `${after.refusedBusy - before.refusedBusy} call(s) found the film held`);
+    // The add read the whole folder again, so the stopped read no longer stands.
+    await err.waitFor({ state: "detached", timeout: 2000 });
+    return `"${said}"; then behind.png was added; calls ${order.join(" > ")}`;
+  } finally {
+    await page.evaluate(() => window.__rwPreview.assetLock({ holdReadMs: 0, holdAddMs: 0, stopReads: 0, steps: [] }));
+  }
+});
+
+await check("an add the engine goes quiet on is stopped, and the bin keeps saying why that file wasn't added until it is", async () => {
+  await footSays("Drop files here", 10000);
+  await page.evaluate(() =>
+    window.__rwPreview.assetLock({ holdAddMs: 1500, stopAdds: 1, steps: [{ doing: "listening for speech in quiet.wav", limit_ms: 1000 }] }),
+  );
+  try {
+    await drop([{ name: "quiet.wav", type: "audio/wav", bytes: 400 }]);
+    const err = page.locator("[data-asset-error]").first();
+    await err.waitFor({ timeout: 5000 });
+    const said = (await err.textContent())?.trim() ?? "";
+    // The notice in the foot goes after a few seconds; the bin keeps saying it.
+    const t0 = Date.now();
+    await page
+      .waitForFunction(() => !(document.querySelector("footer.sb .notice")?.textContent ?? "").includes("quiet.wav"), null, { timeout: 12000 })
+      .catch(() => {});
+    const noticeGone = (Date.now() - t0) / 1000;
+    const kept = (await errorText())?.trim() ?? "";
+    const names = await binNames();
+    assert(
+      said === "quiet.wav was not added. The film engine stopped answering. It was listening for speech in quiet.wav and said nothing more for 1 min 1 s, so Reelwright stopped it.",
+      `the bin said ${JSON.stringify(said)}`,
+    );
+    assert(kept === said, `${noticeGone.toFixed(1)} s later, when the notice had gone, the bin said ${JSON.stringify(kept)}`);
+    assert(!names.includes("quiet.wav"), "quiet.wav is listed");
+    // Dropped again, it goes in, and the bin stops saying it wasn't.
+    await page.evaluate(() => window.__rwPreview.assetLock({ holdAddMs: 0, steps: [] }));
+    await drop([{ name: "quiet.wav", type: "audio/wav", bytes: 400 }]);
+    await listed("quiet.wav", 5000);
+    await err.waitFor({ state: "detached", timeout: 2000 });
+    return `"${said}", still there after the notice went; dropped again, quiet.wav was added and the line went`;
+  } finally {
+    await page.evaluate(() => window.__rwPreview.assetLock({ holdAddMs: 0, stopAdds: 0, steps: [] }));
+  }
+});
+
 await check("screenshot", async () => {
   await page.screenshot({ path: join(SHOTS, "assets-drop.png") });
   return join(SHOTS, "assets-drop.png");

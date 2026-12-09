@@ -99,6 +99,96 @@ fn failed_scan_preserves_the_last_complete_index() -> Result<()> {
     Ok(())
 }
 
+/// `rw assets … --steps` (0.8.1): its stdout lines, each parsed.
+fn assets_with_steps(project: &Path, action: &str, args: &[&str]) -> Result<Vec<Value>> {
+    let out = Command::new(env!("CARGO_BIN_EXE_rw"))
+        .args(["assets", action])
+        .arg(project)
+        .args(args)
+        .arg("--steps")
+        .output()?;
+    ensure!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| serde_json::from_str(l).with_context(|| l.to_owned()))
+        .collect()
+}
+
+#[test]
+fn steps_come_before_the_reply_and_name_each_file() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let project = dir.path().join("film");
+    fs::create_dir(&project)?;
+    let source = dir.path().join("notes.txt");
+    fs::write(&source, "take one")?;
+    let lines = assets_with_steps(&project, "add", &[source.to_str().unwrap()])?;
+    let (reply, steps) = lines.split_last().context("no reply")?;
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["index"]["assets"][0]["file"], "assets/notes.txt");
+    assert_eq!(
+        steps,
+        [
+            json!({"event":"asset_step","step":"copy","file":"assets/notes.txt"}),
+            json!({"event":"asset_step","step":"file","file":"assets/notes.txt"}),
+        ]
+    );
+    // Without --steps the reply is still the only line.
+    assert_eq!(assets(&project, "index", &[], true)?["index"]["assets"][0]["file"], "assets/notes.txt");
+    Ok(())
+}
+
+/// A long spoken clip is read in full at the normal limits, step by step, with each step's limit
+/// above the time it took. RW_TEST_SPEECH_WAV should be a few minutes of speech.
+#[test]
+#[ignore = "requires RW_TEST_FFMPEG, RW_TEST_SPEECH_WAV and an installed en-US desktop recognizer"]
+fn a_long_spoken_clip_is_read_in_full_within_its_limits() -> Result<()> {
+    let ffmpeg = std::env::var("RW_TEST_FFMPEG")?;
+    let speech = std::env::var("RW_TEST_SPEECH_WAV")?;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::create_dir(root.join("assets"))?;
+    let out = Command::new(&ffmpeg)
+        .current_dir(root)
+        .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30", "-i", &speech])
+        .args(["-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "assets/long-take.mp4"])
+        .output()?;
+    ensure!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let started = std::time::Instant::now();
+    let mut at = Vec::new();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rw"))
+        .args(["assets", "index"])
+        .arg(root)
+        .args(["--ffmpeg", ffmpeg.as_str(), "--steps"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()?;
+    for line in std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().context("stdout")?)) {
+        let line: Value = serde_json::from_str(&line?)?;
+        at.push((started.elapsed(), line));
+    }
+    ensure!(child.wait()?.success());
+    let (_, reply) = at.last().context("no reply")?;
+    let item = &reply["index"]["assets"][0];
+    let duration = item["duration_ms"].as_u64().context("duration")?;
+    assert!(duration >= 60_000, "use a longer RW_TEST_SPEECH_WAV: {duration} ms");
+    assert_eq!(item["transcript"]["status"], "ready", "{item}");
+    assert_eq!(item["warnings"], json!([]), "{item}");
+    let steps: Vec<&str> = at.iter().filter_map(|(_, l)| l["step"].as_str()).collect();
+    assert_eq!(steps, ["speech_setup", "file", "probe", "poster", "sound", "speech"]);
+    // Each limited step ended well inside its limit.
+    for pair in at.windows(2) {
+        let ((t0, step), (t1, _)) = (&pair[0], &pair[1]);
+        if let Some(limit) = step["limit_ms"].as_u64() {
+            let took = (*t1 - *t0).as_millis() as u64;
+            println!("{} took {took} ms of {limit} ms", step["step"]);
+            assert!(took < limit, "{step} took {took} ms");
+        }
+    }
+    let speech_limit = at.iter().find(|(_, l)| l["step"] == "speech").and_then(|(_, l)| l["limit_ms"].as_u64());
+    assert_eq!(speech_limit, Some((duration * 3 / 2).max(120_000)));
+    println!("{} words from {duration} ms of speech in {:?}", item["transcript"]["words"].as_array().map_or(0, Vec::len), started.elapsed());
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires RW_TEST_FFMPEG, RW_TEST_SPEECH_WAV and an installed en-US desktop recognizer"]
 fn indexes_rotated_spoken_video_and_reuses_its_poster() -> Result<()> {
