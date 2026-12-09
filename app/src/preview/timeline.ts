@@ -62,6 +62,8 @@ const exported = new Map<string, Timeline>();
 /** Files the film's chat made from an original, as their `.made.json` records say (timeline_made). */
 const madeFiles = new Map<string, { from: string; what: string }>();
 let lastPath = "";
+/** Films whose newest kept edit another program has open (hooks.holdVersion). */
+const held = new Set<string>();
 
 /** The chat-made shots the sample film's edit is cut from (each plays the preview's 12-second clip). */
 const SHOTS = [
@@ -237,6 +239,14 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
     case "timeline_undo": {
       calls.push({ cmd, args: clone(args) });
       const f = filmOf(path);
+      // Another program has the newest kept version open: the engine stops, in its words (rw_studio::timeline).
+      if (held.has(path) && f.versions.length)
+        refuse(
+          "Undo can't open the earlier edit",
+          `The earlier edit (edit\\.versions\\timeline-${f.versions.length}.json) is there, but another program has it open.`,
+          "If another program has it open, close it, then press Undo again. Undo doesn't skip it, so your edits stay in order.",
+          "timeline",
+        );
       const prev = f.versions.pop();
       if (!prev) refuse("Nothing to undo", "The edit has no earlier version.", "Make a change first.");
       f.tl = prev!;
@@ -344,6 +354,8 @@ export const hooks = {
   versionsLost: (path = lastPath) => {
     if (films[path]) films[path].versions = [];
   },
+  /** Another program has the film's newest kept edit open (true), or closed it: the engine's Undo stops at it. */
+  holdVersion: (on = true, path = lastPath) => void (on ? held.add(path) : held.delete(path)),
   /** The film path the dock last asked about (what rw-timeline-saved events carry). */
   timelinePath: () => lastPath,
   /** Another writer (a transcript cut) writes the edit, as editStore.put; the revision after it. */

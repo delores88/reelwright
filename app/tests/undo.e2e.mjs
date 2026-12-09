@@ -13,7 +13,9 @@
 //     and no "The chat changed the edit";
 //   - the Transcript panel cuts a word from a talk edit with no kept version (?edit=talk): the dock's Undo turns
 //     on; the panel's own Undo puts the edit back, and the dock's Undo turns off, and Ctrl+Z says Nothing to undo
-//     (the dock takes the engine's answer from the panel's saves, not "another writer saved, so Undo").
+//     (the dock takes the engine's answer from the panel's saves, not "another writer saved, so Undo");
+//   - another program has the newest kept edit open: Undo changes nothing, and the dock says all the engine said,
+//     "close it, then press Undo again" too; once it is closed, Undo goes back.
 // Before this, the Undo button stayed off on opening a film with kept edits (Ctrl+Z went back), stayed on after
 // Nothing to undo, and came on after the chat wrote a film's first edit.
 // Screenshots go to RW_SHOTS.
@@ -260,6 +262,46 @@ for (const theme of ["light", "dark"]) {
       await buttonsAre(page, { undo: false }, "after the chat wrote the same edit");
       assert(errors.length === 0, errors.join(" | "));
       return `revision ${r} kept, no Undo step, nothing said, no read`;
+    } finally {
+      await ctx.close();
+    }
+  });
+}
+
+// Another program has the newest kept edit open (rw_studio::timeline stops Undo there rather than skip it): the
+// dock says all the engine said, the fix too, so the user knows to close it and press Undo again.
+const HELD_WHY = "The earlier edit (edit\\.versions\\timeline-1.json) is there, but another program has it open.";
+const HELD_FIX = "If another program has it open, close it, then press Undo again. Undo doesn't skip it, so your edits stay in order.";
+for (const theme of ["light", "dark"]) {
+  await check(`${theme}: another program has the newest kept edit open: Undo changes nothing, and the dock says why and to close it and press Undo again, all of it showing; once it is closed, Undo goes back`, async () => {
+    const { page, ctx, errors } = await open(theme, "?edit=kept");
+    try {
+      await page.waitForSelector('[data-item="clip-1"]', { timeout: 10000 });
+      await buttonsAre(page, { undo: true, redo: false }, "opened with an earlier edit kept");
+      const before = await disk(page);
+      const r0 = await rev(page);
+      await page.evaluate(() => window.__rwPreview.holdVersion(true));
+      await page.locator(UNDO).click({ timeout: 3000 });
+      await page.waitForFunction(() => /^Undo can't open the earlier edit/.test(document.querySelector('[data-dock="edit"] .ednote')?.textContent?.trim() ?? ""), null, { timeout: 3000 });
+      await page.waitForTimeout(300);
+      const s = await said(page);
+      assert(s === `Undo can't open the earlier edit. ${HELD_WHY} ${HELD_FIX}`, `the dock says ${JSON.stringify(s)}`);
+      const cut = await page.evaluate(() => {
+        const g = document.querySelector('[data-dock="edit"] .ednote .grow');
+        return g.scrollWidth > g.clientWidth + 1 || g.scrollHeight > g.clientHeight + 1;
+      });
+      assert(!cut, "the dock's note is cut short");
+      assert((await disk(page)) === before && (await rev(page)) === r0, "the refused Undo changed the edit");
+      await buttonsAre(page, { undo: true, redo: false }, "after Undo stopped at the open edit");
+      const dock = await page.locator('[data-dock="edit"]').boundingBox();
+      await page.screenshot({ path: join(SHOTS, `undo-held-${theme}.png`), clip: { x: dock.x, y: dock.y, width: dock.width, height: Math.min(200, dock.height) } });
+      // Closed: the same Undo goes back.
+      await page.evaluate(() => window.__rwPreview.holdVersion(false));
+      await page.locator(UNDO).click({ timeout: 3000 });
+      await page.waitForFunction(() => window.__rwPreview.timeline()?.tracks.flatMap((t) => t.items).find((i) => i.id === "title-1")?.text === "Shelf Reset, first cut", null, { timeout: 3000 });
+      await buttonsAre(page, { undo: false, redo: true }, "after Undo, the other program closed");
+      assert(errors.length === 0, errors.join(" | "));
+      return "the dock said why and what to do, whole; Undo went back once the edit was closed";
     } finally {
       await ctx.close();
     }
