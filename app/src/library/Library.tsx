@@ -9,12 +9,12 @@ import type { LibFilm } from "../engine";
 import { studio } from "../engine";
 import { s4 } from "../engine/slice4";
 import { ago, colorOf, gb, lib, projectOf, scan, search, select, selectedFilms, setLib, statusOf, visible, type Scope, type SortKey } from "../state/library";
-import { isCollapsed, isOpen, setDock, setUi, toggleCollapsed, ui } from "../state/ui";
+import { isCollapsed, isOpen, paneSize, setDock, setPane, setUi, toggleCollapsed, ui } from "../state/ui";
 import { mmss } from "../state/film";
 import { addExistingFolder, archiveFilms, duplicateFilms, moveFilms, newFilm, openFromLibrary, openSettings, playFilm, recycleFilms, renameFilm, revealFilm, shortRoot, tell } from "../shell/actions";
 import { contextMenu, menuAt, type MenuItem } from "../shell/overlay";
-import Gutter from "../shell/Gutter";
-import { SideDirector } from "../studio/Studio";
+import Gutter, { type Side } from "../shell/Gutter";
+import { SideDirector, sideSplit } from "../studio/Studio";
 import { seedOf, thumb } from "../ui/art";
 import { I, IB } from "../ui/icons";
 import { aiName, chat, pickChat } from "../state/chat";
@@ -101,6 +101,10 @@ async function newProject() {
   }
 }
 
+/** The Projects and Details docks' widths until their bars are dragged (then ui.panes.library keeps them). */
+const PROJECTS_W = 196;
+const DETAILS_W = 256;
+
 function ProjectsDock() {
   const counts = () => ({
     all: visible({ kind: "all" }).length,
@@ -153,7 +157,7 @@ function ProjectsDock() {
         </button>
       }
     >
-      <div class="surf dock" style={{ width: "196px" }}>
+      <div class="surf dock" data-pane="projects" style={{ width: `${paneSize("library", "projects") ?? PROJECTS_W}px` }}>
         <div class="dh" onDblClick={() => toggleCollapsed("projects")} title="Double-click to fold">
           <span>Projects</span>
           <span class="grow" />
@@ -469,7 +473,7 @@ function Details() {
         </button>
       }
     >
-      <div class="surf dock" style={{ width: "256px" }}>
+      <div class="surf dock" data-pane="details" style={{ width: `${paneSize("library", "details") ?? DETAILS_W}px` }}>
         <div class="dh" onDblClick={() => toggleCollapsed("details")} title="Double-click to fold">
           <span>Details</span>
           <Show when={sel().length > 1}>
@@ -671,6 +675,13 @@ function RestoreConflicts() {
   );
 }
 
+/** A Library dock's bar: the dock takes what the pointer moved, the films beside it give it room. A folded dock has a plain gap. */
+function dockSplit(id: "projects" | "details") {
+  if (isCollapsed(id)) return null;
+  const side: Side = { el: () => document.querySelector(`.body > [data-pane="${id}"]`), set: (w) => setPane("library", id, w), max: 560 };
+  return sideSplit(side, id === "details", () => setPane("library", id, null));
+}
+
 export default function LibraryView() {
   const [ready, setReady] = createSignal(false);
   onMount(async () => {
@@ -681,7 +692,7 @@ export default function LibraryView() {
     <SideDirector>
       <Show when={isOpen("projects")}>
         <ProjectsDock />
-        <Gutter dir="v" />
+        <Gutter dir="v" split={dockSplit("projects")} name="projects" title="Drag to resize Projects" />
       </Show>
       <div class="col grow">
         <div class="surf rv">
@@ -710,7 +721,7 @@ export default function LibraryView() {
         </div>
       </div>
       <Show when={isOpen("details")}>
-        <Gutter dir="v" />
+        <Gutter dir="v" split={dockSplit("details")} name="details" title="Drag to resize Details" />
         <Details />
       </Show>
     </SideDirector>

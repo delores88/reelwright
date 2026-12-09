@@ -1073,6 +1073,11 @@ await check(`at 1200x660, 1280x720 and 1366x768 with Edit and Assets open the st
     await p.waitForSelector('[data-dock="assets"]', { timeout: 30000 });
     await p.waitForSelector('[data-item="clip-1"]');
     const at = `${size.width}x${size.height}`;
+    // On first run the row starts folded to its docks' headers when it doesn't fit beside the Edit band
+    // under the picture (tests/layout.e2e.mjs): a click on the Assets dock's name opens it.
+    assert(await p.$(".dockrow.folded"), `at ${at} the row did not start folded`);
+    await p.locator('.dockrow [data-dock="assets"] .dh > span').first().click();
+    await p.waitForSelector(".dockrow:not(.folded)", { timeout: 2000 });
     // The picture: the stage's height, and what a click at its centre reaches.
     const picture = () =>
       p.evaluate(() => {

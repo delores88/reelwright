@@ -37,14 +37,17 @@ function assert(cond, msg) {
 }
 
 const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
-const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+// The Edit band 380 px tall, as a user set it, over the row's 300: V1's takes on screen under V2 for the
+// trim. First run gives the picture 45% of the window (tests/layout.e2e.mjs), and a set height gives way
+// before the picture goes under 30%; at 1200 px the band keeps about 330 px of its 380.
+const page = await browser.newPage({ viewport: { width: 1600, height: 1200 } });
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 // No theme saved: a first run, which opens dark. RW_THEME=light|dark picks one.
 await page.addInitScript((theme) => {
   localStorage.setItem(
     "reelwright.window.v1",
-    JSON.stringify({ ...(theme ? { theme } : {}), view: "studio", mode: "manual", open: { auto: ["director", "edit"], manual: ["director", "edit", "transcript"] }, rowHeight: 300, onboarded: true }),
+    JSON.stringify({ ...(theme ? { theme } : {}), view: "studio", mode: "manual", open: { auto: ["director", "edit"], manual: ["director", "edit", "transcript"] }, rowHeight: 300, panes: { studio: { edit: 380 } }, onboarded: true }),
   );
 }, process.env.RW_THEME ?? null);
 await page.goto(URL0 + "?edit=talk");
