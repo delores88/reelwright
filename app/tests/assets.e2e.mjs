@@ -540,6 +540,35 @@ await check("an add the engine goes quiet on is stopped, and the bin keeps sayin
   }
 });
 
+await check("a drop kept out while a different file of that name is in the film stays named when the bin is read again", async () => {
+  await footSays("Drop files here", 10000);
+  assert((await binNames()).includes("counter.jpg"), `the bin has no counter.jpg to clash with: ${(await binNames()).join(", ")}`);
+  await page.evaluate(() => window.__rwPreview.assetLock({ refuseAdds: 5 }));
+  try {
+    await drop([{ name: "counter.jpg", type: "image/jpeg", bytes: 777 }]);
+    const note = page.locator("[data-asset-not-added]");
+    await note.waitFor({ timeout: 10000 });
+    assert(/^Not added yet: counter.jpg./.test((await note.innerText()).trim()), `the bin says ${await note.innerText()}`);
+    await page.evaluate(() => window.__rwPreview.assetLock({ refuseAdds: 0 }));
+    // The bin reads the folder again: it lists the film's own counter.jpg, which is not the file that was dropped.
+    await refresh();
+    await footSays("Drop files here", 5000);
+    await page.waitForTimeout(300);
+    const still = (await note.innerText({ timeout: 1000 }).catch(() => "")).trim();
+    assert(/^Not added yet: counter.jpg./.test(still), `after the bin was read again, it says ${JSON.stringify(still)}`);
+    // Dropped again, the film refuses it (a different file has the name): the bin gives that reason instead.
+    await drop([{ name: "counter.jpg", type: "image/jpeg", bytes: 777 }]);
+    await note.waitFor({ state: "detached", timeout: 5000 });
+    const why = (await errorText())?.trim() ?? "";
+    assert(/^counter.jpg was not added. A different file already has that name./.test(why), `the bin says ${JSON.stringify(why)}`);
+    await refresh();
+    await footSays("Drop files here", 5000);
+    return `"Not added yet: counter.jpg" stayed when the bin was read again; dropped again: "${why.slice(0, 70)}…"`;
+  } finally {
+    await page.evaluate(() => window.__rwPreview.assetLock({ refuseAdds: 0 }));
+  }
+});
+
 await check("screenshot", async () => {
   await page.screenshot({ path: join(SHOTS, "assets-drop.png") });
   return join(SHOTS, "assets-drop.png");

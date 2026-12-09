@@ -105,11 +105,16 @@ function show(path: string, n: number, index: AssetIndex | null | undefined): bo
   if (n < (shownAt[path] ?? 0)) return true;
   if (!Array.isArray(index?.assets)) return false;
   shownAt[path] = n;
-  // A file the film's assets now list is no longer "not added yet", however it got there.
+  // A file the film's assets now list is no longer "not added yet", however it got there; unless another file of that
+  // name was already in the film when it was kept out: the list naming it then says nothing about the dropped file.
   const listed = new Set(index!.assets.map(nameOf));
-  set(path, { index, error: null, notAdded: (bins[path]?.notAdded ?? []).filter((nm) => !listed.has(nm)) });
+  const clash = clashed[path];
+  set(path, { index, error: null, notAdded: (bins[path]?.notAdded ?? []).filter((nm) => clash?.has(nm) || !listed.has(nm)) });
   return true;
 }
+/** Kept-out names another file of that name was already listed under when the drop was kept out (0.8.1): only adding
+ *  the dropped file, or an add of it that fails for another reason, takes them off the note. */
+const clashed: Record<string, Set<string>> = {};
 
 /** What the film session (0.4) made in the film's folder, by film: storyboards, stills, renders, music, notes. */
 export const [made, setMade] = createStore<Record<string, HarnessArtifact[]>>({});
@@ -190,6 +195,7 @@ export async function addDropped(path: string | null, list: FileList | File[]) {
   const waiting: string[] = [];
   /** Why each file that was neither added nor kept out by a busy film wasn't added: the bin keeps saying so (0.8.1). */
   const failed: string[] = [];
+  const failedNames: string[] = [];
   try {
     // Each file's bytes go to the app's inbox first, outside the film's turn: copying a large file holds up no one.
     const ready: { name: string; staged: string }[] = [];
@@ -208,10 +214,13 @@ export async function addDropped(path: string | null, list: FileList | File[]) {
             if (!show(path, n, await addRetrying(path, r.staged))) void loadAssets(path);
             added.push(r.name);
           } catch (e) {
-            if (isBusy(e)) waiting.push(r.name);
-            else {
+            if (isBusy(e)) {
+              waiting.push(r.name);
+              if ((bins[path]?.index?.assets ?? []).some((a) => nameOf(a) === r.name)) (clashed[path] ??= new Set()).add(r.name);
+            } else {
               hooks.tell(`${r.name}: ${why(e, "it could not be added")}`);
               failed.push(`${r.name} was not added. ${why(e, "It could not be added.")}`);
+              failedNames.push(r.name);
             }
           }
         }
@@ -220,7 +229,9 @@ export async function addDropped(path: string | null, list: FileList | File[]) {
     const adding = [...(bins[path]?.adding ?? [])];
     for (const nm of names) if (adding.includes(nm)) adding.splice(adding.indexOf(nm), 1);
     // The note names every file kept out until that file is added: another file landing doesn't take it away.
-    const kept = [...new Set([...(bins[path]?.notAdded ?? []).filter((nm) => !added.includes(nm)), ...waiting])];
+    // A file that has since been added, or whose add failed for a reason the bin now gives, is no longer "not added yet".
+    const kept = [...new Set([...(bins[path]?.notAdded ?? []).filter((nm) => !added.includes(nm) && !failedNames.includes(nm)), ...waiting])];
+    for (const nm of [...(clashed[path] ?? [])]) if (!kept.includes(nm) || added.includes(nm)) clashed[path].delete(nm);
     set(path, failed.length ? { adding, notAdded: kept, error: failed.join(" ") } : { adding, notAdded: kept });
     end(path);
   }
