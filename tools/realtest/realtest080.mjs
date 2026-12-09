@@ -1400,6 +1400,11 @@ await step("a speed set by hand in the Edit inspector and the end it trimmed: th
     trackOf(snd).items.push({ id: "next-a", ...cut, link: next });
     writeEdit(tl);
     tl = await fileWhere((t) => !!itemById(t, next), "the clip the chat put after it");
+    // A person sees the chat's clip before changing the speed. A change made before the app has loaded
+    // the chat's write is refused as stale, by design ("your last change was not saved"), so wait for it.
+    await page.waitForSelector(`[data-item="${next}"]`, { timeout: 15000 }).catch(() => {
+      throw new Error(`the app doesn't show ${next} 15 s after the chat wrote it`);
+    });
   } else {
     next = trackOf(vid).items.find((i) => i.id !== vid && Math.abs(i.at - endOf(a)) < 1e-6)?.id;
     assert(next, `the preview's edit has no clip right after ${vid}`);
