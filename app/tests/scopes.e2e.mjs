@@ -29,15 +29,34 @@ mkdirSync(SHOTS, { recursive: true });
 const CLIP = join(here, "fixtures", "preview-clip.mp4");
 if (!existsSync(CLIP)) throw new Error(`${CLIP} is missing; it is committed with this test`);
 const CLIP_BYTES = readFileSync(CLIP);
+/** The same pictures with a steady 440 Hz tone, for what the player plays (live volume). */
+const SOUND_BYTES = readFileSync(join(here, "fixtures", "preview-clip-sound.mp4"));
 /** The preview shows every shot as /preview-clip.mp4: served from the fixture with byte ranges, as the app's own media links are, so the player can seek in it. */
-function serveClip(route, _request, extra = {}) {
-  const n = CLIP_BYTES.length;
+function serveClip(route, _request, extra = {}, bytes = CLIP_BYTES) {
+  const n = bytes.length;
   const m = /bytes=(\d+)-(\d*)/.exec(route.request().headers()["range"] ?? "");
   const head = { "content-type": "video/mp4", "accept-ranges": "bytes", ...extra };
-  if (!m) return route.fulfill({ status: 200, body: CLIP_BYTES, headers: head });
+  if (!m) return route.fulfill({ status: 200, body: bytes, headers: head });
   const a = Number(m[1]);
   const b = m[2] ? Math.min(Number(m[2]), n - 1) : n - 1;
-  return route.fulfill({ status: 206, body: CLIP_BYTES.subarray(a, b + 1), headers: { ...head, "content-range": `bytes ${a}-${b}/${n}` } });
+  return route.fulfill({ status: 206, body: bytes.subarray(a, b + 1), headers: { ...head, "content-range": `bytes ${a}-${b}/${n}` } });
+}
+/** What WebAudio sends to the speakers, tapped: each connection to a context's output also goes to an analyser. */
+function tapSound() {
+  const connect = AudioNode.prototype.connect;
+  AudioNode.prototype.connect = function (to, ...rest) {
+    const out = connect.call(this, to, ...rest);
+    if (to instanceof AudioDestinationNode) {
+      const ctx = this.context;
+      if (!ctx.__rwTap) {
+        ctx.__rwTap = ctx.createAnalyser();
+        ctx.__rwTap.fftSize = 2048;
+        window.__rwTap = ctx.__rwTap;
+      }
+      connect.call(this, ctx.__rwTap);
+    }
+    return out;
+  };
 }
 
 let failed = 0;
@@ -62,11 +81,12 @@ const errors = [];
 const LAYOUT = (theme) => ({ theme, view: "studio", mode: "manual", onboarded: true, rowHeight: 246, open: { auto: ["director", "look", "scopes"], manual: ["director", "look", "scopes"] } });
 
 /** A page on the preview at `dpr` device pixels per CSS pixel; the scopes' choices cleared on its first load. */
-async function open({ dpr = 1.5, width = 1707, height = 1066, layout = LAYOUT(THEME), fresh = true, query = "?clip=1&chats=1", ready = '[data-dock="look"] [data-pro-look]', clipHeaders = {} } = {}) {
+async function open({ dpr = 1.5, width = 1707, height = 1066, layout = LAYOUT(THEME), fresh = true, query = "?clip=1&chats=1", ready = '[data-dock="look"] [data-pro-look]', clipHeaders = {}, clip = CLIP_BYTES, tap = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dpr });
   const page = await context.newPage();
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.route("**/preview-clip.mp4", (r) => serveClip(r, null, clipHeaders));
+  await page.route("**/preview-clip.mp4", (r) => serveClip(r, null, clipHeaders, clip));
+  if (tap) await page.addInitScript(tapSound);
   await page.addInitScript(
     ([layout, fresh]) => {
       if (sessionStorage.getItem("rw-test-loaded")) return;
@@ -546,10 +566,69 @@ await check("the player's media from another origin, as the app's own media link
   return `named: live, ${named.live} panes; another page: played on without CORS (${other.t.toFixed(2)} s, then ${other.later.toFixed(2)} s), "Updates when the player stops"`;
 });
 
+/** How loud the player sounds through WebAudio (tapSound): the level over about 0.4 s; 0 with no WebAudio. */
+const heard = (p) =>
+  p.evaluate(async () => {
+    const tap = window.__rwTap;
+    if (!tap) return { rms: 0, webaudio: false };
+    const d = new Float32Array(tap.fftSize);
+    let sum = 0;
+    let n = 0;
+    for (let k = 0; k < 16; k++) {
+      tap.getFloatTimeDomainData(d);
+      for (const x of d) {
+        sum += x * x;
+        n++;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    return { rms: Math.sqrt(sum / n), webaudio: true };
+  });
+/** The Look, Scopes and Mixer docks open. */
+const MIXER_LAYOUT = (theme) => ({ ...LAYOUT(theme), open: { auto: ["director", "look", "scopes", "mixer"], manual: ["director", "look", "scopes", "mixer"] } });
+
+await check("a boost in the Mixer is played at once where the player may take its sound (its media names the app's page): +6 dB measured at twice the level; where it may not, the Mixer says it's heard once saved, and the sound isn't put through WebAudio (which would play it silent)", async () => {
+  const q = "?clip=1&chats=1&mediaorigin=http://media.test";
+  const run = async (allow) => {
+    const p = await open({ query: q, layout: MIXER_LAYOUT(THEME), clipHeaders: { "access-control-allow-origin": allow }, clip: SOUND_BYTES, tap: true });
+    await p.waitForFunction(() => document.querySelector("video")?.readyState >= 2, null, { timeout: 10000 });
+    // The preview never plays sound: its video is unmuted here, to measure what the app plays.
+    await p.evaluate(() => (document.querySelector("video").muted = false));
+    await playOn(p);
+    const fader = p.locator('[data-session-mixer] input[aria-label="Volume"]');
+    await fader.focus();
+    for (let i = 0; i < 12; i++) await p.keyboard.press("ArrowRight");
+    await p.waitForTimeout(400);
+    const note = await p.locator("[data-session-mixer] [data-sound-why]").count();
+    const db = await fader.evaluate((el) => Number(el.value));
+    const up = await heard(p);
+    for (let i = 0; i < 12; i++) await p.keyboard.press("ArrowLeft");
+    await p.waitForTimeout(400);
+    const level = await heard(p);
+    const v = await p.evaluate(() => ({ volume: document.querySelector("video").volume, t: document.querySelector("video").currentTime, paused: document.querySelector("video").paused }));
+    if (allow !== URL0.replace(/\/$/, "")) {
+      for (let i = 0; i < 12; i++) await p.keyboard.press("ArrowRight");
+      await p.waitForTimeout(200);
+      await p.locator("[data-session-mixer]").screenshot({ path: join(SHOTS, `scopes-${THEME}-boost-refused.png`) });
+    }
+    await p.context().close();
+    return { note, db, up, level, v };
+  };
+  const named = await run(URL0.replace(/\/$/, ""));
+  const other = await run("http://elsewhere.example");
+  const ratio = named.up.rms / named.level.rms;
+  assert(named.db === 6 && named.note === 0, `named back, +6 dB: the fader says ${named.db} dB, ${named.note} note(s) under it`);
+  assert(named.level.rms > 0.001 && !named.v.paused, `named back, nothing heard at 0 dB: ${JSON.stringify(named)}`);
+  assert(Math.abs(ratio - Math.pow(10, 6 / 20)) < 0.06, `named back, +6 dB played ${ratio.toFixed(3)}x the 0 dB level (1.995 wanted)`);
+  assert(other.db === 6 && other.note === 1, `naming another page, +6 dB: ${other.note} note(s) under the fader`);
+  assert(!other.up.webaudio && !other.level.webaudio && other.v.volume === 1 && !other.v.paused, `naming another page, the sound went through WebAudio or stopped: ${JSON.stringify(other)}`);
+  return `named: +6 dB played ${ratio.toFixed(3)}x the 0 dB level; another page: "heard once saved", the video's own sound at full`;
+});
+
 /* ------------------------------------------------------------ on the Edit's preview */
 
 const EDIT_LAYOUT = { theme: THEME, view: "studio", mode: "manual", onboarded: true, rowHeight: 246, open: { auto: ["director", "edit"], manual: ["edit", "look", "scopes", "mixer"] } };
-const ed = await open({ layout: EDIT_LAYOUT, query: "", ready: '[data-item="clip-1"]' });
+const ed = await open({ layout: EDIT_LAYOUT, query: "", ready: '[data-item="clip-1"]', clip: SOUND_BYTES, tap: true });
 const tlOf = () => ed.evaluate(() => window.__rwPreview.timeline());
 const item = (tl, id) => tl.tracks.flatMap((t) => t.items).find((i) => i.id === id);
 const player = ed.locator("video").first();
@@ -659,7 +738,7 @@ await check("the Look dock opens at its top on another clip: scrolled down to it
   return `scrolled ${down} px, back to 0 on clip-3`;
 });
 
-await check("live volume: under the music the Mixer says the change is heard once rendered; with the clip alone, turning it down is heard in the player at once, turning it up past the preview is explained", async () => {
+await check("live volume: under the music the Mixer says the change is heard once rendered; with the clip alone, turning it down is heard in the player at once, and turning it up past the preview too (measured: +2 dB at 1.26 times the level)", async () => {
   await selectClip("clip-2");
   await seekClip("clip-2");
   await stepVolume("ArrowLeft", 12);
@@ -683,14 +762,29 @@ await check("live volume: under the music the Mixer says the change is heard onc
   await seekClip("clip-1");
   const away = await player.evaluate((v) => v.volume);
   assert(away === 1 && (await soundWhy()) === "away", `on clip-1: volume ${away}, note "${await soundWhy()}"`);
-  await seekClip("clip-2");
+  await seekClip("clip-2", 0.05);
   await stepVolume("ArrowRight", 16);
   const up = await player.evaluate((v) => v.volume);
   const why = await soundWhy();
-  const text = await ed.locator("[data-session-mixer] [data-sound-why]").innerText();
-  assert(up === 1 && why === "louder", `2 dB past the preview: volume ${up}, note "${why}"`);
-  await ed.locator("[data-session-mixer]").screenshot({ path: join(SHOTS, `scopes-${THEME}-mixer-louder.png`) });
-  return `mixed: 1; alone -6 dB: ${down.toFixed(3)}; away: 1; +2 dB: 1, "${text}"`;
+  assert(up === 1 && why === "none", `2 dB past the preview: volume ${up}, note "${why}"`);
+  await ed.locator("[data-session-mixer]").screenshot({ path: join(SHOTS, `scopes-${THEME}-mixer-boost.png`) });
+  // What the player plays, measured in clip-2: the preview never plays sound, so its video is unmuted here.
+  const c2 = item(await tlOf(), "clip-2");
+  const end = c2.at + (c2.out - c2.in) / (c2.speed || 1);
+  await player.evaluate((v) => (v.muted = false));
+  await ed.locator('button.playb[aria-label="Play"]').click();
+  await ed.waitForTimeout(500);
+  const boosted = await heard(ed);
+  await stepVolume("ArrowLeft", 4);
+  await ed.waitForTimeout(250);
+  const level = await heard(ed);
+  const at = await now();
+  await pause();
+  const ratio = boosted.rms / level.rms;
+  assert(at < end, `the playhead left clip-2 while the sound was measured (${at.toFixed(2)} s; it ends at ${end.toFixed(2)} s)`);
+  assert(level.rms > 0.001, `nothing heard at the preview's level: ${JSON.stringify(level)}`);
+  assert(Math.abs(ratio - Math.pow(10, 2 / 20)) < 0.04, `+2 dB past the preview played ${ratio.toFixed(3)}x its level (1.259 wanted)`);
+  return `mixed: 1; alone -6 dB: ${down.toFixed(3)}; away: 1; +2 dB: played ${ratio.toFixed(3)}x the preview's level`;
 });
 await ed.context().close();
 

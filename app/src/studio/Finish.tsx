@@ -8,28 +8,31 @@ import { menuAt } from "../shell/overlay";
 import { animAt, anchor, layerPng } from "./layerDraw";
 import { film } from "../state/film";
 import type { LogProfile } from "../engine";
-import { addLayer, anyChange, clearTrim, fin, FORMATS, levelAt, LOGS, lookChanged, lookFilter, previewRate, previewVolume, removeLayer, resetLook, resetSound, saveVersion, selLayer, setFin, setIn, setOut, soundChanged, trimmed, updateLayer, warmScale, type Format, type UiLayer } from "../state/finish";
+import { addLayer, anyChange, clearTrim, fin, FORMATS, levelAt, LOGS, lookChanged, lookFilter, previewLevel, previewRate, removeLayer, resetLook, resetSound, saveVersion, selLayer, setFin, setIn, setOut, soundChanged, trimmed, updateLayer, warmScale, type Format, type UiLayer } from "../state/finish";
 import { BlurOverlay, EditHead, EditNote, GpuOption, GradeSvg, LookTools, SoundTools } from "./ProPost";
 import { DockPin } from "./Pin";
 import { inClip, liveLook, liveSound, onEdit, renderedLook, target, type SoundWhy } from "../state/clipfx";
 import { previewStale } from "../state/edit";
 import { sessionClip } from "./player-state";
+import { canBoost, setLevel, watchSound } from "./player-sound";
 import { I } from "../ui/icons";
 
 const mmss = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 
-/** Live preview on the player's video: the look as a filter, the sound settings as its volume,
- *  the Fix group's speed as its rate (on top of the player's own: L twice at 2x is 4x). While the
- *  player shows the Edit dock's preview, only the selected clip's look, and only on that clip, and
- *  its volume turned down where it plays alone (0.9.0, state/clipfx.ts liveSound). */
+/** Live preview on the player's video: the look as a filter, the sound settings as its level (a
+ *  boost through WebAudio, player-sound.ts), the Fix group's speed as its rate (on top of the
+ *  player's own: L twice at 2x is 4x). While the player shows the Edit dock's preview, only the
+ *  selected clip's look, and only on that clip, and its volume turned up or down where it plays
+ *  alone (0.9.0, state/clipfx.ts liveSound). */
 export function bindPreview(el: HTMLVideoElement) {
+  watchSound(el);
   el.addEventListener("loadedmetadata", () => {
     if (el.videoWidth && el.videoHeight) setFin("size", { w: el.videoWidth, h: el.videoHeight });
   });
   createEffect(() => {
     const on = !!sessionClip();
     el.style.filter = on && liveLook() ? lookFilter() : "";
-    el.volume = !on ? 1 : onEdit() ? liveSound().volume : previewVolume();
+    setLevel(el, !on ? 1 : onEdit() ? liveSound().volume : previewLevel());
   });
   // The player sets its rate on play; a rate this didn't set is the player's, and the clip's
   // speed goes on top of it. The sound keeps its pitch, as it does when saved.
@@ -208,7 +211,7 @@ export function SessionMixer() {
               <For each={[-60, -48, -36, -24, -12, -6, 0]}>{(db) => <span style={{ left: `${((db + 60) / 60) * 100}%` }}>{db}</span>}</For>
             </div>
             <input class="ffader" type="range" min={-30} max={12} step={0.5} value={fin.edits.gain_db} onInput={(e) => setFin("edits", "gain_db", Number(e.currentTarget.value))} onDblClick={() => setFin("edits", "gain_db", 0)} aria-label="Volume" />
-            <Show when={onEdit() ? liveSound().why : fin.edits.gain_db > 0}>
+            <Show when={onEdit() ? liveSound().why : fin.edits.gain_db > 0 && !canBoost()}>
               <div class="faint fask" data-sound-why={onEdit() ? (liveSound().why ?? "") : "boost"}>{onEdit() ? SOUND_WHY[liveSound().why ?? "other"] : "A boost above 0 dB is heard once it's saved."}</div>
             </Show>
           </div>

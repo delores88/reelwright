@@ -218,8 +218,8 @@ export const gradeTables = () => tables(fin.edits.color);
 export const previewRate = () => Math.min(4, Math.max(0.25, fin.edits.motion.speed || 1));
 /** The warmth matrix's red and blue scale. */
 export const warmScale = () => ({ r: 1 + 0.12 * fin.edits.warmth, b: 1 - 0.12 * fin.edits.warmth });
-/** The player's volume for the sound settings (a boost above 0 dB is heard once saved). */
-export const previewVolume = () => (fin.edits.mute ? 0 : Math.min(1, Math.pow(10, fin.edits.gain_db / 20)));
+/** The player's level for the clip's sound settings: past 1 is a boost (studio/player-sound.ts). */
+export const previewLevel = () => (fin.edits.mute ? 0 : Math.pow(10, fin.edits.gain_db / 20));
 
 /** The level (0-100) at a time, with the gain applied. */
 export function levelAt(t: number): number {

@@ -17,6 +17,7 @@ import { fin, LOGS, noEdits, setFin, type Edits } from "./finish";
 import { neutralColor, type ColorFx, type Pt } from "./grade";
 import { changedPaths, spot, withHand } from "./byhand";
 import { playing, sessionClip } from "../studio/player-state";
+import { canBoost } from "../studio/player-sound";
 
 /** The player shows the Edit dock's preview render. */
 export const onEdit = () => !!sessionClip()?.edit;
@@ -345,9 +346,10 @@ export type SoundWhy = "away" | "louder" | "mixed" | "loudness" | "other" | "unm
  * The player's volume while it shows the edit's preview, and why the selected clip's sound change
  * isn't heard there. The preview is one mix, so the player can only turn all of it up or down: the
  * clip's volume change since the preview was made is heard live where the playhead is in the clip
- * and no other sound plays (turning the mix down is then turning the clip down), and only down (a
- * video's volume stops at full). A change with a loudness target, fades, the voice tools, louder
- * than the preview, or with other sound under it is heard once the edit is rendered.
+ * and no other sound plays (turning the mix down is then turning the clip down); up too where the
+ * player can play a boost (studio/player-sound.ts). A change with a loudness target, fades, the
+ * voice tools, louder than the preview where the player can't, a clip the preview had silent, or
+ * with other sound under it is heard once the edit is rendered.
  */
 export function liveSound(): { volume: number; why: SoundWhy } {
   const c = target().snd;
@@ -370,7 +372,7 @@ export function liveSound(): { volume: number; why: SoundWhy } {
   const others = r!.tracks.some((tr) => tr.kind === "audio" && !tr.muted && tr.items.some((i) => i.kind === "clip" && i.id !== c.id && !i.muted && inClip(i as TlClip)));
   if (others) return { volume: 1, why: "mixed" };
   const k = before === -Infinity ? Infinity : now === -Infinity ? 0 : Math.pow(10, (now - before) / 20);
-  if (k > 1 + 1e-6) return { volume: 1, why: "louder" };
+  if (k > 1 + 1e-6 && (!Number.isFinite(k) || !canBoost())) return { volume: 1, why: "louder" };
   return { volume: k, why: rest ? "other" : null };
 }
 const soundOff = (e: Edits) => off(e.gain_db) && !e.mute && e.fade_in <= 0 && e.fade_out <= 0 && e.loudness === null && AUDIO_KEYS.every((k) => off(e.audio[k]));

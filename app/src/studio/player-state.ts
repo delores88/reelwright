@@ -78,15 +78,23 @@ function pickSource(t: number) {
 /** The player's <video>, while the stage shows one (the live scopes read its frames). */
 export const playerVideo = () => video;
 
+/** The media that failed when asked for with CORS, played without: only that one (a missing file
+ *  fails so too), so the next source is asked for with CORS again. */
+const [bare, setBare] = createSignal<string | null>(null);
+/** The player's crossorigin for `url`: "anonymous", unless that media played without. */
+export const corsFor = (url: string) => (bare() === url ? undefined : "anonymous");
+
 /** The <video> element mounts and unmounts with the stage. */
 export function attachVideo(el: HTMLVideoElement | null) {
   video = el;
   if (el) {
-    // It asks for its media with CORS, so the live scopes may read its frames (rwmedia names the
-    // app's own page). Media that won't be read so would leave the player black: it is asked for
-    // again without, once, and the scopes wait for the player to stop.
+    // It asks for its media with CORS, so the live scopes may read its frames and a boost may be
+    // played (rwmedia names the app's own page). Media that won't be read so would leave the player
+    // black: it is asked for again without, once, and the scopes wait for the player to stop.
     el.addEventListener("error", () => {
-      if (el.getAttribute("crossorigin") === null) return;
+      const url = el.getAttribute("src");
+      if (el.getAttribute("crossorigin") === null || !url) return;
+      setBare(url);
       el.removeAttribute("crossorigin");
       el.load();
     });
