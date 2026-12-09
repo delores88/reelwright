@@ -9,6 +9,10 @@
 // project; Ctrl+Tab moves between the films used last; Back (Alt+Left, the mouse's back button)
 // returns where the window was; Ctrl+K finds every command in shell/commands.ts by its name, every
 // panel and the settings, and runs or opens what it finds; Ctrl+/ lists the shortcuts by menu, with search.
+// Starting (0.9.0): New film offers Edit my footage and Let AI write it; an empty film's stage says what
+// to do first; Add media is in the File menu (Ctrl+I), on the stage, the empty edit and the Assets panel,
+// each with its word, and a new film's footage goes on the Edit timeline. Export video (Ctrl+E, the Edit
+// timeline's button, the Export panel) is one set of choices: format, where it's saved, Start.
 // Screenshots of the title bar's switcher in light and dark are written for a person to look at.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -591,7 +595,7 @@ await check(`the Look dock's scopes go when another film opens (${THEME})`, asyn
   await p.waitForSelector('[data-dock="look"] [data-scope-picture]', { timeout: 20000 });
   await p.keyboard.press("Control+n");
   await p.locator('.dlg input[aria-label="Film name"]').fill("Scopes check");
-  await p.locator(".dlg button", { hasText: "Just make the folder" }).click();
+  await p.locator(".dlg button", { hasText: /Make an empty film|Just make the folder/ }).click();
   await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent === "Scopes check", null, { timeout: 5000 });
   await p.waitForSelector('[data-dock="look"] [data-pro-look]', { timeout: 5000 });
   await p.waitForTimeout(1500);
@@ -781,6 +785,119 @@ await check(`Help > Keyboard shortcuts (Ctrl+/) lists them by menu, with search 
   assert(split?.name === "Split the clip at the playhead" && split.key2 === "S", `split: ${JSON.stringify(split)}`);
   assert(e.length === 0, e.join(" | "));
   return `groups ${groups.join(", ")}; ${sw.join("; ")}`;
+});
+
+/* ------------------------------------------------------------ starting a film, adding media (0.9.0) */
+
+/** New film (Ctrl+N), named, made empty: 931bac9 called that button "Just make the folder". */
+async function emptyFilm(p, name) {
+  await p.keyboard.press("Control+n");
+  await p.locator('.dlg input[aria-label="Film name"]').fill(name);
+  await p.locator(".dlg button", { hasText: /Make an empty film|Just make the folder/ }).click();
+  await p.waitForFunction((n) => document.querySelector(".wt-film b")?.textContent === n, name, { timeout: 5000 });
+  await p.waitForTimeout(600);
+}
+
+await check(`New film offers Edit my footage and Let AI write it; footage goes on the Edit timeline; an empty film says what to do first (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1&edit=none", theme: THEME });
+  await p.waitForSelector(".vsw");
+  await p.keyboard.press("Control+n");
+  await p.waitForSelector(".dlg");
+  const ways = await p.$$eval('.dlg [role="radiogroup"] [role="radio"]', (r) => r.map((x) => x.querySelector("b")?.textContent));
+  await p.screenshot({ path: join(SHOTS, `nav-new-film-${THEME}.png`) });
+  // Let AI write it: with no brief yet, the dialog says what to do, and Make the film waits for it.
+  await p.locator('.dlg [data-way="ai"]').click().catch(() => {});
+  const aiHint = await p.locator(".dlg .nfh").first().textContent().catch(() => "");
+  const makeOff = await p.locator(".dlg button", { hasText: "Make the film" }).isDisabled().catch(() => null);
+  // Edit my footage: made, the picker opens, the footage is the edit.
+  await p.locator('.dlg [data-way="footage"]').click().catch(() => {});
+  await p.locator('.dlg input[aria-label="Film name"]').fill("Footage film");
+  const go = p.locator(".dlg button", { hasText: "Make it and add media" });
+  const hasGo = (await go.count()) > 0;
+  if (hasGo) await go.click();
+  else await p.keyboard.press("Escape");
+  let items = 0;
+  let assets = [];
+  if (hasGo) {
+    await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent === "Footage film", null, { timeout: 5000 });
+    await p.waitForFunction(() => document.querySelectorAll(".edit[data-item]").length > 0, null, { timeout: 8000 }).catch(() => {});
+    items = await p.locator(".edit[data-item]").count();
+    assets = await p.$$eval('[data-dock="assets"] .arow b', (r) => r.map((x) => x.textContent));
+    await p.screenshot({ path: join(SHOTS, `nav-footage-film-${THEME}.png`) });
+  }
+  // An empty film: the stage says what to do first, with buttons.
+  await emptyFilm(p, "Empty film");
+  const first = await p.evaluate(() => ({ text: document.querySelector(".frame.empty .ph-in")?.textContent ?? "", buttons: [...document.querySelectorAll(".frame.empty .ph-in button")].map((b) => b.textContent.trim()) }));
+  await p.screenshot({ path: join(SHOTS, `nav-empty-film-${THEME}.png`) });
+  await c.close();
+  assert(ways.join("|") === "Edit my footage|Let AI write it", `New film's ways: ${JSON.stringify(ways)}`);
+  assert(makeOff === true && /Say what the film is for/.test(aiHint ?? ""), `with no brief: Make the film off ${makeOff}, hint "${aiHint}"`);
+  assert(hasGo && items > 0 && assets.includes("picked-photo.jpg"), `Edit my footage: ${hasGo ? `${items} items on the edit, assets ${JSON.stringify(assets)}` : "no Make it and add media button"}`);
+  assert(first.buttons.includes("Add media…") && first.buttons.includes("Ask the Director"), `an empty film's stage: ${JSON.stringify(first)}`);
+  assert(e.length === 0, e.join(" | "));
+  return `ways ${ways.join(", ")}; footage film: ${items} items, ${assets.join(", ")}; empty film: ${first.buttons.join(", ")}`;
+});
+
+await check(`Add media: File menu with Ctrl+I, the Assets panel's labelled button and the empty edit's button (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1&edit=none", theme: THEME, docks: ["director", "edit", "assets"] });
+  await p.waitForSelector(".vsw");
+  await emptyFilm(p, "Media film");
+  await p.locator('.mb .menu button[data-menu="File"]').dispatchEvent("mousedown");
+  await p.waitForSelector(".pop [role=menuitem]");
+  const fileRow = await p.evaluate(() => [...document.querySelectorAll(".pop [role=menuitem]")].map((r) => r.textContent.trim()).find((t) => /^Add media/.test(t)) ?? null);
+  await p.screenshot({ path: join(SHOTS, `nav-file-add-media-${THEME}.png`) });
+  await p.keyboard.press("Escape");
+  const assetsBtn = await p.locator('[data-dock="assets"] button', { hasText: "Add media" }).count();
+  const emptyBtn = await p.locator(".edempty button", { hasText: "Add media" }).count();
+  await p.keyboard.press("Control+i");
+  await p.waitForFunction(() => [...document.querySelectorAll('[data-dock="assets"] .arow b')].some((b) => b.textContent === "picked-photo.jpg"), null, { timeout: 5000 }).catch(() => {});
+  const added = await p.$$eval('[data-dock="assets"] .arow b', (r) => r.map((x) => x.textContent));
+  await p.waitForFunction(() => document.querySelectorAll(".edit[data-item]").length > 0, null, { timeout: 8000 }).catch(() => {});
+  const items = await p.locator(".edit[data-item]").count();
+  await p.screenshot({ path: join(SHOTS, `nav-added-media-${THEME}.png`) });
+  await c.close();
+  assert(/Add media.*Ctrl\+I/.test(fileRow ?? ""), `File menu: ${fileRow}`);
+  assert(assetsBtn === 1 && emptyBtn === 1, `labelled Add media buttons: Assets ${assetsBtn}, empty edit ${emptyBtn}`);
+  assert(added.includes("picked-photo.jpg") && items > 0, `Ctrl+I: assets ${JSON.stringify(added)}, ${items} items on the edit`);
+  assert(e.length === 0, e.join(" | "));
+  return `File menu "${fileRow}"; Ctrl+I added ${added.join(", ")} and started the edit (${items} items)`;
+});
+
+await check(`Export video: Ctrl+E and the Edit timeline's button open one sheet (what, format, where it's saved, Start); the panels keep no fields that save nowhere (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour", theme: THEME, docks: ["director", "edit", "export", "look"] });
+  await p.waitForSelector('[data-item="clip-1"]');
+  const header = await p.$$eval(".edhb button", (bs) => bs.map((x) => x.textContent.trim()).filter(Boolean));
+  await p.keyboard.press("Control+e");
+  const sheet = await p.waitForSelector(".dlg [data-export-form]", { timeout: 3000 }).then(() => true, () => false);
+  let what = "", where = "", formats = [], call = null;
+  if (sheet) {
+    what = await p.textContent(".dlg [data-export-what]");
+    where = await p.textContent(".dlg [data-export-where]");
+    formats = await p.$$eval(".dlg [data-format]", (r) => r.map((x) => x.getAttribute("data-format")));
+    await p.screenshot({ path: join(SHOTS, `nav-export-sheet-${THEME}.png`) });
+    await p.click('.dlg [data-format="hevc10"]');
+    await p.click(".dlg [data-export-start]");
+    await p.waitForFunction(() => window.__rwPreview.timelineCalls().some((x) => x.cmd === "timeline_render" && x.args.quality === "final"), null, { timeout: 5000 }).catch(() => {});
+    call = await p.evaluate(() => window.__rwPreview.timelineCalls().filter((x) => x.cmd === "timeline_render").at(-1)?.args ?? null);
+  }
+  // The Edit timeline's own button opens the same sheet.
+  await p.waitForFunction(() => !document.querySelector(".edhb button[disabled]"), null, { timeout: 5000 }).catch(() => {});
+  const own = p.locator(".edhb button", { hasText: "Export video" });
+  const ownOpens = (await own.count()) ? await own.click().then(() => p.waitForSelector(".dlg [data-export-form]", { timeout: 3000 }).then(() => true, () => false)) : false;
+  await p.keyboard.press("Escape");
+  // Fields that were shown but kept nowhere (Frames, Format, Color, Loudness, Also; Look, Cuts, Type, Colors).
+  const stubs = await p.evaluate(() => [...document.querySelectorAll('[data-dock="export"] .fr label, [data-dock="look"] .fr label')].map((l) => l.textContent.trim()).filter((t) => t !== "Captions"));
+  const panel = await p.locator('[data-dock="export"] [data-export-form]').count();
+  await p.screenshot({ path: join(SHOTS, `nav-export-panel-${THEME}.png`) });
+  await c.close();
+  assert(header.includes("Export video") && header.includes("Send to another editor") && header.includes("Open from another editor"), `the Edit timeline's header: ${header.join(", ")}`);
+  assert(sheet, "Ctrl+E opened no Export video sheet");
+  assert(/The edit on the Edit timeline/.test(what) && /Front Desk Tour\\out/.test(where) && formats.length === 5, `the sheet: ${what} | ${where} | ${formats.join(",")}`);
+  assert(call?.format === "hevc10" && call.quality === "final", `Start rendered ${JSON.stringify(call)}`);
+  assert(ownOpens, "the Edit timeline's Export video did not open the sheet");
+  assert(panel === 1 && !stubs.length, `the Export panel shows the sheet's choices: ${panel}; fields that save nowhere: ${stubs.join(", ")}`);
+  assert(e.length === 0, e.join(" | "));
+  return `${what}; ${where.replace("Saved in", "saved in ").replace("Show the folder", "")}; Start sent ${call.format}`;
 });
 
 await check("no page errors", async () => {

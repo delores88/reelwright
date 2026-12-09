@@ -21,6 +21,7 @@ import { frameFrom, play, playing as playerPlays, shuttle, stop as stopPlayer, t
 import { act } from "../state/updates";
 import { lineLabel, loadOpinion, nameOf, opinion, otherOf, secondOpinionOn, setOpinion } from "../state/opinion";
 import { editHooks } from "../state/edit";
+import { addMedia, mediaHooks } from "../state/media";
 import { placeArea } from "../state/places";
 
 /* ------------------------------------------------------------ status line */
@@ -715,6 +716,7 @@ export async function pickTake(line: AudioLine, take: Take, n: number) {
 /* The chat's routes into the film (state/chat.ts hooks). */
 hooks.tell = (text) => tell(text);
 editHooks.tell = (text) => tell(text);
+mediaHooks.tell = (text) => tell(text);
 hooks.draftNow = async (path) => {
   // Read from the engine again; Script review shows the draft as it is now.
   await loadReview(path);
@@ -781,7 +783,7 @@ export function newFilm() {
   setNewFilmOpen(true);
 }
 /** Make the folder with its brief, open it in the Studio, and start making it. */
-export async function createFilm(name: string, project: string | null, brief: string, start: boolean, shape: AspectRatio = "16:9") {
+export async function createFilm(name: string, project: string | null, brief: string, start: boolean, shape: AspectRatio = "16:9", then?: "media") {
   try {
     const made = await studio.newFilm(project, name, brief);
     // The shape chosen in New film is the film's own, before anything is made.
@@ -793,7 +795,10 @@ export async function createFilm(name: string, project: string | null, brief: st
     setUi("view", "studio");
     setFocusTick((n) => n + 1);
     if (start && brief.trim()) await makeFilm(made.path);
-    else tell(`Made "${made.name}" in ${shortRoot()}. Say what the film is for.`);
+    else if (then === "media") {
+      tell(`Made "${made.name}" in ${shortRoot()}. Pick the footage to edit.`);
+      void addMedia({ startEdit: true });
+    } else tell(`Made "${made.name}" in ${shortRoot()}. Add your footage (Ctrl+I), or say in the Director what the film is for.`);
     return null;
   } catch (e) {
     return why(e, "The film could not be made.");

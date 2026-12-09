@@ -13,7 +13,6 @@ import {
   addNote,
   closeCurrentFilm,
   makeFilm,
-  manualFor,
   duplicateFilms,
   newFilm,
   openFromLibrary,
@@ -41,6 +40,8 @@ import { act, nextStep } from "../state/updates";
 import { checkAi, setOnboardingOpen } from "../state/onboarding";
 import { setReportOpen } from "./report";
 import { back, forward, goBack, goEdit, goForward, goView } from "./nav";
+import { addMedia } from "../state/media";
+import { openExport } from "../studio/ExportSheet";
 import { closeAnimator } from "../studio/Animate";
 
 export interface Command {
@@ -98,9 +99,10 @@ export const COMMANDS: Record<string, Command> = {
     icon: "studio",
     run: () => (ui.view === "library" && selectedFilms().length ? void openFromLibrary() : void import("./finder").then((m) => m.openSwitcher())),
   },
+  "film.media": { label: "Add media…", accel: "Ctrl+I", icon: "plus", run: () => void addMedia(), enabled: hasFilm },
   "film.reveal": { label: "Show in Explorer", accel: "Ctrl+Shift+E", icon: "folder", run: () => void revealFilm() },
   "library.add": { label: "Add existing folder...", icon: "folder", run: () => void addExistingFolder() },
-  "film.export": { label: "Export settings", accel: "Ctrl+E", icon: "publish", run: () => manualFor("export"), enabled: hasFilm },
+  "film.export": { label: "Export video…", accel: "Ctrl+E", icon: "publish", run: () => openExport(), enabled: hasFilm },
   "film.close": { label: "Close film", accel: "Ctrl+W", run: closeCurrentFilm, enabled: hasFilm },
   "app.exit": { label: "Exit", accel: "Alt+F4", run: () => windowDo("close") },
   // Edit
@@ -243,7 +245,7 @@ for (const d of Object.keys(DOCK_NAMES) as DockId[]) {
 COMMANDS["dock.recorder"].accel = undefined;
 
 export const MENUS: { name: string; items: string[] }[] = [
-  { name: "File", items: ["film.new", "view.library", "film.open", "-", "film.projects", "film.chats", "film.phone", "-", "film.reveal", "library.add", "library.location", "-", "film.export", "-", "film.close", "app.exit"] },
+  { name: "File", items: ["film.new", "film.media", "view.library", "film.open", "-", "film.projects", "film.chats", "film.phone", "-", "film.reveal", "library.add", "library.location", "-", "film.export", "-", "film.close", "app.exit"] },
   { name: "Edit", items: ["edit.undo", "edit.redo", "-", "edit.cut", "edit.copy", "edit.paste", "edit.all", "-", "edit.note", "edit.ask", "edit.palette"] },
   { name: "View", items: ["view.studio", "view.library2", "view.machines", "view.socials", "view.animate", "view.navigator", "-", "nav.back", "nav.forward", "nav.next", "film.open", "edit.palette", "-", "view.script", "view.board", "view.audio", "view.music", "view.cut", "-", "view.light", "view.dark", "view.theme"] },
   {

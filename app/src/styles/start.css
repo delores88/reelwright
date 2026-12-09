@@ -1,0 +1,36 @@
+/* Starting a film (0.9.0): New film's two ways, and an empty film's first steps on the stage. */
+.nfway { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
+.nfway > button { display: grid; grid-template-columns: auto 1fr; column-gap: var(--sp-3); row-gap: 2px; align-items: start; text-align: left; padding: var(--sp-3); border-radius: var(--r-card); border: 1px solid var(--hair); color: var(--text); background: transparent; }
+.nfway > button:hover { background: var(--fill-hover); }
+.nfway > button.on { border-color: var(--accent-fill); box-shadow: inset 0 0 0 1px var(--accent-fill); }
+.nfway > button > .i { grid-row: 1 / span 2; color: var(--muted); margin-top: 2px; }
+.nfway > button.on > .i { color: var(--accent); }
+.nfway > button small { color: var(--muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.frame.empty .ph-in .ph-acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; justify-content: center; margin-top: var(--sp-2); }
+.frame.empty .ph-in .ph-acts .tbn.ol { color: #e9e9e6; }
+.tb2 .aadd { gap: 4px; }
+
+/* Export video (studio/ExportSheet.tsx): the sheet and the Export panel. */
+.xform { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.xwhat { display: flex; gap: var(--sp-2); align-items: flex-start; color: var(--muted); line-height: var(--lh-body); }
+.xwhat > .i { flex: none; margin-top: 3px; color: var(--accent); }
+.xwhat b { color: var(--text); font-weight: var(--fw-strong); }
+.xfield { display: flex; flex-direction: column; gap: 2px; }
+.xl { font-size: var(--fs-caption); color: var(--muted); }
+.xfield > .xl { margin-bottom: var(--sp-1); }
+.xopt { display: flex; gap: var(--sp-2); align-items: flex-start; padding: var(--sp-2); border-radius: var(--r-ctl); cursor: default; }
+.xopt:hover { background: var(--fill-hover); }
+.xopt.on { background: var(--fill-hover); }
+.xopt input { margin-top: 3px; accent-color: var(--accent-fill); }
+.xopt span, .xcheck span { display: flex; flex-direction: column; min-width: 0; }
+.xopt small, .xcheck small { color: var(--faint); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.xcheck { display: flex; gap: var(--sp-2); align-items: flex-start; }
+.xcheck input { margin-top: 3px; accent-color: var(--accent-fill); }
+.xrow { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.xrow > .xl { flex: none; width: 72px; }
+.xrow select { flex: 1 1 auto; min-width: 0; }
+.xwhere .xpath { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.xwhere .lnk { flex: none; }
+.xgo { display: flex; align-items: center; gap: var(--sp-2); justify-content: flex-end; margin-top: var(--sp-2); }
+.xgo .faint { flex: 1 1 auto; font-size: var(--fs-caption); }
+.dlg .dft .xwhy { font-size: var(--fs-caption); }

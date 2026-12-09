@@ -1,0 +1,182 @@
+// Export video (0.9.0): one place that makes the video file. File > Export video (Ctrl+E), the
+// Edit timeline's Export video button and the Export panel all show the same choices: what is
+// exported (the edit, or the film made from its script), its format, where it is saved, and Start.
+// The film's shape and captions are the film's own (film.json, through state/film02); the edit's
+// size and frame rate are the edit's (edit/timeline.json). Sending the edit to another editor
+// (OTIO, FCPXML, XML, EDL) stays on the Edit timeline's "Send to another editor".
+import { createSignal, For, Show } from "solid-js";
+import { CAPTIONS, FORMATS as SHAPES } from "../engine/film02";
+import { cardWorks, checkCard, setUseCard, useCard } from "../state/card";
+import { committed, ed, renderEdit } from "../state/edit";
+import { tc, total } from "../state/editops";
+import { film } from "../state/film";
+import { captionsName, chooseLook, formatOf, look } from "../state/film02";
+import { FORMATS, type Format } from "../state/finish";
+import { jobFor } from "../state/jobs";
+import { lib } from "../state/library";
+import { addMedia } from "../state/media";
+import { makeFilm, revealFilm, shortRoot } from "../shell/actions";
+import { Modal } from "../shell/dialogs";
+import { I } from "../ui/icons";
+import "../styles/start.css";
+
+export const [exportOpen, setExportOpen] = createSignal(false);
+/** The format chosen for each film this run (the next step keeps it in film.json, docs/SETTINGS.md `export.format`). */
+const formatOfFilm = new Map<string, Format>();
+const [formatTick, setFormatTick] = createSignal(0);
+export const exportFormat = (path = film.path): Format => (formatTick(), (path && formatOfFilm.get(path)) || "h264");
+function setFormat(f: Format) {
+  if (!film.path) return;
+  formatOfFilm.set(film.path, f);
+  setFormatTick((n) => n + 1);
+}
+
+/** What Export video makes for the open film: its edit, the film from its script, or nothing yet. */
+export function exportWhat(): "edit" | "film" | "none" {
+  if (!film.path) return "none";
+  if (ed.path === film.path && committed()) return "edit";
+  if (film.scenes.length) return "film";
+  return "none";
+}
+/** Why Start can't go now, in words; null when it can. */
+export function exportBlocked(): string | null {
+  const what = exportWhat();
+  if (what === "none") return film.path ? "Nothing to export yet: add media, or make the film first." : "Open a film first.";
+  if (what === "edit" && ed.rendering) return `The edit is rendering (${Math.round(ed.pct)}%).`;
+  if (what === "film" && jobFor(film.path)) return "The film is being made now.";
+  return null;
+}
+/** Start the export with the choices shown. */
+export function startExport() {
+  if (exportBlocked()) return;
+  setExportOpen(false);
+  if (exportWhat() === "edit") void renderEdit("final", exportFormat());
+  else void makeFilm(film.path);
+}
+export function openExport() {
+  checkCard(film.path);
+  setExportOpen(true);
+}
+
+/** The film's out folder, the way people say it ("Videos\Reelwright\Retail\Front Desk Tour\out"). */
+function outFolder(): string {
+  const root = lib.data?.root ?? "";
+  const path = film.path ?? "";
+  const rel = root && path.toLowerCase().startsWith(root.toLowerCase()) ? path.slice(root.length).replace(/^[\\/]+/, "") : path.split(/[\\/]/).pop() ?? "";
+  return `${shortRoot()}\\${rel}\\out`;
+}
+
+/** The choices, in the sheet and in the Export panel. */
+export function ExportForm() {
+  const tl = () => (exportWhat() === "edit" ? committed() : null);
+  return (
+    <div class="xform" data-export-form>
+      <div class="xwhat" data-export-what={exportWhat()}>
+        <I n={exportWhat() === "edit" ? "cut" : exportWhat() === "film" ? "script" : "alert"} s="s" />
+        <Show
+          when={exportWhat() !== "none"}
+          fallback={
+            <span>
+              <b>Nothing to export yet.</b> Add your footage, or make the film from its script first.{" "}
+              <Show when={film.path}>
+                <button type="button" class="lnk" onClick={() => (setExportOpen(false), void addMedia())}>
+                  Add media… (Ctrl+I)
+                </button>
+              </Show>
+            </span>
+          }
+        >
+          <Show
+            when={tl()}
+            fallback={
+              <span>
+                <b>The film, made from its script</b> · {film.scenes.length} scene{film.scenes.length === 1 ? "" : "s"}, in H.264 (MP4)
+              </span>
+            }
+          >
+            {(t) => (
+              <span>
+                <b>The edit on the Edit timeline</b> · {tc(t(), total(t()))} · {t().width}×{t().height} at {t().fps} frames a second
+              </span>
+            )}
+          </Show>
+        </Show>
+      </div>
+      <Show when={exportWhat() === "edit"}>
+        <div class="xfield" role="radiogroup" aria-label="Format">
+          <span class="xl">Format</span>
+          <For each={FORMATS}>
+            {(f) => (
+              <label class="xopt" classList={{ on: exportFormat() === f.id }} data-format={f.id}>
+                <input type="radio" name="xformat" checked={exportFormat() === f.id} onChange={() => setFormat(f.id)} />
+                <span>
+                  <b>{f.label}</b>
+                  <small>{f.note}</small>
+                </span>
+              </label>
+            )}
+          </For>
+        </div>
+        <Show when={cardWorks(film.path)}>
+          <label class="xcheck" data-export-card>
+            <input type="checkbox" checked={useCard()} onChange={(e) => setUseCard(e.currentTarget.checked)} />
+            <span>
+              Use the graphics card
+              <small>H.264 and HEVC on the NVIDIA card; masters and 10-bit H.264 stay on the processor.</small>
+            </span>
+          </label>
+        </Show>
+      </Show>
+      <Show when={exportWhat() === "film"}>
+        <label class="xrow">
+          <span class="xl">Shape</span>
+          <select class="nfi" value={formatOf(look.aspect_ratio).name} aria-label="Shape" onChange={(e) => void chooseLook("size", e.currentTarget.value)}>
+            <For each={SHAPES}>{(s) => <option value={s.name}>{`${s.name} · ${s.width}×${s.height}`}</option>}</For>
+          </select>
+        </label>
+        <label class="xrow">
+          <span class="xl">Captions</span>
+          <select class="nfi" value={captionsName(look.captions)} aria-label="Captions" onChange={(e) => void chooseLook("captions", e.currentTarget.value)}>
+            <For each={CAPTIONS}>{(c) => <option value={c.name}>{c.name}</option>}</For>
+          </select>
+        </label>
+      </Show>
+      <Show when={film.path}>
+        <div class="xrow xwhere" data-export-where>
+          <span class="xl">Saved in</span>
+          <span class="xpath" title={`${film.path}\\out`}>{outFolder()}</span>
+          <button type="button" class="lnk" onClick={() => void revealFilm()}>
+            Show the folder
+          </button>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+/** The sheet (File > Export video, Ctrl+E; the Edit timeline's Export video). */
+export function ExportSheet() {
+  return (
+    <Modal
+      title="Export video"
+      sub={film.name || undefined}
+      width={560}
+      onClose={() => setExportOpen(false)}
+      foot={
+        <>
+          <span class="faint xwhy">{exportBlocked() ?? ""}</span>
+          <span class="grow" />
+          <button type="button" class="tbn big pl" onClick={() => setExportOpen(false)}>
+            Cancel
+          </button>
+          <button type="button" class="pbn big" data-export-start disabled={!!exportBlocked()} onClick={startExport}>
+            <I n="playc" s="s" />
+            Start
+          </button>
+        </>
+      }
+    >
+      <ExportForm />
+    </Modal>
+  );
+}

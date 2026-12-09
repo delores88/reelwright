@@ -4,6 +4,7 @@
 // the arrow) and drags to rearrange the row, unless docks are locked.
 import { clips, SessionClips } from "./SessionClips";
 import { SessionLayers, SessionLook, SessionMixer } from "./Finish";
+import { exportBlocked, ExportForm, startExport } from "./ExportSheet";
 import { onEdit } from "../state/clipfx";
 import { TimelineDock } from "./Timeline";
 import { createEffect, createSignal, For, type JSX, on, Show } from "solid-js";
@@ -11,7 +12,7 @@ import { createStore } from "solid-js/store";
 import { chat, isHarness, waitsForAnswer } from "../state/chat";
 import { film, mmss, sceneAt, seek, selected, setSelected } from "../state/film";
 import { release, setByHand, settings } from "../state/settings";
-import { captionStatus, formatByName, lookNote } from "../state/film02";
+import { captionStatus, lookNote } from "../state/film02";
 import { DOCK_NAMES, isCollapsed, moveRowDock, setDock, toggleCollapsed, ui, type DockId } from "../state/ui";
 import { addScene, moveScenesBy, noteFocus, noteState, removeScenes, saveNote, stopJob, tell } from "../shell/actions";
 import { finishText, jobFor, jobs, lastJobFor, took } from "../state/jobs";
@@ -307,8 +308,10 @@ export function LookDock(props: { width: number }) {
     <DockFrame id="look" width={props.width} row>
       <Show when={!clipTools()} fallback={<SessionLook />}>
       <div class="form">
-        <Field id="look" swatch="#0a1330" />
-        <Field id="cuts" />
+        {/* 0.9.0: Look, Cuts, Type and Colors were shown here but kept nowhere; they are gone until the film engine has them. */}
+        <div class="fnote" data-look-clip-hint>
+          A clip's look (exposure, color, LUT and the rest) is set here once the clip is selected on the Edit timeline.
+        </div>
         <Field id="captions" />
         <div class="fnote" data-captions-status>
           {captionStatus()}
@@ -318,14 +321,6 @@ export function LookDock(props: { width: number }) {
             {lookNote()!.text}
           </div>
         </Show>
-        <Field id="type" />
-        <div class="fr m">
-          <label>Colors</label>
-          <div class="sw">
-            <For each={[1, 2, 3, 4, 5, 6]}>{(n) => <i style={{ background: `var(--c${n})` }} />}</For>
-          </div>
-          <AM />
-        </div>
       </div>
       </Show>
     </DockFrame>
@@ -333,23 +328,18 @@ export function LookDock(props: { width: number }) {
 }
 
 export function ExportDock(props: { width: number; grow?: boolean }) {
+  // The same choices as Export video (0.9.0): what is exported, its format, where it is saved, and Start.
   return (
     <DockFrame id="export" width={props.width} grow={props.grow} row>
       <div class="form">
-        <Field id="size" />
-        <div class="fnote" data-size-out>
-          {((f) => (f ? `${f.width}×${f.height} pixels` : ""))(formatByName(settings.size.value))}
+        <ExportForm />
+        <div class="xgo">
+          <span class="faint">{exportBlocked() ?? ""}</span>
+          <button type="button" class="pbn" data-export-start disabled={!!exportBlocked()} onClick={startExport}>
+            <I n="playc" s="xs" />
+            Export video
+          </button>
         </div>
-        <Show when={lookNote()?.id === "size"}>
-          <div class="fnote" data-look-note>
-            {lookNote()!.text}
-          </div>
-        </Show>
-        <Field id="frames" />
-        <Field id="format" />
-        <Field id="color" />
-        <Field id="loudness" />
-        <Field id="also" />
       </div>
     </DockFrame>
   );

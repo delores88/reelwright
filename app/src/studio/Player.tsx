@@ -23,13 +23,18 @@ import { frameArt } from "../ui/art";
 import { I, IB } from "../ui/icons";
 import { attachVideo, clock, playing, refreshSource, sessionClip, shuttle, source, speed, toggle } from "./player-state";
 import { autoClip } from "./SessionClips";
-import { ed, playerOnEdit, previewStale, renderEdit } from "../state/edit";
+import { committed, ed, playerOnEdit, previewStale, renderEdit } from "../state/edit";
+import { bins } from "../state/assets";
+import "../styles/start.css";
+import { addMedia } from "../state/media";
 import { bindPreview, ClipStrip, Lanes, LayerPreview, Ruler, WarmFilter } from "./Finish";
 
 const pad = (n: number, of: number) => (of >= 10 ? String(n).padStart(2, "0") : String(n));
 
 function Placeholder() {
   const scene = () => film.scenes[sceneAt(film.playhead)];
+  /** No script, no edit and no media yet. */
+  const nothingYet = () => !(ed.path === film.path && committed()) && !(film.path && bins[film.path]?.index?.assets.length);
   const job = () => jobFor(film.path);
   return (
     <div class="frame empty">
@@ -38,7 +43,25 @@ function Placeholder() {
           <Show
             when={job()}
             fallback={
-              <Show when={scene()} fallback={<span>No script yet. Make the film (Ctrl+Shift+D), or say what it is for in the Director, and the writer starts from the brief.</span>}>
+              <Show
+                when={scene()}
+                fallback={
+                  // A film with nothing in it yet says what to do first (0.9.0).
+                  <Show when={nothingYet()} fallback={<span>Press Preview on the Edit timeline to watch the edit here, or ask the Director to make something.</span>}>
+                    <b>Nothing in this film yet</b>
+                    <span>Add your footage to edit it, or say in the Director what the film is for and the AI writes it.</span>
+                    <span class="ph-acts" data-first-steps>
+                      <button type="button" class="pbn" title="Pick videos, pictures and sound: they go on the Edit timeline (Ctrl+I)" onClick={() => void addMedia({ startEdit: true })}>
+                        <I n="plus" s="s" />
+                        Add media…
+                      </button>
+                      <button type="button" class="tbn ol" title={`Ask the Director (${COMMANDS["edit.ask"].accel})`} onClick={() => COMMANDS["edit.ask"].run()}>
+                        Ask the Director
+                      </button>
+                    </span>
+                  </Show>
+                }
+              >
                 <b>{scene()!.onScreen[0] ?? scene()!.name}</b>
                 <Show when={scene()!.onScreen[1]}>
                   <span>{scene()!.onScreen[1]}</span>

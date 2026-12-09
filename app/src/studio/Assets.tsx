@@ -8,7 +8,8 @@
 // outside the app is listed under the bin to put back, or let go to free its space.
 import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { mediaUrl, type HarnessArtifact } from "../engine";
-import { addDropped, addPicked, ASSET_ICON, askAbout, bins, heard, letGo, loadAssets, loadMade, made, metaOf, nameOf, notAddedText, putBack, removeAsset, stillText } from "../state/assets";
+import { addMedia } from "../state/media";
+import { addDropped, ASSET_ICON, askAbout, bins, heard, letGo, loadAssets, loadMade, made, metaOf, nameOf, notAddedText, putBack, removeAsset, stillText } from "../state/assets";
 import { sizeText } from "../state/chat";
 import { film } from "../state/film";
 import { setConfirm } from "../shell/actions";
@@ -198,7 +199,10 @@ export function AssetsDock(props: { width: number }) {
         </Show>
       </div>
       <div class="tb2">
-        <IB n="plus" title="Add files to the film's assets" onClick={() => void addPicked(film.path)} disabled={!film.path} />
+        <button type="button" class="tbn ol aadd" title="Add videos, pictures and sound to the film (Ctrl+I)" onClick={() => void addMedia()} disabled={!film.path}>
+          <I n="plus" s="xs" />
+          Add media
+        </button>
         <IB n="refresh" title="Look at the assets folder again" onClick={() => (void loadAssets(film.path), void loadMade(film.path))} disabled={!film.path} />
         <span class="inf">{bin()?.busy ? "Working…" : "Drop files here"}</span>
       </div>

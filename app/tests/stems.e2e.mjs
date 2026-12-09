@@ -94,7 +94,7 @@ await check("New edit from the film's clips: the Stems row appears", async () =>
 });
 
 await check("New, Empty edit (no sound): the Stems row goes", async () => {
-  await menu("Export", "OpenTimelineIO");
+  await menu("Send to another editor", "OpenTimelineIO");
   await page.waitForFunction(() => /Exported to out\//.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: 5000 });
   const r0 = await rev();
   await menu("New", "Empty edit");
@@ -106,7 +106,7 @@ await check("New, Empty edit (no sound): the Stems row goes", async () => {
 
 await check("Import the exported OTIO: the Stems row comes back", async () => {
   const r0 = await rev();
-  await menu("Import", ".otio");
+  await menu("Open from another editor", ".otio");
   await changed(r0);
   const text = await shown();
   const tracks = await soundTracks();
