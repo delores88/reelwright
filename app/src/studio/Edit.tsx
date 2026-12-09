@@ -49,7 +49,7 @@ import { revealFilm } from "../shell/actions";
 import { I } from "../ui/icons";
 import { DockFrame } from "./Docks";
 import { ItemPin, KeptNote } from "./Pin";
-import { playing, refreshSource, sessionClip, setSessionClip, shuttle, toggle } from "./player-state";
+import { playing, refreshSource, sessionClip, setSessionClip, shuttle, stop, toggle } from "./player-state";
 import { frameAt, levelsOf, paint, quant, wavePath } from "./edit/media";
 
 /* ------------------------------------------------------------ layout and local state */
@@ -146,10 +146,16 @@ function shuttleKey(k: "J" | "K" | "L") {
 /* ------------------------------------------------------------ edits from keys and buttons */
 
 const tl = () => committed();
-function stepFrames(n: number) {
+/** Stop playing, the dock's own playback or the player's preview of this edit, so a frame stepped to holds. */
+function halt() {
   ownPlay(0);
-  const f = 1 / fpsOf();
-  seekEdit(Math.round(ph() / f + n) * f);
+  if (playerOnEdit() && playing()) stop();
+}
+/** N of the edit's frames on (back when negative), stopped there: frame k is k / rate, so the time is exact. */
+function stepFrames(n: number) {
+  halt();
+  const r = fpsOf();
+  seekEdit((Math.round(ph() * r) + n) / r);
 }
 function jumpEdit(dir: 1 | -1) {
   const t = tl();
@@ -267,7 +273,10 @@ function onKey(e: KeyboardEvent) {
     "Shift+Right": () => stepFrames(Math.round(fpsOf())),
     Up: () => jumpEdit(-1),
     Down: () => jumpEdit(1),
-    Home: () => seekEdit(0),
+    Home: () => {
+      halt();
+      seekEdit(0);
+    },
     End: () => seekEdit(totalT()),
     S: splitHere,
     Delete: () => deleteSel(false),

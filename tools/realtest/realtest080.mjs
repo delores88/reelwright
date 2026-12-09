@@ -95,7 +95,8 @@
 //   --with-ai-settings              accepted and no longer needed: 0.8.0 has the keeper, so a value
 //                                   set by hand that the chat wrote over and the app did not put back
 //                                   always fails
-//   --skip <step>                   skip a step by its number or a word of its name; repeatable
+//   --skip <step>                   skip a step by its number (that step only) or a word of its
+//                                   name (every step with it); repeatable
 //   RW_PLAYWRIGHT                   a node_modules folder that holds playwright
 //   RW_BROWSER                      the browser channel for --preview (default msedge)
 // Exit code: 0 every step passed (or checked the controls only, or was skipped); 1 a step failed;
@@ -106,6 +107,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as chk from "./checks080.mjs";
+import { skips } from "./steps.mjs";
 import { checkFrameCount, checkPeakMemory, checkUprightPortrait, gb, makePhoneClip, videoFps, watchMemory } from "./checks.mjs";
 
 /* ------------------------------------------------------------ arguments */
@@ -215,7 +217,7 @@ async function step(name, fn) {
   n++;
   const id = String(n).padStart(2, "0");
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50);
-  if (flags.skip.some((s) => s === String(n) || name.toLowerCase().includes(s))) {
+  if (skips(flags.skip, n, name)) {
     results.push({ step: n, name, result: "skipped" });
     console.log(`SKIP ${id} ${name}`);
     return;

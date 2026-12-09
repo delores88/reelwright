@@ -46,7 +46,8 @@
 //                                   app opens at 1200x660, its least size is 960x600
 //   --theme <dark|light>            the theme for --preview (default: the app's first-run dark); the
 //                                   installed app keeps the one it has
-//   --skip <step>                   skip a step by its number or a word of its name; repeatable
+//   --skip <step>                   skip a step by its number (that step only) or a word of its
+//                                   name (every step with it); repeatable
 //   RW_PLAYWRIGHT                   a node_modules folder that holds playwright
 //   RW_BROWSER                      the browser channel for --preview (default msedge)
 import { createRequire } from "node:module";
@@ -55,6 +56,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkClipStartsAt, checkExportLinks, checkFrameCount, checkPeakMemory, checkUprightPortrait, gb, makePhoneClip, videoFps, watchMemory } from "./checks.mjs";
+import { skips } from "./steps.mjs";
 
 /* ------------------------------------------------------------ arguments */
 
@@ -123,7 +125,7 @@ async function step(name, fn) {
   n++;
   const id = String(n).padStart(2, "0");
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50);
-  if (flags.skip.some((s) => s === String(n) || name.toLowerCase().includes(s))) {
+  if (skips(flags.skip, n, name)) {
     results.push({ step: n, name, result: "skipped" });
     console.log(`SKIP ${id} ${name}`);
     return;
