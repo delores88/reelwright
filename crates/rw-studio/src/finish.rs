@@ -72,6 +72,8 @@ pub enum Format {
     /// Apple ProRes 422 HQ: 10-bit 4:2:2 in a QuickTime MOV with 24-bit PCM sound.
     ProresHq,
     /// Apple ProRes 4444: 10-bit 4:4:4, with the source's alpha channel when it has one, MOV with PCM.
+    /// Named as the Studio sends it, like `prores_hq` (snake case alone would make it `prores4444`).
+    #[serde(rename = "prores_4444", alias = "prores4444")]
     Prores4444,
     /// Avid DNxHR HQX: 10-bit 4:2:2 in a MOV with 24-bit PCM sound.
     DnxhrHqx,

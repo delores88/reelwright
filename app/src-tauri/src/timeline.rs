@@ -115,6 +115,14 @@ pub async fn timeline_save(app: tauri::AppHandle, path: String, timeline: Timeli
     admitted(work::EDIT, move || timeline::save(&film, &timeline, &base)).await
 }
 
+/// What the film's chat recorded about a file it made from an original (`<file>.made.json`), so the
+/// inspector can name the original and put the clip back on it; null for any other file.
+#[tauri::command]
+pub async fn timeline_made(app: tauri::AppHandle, path: String, source: String) -> Result<Option<timeline::made::Made>, StudioError> {
+    let film = intake::film_dir(&library_root(&app)?, &path)?;
+    blocking(move || Ok(timeline::made::made(&film, &source))).await
+}
+
 /// Start the edit from the chat's clips, the assets, or nothing (the edit before is kept as a version).
 #[tauri::command]
 pub async fn timeline_new(app: tauri::AppHandle, path: String, from: Start) -> Result<Opened, StudioError> {

@@ -102,6 +102,8 @@ export const timeline = {
   /** `file` is a .otio, .fcpxml, .xml or .edl inside the film. */
   import: (path: string, file: string) => call<TimelineDoc>("timeline_import", { path, file }),
   undo: (path: string) => call<TimelineDoc>("timeline_undo", { path }),
+  /** What the film's chat recorded about a file it made from an original (`<file>.made.json`), or null. */
+  made: (path: string, source: string) => call<Made | null>("timeline_made", { path, source }),
   onChanged: (handler: (e: { path: string; revision: Revision }) => void): Promise<UnlistenFn> => listen<{ path: string; revision: Revision }>("timeline-changed", (m) => handler(m.payload)),
   onProgress: (handler: (pct: number) => void): Promise<UnlistenFn> => listen<{ pct: number }>("timeline-progress", (m) => handler(m.payload.pct)),
   /** The app kept values the user set by hand when the film's chat changed them unasked (te-ai-settings). */
@@ -114,6 +116,12 @@ export interface KeptByHand {
   path: string;
   kept: { item: string; field: string; value: unknown }[];
   replaced?: { item: string; kind: string; fields: string[] }[];
+}
+
+/** A file the film's chat made from an original in the film (docs/SETTINGS.md): which, and what it did. */
+export interface Made {
+  from: string;
+  what: string;
 }
 
 /** True when a refusal is the stale-revision one (the file changed since it was read). */

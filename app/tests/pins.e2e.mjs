@@ -420,6 +420,37 @@ await check("10. in Finish, a change pins its control, the release keeps the val
   return `Exposure pinned then released at ${value}; Save sends ${JSON.stringify(sent.set_by_hand)}`;
 });
 
+await check("11. a clip on a file the chat made names its original; Use the original puts it and its sound back, set by hand; Undo brings the chat's file back", async () => {
+  const MADE = "out/03-shelves-reset-edit.mp4";
+  const FROM = "out/clips/03-shelves-reset.mp4";
+  const WHAT = "Removed the hum at 50 Hz with a notch filter";
+  const r0 = await rev();
+  await page.evaluate(([m, f, w]) => window.__rwPreview.chatMakes("clip-3", m, f, w), [MADE, FROM, WHAT]);
+  await page.waitForFunction((b) => window.__rwPreview.timelineRevision() > b, r0, { timeout: 3000 });
+  await page.waitForTimeout(300);
+  await select("clip-3", true);
+  const line = ins.locator(".edmade");
+  await line.waitFor({ timeout: 3000 });
+  const text = (await line.locator(".ell").innerText()).trim();
+  assert(text === `Made by the chat from 03-shelves-reset.mp4: ${WHAT}`, `the inspector says "${text}"`);
+  await ins.screenshot({ path: join(SHOTS, `made-by-chat-${THEME}.png`) });
+  const r1 = await rev();
+  await line.locator("button", { hasText: "Use the original" }).click();
+  let tl = await saved(r1);
+  const src = (t) => `clip-3 ${find(t, "clip-3").source}, sound-3 ${find(t, "sound-3").source}`;
+  assert(find(tl, "clip-3").source === FROM && find(tl, "sound-3").source === FROM, `after Use the original: ${src(tl)}`);
+  assert(hand(tl, "clip-3").includes("item.source") && hand(tl, "sound-3").includes("item.source"), `set by hand: clip-3 ${JSON.stringify(hand(tl, "clip-3"))}, sound-3 ${JSON.stringify(hand(tl, "sound-3"))}`);
+  await page.waitForFunction(() => !document.querySelector(".edins .edmade"), null, { timeout: 3000 });
+  assert(await pinShown(ins, "item.source"), "no pin on the clip's file");
+  const r2 = await rev();
+  await undo();
+  tl = await saved(r2);
+  assert(find(tl, "clip-3").source === MADE && find(tl, "sound-3").source === MADE, `after Undo: ${src(tl)}`);
+  assert(!hand(tl, "clip-3").includes("item.source"), `after Undo clip-3 lists ${JSON.stringify(hand(tl, "clip-3"))}`);
+  await page.waitForFunction(() => !!document.querySelector(".edins .edmade"), null, { timeout: 3000 });
+  return `"${text}"; Use the original: both halves on ${FROM}, item.source set by hand; Undo: both on ${MADE} again`;
+});
+
 console.log(errors.length ? `page errors:\n${errors.join("\n")}` : "no page errors");
 console.log(`${passed} passed, ${failed} failed (${THEME})`);
 await browser.close();

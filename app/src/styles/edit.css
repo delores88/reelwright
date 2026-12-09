@@ -117,6 +117,7 @@
 .edf i { font-style: normal; color: var(--faint); }
 .edsrc { flex: none; display: flex; align-items: center; gap: 6px; max-width: 240px; font-weight: var(--fw-strong); color: var(--text); }
 .edro { flex: none; display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.edmade { flex: 0 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 600px; color: var(--muted); }
 
 /* no edit yet */
 .edempty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-3); padding: var(--sp-4); color: var(--muted); text-align: center; }

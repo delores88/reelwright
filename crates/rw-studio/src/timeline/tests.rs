@@ -383,6 +383,102 @@ fn the_watcher_keeps_hand_set_values_the_chat_changed_unasked() {
     assert_eq!(std::fs::read(&path).unwrap(), before, "Undo brings the items back");
 }
 
+/// docs/SETTINGS.md, the film chat's reference for every setting: each control the docks pin
+/// (app/src/state/byhand.ts: SPOTS and the Edit inspector's fields) has an entry; each entry is a
+/// field the files really have (Finish's `Edits` for effects paths, a clip, title or picture for
+/// `item.` paths, the edit for its top); and every setting Finish's `Edits` has is in it.
+#[test]
+fn the_settings_reference_covers_every_control_and_names_real_fields() {
+    const DOC: &str = include_str!("../../../../docs/SETTINGS.md");
+    const UI: &str = include_str!("../../../../app/src/state/byhand.ts");
+    // The reference's entries, by table: a row's first cell is the path in backticks.
+    let mut section = "";
+    let mut entries: Vec<(&str, &str)> = vec![];
+    for line in DOC.lines() {
+        if let Some(h) = line.strip_prefix("## ") {
+            section = h;
+        } else if let Some(path) = line.strip_prefix("| `").and_then(|r| r.split_once('`')).map(|(p, _)| p) {
+            entries.push((section, path));
+        }
+    }
+    let documented: HashSet<&str> = entries.iter().map(|(_, p)| *p).collect();
+    assert!(entries.len() > 50, "only {} entries read from SETTINGS.md", entries.len());
+
+    // 1. Every control the docks know by path has an entry.
+    let mut ui: Vec<String> = vec![];
+    for (open, close) in [("at(\"", "\""), ("\"item.", "\":")] {
+        for piece in UI.split(open).skip(1) {
+            if let Some((p, _)) = piece.split_once(close) {
+                ui.push(if open.starts_with("\"item") { format!("item.{p}") } else { p.to_owned() });
+            }
+        }
+    }
+    assert!(ui.len() > 40, "only {} controls read from byhand.ts: {ui:?}", ui.len());
+    let missing: Vec<&String> = ui.iter().filter(|p| !documented.contains(p.as_str())).collect();
+    assert!(missing.is_empty(), "controls with no entry in docs/SETTINGS.md: {missing:?}");
+
+    // 2. Every entry is a real field: what each kind of thing has when written out.
+    let edits = serde_json::to_value(crate::finish::Edits::default()).unwrap();
+    let items: Vec<Value> = [
+        r#"{ "id": "c", "kind": "clip", "source": "assets/a.mov", "in": 0, "out": 1, "at": 0 }"#,
+        r#"{ "id": "t", "kind": "title", "text": "T", "at": 0, "duration": 1 }"#,
+        r#"{ "id": "i", "kind": "image", "source": "assets/a.png", "at": 0, "duration": 1, "x": 0, "y": 0, "w": 1, "h": 1 }"#,
+    ]
+    .iter()
+    .map(|j| serde_json::to_value(serde_json::from_str::<Item>(j).unwrap()).unwrap())
+    .collect();
+    let edit = serde_json::to_value(parse(SAMPLE.as_bytes()).unwrap()).unwrap();
+    let has = |v: &Value, path: &str| path.split('.').try_fold(v, |v, k| v.get(k)).is_some();
+    let mut unreal = vec![];
+    for (section, path) in &entries {
+        let real = if let Some(own) = path.strip_prefix("item.") {
+            items.iter().any(|i| has(i, own))
+        } else if section.starts_with("The edit as a whole") {
+            has(&edit, path)
+        } else {
+            has(&edits, path)
+        };
+        if !real {
+            unreal.push(format!("{section}: {path}"));
+        }
+    }
+    assert!(unreal.is_empty(), "entries in docs/SETTINGS.md that no file has: {unreal:?}");
+
+    // 3. Every setting in Finish's Edits is in the reference (a group, like `color`, by its parts).
+    fn leaves(v: &Value, at: String, documented: &HashSet<&str>, out: &mut Vec<String>) {
+        if documented.contains(at.as_str()) {
+            return;
+        }
+        match v.as_object() {
+            Some(o) if !o.is_empty() => {
+                for (k, v) in o {
+                    leaves(v, if at.is_empty() { k.clone() } else { format!("{at}.{k}") }, documented, out);
+                }
+            }
+            _ => out.push(at),
+        }
+    }
+    let mut undocumented = vec![];
+    leaves(&edits, String::new(), &documented, &mut undocumented);
+    assert!(undocumented.is_empty(), "settings in finish::Edits with no entry in docs/SETTINGS.md: {undocumented:?}");
+
+    // 4. The choices it lists are the ones the files take: each of `format`'s and `log`'s.
+    for (key, n) in [("format", 5), ("log", 3)] {
+        let row = DOC.lines().find(|l| l.starts_with(&format!("| `{key}` |"))).unwrap_or_else(|| panic!("no {key} row"));
+        let choices: Vec<&str> = row.split('|').nth(3).unwrap().split('`').skip(1).step_by(2).collect();
+        assert_eq!(choices.len(), n, "{key}: {choices:?}");
+        let bad: Vec<&&str> = choices.iter().filter(|c| serde_json::from_value::<crate::finish::Edits>(json!({ key: serde_json::from_str::<Value>(c).unwrap() })).is_err()).collect();
+        assert!(bad.is_empty(), "{key} choices Finish's Edits refuse: {bad:?}");
+    }
+    // 5. And the docks' own choices: each format Finish's Save as offers (state/finish.ts).
+    const FINISH_UI: &str = include_str!("../../../../app/src/state/finish.ts");
+    let union = FINISH_UI.split("export type Format = ").nth(1).and_then(|r| r.split_once(';')).map(|(u, _)| u).expect("the Format type in finish.ts");
+    let offered: Vec<&str> = union.split('|').map(str::trim).collect();
+    assert_eq!(offered.len(), 5, "{offered:?}");
+    let refused: Vec<&&str> = offered.iter().filter(|f| serde_json::from_str::<Format>(f).is_err()).collect();
+    assert!(refused.is_empty(), "formats Save as offers that finish::Format refuses: {refused:?}");
+}
+
 #[test]
 fn new_edits_start_from_the_chats_clips_or_the_assets() {
     let dir = tempfile::tempdir().unwrap();

@@ -102,6 +102,7 @@ const ITEM_LABELS: Record<string, [string, (v: unknown) => string]> = {
   "item.anim": ["Animation", (v) => ({ none: "None", fade: "Fade", slide: "Slide" })[String(v)] ?? String(v)],
   "item.opacity": ["Opacity", (v) => `${Math.round(n(v) * 100)}%`],
   "item.duration": ["Length", secs],
+  "item.source": ["File", (v) => String(v ?? "").split(/[/\u005c]/).pop() ?? ""],
 };
 
 const BY_PATH = new Map(SPOTS.map((s) => [s.path, s]));

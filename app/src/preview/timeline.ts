@@ -20,6 +20,8 @@ const films: Record<string, FilmEdit> = {};
 const calls: { cmd: string; args: Record<string, unknown> }[] = [];
 const saves: { base: unknown; revision: number; timeline: Timeline }[] = [];
 const exported = new Map<string, Timeline>();
+/** Files the film's chat made from an original, as their `.made.json` records say (timeline_made). */
+const madeFiles = new Map<string, { from: string; what: string }>();
 let lastPath = "";
 
 /** The chat-made shots the sample film's edit is cut from (each plays the preview's 12-second clip). */
@@ -230,6 +232,8 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
       f.rev++;
       return { timeline: clone(f.tl), revision: f.rev };
     }
+    case "timeline_made":
+      return madeFiles.get(String(args.source ?? "")) ?? null;
     case "harness_media": {
       const file = String(args.file ?? "");
       if (isShot(file)) return { path: "/preview-clip.mp4", modified_ms: 1 };
@@ -329,6 +333,23 @@ export const hooks = {
       for (const k of keys.slice(0, -1)) o = (o[k] ??= {}) as Record<string, unknown>;
       o[keys[keys.length - 1]] = value;
     }
+    f.rev++;
+    void emit("timeline-changed", { path, revision: f.rev });
+    return f.rev;
+  },
+  /**
+   * The film's chat made a new file from a clip's original, recorded it (`<file>.made.json`), and
+   * put the clip, with its linked sound on the same file, on it. A new revision, and timeline-changed.
+   */
+  chatMakes: (id: string, file: string, from: string, what: string, path = lastPath) => {
+    const f = films[path];
+    const items = f?.tl?.tracks.flatMap((t) => t.items) ?? [];
+    const it = items.find((i) => i.id === id);
+    if (!f?.tl || !it || it.kind !== "clip") return null;
+    f.versions.push(clone(f.tl));
+    const was = it.source;
+    for (const c of items) if (c.kind === "clip" && (c.id === id || c.id === it.link) && c.source === was) c.source = file;
+    madeFiles.set(file, { from, what });
     f.rev++;
     void emit("timeline-changed", { path, revision: f.rev });
     return f.rev;

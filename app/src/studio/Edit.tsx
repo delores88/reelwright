@@ -7,7 +7,7 @@
 // on screen is drawn, so long edits stay quick.
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { mediaUrl, studio } from "../engine";
-import type { Timeline, TlClip, TlItem, TlTrack } from "../engine/timeline";
+import { timeline as tlApi, type Made, type Timeline, type TlClip, type TlItem, type TlTrack } from "../engine/timeline";
 import { FORMATS } from "../state/finish";
 import { cardWorks, checkCard, setUseCard, useCard } from "../state/card";
 import { film, setFilm } from "../state/film";
@@ -22,6 +22,7 @@ import {
   createEdit,
   ctx,
   ed,
+  edVersion,
   EXPORTS,
   exportEdit,
   importEdit,
@@ -1042,6 +1043,21 @@ function setSpeed(id: string, s: number) {
   }
   commit(next);
 }
+/**
+ * "Use the original": the clip, and its linked sound or picture when it plays the same file, play
+ * the file the chat made this one from again. Set by hand, so the chat doesn't swap it back unasked.
+ */
+function useOriginal(id: string, m: Made) {
+  const base = committed();
+  const f = base && ops.find(base, id);
+  if (!base || !f || f.item.kind !== "clip") return;
+  const was = f.item.source;
+  let next = base;
+  for (const c of [f.item, ops.partner(base, f.item)].filter((x): x is TlClip => !!x && x.source === was)) {
+    next = markHand(ops.setItem(next, c.id, { source: m.from }), c.id, ["item.source"]);
+  }
+  commit(next);
+}
 /** An inspector field; with `pin`, a pin shows while the item's value is set by hand. */
 function Field(props: { label: string; children: JSX.Element; wide?: boolean; pin?: [TlItem, string] }) {
   return (
@@ -1059,6 +1075,26 @@ function Inspector() {
     return ops.find(view.tl, ids[0])?.item ?? null;
   });
   const many = () => sel().length > 1;
+  // The selected clip's file, when the film's chat made it from an original (timeline_made).
+  const [chatMade, setChatMade] = createSignal<{ source: string; m: Made } | null>(null);
+  let asked = 0;
+  createEffect(
+    on(
+      () => [ed.path, item()?.kind === "clip" ? (item() as TlClip).source : null, edVersion()] as const,
+      ([path, source]) => {
+        const n = ++asked;
+        if (!path || !source) return setChatMade(null);
+        tlApi.made(path, source).then(
+          (m) => n === asked && setChatMade(m ? { source, m } : null),
+          () => n === asked && setChatMade(null),
+        );
+      },
+    ),
+  );
+  const madeOf = (c: TlClip) => {
+    const x = chatMade();
+    return x && x.source === c.source ? x.m : null;
+  };
   let titleField: HTMLInputElement | undefined;
   createEffect(on(focusTitle, (n) => n && queueMicrotask(() => titleField?.select())));
   // What the app kept of the user's: the items' fields here, and the clips' look and sound while their docks are closed.
@@ -1075,6 +1111,19 @@ function Inspector() {
                     <I n={ops.trackOf(view.tl!, c().id)?.kind === "audio" ? "sound" : "video"} s="s" />
                     {baseName(c().source)}
                   </span>
+                  <ItemPin item={c()} path="item.source" />
+                  <Show when={madeOf(c())}>
+                    {(m) => (
+                      <span class="edmade" title={`${m().from}: ${m().what}`}>
+                        <span class="ell">
+                          Made by the chat from {baseName(m().from)}: {m().what}
+                        </span>
+                        <button type="button" class="tbn ol sm" onClick={() => useOriginal(c().id, m())}>
+                          Use the original
+                        </button>
+                      </span>
+                    )}
+                  </Show>
                   <span class="edro num" title="The part of the file used">
                     {secs(c().in)} to {secs(c().out)}
                   </span>

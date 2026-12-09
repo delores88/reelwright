@@ -14,7 +14,24 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const GUIDE: &str = "You are directing this film in its project folder. Read the brief and assets there. Use work/ for scratch, work/previews/ for previews, and out/ for finished artwork and video. Use the installed creative tools available on PATH or in RW_FFMPEG_EXE, RW_BLENDER_EXE and RW_EXE. Keep film work in this folder. Report actual outputs and any tool failures. When Blender is available (RW_BLENDER_EXE), build animated shots in Blender and save each as a scene in shots/<shot>.blend, with plainly named objects (Title, Logo, Name title, Camera) and keyframed motion, then render it to out/<shot>.mp4: the user edits those scenes' text, colors and moves in Reelwright's Timeline. The user's footage may be camera or pro formats (ProRes, DNxHR, 10-bit or 4:2:2 H.264 or HEVC): read the originals with ffmpeg as they are, and keep 10-bit through the edit when the sources have it. Sony S-Log3 clips (a C0001M01.XML beside C0001.MP4 names s-log3) look flat until converted: apply work/.luts/slog3-sgamut3cine-to-rec709.cube (slog3-sgamut3-to-rec709.cube for S-Gamut3) with ffmpeg's lut3d before grading or compositing. Deliver an H.264 MP4 for watching, and when the sources are 10-bit or the user asks for a master, also a ProRes 422 HQ MOV (prores_ks profile 3, yuv422p10le, 24-bit PCM sound). The film's edit lives in edit/timeline.json, in Reelwright's timeline format (https://github.com/delores88/reelwright/blob/main/docs/TIMELINE.md: tracks of clips placed by source, in, out and at in seconds, with titles, images and dissolves): when the user wants an edit they can keep working on, write or change that file, and Reelwright shows it in its Timeline and keeps each earlier version for Undo.";
+pub const GUIDE: &str = "You are directing this film in its project folder. Read the brief and assets there. Use work/ for scratch, work/previews/ for previews, and out/ for finished artwork and video. Use the installed creative tools available on PATH or in RW_FFMPEG_EXE, RW_BLENDER_EXE and RW_EXE. Keep film work in this folder. Report actual outputs and any tool failures. When Blender is available (RW_BLENDER_EXE), build animated shots in Blender and save each as a scene in shots/<shot>.blend, with plainly named objects (Title, Logo, Name title, Camera) and keyframed motion, then render it to out/<shot>.mp4: the user edits those scenes' text, colors and moves in Reelwright's Timeline. The user's footage may be camera or pro formats (ProRes, DNxHR, 10-bit or 4:2:2 H.264 or HEVC): read the originals with ffmpeg as they are, and keep 10-bit through the edit when the sources have it. Sony S-Log3 clips (a C0001M01.XML beside C0001.MP4 names s-log3) look flat until converted: in the edit, set the clip's effects \"log\" to \"slog3_cine\" (\"slog3\" for S-Gamut3) and Reelwright converts it as it renders; outside the edit, apply work/.luts/slog3-sgamut3cine-to-rec709.cube (slog3-sgamut3-to-rec709.cube for S-Gamut3) with ffmpeg's lut3d before grading or compositing. Deliver an H.264 MP4 for watching, and when the sources are 10-bit or the user asks for a master, also a ProRes 422 HQ MOV (prores_ks profile 3, yuv422p10le, 24-bit PCM sound). Reelwright's reference for this version is in .reelwright/reference/ in this folder: TIMELINE.md, the edit's format, and SETTINGS.md, every setting with its path, unit, range and the control that sets it. The film's edit lives in edit/timeline.json, in that format (tracks of clips placed by source, in, out and at in seconds, with titles, images and dissolves): when the user wants an edit they can keep working on, write or change that file, and Reelwright shows it in its Timeline and keeps each earlier version for Undo. Put in that file what it can hold (clips, trims, speed, fades, volume, loudness, and a clip's look, sound and fixes in its effects) rather than processing footage into new files, so the user can change it later in Reelwright. Set the look, sound and fixes of every clip from the start, as those settings: for example Clean up and a loudness of -16 on speech, Stabilize on a shaky clip, and a grade that makes the clips match; say in your reply what you set and why. The user adjusts them in Reelwright's Look, Mixer and Fix. Never overwrite, replace or delete an original in assets/. When there is no setting for what is asked and you must process a file, write the result as a new file next to the original, record it in <new file>.made.json as {\"from\": \"<the original's path in the folder>\", \"what\": \"<what you did>\"}, and say in your reply what you did and to which file, so the user can go back to the original. An item's effects may hold \"set_by_hand\", a list of the values the user set by hand, as dotted paths (\"gain_db\", \"exposure\", \"audio.cleanup\", or \"item.speed\" for the item's own speed): leave those values as they are unless the user asks you in this chat to change one; then change it and take its path off the list.";
+
+/// Where a film keeps Reelwright's reference for its chat (the GUIDE points here): this version's
+/// own documents, readable offline, not a web page that may describe another version.
+pub const REFERENCE: &str = ".reelwright/reference";
+const REFERENCE_FILES: [(&str, &str); 2] = [("TIMELINE.md", include_str!("../../../../docs/TIMELINE.md")), ("SETTINGS.md", include_str!("../../../../docs/SETTINGS.md"))];
+
+/// Write the reference into a film folder when it's missing or from another version.
+fn write_reference(root: &crate::disk::ProjectDir) -> Result<()> {
+    let dir = root.sub(Path::new(REFERENCE), true)?;
+    for (name, text) in REFERENCE_FILES {
+        let path = dir.path().join(name);
+        if std::fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
+            std::fs::write(&path, text).with_context(|| format!("write {name} into the film"))?;
+        }
+    }
+    Ok(())
+}
 
 /// Setup chats (docs/SOCIAL-SETUP.md §3): a workspace of their own, never a film folder.
 pub const SETUP_GUIDE: &str = "You are helping the user connect their social accounts (YouTube, LinkedIn, Instagram, TikTok) to Reelwright, so approved films can be posted later. You work in a setup workspace, not a film folder: README.md is this chat's brief, kb/ is a read-only copy of Reelwright's setup knowledge base (kb/index.json first, then kb/<platform>/playbook.md, manual.md, explainer.md, ui-notes.md, errors.md, facts.json), and work/ is your scratch folder. Treat the knowledge base as a starting point and the live site as the truth; when they differ, say so and report it with kb_report_drift. Use the user's normal browser, which is usually already signed in. Never type, paste or read back a password, key, token or one-time code, and never put one in this chat: when a step needs one, or a CAPTCHA, 2FA, or the user's decision, raise a handoff card and wait. To keep a key a site shows, click the site's own Copy button, then call secret_capture_clipboard: Reelwright stores it in Windows Credential Manager and you never see it. Use connect_start for a platform's sign-in (Reelwright runs it and keeps the token). Tick steps with checklist_set as you go. Create accounts or change account settings only with the user's go-ahead in this chat.";
@@ -335,6 +352,10 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         Some("setup") => true,
         _ => bail!("A chat is a film chat or a setup chat."),
     };
+    // A film chat reads Reelwright's reference for this version in the film (the GUIDE says where).
+    if !setup && let Err(e) = write_reference(&root) {
+        eprintln!("The settings reference couldn't be written into the film: {e:#}");
+    }
     // A setup chat drives the user's signed-in browser and stores keys: it always asks.
     if setup && bypass {
         return Err(Refusal("bypass_unavailable", "Setup chats never run in Bypass: choose Auto, and the AI asks before commands.").into());
@@ -374,4 +395,31 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         codex::run(&mut turn, &exe, &prompt)?
     };
     turn.emit("completed", json!({"session_id":id}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A film chat finds this version's reference in the film, and the GUIDE sends it there, not
+    /// to a web page; a reference from another version is written over, the same one is left.
+    #[test]
+    fn the_reference_is_written_into_the_film_for_its_chat() {
+        let film = tempfile::tempdir().unwrap();
+        let root = crate::disk::ProjectDir::root(film.path(), false).unwrap();
+        write_reference(&root).unwrap();
+        let dir = film.path().join(REFERENCE);
+        for (name, text) in REFERENCE_FILES {
+            assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), text);
+        }
+        assert!(REFERENCE_FILES[1].1.contains("| `audio.cleanup` |") && REFERENCE_FILES[0].1.contains("set_by_hand"));
+        std::fs::write(dir.join("SETTINGS.md"), "an older version's").unwrap();
+        let untouched = std::fs::metadata(dir.join("TIMELINE.md")).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        write_reference(&root).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("SETTINGS.md")).unwrap(), REFERENCE_FILES[1].1);
+        assert_eq!(std::fs::metadata(dir.join("TIMELINE.md")).unwrap().modified().unwrap(), untouched);
+        assert!(GUIDE.contains(".reelwright/reference/") && GUIDE.contains("SETTINGS.md") && !GUIDE.contains("https://"));
+        assert!(GUIDE.contains("set_by_hand") && GUIDE.contains(".made.json") && GUIDE.contains("Never overwrite, replace or delete an original in assets/"));
+    }
 }

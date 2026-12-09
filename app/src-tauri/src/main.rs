@@ -813,6 +813,7 @@ fn main() {
             timeline::timeline_export,
             timeline::timeline_import,
             timeline::timeline_undo,
+            timeline::timeline_made,
             this_computer,
             list_helpers,
             helper_preview,
