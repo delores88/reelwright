@@ -11,9 +11,10 @@
 //!   Titles (drawn like Finish's Layers) and images are overlays too.
 //! - A clip, title or image cut by a window's edge keeps its own times on both sides, so each
 //!   piece shows exactly the frames it would have shown whole.
-//! - The sound is one ffmpeg before them: each audio clip reads its file in the graph (`amovie`),
-//!   is trimmed to the sample (`atrim`), retimed (`atempo`), `adelay`ed and `amix`ed over silence,
-//!   and saved raw for the encoder.
+//! - The sound comes first, in batches of audio clips, one ffmpeg each: each clip reads its file
+//!   in the graph (`amovie`), is trimmed to the sample (`atrim`) and retimed (`atempo`), whole,
+//!   and saved raw; the app adds each into the edit's sound at its sample, as `amix` would, for
+//!   the encoder.
 //!
 //! The result is encoded like Finish: H.264 for the preview and delivery, or the chosen master
 //! format. Renders read the original files.
@@ -28,8 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
     collections::HashMap,
-    fmt::Write as _,
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::Stdio,
 };
@@ -435,7 +435,13 @@ impl Builder<'_> {
             f.push(l.clone());
         }
         if (c.speed - 1.0).abs() > 1e-6 {
-            f.push(format!("setpts=PTS/{}", num(c.speed)));
+            // Faster or slower, the source's frames fall between the edit's (at 2x every other
+            // one exactly halfway), `setpts` rounds their times down and a container's
+            // timestamps are only so exact, so `fps`, which rounds to the nearest, took a frame
+            // starting after an edit frame for it: 2x showed the in point's next frame, the in
+            // point's never. A quarter of an edit frame later, each edit frame shows the source
+            // frame on screen at its time (in + k x speed).
+            f.push(format!("setpts=PTS/{}+{}/TB", num(c.speed), num(self.rate.seconds(1) / 4.0)));
         }
         // Frames on the edit's grid from the clip's in point; a piece starts on its own frame.
         f.push(format!("fps={}:start_time={}", self.fps(), self.secs(skip)));
@@ -599,7 +605,16 @@ impl Builder<'_> {
         (out, (at(i.x), at(i.y)))
     }
 
-    fn audio_clip(&mut self, c: &Clip, at: i64, frames: i64, fade_in: f64, fade_out: f64) -> Result<String, StudioError> {
+    /// The edit's sample that frame `at` starts on.
+    fn sample_of(&self, at: i64) -> i64 {
+        (self.rate.seconds(at) * self.sample_rate as f64).round() as i64
+    }
+
+    /// An audio clip's sound, whole: from 0, or `adelay`ed to its place when `place`. It ends
+    /// in 32-bit float stereo at the edit's rate, so a mix of them adds in float however the
+    /// clips are grouped.
+    fn audio_clip(&mut self, p: &Part, place: bool) -> Result<String, StudioError> {
+        let (c, frames, fade_in, fade_out) = (p.clip, p.frames, p.fade_in, p.fade_out);
         let len = self.rate.seconds(frames);
         let mut f = vec![self.sound(c, len * c.speed)];
         f.extend(atempo(c.speed));
@@ -622,14 +637,27 @@ impl Builder<'_> {
         if fade_out > 0.0 {
             f.push(format!("afade=t=out:st={}:d={}", num((len - fade_out).max(0.0)), num(fade_out)));
         }
-        let samples = (self.rate.seconds(at) * self.sample_rate as f64).round() as i64;
-        if samples > 0 {
+        // Finish's loudness filter ends at 48 kHz: back to the edit's rate, which amix would
+        // have done, and the raw sound added into the mix needs.
+        f.push(format!("aformat=sample_fmts=fltp:sample_rates={}:channel_layouts=stereo", self.sample_rate));
+        let samples = self.sample_of(p.at);
+        if place && samples > 0 {
             f.push(format!("adelay=delays={samples}S:all=1"));
         }
         let out = self.label("a");
         self.chains.push(format!("{}[{out}]", f.join(",")));
         Ok(out)
     }
+}
+
+/// An audio clip in the edit's sound: where it starts and how long it is, in frames, and its
+/// fades in seconds.
+struct Part<'t> {
+    clip: &'t Clip,
+    at: i64,
+    frames: i64,
+    fade_in: f64,
+    fade_out: f64,
 }
 
 /// Reelwright's transition names to xfade's: a dissolve is xfade's `fade` (xfade's own
@@ -802,21 +830,13 @@ pub fn video_ready(film: &Path, t: &Timeline, quality: Quality, format: Format, 
     Ok(Graph { inputs: b.inputs, filter: b.chains.join(";\n"), files: b.files, frames, rate: b.rate, seconds: b.rate.seconds(total), width: w, height: h, pix_fmt: pix })
 }
 
-/// The edit's sound as one ffmpeg's graph, ending in `[aout]`: each audio clip reads its file
-/// in the graph, so the command line stays short however many there are.
-pub fn sound(film: &Path, t: &Timeline, media: &HashMap<String, Media>, scratch: &Path) -> Result<Graph, StudioError> {
-    sound_ready(film, t, media, scratch, &HashMap::new())
-}
-
-/// `sound`, with what `finish::prepare` found for each clip (by its id): its noise floor.
-pub fn sound_ready(film: &Path, t: &Timeline, media: &HashMap<String, Media>, scratch: &Path, ready: &HashMap<String, Ready>) -> Result<Graph, StudioError> {
-    let fonts = Fonts { regular: None, semibold: None, bold: None };
-    let (mut b, total) = builder(film, t, Quality::Preview, Format::H264, media, &fonts, scratch, ready, (0, i64::MAX), "sound".into())?;
-    let mut sounds = Vec::new();
+/// The audio clips the edit's sound mixes, in the order they are mixed.
+fn sound_parts<'t>(b: &Builder, t: &'t Timeline) -> Result<Vec<Part<'t>>, StudioError> {
+    let mut parts = Vec::new();
     for track in t.tracks.iter().filter(|tr| !tr.muted && tr.kind == TrackKind::Audio) {
         let mut items: Vec<&Item> = track.items.iter().filter(|i| !matches!(i, Item::Other(_))).collect();
         items.sort_by(|a, b| a.at().total_cmp(&b.at()));
-        let clips: Vec<&Clip> = items.iter().filter_map(|i| if let Item::Clip(c) = i { Some(c) } else { None }).collect();
+        let clips: Vec<&Clip> = items.iter().copied().filter_map(|i| if let Item::Clip(c) = i { Some(c) } else { None }).collect();
         for (k, c) in clips.iter().enumerate() {
             if c.muted {
                 continue;
@@ -838,19 +858,83 @@ pub fn sound_ready(film: &Path, t: &Timeline, media: &HashMap<String, Media>, sc
                 if o > 0 { b.rate.seconds(o) } else { t.duration }
             });
             let fade_out = clips.get(k + 1).filter(|n| n.transition_in.is_some() && !n.muted).map(|n| overlap(Some(c), n)).filter(|o| *o > 0).map(|o| b.rate.seconds(o));
-            sounds.push(b.audio_clip(c, at, frames, fade_in.unwrap_or(0.0).min(b.rate.seconds(frames)), fade_out.unwrap_or(0.0).min(b.rate.seconds(frames)))?);
+            let len = b.rate.seconds(frames);
+            parts.push(Part { clip: c, at, frames, fade_in: fade_in.unwrap_or(0.0).min(len), fade_out: fade_out.unwrap_or(0.0).min(len) });
         }
+    }
+    Ok(parts)
+}
+
+/// The edit's sound as one ffmpeg's graph, ending in `[aout]`: every audio clip `adelay`ed to
+/// its place and `amix`ed over silence. That ffmpeg holds every clip's decoder until it ends
+/// (about 3.4 MB a clip), so a render mixes `sound_batches` instead: this is the mix they make.
+#[cfg(test)]
+pub fn sound(film: &Path, t: &Timeline, media: &HashMap<String, Media>, scratch: &Path) -> Result<Graph, StudioError> {
+    sound_ready(film, t, media, scratch, &HashMap::new())
+}
+
+/// `sound`, with what `finish::prepare` found for each clip (by its id): its noise floor.
+#[cfg(test)]
+pub fn sound_ready(film: &Path, t: &Timeline, media: &HashMap<String, Media>, scratch: &Path, ready: &HashMap<String, Ready>) -> Result<Graph, StudioError> {
+    let fonts = Fonts { regular: None, semibold: None, bold: None };
+    let (mut b, total) = builder(film, t, Quality::Preview, Format::H264, media, &fonts, scratch, ready, (0, i64::MAX), "sound".into())?;
+    let mut sounds = Vec::new();
+    for p in &sound_parts(&b, t)? {
+        sounds.push(b.audio_clip(p, true)?);
     }
     let seconds = b.rate.seconds(total);
     let samples = (seconds * t.sample_rate as f64).round() as i64;
-    let mut mix = format!("anullsrc=r={}:cl=stereo,atrim=end_sample={samples}[silence]", t.sample_rate);
-    let mut ins = "[silence]".to_owned();
-    for s in &sounds {
-        let _ = write!(ins, "[{s}]");
-    }
-    let _ = write!(mix, ";{ins}amix=inputs={}:duration=first:dropout_transition=0:normalize=0[aout]", sounds.len() + 1);
-    b.chains.push(mix);
+    let ins: String = sounds.iter().map(|s| format!("[{s}]")).collect();
+    b.chains.push(format!(
+        "anullsrc=r={}:cl=stereo,atrim=end_sample={samples}[silence];[silence]{ins}amix=inputs={}:duration=first:dropout_transition=0:normalize=0[aout]",
+        t.sample_rate,
+        sounds.len() + 1
+    ));
     Ok(Graph { inputs: Vec::new(), filter: b.chains.join(";\n"), files: b.files, frames: total, rate: b.rate, seconds, width: b.w, height: b.h, pix_fmt: b.depth.pix })
+}
+
+/// Audio clips one ffmpeg of the sound pass reads: each holds its decoder until that ffmpeg
+/// ends, about 3.4 MB, so a batch holds about 110 MB however long the edit.
+const SOUND_BATCH: usize = 32;
+
+/// One ffmpeg of the sound pass: its graph, with an output per audio clip (whole, from 0).
+pub struct SoundBatch {
+    pub filter: String,
+    /// Each output's label and the edit's sample it starts on, in the order they are added.
+    pub outputs: Vec<(String, i64)>,
+}
+
+/// The edit's sound in batches of audio clips, and its length in samples.
+pub struct Sound {
+    pub batches: Vec<SoundBatch>,
+    pub samples: i64,
+}
+
+/// The edit's sound in batches of `SOUND_BATCH` audio clips. Each clip is made whole by one
+/// batch (so loudness and speed filters see all of it), and added into the mix at its sample in
+/// the order amix adds them: the same mix as one ffmpeg, to the sample, with what a batch holds
+/// in memory.
+pub fn sound_batches(film: &Path, t: &Timeline, media: &HashMap<String, Media>, scratch: &Path) -> Result<Sound, StudioError> {
+    sound_batches_ready(film, t, media, scratch, &HashMap::new())
+}
+
+/// `sound_batches`, with what `finish::prepare` found for each clip (by its id): its noise floor.
+pub fn sound_batches_ready(film: &Path, t: &Timeline, media: &HashMap<String, Media>, scratch: &Path, ready: &HashMap<String, Ready>) -> Result<Sound, StudioError> {
+    let fonts = Fonts { regular: None, semibold: None, bold: None };
+    let (b, total) = builder(film, t, Quality::Preview, Format::H264, media, &fonts, scratch, ready, (0, i64::MAX), "sound".into())?;
+    let parts = sound_parts(&b, t)?;
+    let samples = (b.rate.seconds(total) * t.sample_rate as f64).round() as i64;
+    let mut batches = Vec::new();
+    for (k, chunk) in parts.chunks(SOUND_BATCH).enumerate() {
+        let (mut b, _) = builder(film, t, Quality::Preview, Format::H264, media, &fonts, scratch, ready, (0, i64::MAX), format!("sound-{k}"))?;
+        let mut outputs = Vec::with_capacity(chunk.len());
+        for p in chunk {
+            let label = b.audio_clip(p, false)?;
+            outputs.push((label, b.sample_of(p.at)));
+        }
+        batches.push(SoundBatch { filter: b.chains.join(";\n"), outputs });
+    }
+    Ok(Sound { batches, samples })
 }
 
 /// Bytes of one 4:2:0 picture.
@@ -957,11 +1041,72 @@ pub fn window_arguments(g: &Graph, script: &Path) -> Vec<String> {
     a
 }
 
-/// The sound's ffmpeg: its graph read from `script`, saved as raw 32-bit float stereo to `out`.
-pub fn sound_arguments(script: &Path, out: &Path) -> Vec<String> {
+/// A sound ffmpeg: its graph read from `script`, each output label saved as raw 32-bit float
+/// stereo to its file.
+pub fn sound_arguments(script: &Path, outputs: &[(&str, &Path)]) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-y", "-nostats", "-loglevel", "error", "-/filter_complex"].map(String::from).to_vec();
-    a.extend([script.to_string_lossy().into_owned(), "-map".into(), "[aout]".into(), "-c:a".into(), "pcm_f32le".into(), "-f".into(), "f32le".into(), out.to_string_lossy().into_owned()]);
+    a.push(script.to_string_lossy().into_owned());
+    for (label, file) in outputs {
+        a.extend(["-map".into(), format!("[{label}]"), "-c:a".into(), "pcm_f32le".into(), "-f".into(), "f32le".into(), file.to_string_lossy().into_owned()]);
+    }
     a
+}
+
+/// Adds a clip's sound (raw 32-bit float stereo in `clip`) into the mix in `mix` from sample
+/// `at`, up to the mix's `samples`: one float addition a sample, as amix makes it.
+fn add_into(mix: &mut std::fs::File, samples: i64, clip: &Path, at: i64) -> std::io::Result<()> {
+    const BLOCK: usize = 1 << 20;
+    let mut src = std::fs::File::open(clip)?;
+    let (mut a, mut m) = (vec![0u8; BLOCK], vec![0u8; BLOCK]);
+    let (mut pos, end) = (at.max(0) as u64 * 8, samples.max(0) as u64 * 8);
+    while pos < end {
+        let want = ((end - pos) as usize).min(BLOCK);
+        let mut n = 0;
+        while n < want {
+            match src.read(&mut a[n..want]) {
+                Ok(0) => break,
+                Ok(k) => n += k,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let got = n / 8 * 8;
+        if got == 0 {
+            break;
+        }
+        mix.seek(SeekFrom::Start(pos))?;
+        mix.read_exact(&mut m[..got])?;
+        for (x, y) in m[..got].as_chunks_mut::<4>().0.iter_mut().zip(a[..got].as_chunks::<4>().0) {
+            *x = (f32::from_le_bytes(*x) + f32::from_le_bytes(*y)).to_le_bytes();
+        }
+        mix.seek(SeekFrom::Start(pos))?;
+        mix.write_all(&m[..got])?;
+        pos += got as u64;
+        if n < want {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// The sound pass: silence as long as the edit in `out`, then each batch's ffmpeg (its graph in
+/// `scripts`), its clips added in.
+pub(crate) fn mix_sound(ffmpeg: &Path, sound: &Sound, scripts: &[PathBuf], scratch: &Path, out: &Path) -> anyhow::Result<()> {
+    let mut mix = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(out).context("making the sound file")?;
+    mix.set_len(sound.samples.max(0) as u64 * 8).context("making the sound file")?;
+    for (k, (batch, script)) in sound.batches.iter().zip(scripts).enumerate() {
+        let files: Vec<PathBuf> = (0..batch.outputs.len()).map(|i| scratch.join(format!("sound-{k}-{i}.f32"))).collect();
+        let outputs: Vec<(&str, &Path)> = batch.outputs.iter().zip(&files).map(|((label, _), f)| (label.as_str(), f.as_path())).collect();
+        let said = finish::command(ffmpeg).args(sound_arguments(script, &outputs)).stdin(Stdio::null()).output().context("ffmpeg could not be started")?;
+        if !said.status.success() {
+            bail!("ffmpeg stopped on the sound: {}", last_said(&String::from_utf8_lossy(&said.stderr)));
+        }
+        for ((_, at), f) in batch.outputs.iter().zip(&files) {
+            add_into(&mut mix, sound.samples, f, *at).context("mixing the sound")?;
+            let _ = std::fs::remove_file(f);
+        }
+    }
+    Ok(())
 }
 
 /// The encoder's command line: the windows' raw frames on standard input (`g` is any window, for
@@ -1197,19 +1342,23 @@ fn render_windows(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline, qual
     let ready = prepare_clips(ffmpeg, film, t, &media, &mut progress)?;
     let base: u32 = if ready.is_empty() { 0 } else { 30 };
     let fonts = Fonts::system();
-    let sound_graph = sound_ready(film, t, &media, scratch, &ready)?;
+    let sound = sound_batches_ready(film, t, &media, scratch, &ready)?;
     let mut pictures = Vec::with_capacity(spans.len());
     for w in &spans {
         pictures.push(video_ready(film, t, quality, format, &media, &fonts, scratch, &ready, *w)?);
     }
     let write = |path: &Path, text: &str, what: &str| std::fs::write(path, text).map_err(|e| StudioError::io(what, &e));
-    for g in pictures.iter().chain([&sound_graph]) {
+    for g in &pictures {
         for (path, text) in &g.files {
             write(path, text, "Writing a title")?;
         }
     }
-    let sound_script = scratch.join("sound.txt");
-    write(&sound_script, &sound_graph.filter, "Writing the render's sound graph")?;
+    let mut sound_scripts = Vec::with_capacity(sound.batches.len());
+    for (k, batch) in sound.batches.iter().enumerate() {
+        let script = scratch.join(format!("sound-{k}.txt"));
+        write(&script, &batch.filter, "Writing the render's sound graph")?;
+        sound_scripts.push(script);
+    }
     let mut window_args = Vec::with_capacity(pictures.len());
     for (k, g) in pictures.iter().enumerate() {
         let script = scratch.join(format!("window-{k}.txt"));
@@ -1228,6 +1377,7 @@ fn render_windows(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline, qual
     // ffmpeg picks the muxer from the name, which still ends in its extension.
     let sound_file = scratch.join("sound.f32");
     let card = card_encoder(&pictures[0], quality, format, gpu).is_some_and(|enc| gpu::works(ffmpeg, enc));
+    let seconds = pictures[0].seconds;
     let ffmpeg = ffmpeg.to_path_buf();
     let mut report = |pct: u8| progress((base + pct as u32 * (100 - base) / 100) as u8);
     let mut run = |card: bool| -> anyhow::Result<()> {
@@ -1236,10 +1386,7 @@ fn render_windows(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline, qual
         // The first window starts with the sound, so its clips are open and decoding by the
         // time the encoder wants frames.
         let first = Window::start(&ffmpeg, &window_args[0])?;
-        let said = finish::command(&ffmpeg).args(sound_arguments(&sound_script, &sound_file)).stdin(Stdio::null()).output().context("ffmpeg could not be started")?;
-        if !said.status.success() {
-            bail!("ffmpeg stopped on the sound: {}", last_said(&String::from_utf8_lossy(&said.stderr)));
-        }
+        mix_sound(&ffmpeg, &sound, &sound_scripts, scratch, &sound_file)?;
         // Then the encoder, and each window's frames into it, one window after another.
         let (frames, mut sink) = frame_pipe().context("making a pipe for the encoder")?;
         // As for a window: once the encoder has the read end, only it holds one, so a stopped
@@ -1289,7 +1436,7 @@ fn render_windows(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline, qual
         });
         for line in BufReader::new(encoder.stdout.take().context("no ffmpeg progress")?).lines().map_while(Result::ok) {
             if let Some(us) = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms=")).and_then(|v| v.trim().parse::<f64>().ok()) {
-                report(((us / 1e6 / sound_graph.seconds) * 100.0).clamp(0.0, 99.0) as u8);
+                report(((us / 1e6 / seconds) * 100.0).clamp(0.0, 99.0) as u8);
             }
         }
         let status = encoder.wait()?;

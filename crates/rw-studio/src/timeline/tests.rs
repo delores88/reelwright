@@ -764,7 +764,7 @@ fn clip_effects_render_with_what_prepare_found() {
     // C's look right after its input's trim, on its source frames: before the clip's own 2x (and
     // no 3x from Fix), the frame rate and the scale.
     assert!(
-        f.contains("\n[2:v]trim=start=0:end=3.036367,tpad=stop_mode=clone:stop=1,colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892,lut3d=file=C\\\\:/films/demo/assets/Film.cube:interp=tetrahedral,format=pix_fmts=yuv444p|yuv422p|yuv420p,vidstabtransform=input=C\\\\:/films/demo/work/.stabilize/k.trf:smoothing=26:optzoom=1:interpol=bicubic,unsharp=5:5:0.3:3:3:0.15,setpts=PTS/2,fps=30000/1001:start_time=0,trim=end_frame=45,scale="),
+        f.contains("\n[2:v]trim=start=0:end=3.036367,tpad=stop_mode=clone:stop=1,colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892,lut3d=file=C\\\\:/films/demo/assets/Film.cube:interp=tetrahedral,format=pix_fmts=yuv444p|yuv422p|yuv420p,vidstabtransform=input=C\\\\:/films/demo/work/.stabilize/k.trf:smoothing=26:optzoom=1:interpol=bicubic,unsharp=5:5:0.3:3:3:0.15,setpts=PTS/2+0.008342/TB,fps=30000/1001:start_time=0,trim=end_frame=45,scale="),
         "{f}"
     );
     assert!(!f.contains("setpts=PTS/3") && !f.contains("minterpolate"), "{f}");
@@ -778,14 +778,18 @@ fn clip_effects_render_with_what_prepare_found() {
     let k = w.inputs.iter().position(|i| i.last() == Some(&c)).expect("C is in the window");
     assert_eq!(w.inputs[k], ["-threads", "2", "-ss", "0", "-t", "4.036367", "-i", c.as_str()]);
     assert!(w.filter.contains(&format!("\n[{k}:v]trim=start=0:end=3.036367,tpad=stop_mode=clone:stop=1,colorchannelmixer=")), "{}", w.filter);
-    assert!(w.filter.contains("unsharp=5:5:0.3:3:3:0.15,setpts=PTS/2,fps=30000/1001:start_time=0.667333,trim=end_frame=25,"), "{}", w.filter);
-    // The sound's cleanup at its measured floor.
+    assert!(w.filter.contains("unsharp=5:5:0.3:3:3:0.15,setpts=PTS/2+0.008342/TB,fps=30000/1001:start_time=0.667333,trim=end_frame=25,"), "{}", w.filter);
+    // The sound's cleanup at its measured floor, in one pass and in the batches a render mixes.
     let s = render::sound_ready(film, &t, &media(), scratch.path(), &ready).unwrap().filter;
     assert!(s.contains("afftdn=nr=21:nf=-41"), "{s}");
+    let batched: Vec<String> = render::sound_batches_ready(film, &t, &media(), scratch.path(), &ready).unwrap().batches.into_iter().map(|b| b.filter).collect();
+    assert!(batched.iter().any(|f| f.contains("afftdn=nr=21:nf=-41")) && !batched.iter().any(|f| f.contains("nf=-50")), "{batched:?}");
     // Without prepare's findings: no LUT, stabilizing falls back to deshake, the default floor.
     let bare = render::video(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), all).unwrap().filter;
     let bare_sound = render::sound(film, &t, &media(), scratch.path()).unwrap().filter;
     assert!(!bare.contains("Film.cube") && bare.contains("deshake=rx=32:ry=32:edge=mirror") && bare_sound.contains("afftdn=nr=21:nf=-50"), "{bare}");
+    let bare_batches = render::sound_batches(film, &t, &media(), scratch.path()).unwrap().batches;
+    assert!(bare_batches.iter().any(|b| b.filter.contains("afftdn=nr=21:nf=-50")), "the default floor in the batches");
     // The fast noise reduction (hqdn3d) carries from frame to frame, so it goes on B's source
     // frames too, where a piece's read-ahead reaches it; the slower nlmeans doesn't.
     let denoised = |hq: bool| {
@@ -872,7 +876,7 @@ fn render_builds_a_window_graph_and_the_sound_graph() {
     // C plays at 2x: 90 source frames for 45, its look from Finish's builder.
     let c = path("assets/C.mov");
     assert_eq!(g.inputs[2], ["-threads", "2", "-ss", "0", "-t", "4.036367", "-i", c.as_str()]);
-    assert!(f.contains("\n[2:v]trim=start=0:end=3.036367,tpad=stop_mode=clone:stop=1,setpts=PTS/2,fps=30000/1001:start_time=0,trim=end_frame=45,"), "{f}");
+    assert!(f.contains("\n[2:v]trim=start=0:end=3.036367,tpad=stop_mode=clone:stop=1,setpts=PTS/2+0.008342/TB,fps=30000/1001:start_time=0,trim=end_frame=45,"), "{f}");
     assert!(f.contains("colorchannelmixer=rr=1.1892:gg=1.1892:bb=1.1892,format=yuva420p,pad="), "{f}");
     assert!(f.contains("setpts=PTS-STARTPTS+400[") && f.contains(":eof_action=pass:enable='between(t,13.329983,14.831483)'"), "{f}");
     // The title is drawn like Finish's Layers, from text files, sliding in and out.
@@ -910,8 +914,21 @@ fn render_builds_a_window_graph_and_the_sound_graph() {
     assert!(f.contains("afade=t=out:st=4.5045:d=0.5005") && f.contains("afade=t=in:st=0:d=0.5005"), "{f}");
     assert!(f.contains("anullsrc=r=48000:cl=stereo,atrim=end_sample=848848[silence]"), "{f}");
     assert!(f.contains("[silence][a1][a2][a3][a4]amix=inputs=5:duration=first:dropout_transition=0:normalize=0[aout]"), "{f}");
-    let a = render::sound_arguments(Path::new("s.txt"), Path::new("sound.f32")).join(" ");
+    let a = render::sound_arguments(Path::new("s.txt"), &[("aout", Path::new("sound.f32"))]).join(" ");
     assert_eq!(a, "-hide_banner -y -nostats -loglevel error -/filter_complex s.txt -map [aout] -c:a pcm_f32le -f f32le sound.f32");
+    // A render makes the same clips in batches, each whole from 0 (no adelay, no amix), and adds
+    // them in at their samples, in the same order.
+    let b = render::sound_batches(film, &t, &media(), scratch.path()).unwrap();
+    assert_eq!((b.batches.len(), b.samples), (1, 848848));
+    let one = &b.batches[0];
+    assert!(!one.filter.contains("adelay") && !one.filter.contains("amix") && !one.filter.contains("anullsrc"), "{}", one.filter);
+    assert!(one.filter.contains("atempo=2,aresample=48000"), "{}", one.filter);
+    assert_eq!(one.outputs.iter().map(|(_, at)| *at).collect::<Vec<_>>(), [0, 216216, 640640, 0]);
+    for (label, _) in &one.outputs {
+        assert!(one.filter.contains(&format!("aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[{label}]")), "{label}: {}", one.filter);
+    }
+    let a = render::sound_arguments(Path::new("s0.txt"), &[("a1", Path::new("c0.f32")), ("a2", Path::new("c1.f32"))]).join(" ");
+    assert_eq!(a, "-hide_banner -y -nostats -loglevel error -/filter_complex s0.txt -map [a1] -c:a pcm_f32le -f f32le c0.f32 -map [a2] -c:a pcm_f32le -f f32le c1.f32");
 
     // The encoder reads the windows' frames and the sound, encoded like Finish: H.264 delivery,
     // or a master's codec and depth.
@@ -1838,5 +1855,187 @@ mod real {
         let frames = frame_count(&ff, &film.join(&rel));
         println!("MEASURE {size} {quality:?} {format:?} {n} clips: rendered in {took:.1} s (first progress at {:.1} s), {frames} frames -> {rel}", first.unwrap_or(-1.0));
         assert_eq!(frames, 60 * n as u64);
+    }
+
+    /// The peak working set of an ffmpeg run to its end, in MB.
+    fn peak_mb(ff: &Path, args: &[String]) -> f64 {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+        let mut child = Command::new(ff).args(args).stdin(std::process::Stdio::null()).spawn().unwrap();
+        assert!(child.wait().unwrap().success(), "{args:?}");
+        // The process's counters stay readable through its handle after it ends.
+        let mut c: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+        c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        assert!(unsafe { K32GetProcessMemoryInfo(child.as_raw_handle() as _, &mut c, c.cb) } != 0);
+        c.PeakWorkingSetSize as f64 / 1048576.0
+    }
+
+    fn floats(path: &Path) -> Vec<f32> {
+        std::fs::read(path).unwrap().as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
+    }
+
+    /// `n` audio clips of 12 frames on A1 from a 48 kHz noise, every 5th dissolving over 3 frames
+    /// into the one before, every 7th at double speed, every 11th at -6 dB, every 13th levelled
+    /// to -16 LUFS; under them on A2 a 44.1 kHz noise in clips of 20 s; then a second of silence
+    /// and a last clip of 15 frames, at `rate` Hz. Where the last clip starts, in frames.
+    fn sound_edit(n: usize, rate: u32) -> (Timeline, i64) {
+        let mut t = Timeline { fps: 30.0, width: 320, height: 180, sample_rate: rate, ..Timeline::default() };
+        let s = |f: i64| f as f64 / 30.0;
+        let (mut a1, mut at) = (Vec::new(), 0i64);
+        for k in 0..n {
+            let from = (k as i64 * 37) % 3000;
+            let mut c = clip(&format!("s{k}"), "assets/talk.wav", s(from), s(from + 12), s(at));
+            if k % 5 == 4 {
+                at -= 3;
+                c.at = s(at);
+                c.transition_in = Some(Transition::dissolve(0.1));
+            }
+            if k % 7 == 6 {
+                c.speed = 2.0;
+                c.out = s(from + 24);
+            }
+            if k % 11 == 10 {
+                c.volume_db = -6.0;
+            }
+            if k % 13 == 12 {
+                c.effects.insert("loudness".into(), json!(-16.0));
+            }
+            a1.push(Item::Clip(c));
+            at += 12;
+        }
+        let last = at + 30;
+        a1.push(Item::Clip(clip("last", "assets/talk.wav", s(100), s(115), s(last))));
+        let mut a2 = Track::new("A2", TrackKind::Audio);
+        let mut bed = 0i64;
+        while bed < at {
+            let len = (at - bed).min(600);
+            a2.items.push(Item::Clip(clip(&format!("bed{bed}"), "assets/music.wav", s((bed / 600 * 390) % 2400), s((bed / 600 * 390) % 2400 + len), s(bed))));
+            bed += len;
+        }
+        t.tracks[1].items = a1;
+        t.tracks.push(a2);
+        validate(&t).unwrap();
+        (t, last)
+    }
+
+    /// The sound pass in batches makes the mix one ffmpeg with every clip makes, to the sample,
+    /// and holds what a batch holds however many clips there are: 150 and 600 audio clips with
+    /// crossfades, double speed, a level change, a loudness target and a 44.1 kHz source, against
+    /// one `amix`, in 48, 44.1 and 96 kHz edits (the loudness filter ends at 48 kHz). A
+    /// render of it keeps the last clip's sound on its first frame.
+    #[test]
+    #[ignore]
+    fn real_render_sound_batches_mix_what_one_ffmpeg_mixes() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        make(&ff, &film.join("assets/talk.wav"), &["-f", "lavfi", "-i", "anoisesrc=d=120:c=white:r=48000:a=0.2:s=3"]);
+        make(&ff, &film.join("assets/music.wav"), &["-f", "lavfi", "-i", "anoisesrc=d=100:c=pink:r=44100:a=0.1:s=5"]);
+        let media: HashMap<String, Media> = ["assets/talk.wav", "assets/music.wav"].into_iter().map(|p| (p.to_owned(), crate::timeline::probe(&ff, &film.join(p)).unwrap())).collect();
+        let mut batched_peaks = Vec::new();
+        for (n, rate) in [(150, 48000), (600, 48000), (150, 44100), (150, 96000)] {
+            let (t, _) = sound_edit(n, rate);
+            let scratch = tempfile::tempdir().unwrap();
+            let sc = scratch.path();
+            // One ffmpeg with every clip: what the batches must make.
+            let one = render::sound(film, &t, &media, sc).unwrap();
+            std::fs::write(sc.join("one.txt"), &one.filter).unwrap();
+            let started = std::time::Instant::now();
+            let one_peak = peak_mb(&ff, &render::sound_arguments(&sc.join("one.txt"), &[("aout", &sc.join("one.f32"))]));
+            let one_took = started.elapsed().as_secs_f64();
+            // The batches, as a render runs them.
+            let sound = render::sound_batches(film, &t, &media, sc).unwrap();
+            let scripts: Vec<PathBuf> = sound.batches.iter().enumerate().map(|(k, b)| {
+                let p = sc.join(format!("sound-{k}.txt"));
+                std::fs::write(&p, &b.filter).unwrap();
+                p
+            }).collect();
+            let started = std::time::Instant::now();
+            render::mix_sound(&ff, &sound, &scripts, sc, &sc.join("mix.f32")).unwrap();
+            let took = started.elapsed().as_secs_f64();
+            // Each batch's ffmpeg again, for what it holds.
+            let mut peak: f64 = 0.0;
+            for (k, (b, script)) in sound.batches.iter().zip(&scripts).enumerate() {
+                let files: Vec<PathBuf> = (0..b.outputs.len()).map(|i| sc.join(format!("peak-{k}-{i}.f32"))).collect();
+                let outs: Vec<(&str, &Path)> = b.outputs.iter().zip(&files).map(|((l, _), f)| (l.as_str(), f.as_path())).collect();
+                peak = peak.max(peak_mb(&ff, &render::sound_arguments(script, &outs)));
+                for f in files {
+                    std::fs::remove_file(f).unwrap();
+                }
+            }
+            let (want, got) = (floats(&sc.join("one.f32")), floats(&sc.join("mix.f32")));
+            let differ = want.iter().zip(&got).filter(|(a, b)| a != b).count();
+            let most = want.iter().zip(&got).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+            println!(
+                "SOUND {n} clips at {rate} Hz: one ffmpeg {one_peak:.0} MB in {one_took:.1} s; {} batches, at most {peak:.0} MB each, {took:.1} s; {} samples, {differ} differ (most by {most})",
+                sound.batches.len(),
+                got.len() / 2
+            );
+            assert_eq!(got.len() as i64, sound.samples * 2);
+            assert_eq!(want.len(), got.len());
+            assert_eq!(differ, 0, "most by {most}");
+            assert!(peak < one_peak / 2.0 || n < 600, "{peak} MB a batch, {one_peak} MB in one");
+            batched_peaks.push(peak);
+        }
+        assert!(batched_peaks[1] < batched_peaks[0] * 1.15 + 20.0, "{batched_peaks:?}");
+
+        // A render: the last clip's sound starts on its first frame, after a second of silence.
+        let (t, last) = sound_edit(150, 48000);
+        let rel = render::render(&ff, film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
+        let out = film.join(&rel);
+        let p = crate::finish::probe(&ff, &out).unwrap();
+        let end = (last + 15) as f64 / 30.0;
+        assert!((p.seconds - end).abs() < 0.05, "{} s, want {end}", p.seconds);
+        let heard = onset(&ff, &out, last as f64 / 30.0 - 0.5, 0.01);
+        println!("last clip at {:.4} s, heard from {heard:.4} s", last as f64 / 30.0);
+        assert!((heard - last as f64 / 30.0).abs() < 1.0 / 30.0, "heard at {heard}");
+    }
+
+    /// A clip at another speed shows, on each edit frame, the source frame on screen at its time
+    /// (in + k x speed): 2x, 1.5x, 3x and 0.5x, and 1x around them, from a source with exact
+    /// timestamps (MP4) and one with millisecond ones (Matroska). Each source frame's brightness
+    /// is 8 x its number.
+    #[test]
+    #[ignore]
+    fn real_render_sped_clips_show_the_frame_on_screen() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        let numbered = "color=c=black:s=64x36:r=30000/1001:d=20,format=gray,geq=lum='mod(N*8,256)'";
+        make(&ff, &film.join("assets/n.mkv"), &["-f", "lavfi", "-i", numbered, "-c:v", "ffv1"]);
+        make(&ff, &film.join("assets/n.mp4"), &["-f", "lavfi", "-i", numbered, "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv444p"]);
+        let s = |f: i64| f as f64 * 1001.0 / 30000.0;
+        // (speed, in point, edit frames): each clip's source frames stay under 32, so its
+        // brightness names each one.
+        let clips: [(f64, i64, i64); 6] = [(1.0, 3, 6), (2.0, 40, 12), (1.5, 101, 16), (3.0, 150, 10), (0.5, 211, 20), (1.0, 260, 6)];
+        for source in ["assets/n.mkv", "assets/n.mp4"] {
+            let mut t = Timeline { fps: 29.97, width: 320, height: 180, ..Timeline::default() };
+            let mut at = 0;
+            for (k, (speed, from, frames)) in clips.iter().enumerate() {
+                let mut c = clip(&format!("c{k}"), source, s(*from), s(*from) + s(*frames) * speed, s(at));
+                c.speed = *speed;
+                t.tracks[0].items.push(Item::Clip(c));
+                at += frames;
+            }
+            validate(&t).unwrap();
+            let rel = render::render(&ff, film, &t, Quality::Final, Format::H264, |_| {}).unwrap();
+            let out = film.join(&rel);
+            let colors = frame_colors(&ff, &out);
+            assert_eq!(colors.len() as i64, at, "{source}");
+            let (mut k, mut wrong) = (0usize, Vec::new());
+            for (speed, from, frames) in clips {
+                for n in 0..frames {
+                    let want = (from + (n as f64 * speed + 1e-9).floor() as i64) % 32;
+                    let got = ((colors[k][1] as f64 / 8.0).round() as i64) % 32;
+                    if got != want {
+                        wrong.push(format!("{speed}x frame {n}: want {want} got {got}"));
+                    }
+                    k += 1;
+                }
+            }
+            println!("{source}: {} frames, {} wrong {:?}", colors.len(), wrong.len(), wrong.iter().take(8).collect::<Vec<_>>());
+            assert!(wrong.is_empty(), "{source}: {wrong:?}");
+            std::fs::remove_file(out).unwrap();
+        }
     }
 }
