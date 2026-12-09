@@ -48,14 +48,27 @@ export function letAI(path: string) {
 /** An item's path set by hand (the Edit inspector's fields). */
 export const itemHand = (it: TlItem | null | undefined): Set<string> => new Set(handOf(fxOf(it)));
 
-/** Let the AI set an item's field again, in one change Undo takes back. A clip's speed is its two halves'. */
+/** A clip's box: Place and Size each set all four, so they are set by hand, and let go, together. */
+const BOX = ["item.x", "item.y", "item.w", "item.h"];
+/** The paths an inspector field's pin stands for: the whole box for Place and Size, else its own. */
+const pinPaths = (path: string) => (BOX.includes(path) ? BOX : [path]);
+
+/** An inspector field's pin shows: its path is set by hand (for Place and Size, any of the box's four). */
+export const itemPinned = (it: TlItem | null | undefined, path: string): boolean => {
+  const hand = itemHand(it);
+  return pinPaths(path).some((p) => hand.has(p));
+};
+
+/** Let the AI set an item's field again, in one change Undo takes back. A clip's speed is its two
+ *  halves'; Place and Size let go of the whole box. */
 export function letAIOn(id: string, path: string) {
   const base = committed();
   const f = base && ops.find(base, id);
   if (!base || !f) return;
   let next = base;
+  const paths = pinPaths(path);
   const other = path === "item.speed" ? ops.partner(base, f.item) : null;
-  for (const it of [f.item, other]) if (it && handOf(fxOf(it)).includes(path)) next = putFx(next, it, withHand(fxOf(it), [], [path]));
+  for (const it of [f.item, other]) if (it && handOf(fxOf(it)).some((p) => paths.includes(p))) next = putFx(next, it, withHand(fxOf(it), [], paths));
   if (next !== base) commit(next);
 }
 

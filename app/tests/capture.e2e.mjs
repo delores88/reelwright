@@ -424,6 +424,68 @@ inspector: ${await page.locator(".edins").innerText().catch(() => "none")}`);
   return `box now ${after.x},${after.y} ${after.w}x${after.h}`;
 });
 
+/** True when an element's text, background or border is red (more red than green and blue by far). */
+const reddish = (loc) =>
+  loc.evaluate((root) =>
+    [root, ...root.querySelectorAll("*")].some((e) => {
+      const cs = getComputedStyle(e);
+      return [cs.color, cs.backgroundColor, cs.borderTopColor].some((c) => {
+        const m = /rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?/.exec(c);
+        return m && (m[4] === undefined || Number(m[4]) > 0.1) && Number(m[1]) > 150 && Number(m[1]) - Math.max(Number(m[2]), Number(m[3])) > 80;
+      });
+    }),
+  );
+/** The camera clip of the newest take, and what of it is set by hand in the saved edit. */
+const lastCam = async () => (await disk()).tracks.filter((t) => t.name === "Camera").at(-1).items.at(-1);
+const handOn = async (id) => (await disk()).tracks.flatMap((x) => x.items).find((i) => i.id === id).effects?.set_by_hand ?? [];
+const BOX = ["item.x", "item.y", "item.w", "item.h"];
+const pin = (path) => page.locator(`.edins [data-byhand="${path}"]`);
+async function letAIOnPin(path) {
+  await pin(path).click({ timeout: 5000 });
+  await page.locator('[role="menuitem"]', { hasText: "Let the AI set this" }).click();
+}
+
+await check(`${tag}: the box's pins show beside Place and Size once it's moved and resized`, async () => {
+  for (const p of ["item.x", "item.w"]) {
+    await pin(p).waitFor({ timeout: 3000 }).catch(() => {});
+    assert(await pin(p).isVisible(), `no pin beside ${p === "item.x" ? "Place" : "Size"}, though the edit has ${JSON.stringify(await handOn((await lastCam()).id))} set by hand`);
+  }
+  assert(!(await reddish(page.locator(".edins"))), "red in the inspector");
+  await page.locator(".edins").screenshot({ path: join(SHOTS, `capture-box-pins-${tag}.png`) });
+  return "Place and Size pinned";
+});
+
+await check(`${tag}: Let the AI set this on Place frees the whole box`, async () => {
+  const id = (await lastCam()).id;
+  await letAIOnPin("item.x");
+  await page.waitForFunction(([id]) => !(window.__rwPreview.timeline().tracks.flatMap((x) => x.items).find((i) => i.id === id).effects?.set_by_hand ?? []).includes("item.x"), [id], { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(300);
+  const now = await handOn(id);
+  const left = BOX.filter((p) => now.includes(p));
+  assert(left.length === 0, `still set by hand: ${left.join(", ")}`);
+  assert(!(await pin("item.x").count()) && !(await pin("item.w").count()), "a pin still shows beside Place or Size");
+  return "x, y, w and h let go";
+});
+
+await check(`${tag}: a box with only its height set by hand still shows Place's and Size's pins, and Size's lets go of it`, async () => {
+  const id = (await lastCam()).id;
+  // As an edit from the 0.9.0 trial may have it: Place's pin let go of item.x alone.
+  const r = await hooks("timelineRevision");
+  await hooks("chatWrites", id, "set_by_hand", ["item.h"]);
+  await page.waitForFunction((r) => window.__rwPreview.timelineRevision() !== r, r, { timeout: 5000 });
+  for (const p of ["item.x", "item.w"]) {
+    await pin(p).waitFor({ timeout: 3000 }).catch(() => {});
+    assert(await pin(p).isVisible(), `no pin beside ${p === "item.x" ? "Place" : "Size"} with item.h set by hand`);
+  }
+  await letAIOnPin("item.w");
+  await page.waitForTimeout(800);
+  const now = await handOn(id);
+  const left = BOX.filter((p) => now.includes(p));
+  assert(left.length === 0, `still set by hand: ${left.join(", ")}`);
+  assert(!(await pin("item.x").count()) && !(await pin("item.w").count()), "a pin still shows beside Place or Size");
+  return "shown, then let go";
+});
+
 /* ------------------------------------------------------------ plain words */
 
 for (const [query, want, settings] of [
@@ -451,17 +513,6 @@ for (const [query, want, settings] of [
 
 /* ------------------------------------------------------------ a take cut off by a crash */
 
-/** True when an element's text, background or border is red (more red than green and blue by far). */
-const reddish = (loc) =>
-  loc.evaluate((root) =>
-    [root, ...root.querySelectorAll("*")].some((e) => {
-      const cs = getComputedStyle(e);
-      return [cs.color, cs.backgroundColor, cs.borderTopColor].some((c) => {
-        const m = /rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?/.exec(c);
-        return m && (m[4] === undefined || Number(m[4]) > 0.1) && Number(m[1]) > 150 && Number(m[1]) - Math.max(Number(m[2]), Number(m[3])) > 80;
-      });
-    }),
-  );
 const offer = () => page.locator('.dlg[role="dialog"]', { has: page.locator(".capcut") });
 async function opened(query) {
   await page.goto(URL0 + "?keeptakes=1" + query);
