@@ -19,6 +19,7 @@
 
 mod artifacts;
 mod assets;
+mod capture;
 mod director;
 mod film02;
 mod finishing;
@@ -761,16 +762,30 @@ fn main() {
         .manage(opinion::Opinions::default())
         .manage(report::Reports::default())
         .manage(timeline::Timelines::default())
+        .manage(capture::Capture::default())
         .setup(|app| {
             update_helper::confirm_launch();
-            // The window is made hidden: placed where it was left (or proportional to the monitor), then shown.
+            // The window is made hidden (from tauri.conf.json, with the camera allowed for the app's
+            // own page): placed where it was left (or proportional to the monitor), then shown.
+            window::build(app.handle())?;
             window::open(app.handle());
             updates::background(app.handle().clone());
             timeline::watch(app.handle().clone());
+            capture::watch(app.handle().clone());
             Ok(())
         })
         .on_window_event(window::follow)
         .invoke_handler(tauri::generate_handler![
+            capture::capture_begin,
+            capture::capture_piece,
+            capture::capture_end,
+            capture::capture_cancel,
+            capture::capture_place,
+            capture::capture_look,
+            capture::capture_privacy,
+            capture::capture_open_privacy,
+            capture::capture_settings,
+            capture::capture_watch,
             harness::harness_send,
             harness::harness_state,
             harness::harness_rename,

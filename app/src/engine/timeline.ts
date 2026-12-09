@@ -25,6 +25,11 @@ export interface TlClip {
   transition_in: TlTransition | null;
   /** Finish's names (exposure, contrast, ...) plus whatever 0.8.0 adds; unknown keys are kept. */
   effects: Record<string, unknown>;
+  /** A video clip's box in the edit's pixels, as a picture's (0.9.0: a camera over the screen); none fills the frame. */
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
 }
 export interface TlTitle {
   id: string;

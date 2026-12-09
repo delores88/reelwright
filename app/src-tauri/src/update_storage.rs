@@ -175,6 +175,8 @@ pub mod work {
     pub const PRONOUNCE: &str = "a pronunciation take is being ranked or saved";
     pub const PUBLISH: &str = "a publish upload is in flight";
     pub const RECORDER: &str = "the Recorder is capturing a clip";
+    /// A camera or screen take (0.9.0), from its start to Stop or Cancel.
+    pub const CAPTURE: &str = "the Recorder is recording the camera or the screen";
     pub const COMPONENTS: &str = "the film engine's components are downloading";
     pub const HELPER: &str = "a render helper is being set up, repaired or removed";
     pub const RENDER: &str = "a test render is running on a render helper";
@@ -451,6 +453,9 @@ pub fn running_work(app: &tauri::AppHandle) -> Vec<String> {
     }
     if app.state::<crate::slice4::Recording>().0.busy() {
         busy.push(work::RECORDER.to_owned());
+    }
+    if app.state::<crate::capture::Capture>().busy() {
+        busy.push(work::CAPTURE.to_owned());
     }
     if app.state::<crate::studio::Suggesting>().running() > 0 {
         busy.push(work::SUGGEST.to_owned());

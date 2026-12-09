@@ -7,6 +7,7 @@ import { film } from "../state/film";
 import { activeFilms, activeProjects, lib } from "../state/library";
 import { ui } from "../state/ui";
 import { recorder } from "../studio/recorder-state";
+import { busy, cap, clock } from "../studio/capture-state";
 import { I } from "../ui/icons";
 import { holdNotice, notice, openSettings, show, type Notice } from "./actions";
 import { savedAt } from "../bridge";
@@ -95,12 +96,14 @@ export default function StatusBar() {
   return (
     <footer class="sb">
       <Show
-        when={recorder.state === "idle"}
+        when={recorder.state === "idle" && !busy()}
         fallback={
           <>
             <span>
               <span class="dot run" />
-              <b>Recording a clip</b> · microphone on, {Math.floor(recorder.elapsed / 60)}:{String(Math.floor(recorder.elapsed % 60)).padStart(2, "0")}
+              <Show when={busy()} fallback={<><b>Recording a clip</b> · microphone on, {Math.floor(recorder.elapsed / 60)}:{String(Math.floor(recorder.elapsed % 60)).padStart(2, "0")}</>}>
+                <b>{cap.phase === "saving" ? "Saving the take" : `Recording ${({ camera: "the camera", screen: "the screen", screen_camera: "the screen and the camera" })[cap.settings.source]}`}</b> · {clock(cap.elapsed)}
+              </Show>
             </span>
             <span class="faint">Nothing leaves this computer until you send it</span>
           </>

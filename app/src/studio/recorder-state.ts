@@ -165,6 +165,22 @@ async function update(work: (c: Clip) => Promise<ClipView>) {
   }
 }
 
+/**
+ * The open clip's files changed in the film's folder (recordings/<id>.json: the film's chat
+ * trimmed, labelled or described it): read the clip again so the card shows it.
+ */
+export async function reloadClip(path: string, ids: string[]) {
+  const c = recorder.clip;
+  if (!c || c.film !== path || !ids.includes(c.id)) return;
+  try {
+    const fresh = (await s4.recordClips(path)).find((x) => x.id === c.id);
+    if (!fresh) return;
+    setRecorder("clip", (old) => (old && old.id === fresh.id ? { ...old, ...fresh, word: fresh.word } : old));
+  } catch {
+    // The card keeps what it shows; the next change tries again.
+  }
+}
+
 /** Relabel. Pronunciation asks for its word first when the clip has none. */
 export function labelClip(label: ClipLabel, word?: string) {
   const c = recorder.clip;

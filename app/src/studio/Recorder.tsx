@@ -9,6 +9,8 @@ import { mediaUrl } from "../engine";
 import { menuAt } from "../shell/overlay";
 import { clipBars, levelBars } from "../ui/art";
 import { I, IB } from "../ui/icons";
+import { CaptureRecorder } from "./CaptureRecorder";
+import { busy, cap, setCap } from "./capture-state";
 import { cancelRecording, describeClip, discardClip, extendLimit, labelClip, LABELS, recorder, routeClip, setRecorder, startRecording, stopRecording, trimClip } from "./recorder-state";
 
 /** One player for clips; muted in the browser preview (the checks run Chrome with --mute-audio). */
@@ -184,18 +186,26 @@ export function ClipCard(props: { onSend?: () => void }) {
   );
 }
 
-/** Tools > Recorder: the same recorder, as a small dock. */
+/** Tools > Recorder: the same recorder, as a small dock, and the camera and screen recorder (0.9.0). */
 export function RecorderPanel() {
   const recording = () => recorder.state !== "idle";
   return (
     <div class="recpanel">
+      <div class="seg recmode" role="tablist" aria-label="Recorder">
+        <button type="button" role="tab" aria-selected={cap.mode === "snippet"} class={cap.mode === "snippet" ? "on" : ""} disabled={busy()} onClick={() => setCap("mode", "snippet")}>
+          Mic snippet
+        </button>
+        <button type="button" role="tab" aria-selected={cap.mode === "video"} class={cap.mode === "video" ? "on" : ""} disabled={recording()} onClick={() => setCap("mode", "video")}>
+          Camera and screen
+        </button>
+      </div>
       <Show
-        when={recording()}
+        when={cap.mode === "snippet" && recording()}
         fallback={
           <Show
-            when={recorder.clip}
+            when={cap.mode === "snippet" && recorder.clip}
             fallback={
-              <div class="recidle">
+              cap.mode === "video" ? <CaptureRecorder /> : <div class="recidle">
                 <button type="button" class="ringw big" title="Record (Ctrl+Shift+R)" disabled={!film.path} onClick={() => void startRecording("dock")}>
                   <span class="core">
                     <I n="rec" />

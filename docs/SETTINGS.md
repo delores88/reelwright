@@ -83,6 +83,10 @@ The Mixer's **Voice** button sets `audio` to `{ "cleanup": 0.35, "highpass": 80,
 | `item.pos` | Where a title sits | `"tl"`..`"br"`: `t`, `m` or `b`, then `l`, `c` or `r` | `"bc"` | Edit: Place |
 | `item.anim` | How a title comes in and goes | `"none"`, `"fade"` or `"slide"` | `"fade"` | Edit: Animation |
 | `item.opacity` | A picture's opacity | 0..1 (the inspector goes in steps of 5%) | 1 | Edit: Opacity |
+| `item.x` | Where a picture's or a video clip's box starts from the left; a video clip with no box fills the frame | the edit's pixels, 0..width | 0 | Edit: Place |
+| `item.y` | Where the box starts from the top | the edit's pixels, 0..height | 0 | Edit: Place |
+| `item.w` | The box's width; the picture fits inside it in its own shape, centred | the edit's pixels, more than 0 (a box past the frame is kept inside it) | | Edit: Size, Place |
+| `item.h` | The box's height | the edit's pixels, more than 0 | | Edit: Size, Place |
 | `item.source` | The file a clip or picture plays | its path from the film folder (`"assets/interview.mov"`) | | Edit: Use the original (on a file the chat made) |
 
 ## Finish only (one clip, in the Finish dock)
@@ -108,6 +112,28 @@ Finish's Look, Fix and Mixer are the tables above, with these too:
 | `width` | Picture width | pixels, 16..8192 | 1920 |
 | `height` | Picture height | pixels, 16..8192 | 1080 |
 | `sample_rate` | Sound sample rate | Hz, 8000..192000 | 48000 |
+
+## Recorder (the film's `edit/recorder.json`)
+
+The Recorder dock's camera and screen recorder (0.9.0) keeps its settings in `edit/recorder.json`, one JSON object. Set a value there and the open Recorder takes it; ask for a take with `record`. A take is kept in `assets/recordings/` as a constant-rate H.264/AAC MP4 (`camera-<time>.mp4`, `screen-<time>.mp4`) and placed on the edit at the playhead, on a new video track and audio track. With `screen_camera` the camera's clip has a box (`item.x`..`item.h`) in a corner over the screen: move or resize it there. The file's `set_by_hand` lists the settings the user picked in the dock, as an item's does: leave those as they are unless the user asks in the chat, then take the name off. The keys below the line the app writes for you to read; a change to them is put back. Opening a film writes nothing: the file is there once the Recorder's camera and screen tab has been used in this film, or once you write it (a missing file means every default).
+
+| Path | What it does | Unit and range | Default | Control |
+|---|---|---|---|---|
+| `source` | What a take records | `"camera"` (camera and microphone), `"screen"` (the screen and the microphone) or `"screen_camera"` (two files that start together) | `"camera"` | Recorder: Camera / Screen / Screen + camera |
+| `camera` | Which camera | a name from `cameras`, or `null` for the first camera | `null` | Recorder: Camera |
+| `microphone` | Which microphone | a name from `microphones`, `null` for Windows' default, or `"none"` for no microphone | `null` | Recorder: Microphone |
+| `system_sound` | Record the computer's own sound with the screen | `true` / `false` | `false` | Recorder: The computer's sound too |
+| `screen` | What Windows' picker opens on; the user still chooses in it | `"screen"` (the whole screen) or `"window"` | `"screen"` | Recorder: Share |
+| `corner` | Where the camera sits over the screen | `"tl"`, `"tr"`, `"bl"` or `"br"` | `"br"` | Recorder: Camera corner |
+| `record` | Start, stop or cancel a take; the app sets it back to `null` once done. A screen take waits for the user to choose in Windows' picker | `"start"`, `"stop"`, `"cancel"` or `null` | `null` | Recorder: Record, Stop, Cancel |
+| `set_by_hand` | The settings the user picked in the dock | a list of the names above | `[]` | |
+| `state` | What the Recorder is doing (written by the app) | `"idle"`, `"previewing"`, `"recording"` or `"saving"` | `"idle"` | |
+| `cameras` | The cameras Windows lists (written by the app once the camera has been opened) | names | `[]` | |
+| `microphones` | The microphones Windows lists (written by the app) | names | `[]` | |
+| `last` | The last take's files (written by the app) | paths from the film folder | `[]` | |
+| `said` | What happened last, in words (written by the app) | text | `""` | |
+
+Windows' privacy settings (Settings > Privacy & security > Camera, Microphone) can keep the camera or the microphone from every desktop app. Reelwright says so and offers to open that page; it never changes the setting, and neither should the chat.
 
 ## Never baked into a file
 

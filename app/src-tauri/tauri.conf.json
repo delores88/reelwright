@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Reelwright",
         "dragDropEnabled": false,
         "width": 1200,

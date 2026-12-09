@@ -131,6 +131,45 @@ fn area(m: &tauri::Monitor) -> Area {
     Area { x: w.position.x, y: w.position.y, width: w.size.width, height: w.size.height }
 }
 
+/// Whether a page may have the camera and the microphone without WebView2's own prompt (0.9.0,
+/// the Recorder's camera and screen takes): only the app's own page, `http://tauri.localhost`
+/// (or the developer's server on localhost in a debug build). Any other page gets WebView2's
+/// default. Windows' privacy switches decide either way.
+pub fn allow_media(url: &str) -> bool {
+    let Ok(u) = tauri::Url::parse(url) else { return false };
+    match (u.scheme(), u.host_str()) {
+        ("http" | "https", Some("tauri.localhost")) | ("tauri", Some("localhost")) => true,
+        ("http", Some("localhost")) => cfg!(debug_assertions),
+        _ => false,
+    }
+}
+
+/// Make the main window from tauri.conf.json's `main` (whose `create` is false, so Tauri leaves it
+/// to this), exactly as Tauri would, plus one thing: the camera and microphone are allowed for the
+/// app's own page, so WebView2's prompt never shows and can't be left on Block. Its place, size,
+/// title bar and everything else come from the same config entry; `open` then places and shows it.
+pub fn build(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::webview::{PermissionKind, PermissionResponse};
+    let Some(config) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() else { return Ok(()) };
+    // The page's address, from each top-level navigation (the permission request doesn't carry it).
+    let page = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let seen = std::sync::Arc::clone(&page);
+    tauri::WebviewWindowBuilder::from_config(app, &config)?
+        .on_navigation(move |url| {
+            *seen.lock().unwrap_or_else(|p| p.into_inner()) = url.to_string();
+            true
+        })
+        .on_permission_request(move |_, kind| {
+            let own = allow_media(&page.lock().unwrap_or_else(|p| p.into_inner()));
+            match kind {
+                PermissionKind::Camera | PermissionKind::Microphone if own => PermissionResponse::Allow,
+                _ => PermissionResponse::Default,
+            }
+        })
+        .build()?;
+    Ok(())
+}
+
 /// Place the hidden main window (saved place or first run), then show it.
 /// Whatever fails, the window is shown.
 pub fn open(app: &tauri::AppHandle) {
@@ -403,6 +442,30 @@ mod caption {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_apps_own_page_gets_the_camera_without_a_prompt() {
+        use super::allow_media;
+        assert!(allow_media("http://tauri.localhost/"));
+        assert!(allow_media("https://tauri.localhost/index.html"));
+        assert!(allow_media("tauri://localhost/"));
+        assert_eq!(allow_media("http://localhost:1420/"), cfg!(debug_assertions));
+        assert!(!allow_media("https://example.com/"));
+        assert!(!allow_media("http://tauri.localhost.example.com/"));
+        assert!(!allow_media("http://rwmedia.localhost/x.mp4"));
+        assert!(!allow_media(""));
+    }
+
+    /// The main window is made by `build` (create: false), from the same config entry Tauri used.
+    #[test]
+    fn the_main_window_is_left_to_build_with_its_config_unchanged() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let main = conf["app"]["windows"].as_array().unwrap().iter().find(|w| w["label"] == "main").expect("a main window");
+        assert_eq!(main["create"], false, "Tauri would make the window itself, without the camera allowed");
+        for (k, v) in [("title", serde_json::json!("Reelwright")), ("decorations", serde_json::json!(false)), ("visible", serde_json::json!(false)), ("width", serde_json::json!(1200)), ("height", serde_json::json!(660))] {
+            assert_eq!(main[k], v, "{k}");
+        }
+    }
+
     use super::*;
 
     const LAPTOP: Area = Area { x: 0, y: 0, width: 2560, height: 1528 };

@@ -151,6 +151,14 @@ impl Clip {
     pub fn duration(&self) -> f64 {
         (self.out - self.src_in) / self.speed
     }
+    /// Where a video clip's picture sits, as a picture's does: `x`, `y` (its top left), `w`, `h`
+    /// in the edit's pixels (0.9.0; a camera over a screen recording). None, the usual, fills
+    /// the frame. A box with a size that isn't a number above 0 is none.
+    pub fn frame(&self) -> Option<(f64, f64, f64, f64)> {
+        let n = |k: &str| self.extra.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
+        let (w, h) = (n("w")?, n("h")?);
+        (w > 0.0 && h > 0.0).then(|| (n("x").unwrap_or(0.0), n("y").unwrap_or(0.0), w, h))
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

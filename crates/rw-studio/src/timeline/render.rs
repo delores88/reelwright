@@ -488,19 +488,38 @@ impl Builder<'_> {
         // Frames on the edit's grid from the clip's in point; a piece starts on its own frame.
         f.push(format!("fps={}:start_time=0:round=up", self.fps()));
         f.push(format!("trim=end_frame={frames}"));
-        f.push(format!("scale={}:{}:force_original_aspect_ratio=decrease", self.w, self.h));
+        // The picture fills the frame, or its box (`x`, `y`, `w`, `h` in the edit's pixels, like
+        // a picture's), fitted in its shape and centred in the box, kept inside the frame.
+        let boxed = self.box_of(c);
+        match boxed {
+            Some((_, _, bw, bh)) => f.push(format!("scale={bw}:{bh}:force_original_aspect_ratio=decrease")),
+            None => f.push(format!("scale={}:{}:force_original_aspect_ratio=decrease", self.w, self.h)),
+        }
         f.push("setsar=1".into());
         if !on_source && let Some(l) = look {
             f.push(l);
         }
         f.push(format!("format={}", if in_run { self.depth.run } else { self.depth.layer }));
-        f.push(format!("pad={}:{}:(ow-iw)/2:(oh-ih)/2:color=black@0", self.w, self.h));
+        match boxed {
+            Some((bx, by, bw, bh)) => f.push(format!("pad={}:{}:{bx}+({bw}-iw)/2:{by}+({bh}-ih)/2:color=black@0", self.w, self.h)),
+            None => f.push(format!("pad={}:{}:(ow-iw)/2:(oh-ih)/2:color=black@0", self.w, self.h)),
+        }
         if let Some(d) = fade_in {
             f.push(format!("fade=t=in:st=0:d={}:alpha=1", self.secs(d)));
         }
         let out = self.label("v");
         self.chains.push(format!("{}[{out}]", f.join(",")));
         Ok(out)
+    }
+
+    /// Where a video clip's picture goes in this render's pixels, (x, y, w, h), when it has a box
+    /// (`Clip::frame`); none fills the frame. A box is kept inside the frame, at least 2 pixels a side.
+    fn box_of(&self, c: &Clip) -> Option<(i64, i64, i64, i64)> {
+        let (fw, fh) = (i64::from(self.w), i64::from(self.h));
+        let (x, y, w, h) = c.frame()?;
+        let px = |v: f64| (v * self.k).round() as i64;
+        let (w, h) = (px(w).clamp(2, fw), px(h).clamp(2, fh));
+        Some((px(x).clamp(0, fw - w), px(y).clamp(0, fh - h), w, h))
     }
 
     /// Half a frame before frame `frames`, in seconds: between two frames' times, so rounding
