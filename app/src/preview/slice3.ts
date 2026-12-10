@@ -16,12 +16,50 @@ export function libraryOps(lib: Library) {
   const projectFolder = (project: string | null) => (project ? lib.projects.find((x) => x.path === project || x.id === project) ?? null : null);
   const rehome = (f: LibFilm, project: string | null, name = f.name) => {
     const p = projectFolder(project);
+    // Every film is in a project (0.9.2): the preview's own rehome is only ever given one.
     f.project = p?.id ?? null;
     f.name = name;
     f.path = p ? `${p.path}\\${name}` : `${ROOT}\\${name}`;
     f.id = p ? `${p.id}/${name}` : name;
     f.edited_ms = now();
   };
+  /** As rw_studio's new_project_named: a project for a film, its colour picked from its name. */
+  const addProject = (id: string) => {
+    const colors = ["c1", "c2", "c3", "c4", "c5", "c6"];
+    const color = colors[[...id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 0) % colors.length];
+    const p = { id, selection_id: sampleSelectionId(`project ${id}`), name: id, color, archived: false, path: `${ROOT}\\${id}` };
+    lib.projects.push(p);
+    return p;
+  };
+  /** A folder at the top of the Library other than `but`: a project, or a film outside every project. */
+  const onTop = (id: string, but?: LibFilm) => lib.projects.some((x) => x.id === id) || films.some((x) => x !== but && x.project === null && x.path === `${ROOT}\\${id}`);
+  /** As rw_studio::library::ensure_project: the project called `name`, made when there is none; a film of that name at the
+   *  top of the Library passes it to `name 2`, `name 3`... */
+  const ensureProject = (name: string) => {
+    for (let n = 1; n <= 100; n++) {
+      const id = n === 1 ? name : `${name} ${n}`;
+      const p = lib.projects.find((x) => x.id === id);
+      if (p) return p;
+      if (!onTop(id)) return addProject(id);
+    }
+    throw { kind: "refused", title: "That is not in the Library", detail: `There are too many folders called "${name}" in the Library already.`, fix: "Pick a film from the Library and try again." };
+  };
+  /** As rw_studio's library_move_into_own_project: into the project named after the film (one already holding a film of
+   *  its name passes to the next free name), made when there is none. Returns the project's id. */
+  const ownProject = (f: LibFilm) => {
+    for (let n = 1; n <= 100; n++) {
+      const id = n === 1 ? f.name : `${f.name} ${n}`;
+      const p = lib.projects.find((x) => x.id === id);
+      const free = p ? !films.some((x) => x !== f && x.path === `${p.path}\\${f.name}`) : !onTop(id, f) || f.path === `${ROOT}\\${id}`;
+      if (!free) continue;
+      rehome(f, (p ?? addProject(id)).id);
+      return id;
+    }
+    throw { kind: "refused", title: "That is not in the Library", detail: `There are too many folders called "${f.name}" in the Library already.`, fix: "Pick a film from the Library and try again." };
+  };
+  /** For the checks: films the start's move can't move (in use), and the film each Short was made from. */
+  const busyFilms = new Set<string>();
+  const shortOf = new Map<string, string>();
   const plain = (n: string) => {
     if (!n.trim() || /[<>:"/\\|?*]/.test(n)) throw { kind: "refused", title: "That is not in the Library", detail: `"${n}" cannot be a folder name.`, fix: "Choose a plain Windows folder name." };
     return n.trim();
@@ -82,7 +120,8 @@ export function libraryOps(lib: Library) {
       const f = find(String(args.path));
       if (!f) return null;
       const copy: LibFilm = { ...f, selection_id: sampleSelectionId(`${f.id} copy ${now()}`), review: args.short ? "Writing" : f.review, seconds: args.short ? 60 : f.seconds };
-      rehome(copy, (args.project as string | null) ?? null, plain(String(args.name)));
+      const name = plain(String(args.name));
+      rehome(copy, (args.project as string | null) ?? ensureProject(name).id, name);
       films.unshift(copy);
       return copy.path;
     },
@@ -96,12 +135,55 @@ export function libraryOps(lib: Library) {
       const to = args.project as { selection_id: string; path: string } | null;
       const project = to ? lib.projects.find((x) => x.path === to.path && x.selection_id === to.selection_id) : null;
       if (to && !project) throw { kind: "refused", title: "That is not in the Library", detail: "The chosen project changed. Refresh the Library.", fix: "Pick the project again." };
-      return (args.films as unknown[]).map((s) => {
-        const f = selected(s);
-        rehome(f, project?.id ?? null);
+      const picked = (args.films as unknown[]).map(selected);
+      // As the engine: a film in use (a stage holds its folder) does not move, and nothing moves with it.
+      const held = picked.find((f) => busyFilms.has(f.name));
+      if (held) throw { kind: "refused", title: "That film is in use", detail: "The film is in use. Finish the active stage before changing its folder.", fix: "Wait for it, then try again." };
+      return picked.map((f) => {
+        // None: each film into a project named after it (a film is never moved out of every project, 0.9.2).
+        if (project) rehome(f, project.id);
+        else ownProject(f);
         return f.path;
       });
     },
+    /** library_new_film: in `project`, else the project called `newProject`, else one named after the film. */
+    newFilm(args: Record<string, unknown>, selection_id: string) {
+      const name = plain(String(args.name));
+      const project = (args.project as string | null) ? projectFolder(String(args.project)) : ensureProject(String(args.newProject ?? "").trim() || name);
+      if (!project) throw { kind: "refused", title: "That is not in the Library", detail: `There is no project called "${String(args.project)}".`, fix: "Pick a film from the Library and try again." };
+      if (films.some((x) => x.path === `${project.path}\\${name}`)) throw { kind: "io", title: "Reelwright could not use a folder", detail: `Making the folder for "${name}": something with that name is already there.`, fix: "Check the folder in Explorer, then try again." };
+      const f: LibFilm = { id: `${project.id}/${name}`, selection_id, name, project: project.id, path: `${project.path}\\${name}`, status: "writing", seconds: null, scenes: 0, edited_ms: now() };
+      films.unshift(f);
+      return f;
+    },
+    /** library_gather, as at the app's start: each film at the top of the Library into a project named after it, a Short
+     *  into its film's project; one in use stays where it is, and says why. */
+    gather() {
+      const top = films.filter((f) => f.project === null && f.path === `${ROOT}\\${f.name}`);
+      const order = [...top.filter((f) => !shortOf.has(f.name)), ...top.filter((f) => shortOf.has(f.name))];
+      const moved: { selection_id: string; name: string; from: string; to: string; project: string }[] = [];
+      const kept: { name: string; path: string; why: string }[] = [];
+      for (const f of order) {
+        const from = f.path;
+        if (busyFilms.has(f.name)) {
+          kept.push({ name: f.name, path: from, why: "The film is in use. Finish the active stage before changing its folder." });
+          continue;
+        }
+        const source = films.find((x) => x.name === shortOf.get(f.name) && x.project);
+        if (source) rehome(f, source.project);
+        const project = source?.project ?? ownProject(f);
+        moved.push({ selection_id: f.selection_id, name: f.name, from, to: f.path, project: project! });
+      }
+      return { moved, kept };
+    },
+    /** For the checks (?strays=1): films an older version left at the top of the Library. */
+    stray(name: string, opts: { shortOf?: string; busy?: boolean; minutesAgo?: number } = {}) {
+      films.unshift({ id: name, selection_id: sampleSelectionId(`stray ${name}`), name, project: null, path: `${ROOT}\\${name}`, status: "writing", seconds: null, scenes: 0, edited_ms: now() - (opts.minutesAgo ?? 30) * 60_000 });
+      if (opts.shortOf) shortOf.set(name, opts.shortOf);
+      if (opts.busy) busyFilms.add(name);
+    },
+    /** The film in use is free again (the next start moves it). */
+    freeFilm: (name: string) => void busyFilms.delete(name),
     archive(args: Record<string, unknown>) {
       return (args.films as unknown[]).map((s) => {
         const f = selected(s);

@@ -8,7 +8,7 @@ import { createResource, createSignal, For, Match, onCleanup, onMount, Show, Swi
 import type { LibFilm } from "../engine";
 import { studio } from "../engine";
 import { s4 } from "../engine/slice4";
-import { ago, colorOf, gb, lib, projectOf, refreshOnFocus, scan, search, select, selectedFilms, setLib, statusOf, visible, type Scope, type SortKey } from "../state/library";
+import { ago, colorOf, gb, lib, placeOf, projectOf, refreshOnFocus, scan, search, select, selectedFilms, setLib, statusOf, visible, type Scope, type SortKey } from "../state/library";
 import { isCollapsed, isOpen, paneSize, setDock, setPane, setUi, toggleCollapsed, ui } from "../state/ui";
 import { mmss } from "../state/film";
 import { addExistingFolder, archiveFilms, duplicateFilms, moveFilms, newFilm, openFromLibrary, openSettings, playFilm, recycleFilms, renameFilm, revealFilm, shortRoot, tell } from "../shell/actions";
@@ -76,8 +76,8 @@ function filmMenu(): MenuItem[] {
           run: () => void moveFilms(sel, p.id),
         })),
         { sep: true },
-        { label: "No project", icon: "x", run: () => void moveFilms(sel, null) },
-        { label: "New project...", icon: "plus", run: () => void newProject() },
+        // Every film is in a project (0.9.2): out of one is into another, a new one named after the film.
+        { label: one ? `A new project named "${sel[0]?.name}"` : "A new project for each, named after it", icon: "plus", run: () => void moveFilms(sel, null) },
       ],
     },
     { label: "Reveal in Explorer", icon: "laptop", accel: "Ctrl+Shift+E", disabled: !one, run: () => void revealFilm(sel[0]?.path) },
@@ -111,11 +111,10 @@ function ProjectsDock() {
     recent: visible({ kind: "recent" }).length,
     needs: visible({ kind: "needs" }).length,
     archived: visible({ kind: "archived" }).length,
-    none: visible({ kind: "none" }).length,
   });
   const is = (s: Scope) => lib.scope.kind === s.kind && (s.kind !== "project" || (lib.scope.kind === "project" && lib.scope.id === s.id));
-  // Films dragged onto a project (or onto "No project") move there.
-  const dropTo = (s: Scope) => (s.kind === "project" ? s.id : s.kind === "none" ? null : undefined);
+  // Films dragged onto a project move there.
+  const dropTo = (s: Scope) => (s.kind === "project" ? s.id : undefined);
   const Row = (p: { s: Scope; icon?: string; swatch?: string; name: string; n: number; badge?: boolean }) => (
     <button
       type="button"
@@ -182,9 +181,6 @@ function ProjectsDock() {
             <div class="dempty">No projects yet. A project holds a client's or a series' films.</div>
           </Show>
           <div class="pjh other">Other</div>
-          <Show when={counts().none > 0}>
-            <Row s={{ kind: "none" }} icon="file" name="No project" n={counts().none} />
-          </Show>
           <Row s={{ kind: "archived" }} icon="folder" name="Archived" n={counts().archived} />
         </div>
         <div class="pjfoot">
@@ -368,7 +364,7 @@ function List() {
               </Show>
               <span class="nm ell">{f.name}</span>
               <span class="pj2">
-                <Show when={projectOf(f)} fallback={<span class="fa">No project</span>}>
+                <Show when={projectOf(f)} fallback={<span class="fa ell">{placeOf(f)}</span>}>
                   <Tag f={f} />
                   <span class="ell">{projectOf(f)!.name}</span>
                 </Show>

@@ -84,6 +84,12 @@ export interface RestoreConflict {
   /** original_name_occupied: another folder has its old name. not_moved_back: the name is free, but the move failed. */
   reason: "original_name_occupied" | "not_moved_back";
 }
+/** What library_gather did at start (rw_studio::library_ops::gather): the films it moved into projects, and the ones
+ *  that stayed where they were, with why. */
+export interface Gathered {
+  moved: { selection_id: string; name: string; from: string; to: string; project: string }[];
+  kept: { name: string; path: string; why: string }[];
+}
 export interface Library {
   root: string;
   created: boolean;
@@ -735,7 +741,11 @@ async function stageFile(file: File): Promise<Staged> {
 export const studio = {
   libraryScan: () => call<Library>("library_scan"),
   filmDetails: (path: string) => call<FilmDetails>("library_film_details", { path }),
-  newFilm: (project: string | null, name: string, brief: string | null = null) => call<LibFilm>("library_new_film", { project, name, brief }),
+  /** A film is always made in a project (0.9.2): `project` (an existing one's id), else the project called
+   *  `newProject` (made when there is none), else one named after the film. */
+  newFilm: (project: string | null, name: string, brief: string | null = null, newProject: string | null = null) => call<LibFilm>("library_new_film", { project, newProject, name, brief }),
+  /** At start, before the Library is read: films at the top of the Library, outside every project, each moved into one. */
+  gather: () => call<Gathered>("library_gather"),
   newProject: (name: string, color: string | null) => call<LibProject>("library_new_project", { name, color }),
   reveal: (path: string) => call<void>("library_reveal", { path }),
   /** The Windows folder picker, then the chosen film copied into the Library. Null when cancelled. */
@@ -821,7 +831,7 @@ export const studio = {
   duplicate: (path: string, project: string | null, name: string, short: boolean) => call<string | null>("library_duplicate", { path, project, name, short }),
   /** Each film is the row the user selected: its selection_id from the scan and its shown path. */
   rename: (film: Selected, name: string) => call<string | null>("library_rename", { film, name }),
-  /** The destination is the project row shown (selection_id and path), or null for the Library's top level. */
+  /** The destination is the project row shown (selection_id and path), or null: each film into a project named after it. */
   move: (films: Selected[], project: Selected | null) => call<(string | null)[]>("library_move", { films, project }),
   archive: (films: Selected[], restore: boolean) => call<(string | null)[]>("library_archive", { films, restore }),
   /** Delete, step one, when the user asks: each selected row's selection_id and path, checked now. */

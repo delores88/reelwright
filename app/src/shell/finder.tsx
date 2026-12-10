@@ -13,7 +13,7 @@ import settingsMd from "../../../docs/SETTINGS.md?raw";
 import type { LibFilm } from "../engine";
 import { busyIn } from "../state/busy";
 import { film } from "../state/film";
-import { lib, scan } from "../state/library";
+import { lib, placeOf, projectOf, scan } from "../state/library";
 import { setDock, type DockId } from "../state/ui";
 import { I, IB } from "../ui/icons";
 import { openLibFilm, tell } from "./actions";
@@ -233,10 +233,9 @@ function settingRows(): Row[] {
   return [...own, ...clip];
 }
 
-const projectName = (f: LibFilm) => {
-  const p = f.project ? lib.data?.projects.find((x) => x.id === f.project) : null;
-  return p ? `${p.name}${p.archived ? " (archived)" : ""}` : (f.project ?? "");
-};
+/** The film's project; every film is in one (0.9.2). One the start couldn't move yet, or one kept elsewhere on the
+ *  computer, is named by the folder it is in. */
+const projectName = (f: LibFilm) => `${placeOf(f)}${projectOf(f)?.archived ? " (archived)" : ""}`;
 const projectSwatch = (f: LibFilm) => {
   const p = f.project ? lib.data?.projects.find((x) => x.id === f.project) : null;
   return p?.color ? `--${p.color}` : "--faint";
@@ -246,7 +245,7 @@ function filmRow(f: LibFilm, group: string): Row {
     key: `film:${f.path}`,
     label: f.name,
     tag: "Film",
-    where: projectName(f) || "Not in a project",
+    where: projectName(f),
     swatch: projectSwatch(f),
     busy: busyIn(f.path),
     checked: f.path === film.path,
@@ -474,7 +473,7 @@ function Cycle() {
             </span>
             <span class="fnd-l">
               <span class="fnd-n">{f.name}</span>
-              <small classList={{ busy: !!busyIn(f.path) }}>{busyIn(f.path) ?? (f.path === film.path ? "On screen now" : projectName(f) || "Not in a project")}</small>
+              <small classList={{ busy: !!busyIn(f.path) }}>{busyIn(f.path) ?? (f.path === film.path ? "On screen now" : projectName(f))}</small>
             </span>
           </div>
         )}

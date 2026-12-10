@@ -418,6 +418,15 @@ export function installPreview() {
   let scanHold: Promise<void> | undefined;
   let releaseScan: (() => void) | undefined;
   const libOps = s3.libraryOps(sampleLib);
+  // ?strays=1 (or =busy): a Library an older version left, with films at its top outside every project (0.9.2 moves
+  // them into projects at start). With =busy, one of them is in use and stays where it is.
+  const strays = q.get("strays");
+  if (strays) {
+    libOps.stray("Store notes", { minutesAgo: 90 });
+    libOps.stray("Launch video", { minutesAgo: 30 });
+    libOps.stray("Launch video Short", { shortOf: "Launch video", minutesAgo: 25 });
+    if (strays === "busy") libOps.stray("Busy film", { busy: true, minutesAgo: 10 });
+  }
   const made = new Set<string>();
   const e3 = q.get("e3") === "1";
   const ready = Promise.all([e2e ? loadReceipt() : null, e3 ? loadE3() : null]);
@@ -616,6 +625,8 @@ export function installPreview() {
     libraryScans: () => libraryScans,
     /** The next scans wait until finishScan, as a slow folder would. */
     holdScan: () => void (scanHold = new Promise<void>((done) => (releaseScan = done))),
+    /** ?strays=busy: the film in use is free again (its stage ended). */
+    freeFilm: (name: string) => libOps.freeFilm(name),
     finishScan: () => { releaseScan?.(); scanHold = releaseScan = undefined; },
     archives: () => structuredClone(archiveCalls),
     replaceLegacy: (path: string) => legacyDrafts.set(path, "c".repeat(64)),
@@ -932,11 +943,12 @@ export function installPreview() {
           return { path, name, title: null, scenes: sampleScenes().slice(0, 6).map((s) => ({ ...s, chapter: undefined })), seconds: null };
         }
         case "library_new_film": {
-          const f = { id: `x/${args.name}`, selection_id: sampleSelectionId(`new ${args.name} ${Date.now()}`), name: String(args.name), project: (args.project as string | null) ?? null, path: `${ROOT}\\${args.name}`, status: "writing" as const, seconds: null, scenes: 0, edited_ms: Date.now() };
-          sampleLib.films.unshift(f);
+          const f = libOps.newFilm(args, sampleSelectionId(`new ${args.name} ${Date.now()}`));
           made.add(f.path);
-          return f;
+          return structuredClone(f);
         }
+        case "library_gather":
+          return libOps.gather();
         case "film_brief":
           return `# ${String(args.path).split("\\").pop()}\n`;
         case "film_brief_set":

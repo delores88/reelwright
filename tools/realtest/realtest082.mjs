@@ -421,15 +421,19 @@ function wentToRecycleBin(films, root) {
   for (const f of films) {
     const items = bin.filter((b) => b.name === f.name);
     assert(items.length === 1, `the Recycle Bin lists ${items.length} items named ${f.name}`);
-    // The app moves a film into a sealed .rw-recycle-* stage in the Library's folder before the Recycle Bin takes it
-    // (since 0.4.3), so the Recycle Bin may say it was deleted from that stage.
+    // The app moves a film into a sealed .rw-recycle-* stage beside it before the Recycle Bin takes it (since 0.4.3),
+    // so the Recycle Bin may say it was deleted from that stage. Every film is in a project since 0.9.2: the folder
+    // it was deleted from is its project's, inside the Library.
     const from = items[0].from;
-    const staged = path.basename(from).startsWith(".rw-recycle-") && samePath(path.dirname(from), root);
-    assert(samePath(from, root) || staged, `${f.name} was deleted from ${from}, not the Library's ${root} or a stage in it`);
+    const home = path.dirname(f.path);
+    const staged = path.basename(from).startsWith(".rw-recycle-") && samePath(path.dirname(from), home);
+    assert(samePath(from, home) || staged, `${f.name} was deleted from ${from}, not its folder ${home} or a stage in it`);
+    assert(samePath(home, root) || samePath(path.dirname(home), root), `${f.name} was in ${home}, outside the Library's ${root}`);
   }
   // A film whose stage rename went through but whose move to the Recycle Bin didn't is left in .rw-recycle-*.
-  for (const d of fs.readdirSync(root).filter((x) => x.startsWith(".rw-recycle-"))) {
-    const stage = path.join(root, d);
+  const homes = [...new Set(films.map((f) => path.dirname(f.path)))];
+  for (const [home, d] of homes.flatMap((h) => fs.readdirSync(h).filter((x) => x.startsWith(".rw-recycle-")).map((x) => [h, x]))) {
+    const stage = path.join(home, d);
     // An older delete's stage (from before this run) is not this run's to judge.
     const made = (() => {
       try {
@@ -447,7 +451,7 @@ function wentToRecycleBin(films, root) {
     }
     for (const f of films) assert(!inside.includes(f.name), `${f.name} is left in the stage ${stage}`);
   }
-  return `${films.map((f) => f.name).join(" and ")} in the Recycle Bin, deleted from ${root}`;
+  return `${films.map((f) => f.name).join(" and ")} in the Recycle Bin, deleted from ${[...new Set(films.map((f) => path.dirname(f.path)))].join(" and ")}`;
 }
 
 /* ------------------------------------------------------------ the run */
