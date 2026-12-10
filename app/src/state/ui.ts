@@ -2,7 +2,7 @@
 // open, collapsed or where, and panel sizes. Remembered between runs in the
 // webview's local storage; every read and write is guarded, and the defaults
 // are the simple layout: dark (charcoal), Auto, player + Director only. A theme picked before stays.
-import { createEffect, createRoot } from "solid-js";
+import { createEffect, createRoot, createSignal } from "solid-js";
 import { createStore, produce } from "solid-js/store";
 import type { ReviewPolicies } from "../engine";
 
@@ -216,6 +216,16 @@ export const isCollapsed = (d: DockId) => ui.collapsed.includes(d);
 /** The row of docks folded to their names (tokens.css --dock-head): where first run starts it when it doesn't fit, and the least a drag takes it to (Studio.tsx). */
 export const ROW_FOLDED = 40;
 
+/**
+ * The panel under the player shown in the whole player column (0.9.1, Ben: "I can't size windows to see
+ * the full content in them"): the Edit timeline or a dock of the row, from the Maximize button in its
+ * header. The picture, the player bar and the other panels step aside until Restore or Esc (Studio.tsx).
+ * Not kept between runs: the app always opens with its panels in their places.
+ */
+export const [maxDock, setMaxDock] = createSignal<DockId | null>(null);
+/** Docks that can be maximized: the Edit timeline and the row's. */
+export const canMax = (d: DockId) => d === "edit" || ROW_DOCKS.includes(d);
+
 let rowOpener: (() => void) | null = null;
 /** The Edit view's way to open its row of docks when it is folded to their names (Studio.tsx). */
 export function setRowOpener(open: (() => void) | null) {
@@ -240,6 +250,8 @@ export function setDock(d: DockId, open: boolean) {
     }),
   );
   if (!open || !ROW_DOCKS.includes(d)) return;
+  // A dock opened while another is maximized is there to be seen: the layout comes back with it.
+  if (maxDock() && maxDock() !== d) setMaxDock(null);
   if (rowOpener) rowOpener();
   else
     setUi(

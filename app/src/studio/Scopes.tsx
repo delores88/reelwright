@@ -38,6 +38,13 @@ const VRING = 20;
 /** Between panes, and the dock's own margin. */
 const GAP = 8;
 const EDGE = 8;
+/**
+ * A pane's least width when the dock is dragged narrow: its head (the scope's name cut short, the zoom and
+ * the trace's brightness) still whole (0.9.1: measured 152 px; 0.9.0 let the bars take the dock to 160 px
+ * in all, which ran the second pane's head off the dock). With one pane the dock's own header needs 208.
+ */
+const PANE_LEAST = 156;
+const DOCK_LEAST = 208;
 
 type Box = { w: number; h: number };
 const waveLike = (k: ScopeKind) => k !== "vectorscope";
@@ -76,10 +83,15 @@ export function ScopesDock(props: { width: number }) {
     return Math.round(2 * EDGE + panes.reduce((sum, p) => sum + paneWidth(p.kind, h), 0) + GAP * (panes.length - 1));
   };
   const sub = () => (playing() && what() ? "Updates when the player stops" : what());
+  const least = () => {
+    const n = shownPanes().length || 1;
+    return Math.max(DOCK_LEAST, 2 * EDGE + n * PANE_LEAST + GAP * (n - 1));
+  };
   return (
     <DockFrame
       id="scopes"
       width={width()}
+      minWidth={least()}
       sub={sub()}
       row
       head={
