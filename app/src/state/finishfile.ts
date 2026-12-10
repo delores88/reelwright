@@ -39,7 +39,13 @@ const canon = (v: unknown) =>
 const differs = (a: Rec, b: Rec, path: string) => canon(at(a, fileKey(path))) !== canon(at(b, fileKey(path)));
 
 /** The value at a path was set (by the AI): not the clip's original, nor what the app set itself (log footage its camera file names). */
-export const isSet = (path: string) => (path === "log" ? (fin.edits.log ?? null) !== cameraLogNow() : differs(snapNow(), ORIGINAL, path));
+export const isSet = (path: string) => {
+  if (path === "log") return (fin.edits.log ?? null) !== cameraLogNow();
+  // Read through the store (not `unwrap`, as snapNow does) so a control that asks re-runs when this value changes.
+  const key = fileKey(path);
+  const now = key === "format" ? fin.format : key === "layers" ? fin.layers : at(fin.edits as unknown as Rec, key);
+  return canon(now) !== canon(at(ORIGINAL, key));
+};
 
 /** "Back to the original" on a value the AI set: the original, as the user's own value. */
 export function backToOriginal(path: string) {
