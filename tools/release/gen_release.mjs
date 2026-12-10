@@ -614,6 +614,7 @@ const firstLaunchGb = firstLaunchBytes ? (firstLaunchBytes / 1e9).toFixed(1) : "
 const NEWS = {
   "0.9.1": [
     "The panels under the player can be sized to show all they hold. The bars between the picture, the Edit timeline and the row of panels now move until the picture is 160 px tall, not 30% of the window, and the Edit timeline's bar takes room from the row as well as the picture. Heights you drag are kept for the window height you dragged them on. Each panel's header has a Maximize button: the panel fills the player area until you restore it or press Esc.",
+    "The sound waveform in the Edit timeline's audio lanes and the player's time strip is drawn as thin vertical lines again, tall enough to see quiet sound. 0.8.2 had made it a thin outline at true loudness, so most sound looked flat.",
     "Scopes update live while the player plays, about four times a second, from the picture in the player, with the Look's grade and Warmth in it. If a clip's frames can't be read, the panel says Updates when the player stops and draws when you pause, as before.",
     "Fixed: the AI mark could be missing on a value the chat set on an edit clip (seen on Contrast), and with it Back to the original. Both now show as soon as the chat sets the value.",
   ],
