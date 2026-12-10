@@ -908,6 +908,7 @@ const KNOWN = {
     "Scopes show the picture as it is when you pause, not as it plays: they don't update live while the player is playing.",
     "A clip's volume turned up (a boost), music under a clip, the loudness target and fades are heard only after the edit is rendered; the Edit's preview doesn't play them. Turning a clip down is heard in the player at once.",
     "LinkedIn sign-in is not available in this release. Publish to LinkedIn uses guided export: Reelwright prepares the file and the caption, and you upload it on LinkedIn.",
+    "The AI mark can be missing on a value the chat set on an edit clip (seen on Contrast). The value itself is set, and you can still change it by hand.",
   ],
   "0.8.3": [
     "Clean up measures each clip's noise first, from its quietest moments, so saving takes a little longer. It removes steady noise such as fans, hum and hiss. It isn't voice isolation (there's no speech-trained model), so it does little against music, traffic or other voices.",
