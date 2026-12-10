@@ -905,7 +905,6 @@ const KNOWN = {
     "An earlier edit Reelwright couldn't keep with the edit's earlier versions (Windows didn't let it write there) is held only while Reelwright is open: Undo goes back to it until you close Reelwright, and the Edit dock says so.",
     "One message runs at a time: a message in another chat waits until the running one finishes.",
     "Sign in to Codex has no code to paste, as Claude's sign-in has: if your browser can't hand the sign-in back to Codex on this PC, it doesn't finish. Cancel it and sign in from the Codex app instead.",
-    "Scopes show the picture as it is when you pause, not as it plays: they don't update live while the player is playing.",
     "A clip's volume turned up (a boost), music under a clip, the loudness target and fades are heard only after the edit is rendered; the Edit's preview doesn't play them. Turning a clip down is heard in the player at once.",
     "LinkedIn sign-in is not available in this release. Publish to LinkedIn uses guided export: Reelwright prepares the file and the caption, and you upload it on LinkedIn.",
     "The AI mark can be missing on a value the chat set on an edit clip (seen on Contrast). The value itself is set, and you can still change it by hand.",

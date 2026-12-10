@@ -3,7 +3,8 @@
 // only stand in for them so the dock can be seen and tried without the app. Like ffmpeg's, they
 // are traces only, on black, at the size asked for, laid out the same way: BT.709 video levels on
 // a 256 grid, the vectorscope with Cb across and Cr up; the histogram is counts, as the app's.
-import type { ScopeLevels, ScopePicture, Scopes, ScopeSize, ScopeTarget } from "../engine";
+import type { ScopeLevels, ScopePicture, Scopes, ScopeSize } from "../engine";
+import { targets, TINTS, ycc } from "../studio/live-scopes";
 
 function picture(w: number, h: number, draw: (img: ImageData) => void): ScopePicture {
   const c = document.createElement("canvas");
@@ -22,36 +23,6 @@ function add(img: ImageData, x: number, y: number, [r, g, b]: [number, number, n
   img.data[i] = Math.min(255, img.data[i] + r);
   img.data[i + 1] = Math.min(255, img.data[i + 1] + g);
   img.data[i + 2] = Math.min(255, img.data[i + 2] + b);
-}
-
-/** The red, green and blue traces' colors, as the app's (scopes.rs TINT). */
-const TINTS: [number, number, number][] = [
-  [1, 0.35, 0.35],
-  [0.35, 0.9, 0.43],
-  [0.35, 0.55, 1],
-];
-
-/** BT.709 Y'CbCr at video levels (Y 16-235, Cb and Cr 16-240) from 0-255 RGB. */
-function ycc(r: number, g: number, b: number): [number, number, number] {
-  const [R, G, B] = [r / 255, g / 255, b / 255];
-  const y = 0.2126 * R + 0.7152 * G + 0.0722 * B;
-  return [16 + 219 * y, 128 + (224 * (B - y)) / 1.8556, 128 + (224 * (R - y)) / 1.5748];
-}
-
-/** Where the 75% bars land on the vectorscope (scopes.rs `targets`). */
-export function targets(): ScopeTarget[] {
-  const bars: [ScopeTarget["name"], number, number, number][] = [
-    ["R", 191.25, 0, 0],
-    ["Yl", 191.25, 191.25, 0],
-    ["G", 0, 191.25, 0],
-    ["Cy", 0, 191.25, 191.25],
-    ["B", 0, 0, 191.25],
-    ["Mg", 191.25, 0, 191.25],
-  ];
-  return bars.map(([name, r, g, b]) => {
-    const [, cb, cr] = ycc(r, g, b);
-    return { name, x: (cb + 0.5) / 256, y: (255 - cr + 0.5) / 256 };
-  });
 }
 
 export function previewScopes(at: number, size?: ScopeSize): Scopes {

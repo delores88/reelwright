@@ -3,8 +3,9 @@
 // fold near the bottom of Look, 170 px tall, that scrolled the controls away). Each pane picks its
 // scope (waveform, RGB parade, vectorscope or histogram) and how bright its trace is drawn; the
 // vectorscope can zoom in on the middle of the circle. The scopes are read again by themselves once
-// the playhead and the look have stayed put for a moment; during playback they keep the last frame
-// read.
+// the playhead and the look have stayed put for a moment. During playback they are live: drawn from
+// the player's own frame four times a second (live-scopes.ts), where the browser lets the page read
+// it, until the player stops and the exact read below takes over.
 //
 // What is read is what the player shows, with the look as it will be saved: in Finish, the clip in
 // the player with the dock's look; on the Edit, the clip the Look dock changes, from its own file
@@ -13,13 +14,14 @@
 // traces (rw_studio::effects::scopes), at each pane's size in device pixels; this dock draws the
 // scales, the targets and the histogram in the app's own type. The plot is dark in both themes,
 // as in every editor.
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
 import { studio, type ScopeLevels, type Scopes, type ScopeSize } from "../engine";
 import { film } from "../state/film";
 import { fin } from "../state/finish";
 import { inClip, onEdit, target } from "../state/clipfx";
 import { BRIGHT_MAX, BRIGHT_MIN, SCOPES, scopesUi, setScopesUi, shownPanes, type Pane, type ScopeKind } from "../state/scopes";
-import { playing, sessionClip } from "./player-state";
+import { playerVideo, playing, sessionClip } from "./player-state";
+import { readLive, targets as liveTargets, type LiveFrame } from "./live-scopes";
 import { DockFrame } from "./Docks";
 import { I } from "../ui/icons";
 import "../styles/scopes.css";
@@ -74,6 +76,12 @@ const [busy, setBusy] = createSignal(false);
  *  the row), so the dock's width doesn't chase its own scroll bar. */
 const [bodyH, setBodyH] = createSignal(0);
 const [what, setWhat] = createSignal("");
+/** While playing, the player's own frame, read four times a second; kept once it stops until the
+ *  exact read is in. */
+const [live, setLive] = createSignal<LiveFrame | null>(null);
+/** The browser won't let the page read the player's frames (media from another origin that
+ *  doesn't name it): the scopes wait for the player to stop. */
+const [refused, setRefused] = createSignal(false);
 
 export function ScopesDock(props: { width: number }) {
   const width = () => {
@@ -82,7 +90,7 @@ export function ScopesDock(props: { width: number }) {
     const panes = shownPanes();
     return Math.round(2 * EDGE + panes.reduce((sum, p) => sum + paneWidth(p.kind, h), 0) + GAP * (panes.length - 1));
   };
-  const sub = () => (playing() && what() ? "Updates when the player stops" : what());
+  const sub = () => (playing() && what() ? (refused() ? "Updates when the player stops" : "Live: the picture in the player") : what());
   const least = () => {
     const n = shownPanes().length || 1;
     return Math.max(DOCK_LEAST, 2 * EDGE + n * PANE_LEAST + GAP * (n - 1));
@@ -192,6 +200,9 @@ function ScopesBody() {
     window.removeEventListener("resize", onResize);
     setBusy(false);
     setWhat("");
+    // Closed: the live picture goes with it (opened again, perhaps on another film, it's read anew).
+    setLive(null);
+    setRefused(false);
   });
   // A pane added or its scope changed: measure again once it's laid out.
   createEffect(on(() => shownPanes().map((p) => p.kind).join(","), () => queueMicrotask(measure)));
@@ -226,8 +237,12 @@ function ScopesBody() {
     setNote(null);
     try {
       const got = await studio.clipScopes(w.film, w.file, w.at, w.edits, z);
-      // Another film opened while this was read: its answer is for the last film, and goes.
-      if (film.path === w.film) setS(got);
+      // Another film opened while this was read: its answer is for the last film, and goes. Read
+      // just before the player started, it waits under the live picture.
+      if (film.path === w.film) {
+        setS(got);
+        if (!playing()) setLive(null);
+      }
     } catch (e) {
       setNote((e as { detail?: string; title?: string }).detail ?? (e as { title?: string }).title ?? "The scopes could not be read.");
     } finally {
@@ -239,7 +254,40 @@ function ScopesBody() {
     }
   };
   // Another film opened: the last film's scopes go, and the new film's are read when it has a clip.
-  createEffect(on(() => film.path, () => (setS(null), setNote(null)), { defer: true }));
+  createEffect(on(() => film.path, () => (setS(null), setNote(null), setLive(null), setRefused(false)), { defer: true }));
+  // Live while playing: the player's own frame, four times a second, one read at a time. A read
+  // still out when the player stops, or another film opens, goes (it's of the last frame or film).
+  createEffect(() => {
+    if (!playing() || !here()) return;
+    let reading = false;
+    let gone = false;
+    // Media the browser won't let the page read isn't asked again until the player shows another.
+    let refusedSrc = "";
+    onCleanup(() => (gone = true));
+    const tick = () => {
+      const v = playerVideo();
+      if (reading || !v || (refusedSrc && v.currentSrc === refusedSrc)) return;
+      reading = true;
+      const src = v.currentSrc;
+      void readLive(v)
+        .then((got) => {
+          if (gone) return;
+          if (got === "refused") {
+            refusedSrc = src;
+            setRefused(true);
+            setLive(null);
+          } else if (got) {
+            setRefused(false);
+            setLive(got);
+          }
+        })
+        .finally(() => (reading = false));
+    };
+    // The first at once, so the last picture read isn't dimmed for a moment as playback starts.
+    tick();
+    const id = window.setInterval(tick, 250);
+    onCleanup(() => clearInterval(id));
+  });
   createEffect(() => setWhat(wanted()?.what ?? ""));
   // Read again once the playhead, the look and the panes have stayed put for a moment; never
   // during playback, where the last frame read stays.
@@ -263,7 +311,7 @@ function ScopesBody() {
       <Show when={here()} fallback={<div class="faint sc-empty">Play a clip, or the edit's preview, to see its scopes.</div>}>
         <div
           class="sc-panes"
-          classList={{ playing: playing() }}
+          classList={{ playing: playing() && !live() }}
           ref={(el) => {
             panesEl = el;
             ro.observe(el);
@@ -278,6 +326,7 @@ function ScopesBody() {
                 width={bodyH() ? paneWidth(p.kind, bodyH()) : undefined}
                 box={boxes()[i()]}
                 scopes={s()}
+                live={live()}
                 waiting={busy() ? "Reading the frame…" : "The frame at the playhead, with the look as it will be saved."}
                 observe={(el) => ro.observe(el)}
               />
@@ -299,7 +348,7 @@ function ScopesBody() {
 
 /* ------------------------------------------------------------ a pane */
 
-function PaneView(props: { index: number; pane: Pane; width?: number; box?: Box; scopes: Scopes | null; waiting: string; observe: (el: HTMLElement) => void }) {
+function PaneView(props: { index: number; pane: Pane; width?: number; box?: Box; scopes: Scopes | null; live: LiveFrame | null; waiting: string; observe: (el: HTMLElement) => void }) {
   const set = <K extends keyof Pane>(k: K, v: Pane[K]) => setScopesUi("panes", props.index, k, v);
   const meta = () => SCOPES.find((k) => k.id === props.pane.kind)!;
   const pic = () => {
@@ -358,7 +407,8 @@ function PaneView(props: { index: number; pane: Pane; width?: number; box?: Box;
       </div>
       <div class="sc-plot" ref={(el) => props.observe(el)}>
         <Show when={box().w > 0}>
-          <Graticule kind={props.pane.kind} box={box()} zoom={props.pane.zoom} targets={props.scopes?.targets ?? []} />
+          <Graticule kind={props.pane.kind} box={box()} zoom={props.pane.zoom} targets={props.scopes?.targets ?? (props.live ? liveTargets() : [])} />
+          <Show when={!props.live}>
           <Show when={props.scopes} fallback={<div class="sc-wait">{props.waiting}</div>}>
             {(x) => (
               <Show when={pic()} fallback={<Histogram levels={x().histogram} box={box()} alt={meta().alt} />}>
@@ -375,10 +425,38 @@ function PaneView(props: { index: number; pane: Pane; width?: number; box?: Box;
               </Show>
             )}
           </Show>
+          </Show>
+          <Show when={props.live}>
+            {(l) => (
+              <Show when={props.pane.kind !== "histogram"} fallback={<Histogram levels={l().histogram} box={box()} alt={meta().alt} />}>
+                <Show
+                  when={props.pane.kind === "vectorscope"}
+                  fallback={<LiveCanvas frame={l()} kind={props.pane.kind as "waveform" | "parade"} alt={meta().alt} style={{ ...place(), filter: `brightness(${props.pane.bright})` }} />}
+                >
+                  <div class="sc-vsq" style={{ left: `${sq().x}px`, top: `${sq().y}px`, width: `${sq().s}px`, height: `${sq().s}px` }}>
+                    <LiveCanvas frame={l()} kind="vectorscope" alt={meta().alt} style={{ ...place(), filter: `brightness(${props.pane.bright})` }} />
+                  </div>
+                </Show>
+              </Show>
+            )}
+          </Show>
         </Show>
       </div>
     </section>
   );
+}
+
+/** A live picture (live-scopes.ts): the trace drawn from the player's frame, copied in on each read
+ *  and scaled to its place as ffmpeg's pictures are. */
+function LiveCanvas(props: { frame: LiveFrame; kind: "waveform" | "parade" | "vectorscope"; alt: string; style: JSX.CSSProperties }) {
+  let el!: HTMLCanvasElement;
+  createEffect(() => {
+    const from = props.frame[props.kind];
+    if (el.width !== from.width) el.width = from.width;
+    if (el.height !== from.height) el.height = from.height;
+    el.getContext("2d")!.drawImage(from, 0, 0);
+  });
+  return <canvas ref={el} role="img" aria-label={props.alt} data-scope-picture={props.kind} data-live="" style={props.style} />;
 }
 
 /* ------------------------------------------------------------ scales */

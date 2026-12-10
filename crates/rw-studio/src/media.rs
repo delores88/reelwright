@@ -103,6 +103,18 @@ pub enum Range {
     Unsatisfiable,
 }
 
+/// The origins the app's own page is served from: Tauri's on Windows (`tauri.localhost`, over http
+/// or https) and on macOS and Linux (`tauri://localhost`), and the developer's server
+/// (tauri.conf.json `devUrl`). The player reads its frames (the live scopes, 0.9.1) only when the
+/// media names its page in `Access-Control-Allow-Origin`; nothing else is named.
+pub const APP_ORIGINS: [&str; 4] = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost", "http://localhost:1420"];
+
+/// The `Access-Control-Allow-Origin` for a request from `origin`: the origin itself when it is the
+/// app's own page, else none.
+pub fn allow_origin(origin: Option<&str>) -> Option<&str> {
+    origin.filter(|o| APP_ORIGINS.contains(o))
+}
+
 /// Parse a `Range` header for a file of `total` bytes. One `bytes=a-b`,
 /// `bytes=a-` or `bytes=-n` range is served; anything else is unsatisfiable.
 pub fn range(header: Option<&str>, total: u64) -> Range {
@@ -374,6 +386,23 @@ mod tests {
 
     fn scratch(tag: &str) -> PathBuf {
         std::env::temp_dir().join(format!("rw-{tag}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()))
+    }
+
+    /// Only the app's own page may read the media's pixels and sound (the live scopes): its origins
+    /// are named back exactly; anything else, a look-alike or none, gets no name. The developer's
+    /// server is the one tauri.conf.json starts.
+    #[test]
+    fn only_the_apps_own_page_is_named_for_cors() {
+        for o in APP_ORIGINS {
+            assert_eq!(allow_origin(Some(o)), Some(o));
+        }
+        for o in ["http://tauri.localhost.example.com", "http://evil.example", "null", "HTTP://TAURI.LOCALHOST", "http://tauri.localhost/", "http://localhost:1421", ""] {
+            assert_eq!(allow_origin(Some(o)), None, "{o}");
+        }
+        assert_eq!(allow_origin(None), None);
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../../../app/src-tauri/tauri.conf.json")).unwrap();
+        let dev = conf["build"]["devUrl"].as_str().unwrap().trim_end_matches('/');
+        assert!(APP_ORIGINS.contains(&dev), "tauri.conf.json's devUrl {dev} isn't among the app's origins");
     }
 
     #[test]
