@@ -8,7 +8,7 @@ import { inTauri, isPreview } from "../engine";
 import { timeline as api, type KeptByHand, type Timeline, type TlItem } from "../engine/timeline";
 import { commit, committed, ed, view } from "./edit";
 import * as ops from "./editops";
-import { flush, onEdit, target } from "./clipfx";
+import { flush, onEdit, target, waitingPaths } from "./clipfx";
 import { appSetting, fin, setFin, type Edits } from "./finish";
 import { changedPaths, handOf, keptWords, merged, notKeptWords, releasedWords, removedWords, spot, type Part, withHand } from "./byhand";
 
@@ -32,7 +32,9 @@ export const handNow = createRoot(() =>
     if (!onEdit()) return new Set(fin.edits.set_by_hand);
     const t = target();
     const of = (c: TlItem | null, part: Part) => (c ? handOf(fxOf(c)).filter((p) => spot(p)?.part === part) : []);
-    return new Set([...of(t.picWhy ? null : t.pic, "pic"), ...of(t.sndWhy ? null : t.snd, "snd")]);
+    // A change the user made that waits to be saved is theirs already (state/clipfx.ts waitingPaths).
+    const mine = [...waitingPaths()].filter((p) => (spot(p)?.part === "snd" ? !t.sndWhy && t.snd : !t.picWhy && t.pic));
+    return new Set([...of(t.picWhy ? null : t.pic, "pic"), ...of(t.sndWhy ? null : t.snd, "snd"), ...mine]);
   }),
 );
 

@@ -277,6 +277,33 @@ await check("5. the chat sets Exposure and Contrast on an edit clip while the Lo
   return "Exposure and Contrast both marked, both offer Back to the original";
 });
 
+await check("6. a value set by hand on an edit clip (Stabilize, End key) never shows the AI mark, not even while the change waits to be saved", async () => {
+  const page = await open("?chats=1");
+  await page.locator(".edhb button", { hasText: "Preview" }).click();
+  await page.waitForSelector('[data-item="clip-2"]', { timeout: 10000 });
+  await page.locator('[data-item="clip-2"]').first().click({ position: { x: 20, y: 10 } });
+  const look = page.locator("[data-session-look]");
+  await page.waitForFunction(() => !document.querySelector("[data-session-look] fieldset.pp-fs")?.disabled, null, { timeout: 5000 });
+  await page.waitForTimeout(1500);
+  if (!(await look.locator('input[aria-label="Stabilize"]').isVisible())) await look.locator("button, summary", { hasText: "Fix" }).first().click();
+  const s = look.locator('input[aria-label="Stabilize"]').first();
+  await s.scrollIntoViewIfNeeded();
+  await s.focus();
+  const t0 = Date.now();
+  await page.keyboard.press("End");
+  // The change is saved up to 2 s after the gesture; watch the readout through that and after.
+  const seen = [];
+  for (let k = 0; k < 50; k++) {
+    const r = await s.evaluate((i) => ((i.closest("label") ?? i.parentElement).querySelector("[data-byai]") ? "AI " : "") + (i.nextElementSibling?.textContent ?? ""));
+    if (!seen.length || seen.at(-1).r !== r) seen.push({ ms: Date.now() - t0, r });
+    await page.waitForTimeout(50);
+  }
+  await page.close();
+  assert(!seen.some((x) => x.r.startsWith("AI")), `the AI mark showed on a value set by hand: ${JSON.stringify(seen)}`);
+  assert(seen.at(-1).r.trim() === "100%", `Stabilize reads ${seen.at(-1).r} after End`);
+  return `the readout: ${seen.map((x) => `${x.r.trim()} at ${x.ms} ms`).join(", ")}`;
+});
+
 console.log(`errors: ${errors.length ? errors.join(" | ") : "none"}`);
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");

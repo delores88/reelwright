@@ -204,6 +204,13 @@ export function renderedLook(c: TlClip): boolean {
 
 /** A change waiting to be saved: the clips, the tools' edits, and the paths the user changed. */
 let pending: { pic: string | null; snd: string | null; edits: Edits; paths: Set<string> } | null = null;
+/**
+ * The paths of the change waiting to be saved (0.9.1). They go on the clip's list of values set by hand
+ * only when the change is saved, up to 2 s after the gesture; until then state/pins.ts counts them as
+ * set by hand, so the AI mark doesn't show on a value the user has just set.
+ */
+const [waiting, setWaiting] = createSignal<ReadonlySet<string>>(new Set());
+export const waitingPaths = waiting;
 /** The tools' edits as last seen (filled in from the clips, or changed by the user). */
 let last: Edits | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -223,6 +230,7 @@ export function flush() {
   timer = undefined;
   const p = pending;
   pending = null;
+  if (waiting().size) setWaiting(new Set<string>());
   const base = committed();
   if (!p || !base || !ed.path) return;
   let next = base;
@@ -295,6 +303,7 @@ createRoot(() => {
         if (k === synced && !pending) return;
         const t = target();
         pending = { pic: t.picWhy ? null : (t.pic?.id ?? null), snd: t.sndWhy ? null : (t.snd?.id ?? null), edits: now, paths: new Set([...(pending?.paths ?? []), ...touched]) };
+        setWaiting(new Set(pending.paths));
         arm(down ? 2000 : 350);
         // A look change on a clip the player isn't on (and isn't playing): the player goes to the
         // clip's first frame, so the change shows (0.9.0: in the newcomer test Temperature +81
