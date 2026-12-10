@@ -197,6 +197,7 @@ function heights(name, wv, mid, half) {
     assert(wv.segs.length === 0, `${name}: ${wv.segs.length} lines drawn for silence`);
     return;
   }
+  assert(wv.segs.length > 0 && wv.odd === 0, `${name}: ${wv.segs.length} lines and ${wv.odd} other segments drawn (lines wanted)`);
   for (const s of wv.segs) assert(near(s.y0, mid - half, 0.11) && near(s.y1, mid + half, 0.11), `${name}: a line runs ${s.y0}..${s.y1} of 100, wanted ${(mid - half).toFixed(2)}..${(mid + half).toFixed(2)}`);
 }
 
