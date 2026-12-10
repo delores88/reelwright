@@ -252,6 +252,31 @@ await check("4. a Mixer change goes on the mix as the film has it now: the chat'
   return "the Mix set to Manual; the chat's narration level 0.3 stays";
 });
 
+await check("5. the chat sets Exposure and Contrast on an edit clip while the Look is open: both sliders show the AI mark and offer Back to the original", async () => {
+  const page = await open("?chats=1");
+  await page.locator(".edhb button", { hasText: "Preview" }).click();
+  await page.waitForSelector('[data-item="clip-2"]', { timeout: 10000 });
+  await page.locator('[data-item="clip-2"]').first().click({ position: { x: 20, y: 10 } });
+  const look = page.locator("[data-session-look]");
+  await page.waitForFunction(() => !document.querySelector("[data-session-look] fieldset.pp-fs")?.disabled, null, { timeout: 5000 });
+  assert(!(await look.locator("[data-byai]").count()), "an AI mark is on before the chat set anything");
+  // Let the preview settle, so nothing else redraws the docks; then the chat sets one value, and the next.
+  await page.waitForTimeout(3000);
+  for (const k of ["exposure", "contrast"]) {
+    await page.evaluate((key) => window.__rwPreview.chatWrites("clip-2", key, 0.3), k);
+    await page.waitForFunction((label) => [...document.querySelectorAll("[data-session-look] label.fsl")].some((l) => l.innerText.includes(label) && Number(l.querySelector("input").value) === 0.3), k === "exposure" ? "Exposure" : "Contrast", { timeout: 4000 });
+    await page.waitForTimeout(800);
+  }
+  for (const k of ["exposure", "contrast"]) await look.locator(`[data-byai="${k}"]`).waitFor({ timeout: 3000 }).catch(() => assert(false, `${k} has no AI mark after the chat set it`));
+  for (const k of ["exposure", "contrast"]) {
+    await look.locator(`[data-byai="${k}"]`).click();
+    assert(await page.locator('[role="menuitem"]', { hasText: "Back to the original" }).count(), `${k} doesn't offer Back to the original`);
+    await page.keyboard.press("Escape");
+  }
+  await page.close();
+  return "Exposure and Contrast both marked, both offer Back to the original";
+});
+
 console.log(`errors: ${errors.length ? errors.join(" | ") : "none"}`);
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");
