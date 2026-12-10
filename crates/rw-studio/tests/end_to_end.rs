@@ -21,7 +21,8 @@ fn library_on_disk() {
     assert!(empty.created && root.is_dir());
     assert!(empty.projects.is_empty() && empty.films.is_empty());
 
-    // A project with one film, and one film in no project.
+    // A project with one film, and a film made with no project named: since 0.9.2 it goes into a
+    // project named after it.
     let project = library::new_project(&root, "Retail", Some("c3")).unwrap();
     assert_eq!((project.id.as_str(), project.color.as_deref()), ("Retail", Some("c3")));
     let made = library::new_film(&root, Some("Retail"), "Shelf Reset Basics").unwrap();
@@ -46,12 +47,12 @@ fn library_on_disk() {
 
     let lib = library::scan(&root).unwrap();
     assert!(!lib.created);
-    assert_eq!(lib.projects.len(), 1);
+    assert_eq!(lib.projects.len(), 2);
     assert_eq!(lib.films.len(), 2);
     let retail = lib.films.iter().find(|f| f.id == "Retail/Shelf Reset Basics").unwrap();
     assert_eq!((retail.status, retail.scenes, retail.seconds, retail.project.as_deref()), (Status::Made, 2, Some(9.25), Some("Retail")));
-    let loose = lib.films.iter().find(|f| f.id == "Loose film").unwrap();
-    assert_eq!((loose.status, loose.project.as_deref()), (Status::Writing, None));
+    let loose = lib.films.iter().find(|f| f.id == "Loose film/Loose film").unwrap();
+    assert_eq!((loose.status, loose.project.as_deref()), (Status::Writing, Some("Loose film")));
 
     let details = library::details(&root, "Retail/Shelf Reset Basics").unwrap();
     assert_eq!(details.cuts.len(), 1);

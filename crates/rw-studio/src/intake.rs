@@ -275,8 +275,9 @@ fn reserve(parent: &pin::HeldDir, base: &str) -> Result<pin::HeldDir> {
 }
 
 /// Bring a film kept elsewhere into the Library: its folder is copied (the
-/// original stays exactly where and as it was) into a project or the top
-/// level, under a free name.
+/// original stays exactly where and as it was) into a project, under a free
+/// name. With no project named, the copy goes into a project named after the
+/// folder (0.9.2: every film is in a project), made when there is none.
 ///
 /// The destination is anchored: the Library root, the project and the new
 /// folder are each held open (`pin`) and must sit directly inside one
@@ -298,22 +299,31 @@ pub fn add_folder(root: &Path, source: &Path, project: Option<&str>) -> Result<A
     if files > COPY_LIMIT_FILES || bytes > COPY_LIMIT_BYTES {
         return Err(too_large());
     }
-    let project_dir = match project.filter(|p| !p.is_empty()) {
-        Some(p) => {
-            let p = library::plain_name(p)?;
-            let none = || StudioError::refused(format!("There is no project called \"{p}\"."));
-            // Directly inside the root, and not a link or junction to somewhere else.
-            let d = pin::child_dir(&lib, p.as_ref()).map_err(|_| none())?;
-            if is_film(d.path()) {
-                return Err(none());
-            }
-            Some(d)
-        }
-        None => None,
-    };
-    let parent = project_dir.as_ref().unwrap_or(&lib);
     let base = library::plain_name(&src.path().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Film".into()))?;
-    let target = reserve(parent, &base)?;
+    let (p, made) = match project.filter(|p| !p.is_empty()) {
+        Some(p) => (library::plain_name(p)?, false),
+        None => library::ensure_project(root, &base)?,
+    };
+    let none = || StudioError::refused(format!("There is no project called \"{p}\"."));
+    let made_dir = made.then(|| root.join(&p));
+    let undo = |e: StudioError| {
+        if let Some(dir) = &made_dir {
+            library::remove_empty_project(dir);
+        }
+        e
+    };
+    // Directly inside the root, and not a link or junction to somewhere else.
+    let project_dir = pin::child_dir(&lib, p.as_ref()).map_err(|_| undo(none()))?;
+    if is_film(project_dir.path()) {
+        return Err(none());
+    }
+    let target = match reserve(&project_dir, &base) {
+        Ok(target) => target,
+        Err(e) => {
+            drop(project_dir);
+            return Err(undo(e));
+        }
+    };
     let mut copy = Copier::default();
     let copied = copy.tree(&src, &target, Path::new(""), 0).and_then(|()| {
         if !is_film(target.path()) {
@@ -340,7 +350,8 @@ pub fn add_folder(root: &Path, source: &Path, project: Option<&str>) -> Result<A
             let mine = target.path().to_path_buf();
             drop(target);
             let _ = fs::remove_dir_all(&mine);
-            Err(e)
+            drop(project_dir);
+            Err(undo(e))
         }
     }
 }

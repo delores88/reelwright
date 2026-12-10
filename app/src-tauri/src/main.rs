@@ -923,6 +923,7 @@ fn main() {
             studio::library_duplicate,
             studio::library_rename,
             studio::library_move,
+            studio::library_gather,
             studio::library_archive,
             studio::library_prepare_recycle,
             studio::library_recycle_confirmed,
