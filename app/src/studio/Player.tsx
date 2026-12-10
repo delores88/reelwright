@@ -21,7 +21,7 @@ import { finishText, jobFor, lastJobFor } from "../state/jobs";
 import { isPreview, pending } from "../engine";
 import { frameArt } from "../ui/art";
 import { I, IB } from "../ui/icons";
-import { attachVideo, clock, playing, refreshSource, sessionClip, shuttle, source, speed, toggle } from "./player-state";
+import { attachVideo, clock, corsFor, playing, refreshSource, sessionClip, shuttle, source, speed, toggle } from "./player-state";
 import { autoClip } from "./SessionClips";
 import { committed, ed, playerOnEdit, previewStale, renderEdit } from "../state/edit";
 import { bins } from "../state/assets";
@@ -111,7 +111,7 @@ export function Stage() {
           <div class="frame vid">
             {/* TODO(native-player): interim WebView2 video, inside the player area only. The preview never plays sound. */}
             <WarmFilter />
-            <video ref={(el) => { attachVideo(el); if (el) bindPreview(el); }} crossorigin="anonymous" src={s().url} preload="auto" playsinline muted={isPreview() || s().kind === "scene"} disablepictureinpicture aria-label="The film" />
+            <video ref={(el) => { attachVideo(el); if (el) bindPreview(el); }} crossorigin={corsFor(s().url)} src={s().url} preload="auto" playsinline muted={isPreview() || s().kind === "scene"} disablepictureinpicture aria-label="The film" />
             <LayerPreview />
             <Show when={nearNote()}>
               {(n) => (

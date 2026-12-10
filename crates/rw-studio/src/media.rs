@@ -105,7 +105,7 @@ pub enum Range {
 
 /// The origins the app's own page is served from: Tauri's on Windows (`tauri.localhost`, over http
 /// or https) and on macOS and Linux (`tauri://localhost`), and the developer's server
-/// (tauri.conf.json `devUrl`). The player reads its frames (the live scopes, 0.9.0) only when the
+/// (tauri.conf.json `devUrl`). The player reads its frames (the live scopes, 0.9.1) only when the
 /// media names its page in `Access-Control-Allow-Origin`; nothing else is named.
 pub const APP_ORIGINS: [&str; 4] = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost", "http://localhost:1420"];
 

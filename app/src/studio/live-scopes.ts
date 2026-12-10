@@ -1,12 +1,14 @@
-// Live scopes (0.9.0): while the player plays, the Scopes dock draws from the player's own frame,
+// Live scopes (0.9.1): while the player plays, the Scopes dock draws from the player's own frame,
 // four times a second. When it stops, ffmpeg's exact read takes over, as before
 // (rw_studio::effects::scopes: the clip's own file with its look, at the pane's size).
 //
 // The graphics card shrinks the frame to 480 pixels wide before it is read back; the 4K frame
-// itself never is. Measured on 4K H.264 in Edge: about 14 ms of the page's time per update,
-// 0.05 of one core at four a second (pp-live-scopes.md). The traces are laid out as ffmpeg's: BT.709
-// video levels on a 256-row grid (the waveform, the parade), Cb across and Cr up on a 256 square
-// (the vectorscope), so the dock's scales fit both. The frame is drawn with the player's own CSS
+// itself never is. Measured in the browser preview (Edge, a 4K H.264 clip, five runs each): about
+// 0.08 of a core more for the whole browser than 0.9.0 playing the same clip, with no more frames
+// dropped, but about 40 ms of the page's own thread per update (0.17 of it at four a second), most
+// of it the read back from the graphics card (getImageData), which waits on the page's thread. The
+// traces are laid out as ffmpeg's: BT.709 video levels on a 256-row grid (the waveform, the
+// parade), Cb across and Cr up on a 256 square (the vectorscope), so the dock's scales fit both. The frame is drawn with the player's own CSS
 // filter, the look it shows live, so the scopes show the picture as seen.
 //
 // The page may read the frame only when the media names it (CORS: rwmedia does for the app's own
@@ -94,6 +96,8 @@ export async function readLive(video: HTMLVideoElement): Promise<LiveFrame | "re
   try {
     px = ctx.getImageData(0, 0, LIVE_W, h).data;
   } catch {
+    // The frame drawn in marks the canvas as not the page's for good: the next read starts afresh.
+    kept = null;
     return "refused";
   }
   wave.fill(0);

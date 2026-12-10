@@ -78,15 +78,25 @@ function pickSource(t: number) {
 /** The player's <video>, while the stage shows one (the live scopes read its frames). */
 export const playerVideo = () => video;
 
+/** Media that didn't load when asked for with CORS, by its link: asked for without from then on. */
+const [noCors, setNoCors] = createSignal<ReadonlySet<string>>(new Set());
+/**
+ * The player's `crossorigin` for a link: "anonymous", so the live scopes may read its frames
+ * (rwmedia names the app's own page), except for media that wouldn't load so. Kept per link, so a
+ * file that fails to play doesn't stop the next one being read live.
+ */
+export const corsFor = (url: string) => (noCors().has(url) ? undefined : "anonymous");
+
 /** The <video> element mounts and unmounts with the stage. */
 export function attachVideo(el: HTMLVideoElement | null) {
   video = el;
   if (el) {
-    // It asks for its media with CORS, so the live scopes may read its frames (rwmedia names the
-    // app's own page). Media that won't be read so would leave the player black: it is asked for
-    // again without, once, and the scopes wait for the player to stop.
+    // Media that won't load with CORS would leave the player black: it is asked for again without,
+    // once, and the scopes wait for the player to stop.
     el.addEventListener("error", () => {
-      if (el.getAttribute("crossorigin") === null) return;
+      const url = el.getAttribute("src");
+      if (!url || el.getAttribute("crossorigin") === null || noCors().has(url)) return;
+      setNoCors((was) => new Set(was).add(url));
       el.removeAttribute("crossorigin");
       el.load();
     });

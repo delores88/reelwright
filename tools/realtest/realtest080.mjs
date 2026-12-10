@@ -877,9 +877,28 @@ await step("drag the Highlights color wheel towards blue and save: the saved fil
 await step("the Scopes dock shows the waveform, vectorscope, RGB parade and histogram side by side, each read at the size its pane shows it, and the histogram drawn from the frame's levels", async () => {
   await dock("Look", `${LOOK} [data-pro-look]`);
   await dock("Scopes", `${SCOPES} [data-pane]`);
-  // ffmpeg's exact read is checked here: it shows once the player stops (while it plays the scopes are live, 0.9.0).
+  // While the player plays the scopes are live (0.9.1): the player's own frame, which the page may
+  // read only when rwmedia names the app's page (Access-Control-Allow-Origin).
+  const play = page.locator('button.playb[aria-label="Play"]');
+  if (await play.count()) await play.first().click();
+  const live = await page
+    .waitForFunction(
+      (sel) => {
+        const d = document.querySelector(sel);
+        const sub = d?.querySelector(".dh .sub")?.textContent ?? "";
+        if (d?.querySelector("canvas[data-live]")) return { live: true, sub };
+        return /Updates when the player stops/.test(sub) ? { live: false, sub } : null;
+      },
+      SCOPES,
+      { timeout: 10000 },
+    )
+    .then((h) => h.jsonValue())
+    .catch(() => null);
+  // ffmpeg's exact read is checked next: it shows once the player stops.
   const pause = page.locator('button.playb[aria-label="Pause"]');
   if (await pause.count()) await pause.first().click();
+  assert(live, "within 10 s of Play the Scopes dock showed no live picture and said nothing");
+  assert(live.live, `while playing the Scopes dock says "${live.sub}": the page may not read the player's frames (rwmedia's Access-Control-Allow-Origin)`);
   const d = page.locator(SCOPES);
   // The user's choices are theirs: put them back afterwards.
   const was = { count: await d.locator('[role="radio"][aria-checked="true"]').getAttribute("data-count"), kinds: await d.locator("[data-pane] select").evaluateAll((s) => s.map((x) => x.value)) };
@@ -954,7 +973,7 @@ await step("the Scopes dock shows the waveform, vectorscope, RGB parade and hist
   assert(v.marks === 6, `the vectorscope shows ${v.marks} target marks, not 6`);
   assert(new Set(pics.map((p) => p.src)).size === 4, "two of the four scopes are the same picture");
   const said = pics.map((p) => (p.drawn ? `histogram drawn (${p.drawn.map((c) => `${c.name} ${c.reach.toFixed(0)} px high`).join(", ")})` : `${p.k} ${p.w}x${p.h}${p.lit === null ? "" : `, ${(p.lit * 100).toFixed(1)}% lit`}`)).join("; ");
-  return REAL ? `${said}; the dock back on ${was.count} (${was.kinds.slice(0, Number(was.count)).join(", ")})` : controlsOnly(`${said} (the preview draws stand-in scopes in the browser; the app's come from ffmpeg)`);
+  return REAL ? `live while playing ("${live.sub}"), then ${said}; the dock back on ${was.count} (${was.kinds.slice(0, Number(was.count)).join(", ")})` : controlsOnly(`live while playing, then ${said} (the preview draws stand-in scopes in the browser; the app's come from ffmpeg)`);
 });
 
 /** What the Look dock shows of the clip's look: the Highlights wheel, the wheels group's mark, the note under the sliders, Reset look, the player's grade. */

@@ -188,6 +188,9 @@ function ScopesBody() {
     window.removeEventListener("resize", onResize);
     setBusy(false);
     setWhat("");
+    // Closed: the live picture goes with it (opened again, perhaps on another film, it's read anew).
+    setLive(null);
+    setRefused(false);
   });
   // A pane added or its scope changed: measure again once it's laid out.
   createEffect(on(() => shownPanes().map((p) => p.kind).join(","), () => queueMicrotask(measure)));
@@ -222,10 +225,11 @@ function ScopesBody() {
     setNote(null);
     try {
       const got = await studio.clipScopes(w.film, w.file, w.at, w.edits, z);
-      // Another film opened while this was read: its answer is for the last film, and goes.
+      // Another film opened while this was read: its answer is for the last film, and goes. Read
+      // just before the player started, it waits under the live picture.
       if (film.path === w.film) {
         setS(got);
-        setLive(null);
+        if (!playing()) setLive(null);
       }
     } catch (e) {
       setNote((e as { detail?: string; title?: string }).detail ?? (e as { title?: string }).title ?? "The scopes could not be read.");
@@ -239,18 +243,28 @@ function ScopesBody() {
   };
   // Another film opened: the last film's scopes go, and the new film's are read when it has a clip.
   createEffect(on(() => film.path, () => (setS(null), setNote(null), setLive(null), setRefused(false)), { defer: true }));
-  // Live while playing: the player's own frame, four times a second, one read at a time.
+  // Live while playing: the player's own frame, four times a second, one read at a time. A read
+  // still out when the player stops, or another film opens, goes (it's of the last frame or film).
   createEffect(() => {
     if (!playing() || !here()) return;
     let reading = false;
+    let gone = false;
+    // Media the browser won't let the page read isn't asked again until the player shows another.
+    let refusedSrc = "";
+    onCleanup(() => (gone = true));
     const tick = () => {
       const v = playerVideo();
-      if (reading || !v) return;
+      if (reading || !v || (refusedSrc && v.currentSrc === refusedSrc)) return;
       reading = true;
+      const src = v.currentSrc;
       void readLive(v)
         .then((got) => {
-          if (got === "refused") setRefused(true);
-          else if (got && playing() && here()) {
+          if (gone) return;
+          if (got === "refused") {
+            refusedSrc = src;
+            setRefused(true);
+            setLive(null);
+          } else if (got) {
             setRefused(false);
             setLive(got);
           }
