@@ -81,8 +81,13 @@ export function attachVideo(el: HTMLVideoElement | null) {
   if (el) {
     el.addEventListener("loadedmetadata", () => {
       const s = source();
-      // A session video sets the film's length, so the time strip and the transport work on it.
-      if (s?.kind === "session" && Number.isFinite(el.duration)) setFilm("total", el.duration);
+      // A session video sets the film's length, so the time strip and the transport work on it; a playhead put past
+      // its end before it was read (the Edit dock's, bringing back a shorter preview) holds at its last frame, as a
+      // seek there does.
+      if (s?.kind === "session" && Number.isFinite(el.duration)) {
+        setFilm("total", el.duration);
+        if (film.playhead > el.duration) setFilm("playhead", el.duration);
+      }
       if (s) el.currentTime = Math.max(0, film.playhead - s.offset);
       if (playing() && speed() > 0) void el.play().catch(() => setPlaying(false));
     });
@@ -106,6 +111,28 @@ export function attachVideo(el: HTMLVideoElement | null) {
 /** The film's media changed (opened, or a job made new renders): show the best source again. */
 export function refreshSource() {
   pickSource(film.playhead);
+}
+
+/**
+ * Show the clip just put in the player (the Edit dock's preview, coming back) at time t. Its length may not be read
+ * yet, so t isn't held to the length of what played before: a new file goes to t once it's read (loadedmetadata,
+ * which holds a time past its end at its last frame); the same file goes there now.
+ */
+export function showAt(t: number) {
+  const was = source()?.url;
+  setFilm("playhead", Math.max(0, t));
+  pickSource(film.playhead);
+  const s = source();
+  if (!video || !s || s.url !== was) return;
+  if (s.kind === "session" && Number.isFinite(video.duration)) {
+    setFilm("total", video.duration);
+    if (film.playhead > video.duration) setFilm("playhead", video.duration);
+  }
+  try {
+    video.currentTime = Math.max(0, film.playhead - s.offset);
+  } catch {
+    // Not loaded yet: loadedmetadata seeks it.
+  }
 }
 
 function tick() {
@@ -168,7 +195,10 @@ export function pickStart() {
 export function play(rate = 1) {
   if (!film.path || !film.total) return;
   cancelStart();
-  if (film.playhead >= film.total - 0.02) seek(0);
+  // At the end, play starts over; not while a clip just put in the player is read (the Edit dock's preview, coming
+  // back at its playhead): the length then is what played before.
+  const reading = source()?.kind === "session" && !!video && video.readyState < HTMLMediaElement.HAVE_METADATA;
+  if (!reading && film.playhead >= film.total - 0.02) seek(0);
   pickSource(film.playhead);
   setSpeed(rate);
   setPlaying(true);

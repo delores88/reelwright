@@ -170,7 +170,7 @@ export async function load(path: string | null, keepNote = false): Promise<Timel
     if (doc.not_kept) say(keepNote && ed.note ? `${ed.note} ${doc.not_kept}` : doc.not_kept);
     // A preview that finished while the film was not on screen plays now, as it would have then,
     // from where the film was left, when the edit is still the one it shows.
-    if (fresh && unseen.delete(path) && ed.preview && ed.previewRev === doc.revision) void playIn(path, ed.preview, backPh ?? 0);
+    if (fresh && unseen.delete(path) && ed.preview && ed.previewRev === doc.revision) void playIn(path, ed.preview, backPh ?? 0, true);
     return doc;
   } catch (e) {
     if (g !== gen) return null;
@@ -324,7 +324,11 @@ export const playerOnEdit = () => {
 };
 // Set by studio/Edit.tsx (it imports the player), so this module stays free of the player's imports.
 let playerClip: () => { film: string; path: string } | null = () => null;
-let playIn: (path: string, rel: string, at: number) => Promise<void> = async () => {};
+/**
+ * Put the film's preview `rel` in the player at `at` (null: where the edit's playhead is once it's in). `start`: it
+ * plays a moment later, as a new preview does; else it's paused there, and whatever the player was playing stops.
+ */
+let playIn: (path: string, rel: string, at: number | null, start: boolean) => Promise<void> = async () => {};
 export function bindPlayer(clip: typeof playerClip, play: typeof playIn) {
   playerClip = clip;
   playIn = play;
@@ -335,18 +339,51 @@ export const previewStale = () => !!ed.preview && ed.previewRev !== ed.revision;
 let pastEnd: number | null = null;
 export const heldPastPreview = () => pastEnd !== null && Math.abs(ph() - pastEnd) < 1e-6;
 
-/** Move the edit's playhead (and the player's, when it shows this edit's preview). */
-export function seekEdit(t: number) {
+/** The open film's edit has a preview, and the player shows something else (a clip from the Scenes dock or the chat). */
+export const previewAway = () => !!ed.preview && !!ed.path && ed.path === film.path && !playerOnEdit();
+let bringing: Promise<boolean> | null = null;
+/**
+ * Put the edit's preview back in the player, paused at the edit's playhead, so there is one playhead again:
+ * true once it's there. A move of the playhead while it's on its way doesn't send another; it comes in where the
+ * playhead is then. Where the preview's file can't be read (gone from the film's out folder), the player stays as it is.
+ */
+export function previewBack(): Promise<boolean> {
+  if (bringing) return bringing;
+  const path = ed.path;
+  const rel = ed.preview;
+  if (!path || !rel || path !== film.path) return Promise.resolve(false);
+  // Its length isn't known until it's in: a playhead past its end stays where it was put, the player at its last frame.
+  pastEnd = ph();
+  bringing = playIn(path, rel, null, false)
+    .then(
+      () => playerOnEdit(),
+      () => false,
+    )
+    .finally(() => {
+      bringing = null;
+    });
+  return bringing;
+}
+
+/**
+ * Move the edit's playhead, and the player's: when the player shows this edit's preview it seeks; when it shows
+ * something else, the preview comes back into it at the playhead (previewBack). `own`: the Edit dock playing on its
+ * own (no preview to play), which leaves the player as it is.
+ */
+export function seekEdit(t: number, own = false) {
   const end = current ? ops.total(current) : 0;
   const to = Math.max(0, Math.min(Math.max(end, 0), t));
   const onEdit = playerOnEdit();
-  // The player stops at a shorter preview's last frame; the edit's playhead stays where it was put.
-  pastEnd = onEdit && film.total > 0 && to > film.total ? to : null;
+  const away = !own && previewAway();
+  // The player stops at a shorter preview's last frame; the edit's playhead stays where it was put. (A preview
+  // coming back may be shorter too: its length isn't known yet.)
+  pastEnd = away || (onEdit && film.total > 0 && to > film.total) ? to : null;
   // Both at once, so the player's playhead isn't read half-way (the edit's moved, the player's not yet).
   batch(() => {
     setPh(to);
     if (onEdit) seekPlayer(to);
   });
+  if (away) void previewBack();
 }
 
 /** Render the edit: a preview plays in the player; a final goes to the film's out folder. */
@@ -369,7 +406,7 @@ export async function renderEdit(quality: "preview" | "final", format: Format = 
     if (quality === "preview") {
       if (here()) {
         setEd({ preview: rel, previewRev: rev });
-        await playIn(path, rel, ph());
+        await playIn(path, rel, ph(), true);
       } else {
         keptOf.set(path, { ...(keptOf.get(path) ?? { exports: [] }), preview: rel, previewRev: rev });
         unseen.add(path);

@@ -8,7 +8,7 @@
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { mediaUrl, studio } from "../engine";
 import { timeline as tlApi, type Made, type Timeline, type TlClip, type TlItem, type TlTrack } from "../engine/timeline";
-import { film, setFilm } from "../state/film";
+import { film } from "../state/film";
 import { bins, loadAssets, loadMade, made } from "../state/assets";
 import { isCollapsed, isOpen } from "../state/ui";
 import { markHand } from "../state/pins";
@@ -29,6 +29,8 @@ import {
   knowLength,
   ph,
   playerOnEdit,
+  previewAway,
+  previewBack,
   previewStale,
   redo,
   renderEdit,
@@ -53,7 +55,7 @@ import { DockFrame } from "./Docks";
 import { ItemPin, KeptNote } from "./Pin";
 import { pickStart } from "./player-state";
 import { FirstPass } from "./FirstPass";
-import { playing, refreshSource, sessionClip, setSessionClip, shuttle, stop, toggle } from "./player-state";
+import { playing, sessionClip, setSessionClip, showAt, shuttle, stop, toggle } from "./player-state";
 import { dpr, frameAt, levelsOf, outlinePath, paint, quant, waveAmps } from "./edit/media";
 
 /* ------------------------------------------------------------ layout and local state */
@@ -104,14 +106,22 @@ const secs = (t: number) => (t < 10 ? `${t.toFixed(2)} s` : `${t.toFixed(1)} s`)
 
 bindPlayer(
   () => sessionClip(),
-  async (path, rel, at) => {
+  async (path, rel, at, play) => {
+    // A start still pending from a clip picked a moment ago is forgotten: the preview is what the player shows now.
     const start = pickStart();
     const url = mediaUrl(await studio.harnessMedia(path, rel));
-    setSessionClip({ film: path, path: rel, title: "Edit preview", url, edit: true, fps: view.tl?.fps ?? 30 });
-    setFilm("playhead", at);
-    refreshSource();
+    // Another film opened meanwhile: the player is that film's now.
+    if (film.path !== path) return;
+    // Brought back by a move of the Edit dock's playhead: paused there, not playing on what played before.
+    if (!play && playing()) stop();
+    // The clip and its time at once: the edit's playhead follows the player's while it shows the preview, so it
+    // isn't moved to the time of what played before.
+    batch(() => {
+      setSessionClip({ film: path, path: rel, title: "Edit preview", url, edit: true, fps: view.tl?.fps ?? 30 });
+      showAt(at ?? ph());
+    });
     // It plays once the player has it, unless the user played, paused, stepped or sought meanwhile.
-    start.after(350);
+    if (play) start.after(350);
   },
 );
 
@@ -128,11 +138,11 @@ function ownPlay(speed: number) {
     const t = from + ((performance.now() - t0) / 1000) * speed;
     const end = totalT();
     if (t <= 0 || t >= end) {
-      seekEdit(Math.max(0, Math.min(end, t)));
+      seekEdit(Math.max(0, Math.min(end, t)), true);
       setOwnSpeed(0);
       return;
     }
-    seekEdit(t);
+    seekEdit(t, true);
     raf = requestAnimationFrame(step);
   };
   raf = requestAnimationFrame(step);
@@ -140,10 +150,13 @@ function ownPlay(speed: number) {
 const isPlaying = () => (playerOnEdit() ? playing() : ownSpeed() !== 0);
 function togglePlay() {
   if (playerOnEdit()) return toggle();
+  // The player shows another clip: the edit's preview comes back at the playhead and plays there.
+  if (previewAway()) return void previewBack().then((ok) => ok && !playing() && toggle());
   ownPlay(ownSpeed() ? 0 : 1);
 }
 function shuttleKey(k: "J" | "K" | "L") {
   if (playerOnEdit()) return shuttle(k);
+  if (k !== "K" && previewAway()) return void previewBack().then((ok) => ok && shuttle(k));
   if (k === "K") return ownPlay(0);
   const dir = k === "L" ? 1 : -1;
   const cur = ownSpeed();
