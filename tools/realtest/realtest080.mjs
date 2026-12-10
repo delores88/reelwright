@@ -19,7 +19,11 @@
 //   - the Scopes dock (0.9.0) shows the waveform, vectorscope (with its six target marks) and RGB
 //     parade side by side, each read at the size its pane shows it in device pixels, then the
 //     histogram the dock draws from the frame's levels (luma filled, red, green and blue);
-//   - pick the dropped LUT: the saved file is the original with red and blue swapped;
+//   - back on that clip, Look still shows the wheel (0.9.0 keeps a clip's settings in its file after
+//     Save, docs/SETTINGS.md "A clip in Finish"): pushed as far, pinned, its group marked changed,
+//     the note not "The original look", the player previewing it; Reset look takes it all off,
+//     then pick the dropped LUT: Save sends the LUT alone and the saved file is the original with
+//     red and blue swapped;
 //   - Stabilize 100% on the shaky clip: the saved file moves less from frame to frame;
 //   - Speed 2x: the saved file is half as long and its tone is still 440 Hz;
 //   - the privacy blur, frame by frame: a Blur box set with From here and To here (Start / End at
@@ -791,6 +795,8 @@ await step("drop the clips, the music and the .cube LUT on the Assets dock", asy
   return Object.values(MEDIA).map((m) => `${m.asset.file} (${m.asset.kind})`).join(", ");
 });
 
+/** What the Highlights wheel said after the drag (the next steps on that clip find it still set). */
+let pushed = null;
 await step("drag the Highlights color wheel towards blue and save: the saved file's pixels change", async () => {
   await play("look");
   await dock("Look", `${LOOK} [data-pro-look]`);
@@ -807,6 +813,7 @@ await step("drag the Highlights color wheel towards blue and save: the saved fil
   await page.mouse.up();
   const amount = await pad.getAttribute("aria-valuetext");
   assert(amount && parseInt(amount, 10) >= 50, `after the drag the wheel says ${amount}, not pushed`);
+  pushed = amount;
   const filter = await page.evaluate(() => document.querySelector(".stage video, video")?.style.filter ?? "");
   assert(/rw-grade/.test(filter), `the player does not preview the grade (its filter is "${filter}")`);
   const saved = await save(LOOK, "the graded clip");
@@ -897,16 +904,60 @@ await step("the Scopes dock shows the waveform, vectorscope, RGB parade and hist
   return REAL ? `${said}; the dock back on ${was.count} (${was.kinds.slice(0, Number(was.count)).join(", ")})` : controlsOnly(`${said} (the preview draws stand-in scopes in the browser; the app's come from ffmpeg)`);
 });
 
-await step("pick the dropped .cube LUT and save: red and blue are swapped in the saved file", async () => {
+/** What the Look dock shows of the clip's look: the Highlights wheel, the wheels group's mark, the note under the sliders, Reset look, the player's grade. */
+const lookShown = () =>
+  page.evaluate((L) => {
+    const d = document.querySelector(L);
+    const reset = [...(d?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === "Reset look");
+    return {
+      wheel: d?.querySelector('[aria-label="Highlights color"]')?.getAttribute("aria-valuetext") ?? null,
+      marked: !!d?.querySelector('[data-group="wheels"] > summary .pp-set'),
+      note: d?.querySelector(".frow > .faint")?.textContent?.trim() ?? "",
+      reset: reset ? !reset.disabled : null,
+      graded: /rw-grade/.test(document.querySelector(".stage video, video")?.style.filter ?? ""),
+    };
+  }, LOOK);
+await step("back on the graded clip, Look shows the wheel it kept; Reset look, pick the dropped .cube LUT and save: red and blue are swapped in the saved file", async () => {
   await play("look");
   await dock("Look", `${LOOK} [data-pro-look]`);
+  await group("wheels");
+  let kept = "nothing was kept (the wheel step did not run)";
+  if (pushed) {
+    // 0.9.0 keeps a clip's Look in its settings file after Save (docs/SETTINGS.md, "A clip in Finish"),
+    // so the wheel the drag step pushed is still on this clip and goes into its next save: Look has
+    // to show it, not apply it unseen. Read once the clip's file is.
+    await page
+      .waitForFunction(([L, want]) => document.querySelector(`${L} [aria-label="Highlights color"]`)?.getAttribute("aria-valuetext") === want, [LOOK, pushed], { timeout: 10000 })
+      .catch(() => {});
+    const s = await lookShown();
+    assert(s.wheel === pushed, `back on the clip, the Highlights wheel says ${s.wheel}, not the ${pushed} the clip's settings kept`);
+    assert(await pinShows(LOOK, "color.gain"), "back on the clip, the Highlights wheel shows no pin, though it was set by hand");
+    assert(s.marked, 'back on the clip, the Color wheels group has no "Changed" mark, though its wheel is set');
+    assert(s.note && s.note !== "The original look", `back on the clip, Look says "${s.note}" with its wheel set`);
+    assert(s.reset === true, "back on the clip, Reset look is greyed out with the wheel set");
+    assert(s.graded, "back on the clip, the player does not preview the wheel it kept");
+    kept = `back on the clip Look shows the wheel kept at ${s.wheel}, pinned, its group marked, "${s.note}", the player previewing it`;
+  }
+  // As a person does to start from the original before the LUT: Reset look, and every part of the look goes.
+  const reset = page.locator(`${LOOK} button`, { hasText: /^\s*Reset look\s*$/ }).first();
+  if (await reset.isEnabled()) await reset.click();
+  await page
+    .waitForFunction((L) => {
+      const d = document.querySelector(L);
+      return d?.querySelector('[aria-label="Highlights color"]')?.getAttribute("aria-valuetext") === "0%" && d.querySelector(".frow > .faint")?.textContent?.trim() === "The original look";
+    }, LOOK, { timeout: 5000 })
+    .catch(async () => {
+      const s = await lookShown();
+      throw new Error(`after Reset look the Highlights wheel says ${s.wheel} and Look says "${s.note}", not 0% and "The original look"`);
+    });
+  assert(!(await lookShown()).marked, 'after Reset look the Color wheels group is still marked "Changed"');
   const { select, want } = await lutToPick();
   await select.selectOption(want);
   const saved = await save(LOOK, "the clip with the LUT");
-  sentHas(saved, "the LUT", (e) => e.color?.lut === want);
-  if (!REAL) return controlsOnly(`picked ${want}${want.endsWith(MEDIA.lut.name) ? " (the dropped one: the preview lists what was dropped)" : " (the preview's own LUT)"}${saved.edits ? `; Save sent color.lut "${saved.edits.color.lut}"` : ""}; ${previewSave(saved)}`);
+  sentHas(saved, "the LUT alone", (e) => e.color?.lut === want && ["r", "g", "b", "y"].every((k) => (e.color?.gain?.[k] ?? 0) === 0));
+  if (!REAL) return controlsOnly(`${kept}; Reset look took it off; picked ${want}${want.endsWith(MEDIA.lut.name) ? " (the dropped one: the preview lists what was dropped)" : " (the preview's own LUT)"}${saved.edits ? `; Save sent color.lut "${saved.edits.color.lut}", gain ${JSON.stringify(saved.edits.color.gain)}` : ""}; ${previewSave(saved)}`);
   const s = chk.checkSwapped(FFMPEG, inFilm("look"), saved.file);
-  return `${want}; ${saved.rel}: frame 60 is ${s.swapped.toFixed(1)} from the original with red and blue swapped, ${s.same.toFixed(1)} from the original`;
+  return `${kept}; Reset look took it off; ${want}; ${saved.rel}: frame 60 is ${s.swapped.toFixed(1)} from the original with red and blue swapped, ${s.same.toFixed(1)} from the original`;
 });
 
 await step("Stabilize the shaky clip at 100% and save: the saved file moves less from frame to frame", async () => {
