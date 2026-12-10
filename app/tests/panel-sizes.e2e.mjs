@@ -125,6 +125,14 @@ const H = (page) =>
     return { picture: h(".body > .col.grow > .stage"), band: h(".editwrap"), row: h(".dockrow"), col: h(".body > .col.grow"), over: u ? u.scrollHeight - u.clientHeight : 0 };
   });
 
+/** A failed check doesn't leave a panel maximized for the next ones. */
+async function unmax(page) {
+  for (let k = 0; k < 3 && (await page.$(".col.maxed")); k++) {
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+  }
+}
+
 /** Drags a bar by d px with the pointer (kept inside the window) and returns how far the bar moved. */
 async function drag(page, name, d) {
   const bar = page.locator(`[data-bar="${name}"]`).first();
@@ -264,23 +272,27 @@ for (const theme of THEMES) {
         await max.click();
         await page.waitForTimeout(300);
         const f = await fit(page, d);
-        if (d === "mixer" || d === "accounts") await page.screenshot({ path: join(SHOTS, `${theme}-${at}-${d}-maximized.png`) });
-        const said = `in the row (${r0(inRow.row)} px) ${told(inRow)}; maximized ${told(f)} (${r0(f.w)}x${r0(f.h)}, the player column ${r0(f.colW)}x${r0(f.col)})`;
-        // Maximized it has the whole player column.
-        assert(near(f.h, f.col) && near(f.w, f.colW), `${said}: it doesn't fill the column`);
-        let note = said;
-        if (!whole(f)) {
-          assert(!win.whole, said);
-          note = `${said}: ${r0(f.worst.over)} px taller than this window's whole player column`;
+        try {
+          if (d === "mixer" || d === "accounts") await page.screenshot({ path: join(SHOTS, `${theme}-${at}-${d}-maximized.png`) });
+          const said = `in the row (${r0(inRow.row)} px) ${told(inRow)}; maximized ${told(f)} (${r0(f.w)}x${r0(f.h)}, the player column ${r0(f.colW)}x${r0(f.col)})`;
+          // Maximized it has the whole player column.
+          assert(near(f.h, f.col) && near(f.w, f.colW), `${said}: it doesn't fill the column`);
+          let note = said;
+          if (!whole(f)) {
+            assert(!win.whole, said);
+            note = `${said}: ${r0(f.worst.over)} px taller than this window's whole player column`;
+          }
+          // Restore (the button for every other panel, Esc for the rest) puts the layout back as it was.
+          if (i % 2) await page.locator(`.dockrow > .dock[data-dock="${d}"] > .dh .dmax`).click();
+          else await page.keyboard.press("Escape");
+          await page.waitForTimeout(200);
+          const after = await H(page);
+          const back = !(await page.$(".col.maxed")) && near(after.picture, before.picture) && near(after.row, before.row) && near(after.band, before.band);
+          assert(back, `${note}; after ${i % 2 ? "Restore" : "Esc"}: picture ${r0(after.picture)} (was ${r0(before.picture)}), row ${r0(after.row)} (was ${r0(before.row)}), band ${r0(after.band)} (was ${r0(before.band)})`);
+          return `${note}; ${i % 2 ? "Restore" : "Esc"} put it back`;
+        } finally {
+          await unmax(page);
         }
-        // Restore (the button for every other panel, Esc for the rest) puts the layout back as it was.
-        if (i % 2) await page.locator(`.dockrow > .dock[data-dock="${d}"] > .dh .dmax`).click();
-        else await page.keyboard.press("Escape");
-        await page.waitForTimeout(200);
-        const after = await H(page);
-        const back = !(await page.$(".col.maxed")) && near(after.picture, before.picture) && near(after.row, before.row) && near(after.band, before.band);
-        assert(back, `${note}; after ${i % 2 ? "Restore" : "Esc"}: picture ${r0(after.picture)} (was ${r0(before.picture)}), row ${r0(after.row)} (was ${r0(before.row)}), band ${r0(after.band)} (was ${r0(before.band)})`);
-        return `${note}; ${i % 2 ? "Restore" : "Esc"} put it back`;
       });
     }
 
@@ -294,6 +306,7 @@ for (const theme of THEMES) {
         const jobs = page.locator('.dockrow > .dock[data-dock="jobs"]');
         const shown = (await jobs.count()) && (await jobs.isVisible());
         const maxed = !!(await page.$(".col.maxed"));
+        await unmax(page);
         await page.locator('.dockrow > .dock[data-dock="jobs"] > .dh button[aria-label^="Close"]').click();
         await page.waitForTimeout(200);
         assert(shown && !maxed, `after Panels > Jobs: Jobs ${shown ? "shown" : "not shown"}, Look ${maxed ? "still maximized" : "restored"}`);
@@ -312,10 +325,12 @@ for (const theme of THEMES) {
         await page.screenshot({ path: join(SHOTS, `${theme}-${at}-edit-maximized.png`) });
         await page.keyboard.press("Escape");
         await page.waitForTimeout(200);
+        const left = !!(await page.$(".col.maxed"));
+        await unmax(page);
         const after = await H(page);
         const said = `Edit timeline ${r0(f.h)} px in a ${r0(f.col)} px column, picture ${f.picture ? "shown" : "stepped aside"}${f.hidden.length ? `; scrolled out: ${f.hidden.join(", ")}` : ""}`;
         assert(near(f.h, f.col) && !f.picture && !f.hidden.length, said);
-        assert(!(await page.$(".col.maxed")) && near(after.band, before.band) && near(after.picture, before.picture), `${said}; after Esc band ${r0(after.band)} (was ${r0(before.band)})`);
+        assert(!left && near(after.band, before.band) && near(after.picture, before.picture), `${said}; after Esc ${left ? "still maximized" : `band ${r0(after.band)} (was ${r0(before.band)})`}`);
         return said;
       });
       // Each panel as narrow as the bars between panels take it: the bar after it dragged far left (for the

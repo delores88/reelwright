@@ -80,7 +80,8 @@ interface UiState {
   /**
    * Panel sizes set by dragging the bars between panels (0.9.0), kept per workspace: in the Library the
    * Projects and Details widths ("projects", "details"); in the Edit view the Edit band's and the dock
-   * row's heights ("edit", "row") and each row dock's width (by its DockId). A panel with no size here has
+   * row's heights ("edit", "row"), the window's height they were last dragged on ("draggedAt", 0.9.1:
+   * Studio.tsx pictureFloor) and each row dock's width (by its DockId). A panel with no size here has
    * its default, which for the Edit band and the row follows the window (Studio.tsx); double-clicking a
    * bar removes its panel's size.
    */

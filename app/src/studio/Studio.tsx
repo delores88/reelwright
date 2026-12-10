@@ -33,15 +33,27 @@ const ROW = { min: 150, max: Infinity, def: 246 };
 /**
  * The picture's share of the window's height: until the docks under it are dragged it gets 45% (they take
  * less than their defaults to leave it that). A drag can take it down to 160 px (shell.css .col > .stage),
- * a review area in its place too, and heights the user dragged give way only before it goes under that.
- * 0.9.1: 0.9.0 stopped drags at 30% of the window (320 px of a 1066 px one), so on a laptop the panels
- * under the player could never be tall enough to show what they hold (Ben: "I can't size windows to see
- * the full content in them").
+ * a review area in its place too. 0.9.1: 0.9.0 stopped drags at 30% of the window (320 px of a 1066 px
+ * one), so on a laptop the panels under the player could never be tall enough to show what they hold (Ben:
+ * "I can't size windows to see the full content in them"). Heights the user dragged keep the picture they
+ * left it on that window and on taller ones; on a shorter one they give way to keep it the same share of the
+ * window, at most 30% (heights dragged before 0.9.1, with no window of their own: 30%, as in 0.9.0).
  */
 const PICTURE_SHARE = 0.45;
+const PICTURE_FLOOR = 0.3;
 /** First run folds the row to its docks' headers only when the row and the Edit band at their least heights would leave the picture under this share. */
 const FOLD_UNDER = 0.4;
 const PICTURE_MIN = 160;
+/**
+ * The least the picture keeps before dragged heights give way. `at`: the window's height when they were last
+ * dragged (ui.panes.studio.draggedAt). `picture`: what the picture would have with them as they are.
+ */
+function pictureFloor(win: number, picture: number, at: number | undefined) {
+  if (at == null) return Math.max(PICTURE_MIN, PICTURE_FLOOR * win);
+  if (win >= at - 0.5) return PICTURE_MIN;
+  // On a shorter window the chrome around the column is as tall as before: the picture had what it has now and the difference.
+  return Math.max(PICTURE_MIN, Math.min(PICTURE_FLOOR, (picture + at - win) / at) * win);
+}
 /** A row dock dragged narrower than its own CSS minimum stops here. */
 const DOCK_MIN = 160;
 
@@ -53,10 +65,11 @@ const DOCK_MIN = 160;
  * or opened a dock into it yet) and the row at its least height beside the Edit band (at its least, or the
  * height it was dragged to) would leave the picture under 40% of the window, the row is folded to its docks'
  * headers instead; between 40% and 45% the row is open and the picture takes what is left. A dragged one
- * keeps its height until the picture would go under 160 px, then gives way (down to its least height). When
- * even the least heights don't fit, the picture takes what is left (and .under keeps it 160 px or more).
+ * keeps its height until the picture would go under its floor (pictureFloor: 160 px on the window it was
+ * dragged on, `at`), then gives way (down to its least height). When even the least heights don't fit, the
+ * picture takes what is left (and .under keeps it 160 px or more).
  */
-export function underHeights(win: number, avail: number, band: number | null | undefined, row: number | null | undefined, fold = false) {
+export function underHeights(win: number, avail: number, band: number | null | undefined, row: number | null | undefined, fold = false, at?: number) {
   const target = Math.max(PICTURE_MIN, PICTURE_SHARE * win);
   const h: { band?: number; row?: number; folded?: boolean } = {};
   if (typeof band === "number") h.band = Math.max(BAND.min, Math.min(BAND.max, band));
@@ -71,7 +84,8 @@ export function underHeights(win: number, avail: number, band: number | null | u
   const weight = auto.reduce((a, p) => a + p.def, 0);
   for (const p of auto) h[p.key] = Math.max(p.min, Math.min(p.def, (room * p.def) / weight));
   // Dragged heights give way, in step, before the picture goes under its floor.
-  const over = PICTURE_MIN - (avail - (h.band ?? 0) - (h.row ?? 0));
+  const picture = avail - (h.band ?? 0) - (h.row ?? 0);
+  const over = pictureFloor(win, picture, at) - picture;
   const give = [typeof band === "number" ? { key: "band" as const, least: BAND.min } : null, typeof row === "number" ? { key: "row" as const, least: Math.min(ROW.min, h.row!) } : null].filter((p) => !!p);
   const slack = give.reduce((a, p) => a + (h[p.key]! - p.least), 0);
   if (over > 0 && slack > 0) for (const p of give) h[p.key]! -= (Math.min(over, slack) * (h[p.key]! - p.least)) / slack;
@@ -199,7 +213,7 @@ export default function Studio() {
   });
   createEffect(on([askRelease, () => review.open, bandSized, rowShown, () => isOpen("edit"), maxed], () => queueMicrotask(measure), { defer: true }));
   const heights = createMemo(() =>
-    underHeights(space().win, space().avail, bandSized() ? paneSize("studio", "edit") ?? null : undefined, rowShown() ? paneSize("studio", "row") ?? null : undefined, !ui.rowOpened),
+    underHeights(space().win, space().avail, bandSized() ? paneSize("studio", "edit") ?? null : undefined, rowShown() ? paneSize("studio", "row") ?? null : undefined, !ui.rowOpened, paneSize("studio", "draggedAt")),
   );
 
   /* The bars up and down the player column. The picture (or a review area in its place) fills what the
@@ -209,7 +223,25 @@ export default function Studio() {
      The Edit band's bar, dragged down with the band at its least, moves the band down whole: the picture
      takes the room from the row (0.9.1: 0.9.0's bar there couldn't move either way). */
   const picture: Side = { el: () => col?.firstElementChild, min: PICTURE_MIN };
-  const bandSide: Side = { el: () => band, set: (h) => setPane("studio", "edit", h), min: BAND.min, max: BAND.max };
+  /**
+   * A drag sizes the band and the row for this window: here and on taller ones they keep the picture they leave
+   * it (pictureFloor). Dragged heights that gave way are kept as they are first, so nothing jumps as the floor drops.
+   */
+  const draggedHere = () => {
+    if (paneSize("studio", "draggedAt") === window.innerHeight) return;
+    if (bandSized() && band && paneSize("studio", "edit") != null) setPane("studio", "edit", band.getBoundingClientRect().height);
+    if (rowShown() && row && paneSize("studio", "row") != null) setPane("studio", "row", row.getBoundingClientRect().height);
+    setPane("studio", "draggedAt", window.innerHeight);
+  };
+  const bandSide: Side = {
+    el: () => band,
+    set: (h) => {
+      draggedHere();
+      setPane("studio", "edit", h);
+    },
+    min: BAND.min,
+    max: BAND.max,
+  };
   /** The row folded by first run (not by the user): the other bars' drags leave it be, so it opens where it fits. */
   const firstRunFold = () => !!heights().folded;
   const rowSide: Side = {
@@ -219,6 +251,7 @@ export default function Studio() {
       if (firstRunFold() && h <= ROW_FOLDED + 0.5) return;
       // A drag that changes the row is the user's choice: first run's folding is over.
       if (Math.abs(h - (paneSize("studio", "row") ?? -1)) > 0.5) setUi("rowOpened", true);
+      draggedHere();
       setPane("studio", "row", h);
     },
     // A drag takes the row down to its docks' headers, as ui.ts ROW_FOLDED says (0.9.0's bar stopped at 150 px,

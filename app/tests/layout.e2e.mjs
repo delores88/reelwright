@@ -10,8 +10,10 @@
 //   45% of the window's height (the Edit band and the row take less than their defaults to leave it that),
 //   or at least 40% beside the band and the row at their least; the row starts folded to its docks' headers
 //   only when it would leave the picture under 40% (and a 0.8.1 user's default heights count as first run);
-//   a height the user dragged gives way on a smaller window before the picture goes under its least, 160 px
-//   (0.9.1: 30% of the window in 0.9.0, which kept the panels under it from showing what they hold);
+//   a height the user dragged keeps the picture it left on that window and taller ones, at least 160 px, and
+//   on a smaller one gives way to keep the picture the same share, at most 30% (0.9.1: 0.9.0 stopped every
+//   drag at 30%, which kept the panels under it from showing what they hold; heights saved before 0.9.1 keep
+//   0.9.0's 30%, and a drag takes the picture down to 160 px);
 // - a row the user opened, dragged or opened a dock into stays that way after a reload and on another
 //   window size, and drags on the other bars don't keep first run's folded row folded;
 // - on the smallest window the Library's docks give way to the Director's and the films' least widths.
@@ -398,14 +400,25 @@ for (const theme of THEMES) {
       });
       await up.context.close();
     }
-    // A height dragged on a bigger window: kept where it fits, giving way before the picture goes under 160 px.
+    // A height dragged before 0.9.1 (no window height saved with it): kept where it fits, giving way before the picture goes under 30%, as in 0.9.0.
     const dragged = { view: "studio", mode: "auto", open: { auto: ["director", "edit"], manual: MANUAL }, editHeight: 560, panes: { studio: { edit: 560 } } };
+    {
+      const { page, context } = await open(theme, { ...dragged, panes: { studio: { edit: 560, draggedAt: win.height } } }, win, { nav: true });
+      await check(`${theme} ${at}: an Edit band dragged to 560 px on this window is kept until the picture is at its least (160 px)`, async () => {
+        const s = await picture(page);
+        const said = `picture ${Math.round(s.picture)} px (${pct(s.picture, s.win)}), Edit band ${Math.round(s.band)}`;
+        assert(s.picture >= PICTURE_MIN - TOL, said);
+        if (s.picture + s.band - 560 >= PICTURE_MIN) assert(near(s.band, 560), `${said}: the band had room for its 560 px`);
+        return said;
+      });
+      await context.close();
+    }
     const { page, context } = await open(theme, dragged, win, { nav: true });
-    await check(`${theme} ${at}: an Edit band dragged to 560 px is kept, or gives way before the picture goes under 160 px`, async () => {
+    await check(`${theme} ${at}: an Edit band dragged to 560 px before 0.9.1 is kept, or gives way before the picture goes under 30%`, async () => {
       const s = await picture(page);
       const said = `picture ${Math.round(s.picture)} px (${pct(s.picture, s.win)}), Edit band ${Math.round(s.band)}`;
-      assert(s.picture >= PICTURE_MIN - TOL, said);
-      if (s.picture + s.band - 560 >= PICTURE_MIN) assert(near(s.band, 560), `${said}: the band had room for its 560 px`);
+      assert(s.picture >= 0.295 * s.win - TOL, said);
+      if (s.picture + s.band - 560 >= 0.3 * s.win) assert(near(s.band, 560), `${said}: the band had room for its 560 px`);
       return said;
     });
     if (win.height === 864)
@@ -536,13 +549,17 @@ for (const theme of THEMES) {
 
   /* ------------------------------------------------------------ the Edit view's bars, small window */
   {
-    // The Edit band was dragged to 560 px on a bigger window: here it gave way, and the picture has its least, 160 px.
+    // The Edit band was dragged to 560 px on a bigger window before 0.9.1: here it gave way, and the picture has
+    // 30% (0.9.0's least). 0.9.1: a drag on its bar takes the picture on down to 160 px, and stops there.
     const state = { view: "studio", mode: "auto", open: { auto: ["director", "edit"], manual: MANUAL }, editHeight: 560, panes: { studio: { edit: 560 } } };
     const { page, context } = await open(theme, state, { width: 1536, height: 864 }, { nav: true });
     let found = await tag(page);
     await check(`${theme}: on a small window with the picture at its least, the drags stay exact`, async () => {
-      const notes = [`picture ${r1(sizeOf(found, await sizes(page), "picture"))}`];
-      notes.push(await moves(page, found, "edit", -40, {}, { moved: 0, held: "start" }));
+      const p0 = sizeOf(found, await sizes(page), "picture");
+      const notes = [`picture ${r1(p0)}`];
+      const room = p0 - PICTURE_MIN;
+      assert(room > 40, `the picture has only ${r1(room)} px over its least height to start with`);
+      notes.push(await moves(page, found, "edit", -Math.ceil(room) - 40, { band: room, picture: -room }, { moved: -room, held: "start" }));
       notes.push(await moves(page, found, "edit", 40, { band: -40, picture: 40 }));
       notes.push(await moves(page, found, "picture", -20, { band: 20, picture: -20 }));
       const before = await sizes(page);
