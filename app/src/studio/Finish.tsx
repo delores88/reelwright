@@ -18,7 +18,7 @@ import { finishKept, finishTrouble, type FinishPart } from "../state/finishfile"
 import { FirstPassFinish } from "./FirstPass";
 import { finishFileOf } from "../engine/finishfile";
 import { I } from "../ui/icons";
-import { dpr, outlinePath, waveAmps } from "./edit/media";
+import { dpr, waveLines } from "./edit/media";
 
 const mmss = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 
@@ -293,38 +293,42 @@ export function SessionMixer() {
 }
 
 /**
- * The time strip's waveform for a clip: a thin outline, one column a device pixel, softer than the
- * Edit dock's, lit up to the playhead (0.8.2: it was 160 thick bars near full height), with In/Out
- * shading.
+ * The time strip's waveform for a clip: thin vertical lines like the Edit dock's, one device pixel
+ * wide with a device pixel between them, mirrored about the strip's middle, full scale 45% of the
+ * strip above and below, on the dB scale; lit in the accent colour up to the playhead, with In/Out
+ * shading. 0.8.2 drew an outline with linear height, so normal sound looked flat; 0.8.1 drew 160
+ * thick bars.
  */
 export function ClipStrip(props: { pct: (t: number) => string }) {
   let box: SVGSVGElement | undefined;
   const [width, setWidth] = createSignal(0);
   onMount(() => {
     if (!box) return;
-    const seen = new ResizeObserver(() => setWidth(box?.clientWidth ?? 0));
+    const seen = new ResizeObserver(() => setWidth(box?.getBoundingClientRect().width ?? 0));
     seen.observe(box);
     onCleanup(() => seen.disconnect());
   });
   const shape = createMemo(() => {
     const l = fin.levels;
     if (!l.length || !width()) return null;
-    const wave = waveAmps(l, 0, l.length * 0.05, Math.min(6000, Math.max(8, Math.round(width() * dpr()))), 0);
-    return { d: outlinePath(wave, 50, 33), n: wave.n };
+    const k = dpr();
+    const n = Math.max(1, Math.floor((width() * k) / 2));
+    // A unit across is a device pixel: the svg is width() * k units wide.
+    return { d: waveLines(l, 0, l.length * 0.05, n, 0, n, 0, 50, 45), n, w: width() * k, k };
   });
   const played = () => (film.total ? Math.max(0, Math.min(1, film.playhead / film.total)) : 0);
   const lit = createUniqueId();
   return (
     <>
-      <svg ref={box} class="fwave" viewBox={`0 0 ${shape()?.n ?? 1} 100`} preserveAspectRatio="none" aria-hidden="true">
+      <svg ref={box} class="fwave" viewBox={`0 0 ${shape()?.w ?? 1} 100`} preserveAspectRatio="none" aria-hidden="true">
         <Show when={shape()}>
           {(s) => (
             <>
               <clipPath id={lit}>
-                <rect x="0" y="0" width={(played() * s().n).toFixed(1)} height="100" />
+                <rect x="0" y="0" width={Math.round(played() * s().n) * 2} height="100" />
               </clipPath>
-              <path d={s().d} vector-effect="non-scaling-stroke" style={{ "stroke-width": `${1 / dpr()}px` }} />
-              <path class="on" d={s().d} clip-path={`url(#${lit})`} vector-effect="non-scaling-stroke" style={{ "stroke-width": `${1 / dpr()}px` }} />
+              <path d={s().d} vector-effect="non-scaling-stroke" style={{ "stroke-width": `${1 / s().k}px` }} />
+              <path class="on" d={s().d} clip-path={`url(#${lit})`} vector-effect="non-scaling-stroke" style={{ "stroke-width": `${1 / s().k}px` }} />
             </>
           )}
         </Show>
