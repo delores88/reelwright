@@ -28,9 +28,10 @@
 //   upright), dropped on the bin, put in a new edit from the assets and previewed: the preview's
 //   frame in the middle of the clip must be upright and pillarboxed;
 // - a 120-clip edit (6 frames each, with linked sound, cut from the two clips) written to
-//   edit/timeline.json from outside, as the chat writes it; the watcher reloads it, then Render >
-//   H.264 at 1920x1080 (the Preview is capped at 960 wide). Every ffmpeg the app starts is watched
-//   for its peak working set: it must stay under 3 GB, and the render must have the edit's frames.
+//   edit/timeline.json from outside, as the chat writes it; the watcher reloads it, then Export
+//   video > H.264 at 1920x1080 (the Preview is capped at 960 wide). Every ffmpeg the app starts is
+//   watched for its peak working set: it must stay under 3 GB, and the render must have the edit's
+//   frames.
 //   The time and the peak are reported either way.
 // The script stops at its first failure, so to see the second one fail too, run again with
 // --skip phone.
@@ -644,10 +645,13 @@ await step("Preview: render the edit and play it in the player", async () => {
   await page.waitForFunction(() => ![...document.querySelectorAll(".edhb button")].some((b) => /Rendering/.test(b.textContent ?? "")), null, { timeout: REAL ? 300000 : 15000 });
   const said = await note();
   assert(!/could not/i.test(said), `the dock says: ${said}`);
-  // The dock plays the render as soon as it is ready: a video that is playing and moving on.
+  // The dock plays the render as soon as it is ready: the player's video (the one in its stage) playing
+  // and moving on. Only that one: another video may be playing on purpose, such as the Recorder's muted
+  // camera preview that realtest090 leaves open, and the first playing video in the page was that
+  // camera until the player started, then the player: its time "went back" by the camera's age.
   const playing = () => page.evaluate(() => {
-    const v = [...document.querySelectorAll("video")].find((x) => !x.paused && x.readyState >= 2);
-    if (!v) return null;
+    const v = document.querySelector(".stage video");
+    if (!v || v.paused || v.readyState < 2) return null;
     // Where it is on screen: the stage's height, the video's box, and what sits at its centre.
     const st = v.closest(".stage")?.getBoundingClientRect();
     const r = v.getBoundingClientRect();
@@ -712,7 +716,8 @@ await step("export OTIO, FCPXML, Premiere XML and EDL to out/", async () => {
     ["XML for Premiere Pro", "xml", (s) => /<xmeml\b/.test(s)],
     ["EDL (CMX 3600", "edl", (s) => /^TITLE:/m.test(s)],
   ]) {
-    await editAction("Export", "Export…");
+    // 0.9.0: Export became Send to another editor (Export video is the video file's sheet).
+    await editAction("Send to another editor", "Send to another editor…");
     await page.locator(".pop >> text=" + label).first().click();
     await page.waitForFunction((x) => new RegExp(`Exported to .+\\.${x}\\b`).test(document.querySelector(".ednote")?.textContent ?? ""), ext, { timeout: 30000 }).catch(async () => {
       throw new Error(`no "Exported to …${ext}" note; the dock says: ${await note()}`);
@@ -886,7 +891,8 @@ await step(`a ${LONG.clips}-clip edit written by the chat renders at 1080p with 
   await page.waitForSelector('[data-item^="long-"]', { timeout: 15000 }).catch(() => {
     throw new Error("the Edit dock did not reload the edit the chat wrote");
   });
-  // Render > H.264 at the edit's 1920x1080, with every ffmpeg under the app watched.
+  // Export video > H.264 at the edit's 1920x1080, with every ffmpeg under the app watched. (0.9.0: the
+  // Render menu became Export video, a sheet: the format, then Start.)
   const watch = watchMemory({ root, name: "ffmpeg", everyMs: 250 });
   let mem = null;
   let seconds = 0;
@@ -894,8 +900,10 @@ await step(`a ${LONG.clips}-clip edit written by the chat renders at 1080p with 
   try {
     await watch.ready;
     const r0 = Date.now();
-    await editAction("Render", "Render…");
-    await page.locator(".pop >> text=H.264 (MP4)").first().click();
+    await editAction("Export video", "Export video…");
+    await page.locator(".dlg [data-export-form]").waitFor({ timeout: 10000 });
+    await page.locator('.dlg [data-format="h264"]').click();
+    await page.locator(".dlg [data-export-start]").click();
     await page.waitForFunction(() => /Rendered to .+\.|could not/i.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: 1800000, polling: 500 });
     seconds = (Date.now() - r0) / 1000;
     said = await note();

@@ -19,7 +19,11 @@
 //   - the Scopes dock (0.9.0) shows the waveform, vectorscope (with its six target marks) and RGB
 //     parade side by side, each read at the size its pane shows it in device pixels, then the
 //     histogram the dock draws from the frame's levels (luma filled, red, green and blue);
-//   - pick the dropped LUT: the saved file is the original with red and blue swapped;
+//   - back on that clip, Look still shows the wheel (0.9.0 keeps a clip's settings in its file after
+//     Save, docs/SETTINGS.md "A clip in Finish"): pushed as far, pinned, its group marked changed,
+//     the note not "The original look", the player previewing it; Reset look takes it all off,
+//     then pick the dropped LUT: Save sends the LUT alone and the saved file is the original with
+//     red and blue swapped;
 //   - Stabilize 100% on the shaky clip: the saved file moves less from frame to frame;
 //   - Speed 2x: the saved file is half as long and its tone is still 440 Hz;
 //   - the privacy blur, frame by frame: a Blur box set with From here and To here (Start / End at
@@ -32,12 +36,12 @@
 //     either side;
 //   - Voice in the Audio mixer sets its values; saved, the sound is at -16 LUFS;
 // then import an edit whose tracks are named Dialogue and Music (an OTIO file the script writes in
-// the film's folder, picked from the Edit dock's Import menu), and export its stems from the Audio
-// mixer: out/stems/dialogue.wav carries the talk clip's 300 Hz, music.wav the 523 Hz, each the
-// edit's length. Then three steps on the Edit timeline:
+// the film's folder, picked from the Edit dock's "Open from another editor" menu), and export its
+// stems from the Audio mixer: out/stems/dialogue.wav carries the talk clip's 300 Hz, music.wav the
+// 523 Hz, each the edit's length. Then three steps on the Edit timeline:
 //   - a clip on the edit, picked there, gets the dropped LUT in Look, Stabilize 100% in Look's Fix
-//     group and Clean up 100% in the Audio mixer's Voice group; Render > H.264 (MP4) makes a file
-//     with all three (the colors swapped, less motion, the noise floor further under the sound).
+//     group and Clean up 100% in the Audio mixer's Voice group; Export video > H.264 (MP4) > Start
+//     makes a file with all three (the colors swapped, less motion, the noise floor further under the sound).
 //     The clip (rt080-fx.mp4: a still picture seen by a jumping camera, blue turned down, a tone
 //     over steady noise) is put on the edit the way the film's chat writes edit/timeline.json; the
 //     tools are used with real clicks and keys while the player shows the edit's preview, and the
@@ -306,11 +310,26 @@ async function menuHas(name, item) {
   await page.keyboard.press("Escape");
   return has;
 }
-/** Opens a dock from the Docks menu unless it is already showing (the menu item toggles it). */
+/**
+ * Opens a dock from the Panels menu unless it is already showing (the menu item toggles it). A dock in
+ * the row under the player when that row is folded to its panels' names (0.9.0's first run, on a window
+ * too short for the Edit band and the row, Studio.tsx underHeights) shows nothing but its name: a click
+ * on the name opens the row, as the row's tooltip says.
+ */
 async function dock(label, shown) {
-  if (await page.locator(shown).count()) return;
-  await menu("Panels", label);
-  await page.waitForSelector(shown, { timeout: 10000 });
+  if (!(await page.locator(shown).count())) {
+    await menu("Panels", label);
+    await page.waitForSelector(shown, { timeout: 10000 });
+  }
+  const folded = await page.evaluate((sel) => {
+    const d = document.querySelector(sel)?.closest("[data-dock]");
+    return d?.parentElement?.matches(".dockrow.folded") ? d.getAttribute("data-dock") : null;
+  }, shown);
+  if (!folded) return;
+  await page.locator(`.dockrow.folded > [data-dock="${folded}"] > .dh > span`).first().click();
+  await page.waitForFunction(() => !document.querySelector(".dockrow.folded"), null, { timeout: 5000 }).catch(() => {
+    throw new Error(`the row of panels under the player is folded to their names, and a click on ${label}'s name does not open it`);
+  });
 }
 /** The studio view: 0.7.0's switcher if this build has it, else Ctrl+1. */
 async function toStudio() {
@@ -514,9 +533,11 @@ function writeEdit(tl) {
   fs.renameSync(`${file}.realtest`, file);
 }
 /**
- * One of the Edit dock's header actions, by its own button or, in a narrow dock (the app's first window,
- * 1200x660, beside the Director), by its row in More: below 568 px of dock Render, Export, Import and New
- * fold into More, below 360 px Preview too. As in realtest070.
+ * One of the Edit dock's header actions (0.9.0: Preview, Export video, Send to another editor, Open from
+ * another editor, New), by its own button or, in a narrow dock (the app's first window, 1200x660, beside
+ * the Director), by its row in More (app/src/styles/edit.css, Edit.tsx foldToFit): below 760 px of dock
+ * Send to, Open from and New fold into More ("New edit…"), below 540 px Export video too, below 360 px
+ * Preview too.
  */
 async function editAction(name, row) {
   const own = page.locator(".edhb button", { hasText: new RegExp(`^\\s*${name}`) }).first();
@@ -569,15 +590,34 @@ async function previewRender() {
   assert(made.length, `no preview render in ${dir}`);
   return made.map((f) => path.join(dir, f)).sort((x, y) => fs.statSync(y).mtimeMs - fs.statSync(x).mtimeMs)[0];
 }
-/** Render > H.264 (MP4) in the Edit dock; waits for the note and returns the file, film-relative, and the time it took. */
+/**
+ * Export video in the Edit dock's header (0.9.0's sheet, as Ctrl+E opens it): the edit, H.264 (MP4),
+ * Start; waits for the dock's note and returns the file, film-relative, and the time it took. The
+ * sheet's "Use the graphics card" is the user's, left as it is.
+ */
 async function renderH264(timeout = 1800000) {
   const t0 = Date.now();
-  await editAction("Render", "Render…");
-  await page.locator(".pop >> text=H.264 (MP4)").first().click();
+  await editAction("Export video", "Export video…");
+  const sheet = page.locator('.dlg[aria-label="Export video"]');
+  await sheet.waitFor({ timeout: 10000 });
+  // The sheet reads the film's edit as it opens.
+  await page
+    .waitForFunction(() => document.querySelector('.dlg[aria-label="Export video"] [data-export-what]')?.getAttribute("data-export-what") !== "reading", null, { timeout: 15000 })
+    .catch(() => {});
+  const what = await sheet.locator("[data-export-what]").getAttribute("data-export-what");
+  assert(what === "edit", `the Export video sheet exports ${what === "film" ? "the film from its script" : `"${what}"`}, not the edit on the Edit timeline`);
+  await sheet.locator('label[data-format="h264"]').click();
+  assert(await sheet.locator('label[data-format="h264"] input').isChecked(), "H.264 (MP4) is not picked in the Export video sheet after a click on it");
+  const start = sheet.locator("[data-export-start]");
+  if (!(await start.isEnabled())) throw new Error(`Export video's Start is greyed out: ${((await sheet.locator(".xwhy").textContent().catch(() => "")) ?? "").trim() || "it says nothing"}`);
+  await start.click();
+  await sheet.waitFor({ state: "detached", timeout: 5000 }).catch(() => {
+    throw new Error("the Export video sheet stays open after Start");
+  });
   await page.waitForFunction(() => /Rendered to .+\.|could not/i.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: REAL ? timeout : 20000, polling: 500 });
   const said = await edNote();
   const rel = said.match(/Rendered to (.+?\.mp4)\./)?.[1];
-  assert(rel, `Render > H.264: the dock says ${said}`);
+  assert(rel, `Export video > H.264: the dock says ${said}`);
   return { rel, seconds: (Date.now() - t0) / 1000, said };
 }
 /** The installed app's process (its ffmpeg runs under it): --app-pid, else the one reelwright process. */
@@ -668,8 +708,22 @@ const editTakes = (sel, part, id) =>
     });
 /** A dock's slider by its label. */
 const sliderIn = (sel, label) => page.locator(`${sel} label.fsl`).filter({ has: page.locator(".fsl-l", { hasText: new RegExp(`^${label}$`) }) }).first();
-/** What a dock's slider shows beside it ("+0.40 EV", "50%"). */
-const shownValue = async (sel, label) => ((await sliderIn(sel, label).locator(".fsl-v").textContent().catch(() => null)) ?? "nothing").trim();
+/**
+ * What a dock's slider shows beside it ("+0.40 EV", "50%"): its value, without the mark in front of it
+ * (0.9.0: a pin, or "AI" on a value the AI set, Pin.tsx DockPin).
+ */
+const shownValue = async (sel, label) =>
+  ((await sliderIn(sel, label)
+    .locator(".fsl-v")
+    .evaluate((v) => [...v.childNodes].filter((n) => !(n.nodeType === 1 && n.matches("button"))).map((n) => n.textContent).join(""))
+    .catch(() => null)) ?? "nothing").trim();
+/** In the page: whether a dock's slider labelled `label` shows the value `want` (its mark left out, as shownValue). */
+const showsValue = ([sel, label, want]) =>
+  [...document.querySelectorAll(`${sel} label.fsl`)].some(
+    (l) =>
+      l.querySelector(".fsl-l")?.textContent.trim() === label &&
+      [...(l.querySelector(".fsl-v")?.childNodes ?? [])].filter((n) => !(n.nodeType === 1 && n.matches("button"))).map((n) => n.textContent).join("").trim() === want,
+  );
 /** A real click on a slider's track at a fraction of its width, as a person sets it by hand. */
 async function slideTo(label, frac) {
   const input = label.locator('input[type="range"]');
@@ -791,6 +845,8 @@ await step("drop the clips, the music and the .cube LUT on the Assets dock", asy
   return Object.values(MEDIA).map((m) => `${m.asset.file} (${m.asset.kind})`).join(", ");
 });
 
+/** What the Highlights wheel said after the drag (the next steps on that clip find it still set). */
+let pushed = null;
 await step("drag the Highlights color wheel towards blue and save: the saved file's pixels change", async () => {
   await play("look");
   await dock("Look", `${LOOK} [data-pro-look]`);
@@ -807,6 +863,7 @@ await step("drag the Highlights color wheel towards blue and save: the saved fil
   await page.mouse.up();
   const amount = await pad.getAttribute("aria-valuetext");
   assert(amount && parseInt(amount, 10) >= 50, `after the drag the wheel says ${amount}, not pushed`);
+  pushed = amount;
   const filter = await page.evaluate(() => document.querySelector(".stage video, video")?.style.filter ?? "");
   assert(/rw-grade/.test(filter), `the player does not preview the grade (its filter is "${filter}")`);
   const saved = await save(LOOK, "the graded clip");
@@ -897,16 +954,60 @@ await step("the Scopes dock shows the waveform, vectorscope, RGB parade and hist
   return REAL ? `${said}; the dock back on ${was.count} (${was.kinds.slice(0, Number(was.count)).join(", ")})` : controlsOnly(`${said} (the preview draws stand-in scopes in the browser; the app's come from ffmpeg)`);
 });
 
-await step("pick the dropped .cube LUT and save: red and blue are swapped in the saved file", async () => {
+/** What the Look dock shows of the clip's look: the Highlights wheel, the wheels group's mark, the note under the sliders, Reset look, the player's grade. */
+const lookShown = () =>
+  page.evaluate((L) => {
+    const d = document.querySelector(L);
+    const reset = [...(d?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === "Reset look");
+    return {
+      wheel: d?.querySelector('[aria-label="Highlights color"]')?.getAttribute("aria-valuetext") ?? null,
+      marked: !!d?.querySelector('[data-group="wheels"] > summary .pp-set'),
+      note: d?.querySelector(".frow > .faint")?.textContent?.trim() ?? "",
+      reset: reset ? !reset.disabled : null,
+      graded: /rw-grade/.test(document.querySelector(".stage video, video")?.style.filter ?? ""),
+    };
+  }, LOOK);
+await step("back on the graded clip, Look shows the wheel it kept; Reset look, pick the dropped .cube LUT and save: red and blue are swapped in the saved file", async () => {
   await play("look");
   await dock("Look", `${LOOK} [data-pro-look]`);
+  await group("wheels");
+  let kept = "nothing was kept (the wheel step did not run)";
+  if (pushed) {
+    // 0.9.0 keeps a clip's Look in its settings file after Save (docs/SETTINGS.md, "A clip in Finish"),
+    // so the wheel the drag step pushed is still on this clip and goes into its next save: Look has
+    // to show it, not apply it unseen. Read once the clip's file is.
+    await page
+      .waitForFunction(([L, want]) => document.querySelector(`${L} [aria-label="Highlights color"]`)?.getAttribute("aria-valuetext") === want, [LOOK, pushed], { timeout: 10000 })
+      .catch(() => {});
+    const s = await lookShown();
+    assert(s.wheel === pushed, `back on the clip, the Highlights wheel says ${s.wheel}, not the ${pushed} the clip's settings kept`);
+    assert(await pinShows(LOOK, "color.gain"), "back on the clip, the Highlights wheel shows no pin, though it was set by hand");
+    assert(s.marked, 'back on the clip, the Color wheels group has no "Changed" mark, though its wheel is set');
+    assert(s.note && s.note !== "The original look", `back on the clip, Look says "${s.note}" with its wheel set`);
+    assert(s.reset === true, "back on the clip, Reset look is greyed out with the wheel set");
+    assert(s.graded, "back on the clip, the player does not preview the wheel it kept");
+    kept = `back on the clip Look shows the wheel kept at ${s.wheel}, pinned, its group marked, "${s.note}", the player previewing it`;
+  }
+  // As a person does to start from the original before the LUT: Reset look, and every part of the look goes.
+  const reset = page.locator(`${LOOK} button`, { hasText: /^\s*Reset look\s*$/ }).first();
+  if (await reset.isEnabled()) await reset.click();
+  await page
+    .waitForFunction((L) => {
+      const d = document.querySelector(L);
+      return d?.querySelector('[aria-label="Highlights color"]')?.getAttribute("aria-valuetext") === "0%" && d.querySelector(".frow > .faint")?.textContent?.trim() === "The original look";
+    }, LOOK, { timeout: 5000 })
+    .catch(async () => {
+      const s = await lookShown();
+      throw new Error(`after Reset look the Highlights wheel says ${s.wheel} and Look says "${s.note}", not 0% and "The original look"`);
+    });
+  assert(!(await lookShown()).marked, 'after Reset look the Color wheels group is still marked "Changed"');
   const { select, want } = await lutToPick();
   await select.selectOption(want);
   const saved = await save(LOOK, "the clip with the LUT");
-  sentHas(saved, "the LUT", (e) => e.color?.lut === want);
-  if (!REAL) return controlsOnly(`picked ${want}${want.endsWith(MEDIA.lut.name) ? " (the dropped one: the preview lists what was dropped)" : " (the preview's own LUT)"}${saved.edits ? `; Save sent color.lut "${saved.edits.color.lut}"` : ""}; ${previewSave(saved)}`);
+  sentHas(saved, "the LUT alone", (e) => e.color?.lut === want && ["r", "g", "b", "y"].every((k) => (e.color?.gain?.[k] ?? 0) === 0));
+  if (!REAL) return controlsOnly(`${kept}; Reset look took it off; picked ${want}${want.endsWith(MEDIA.lut.name) ? " (the dropped one: the preview lists what was dropped)" : " (the preview's own LUT)"}${saved.edits ? `; Save sent color.lut "${saved.edits.color.lut}", gain ${JSON.stringify(saved.edits.color.gain)}` : ""}; ${previewSave(saved)}`);
   const s = chk.checkSwapped(FFMPEG, inFilm("look"), saved.file);
-  return `${want}; ${saved.rel}: frame 60 is ${s.swapped.toFixed(1)} from the original with red and blue swapped, ${s.same.toFixed(1)} from the original`;
+  return `${kept}; Reset look took it off; ${want}; ${saved.rel}: frame 60 is ${s.swapped.toFixed(1)} from the original with red and blue swapped, ${s.same.toFixed(1)} from the original`;
 });
 
 await step("Stabilize the shaky clip at 100% and save: the saved file moves less from frame to frame", async () => {
@@ -1130,12 +1231,13 @@ await step("import an edit with Dialogue and Music tracks from the Edit dock", a
   };
   fs.writeFileSync(path.join(filmPath, OTIO), JSON.stringify(doc, null, 2));
   await dock("Edit timeline", ".edtl, .edempty");
-  // The Import menu lists the film's timeline files; it reads the folder as it opens.
+  // "Open from another editor" (the empty edit's button, else the header's) lists the film's timeline
+  // files; it reads the folder as it opens.
   let item = null;
   for (let tries = 0; tries < 4 && !item; tries++) {
-    const open = page.locator(".edempty button", { hasText: "Import a timeline" });
+    const open = page.locator(".edempty button", { hasText: "Open from another editor" });
     if (await open.count()) await open.first().click();
-    else await editAction("Import", "Import a timeline…");
+    else await editAction("Open from another editor", "Open from another editor…");
     const entry = page.locator(".pop button, .pop [role=menuitem]", { hasText: OTIO }).first();
     if (await entry.count()) item = entry;
     else {
@@ -1143,7 +1245,7 @@ await step("import an edit with Dialogue and Music tracks from the Edit dock", a
       await page.waitForTimeout(1000);
     }
   }
-  assert(item, `the Edit dock's Import menu does not list ${OTIO}, which is in the film's folder`);
+  assert(item, `the Edit dock's "Open from another editor" menu does not list ${OTIO}, which is in the film's folder`);
   await item.click();
   await page.waitForFunction((f) => (document.querySelector(".ednote")?.textContent ?? "").includes(`Imported ${f}`), OTIO, { timeout: 30000 }).catch(async () => {
     throw new Error(`no "Imported ${OTIO}" note; the dock says: ${(await page.locator(".ednote").first().textContent().catch(() => "")) ?? ""}`);
@@ -1257,7 +1359,7 @@ await step("on the edit: a clip with the dropped LUT, Stabilize 100% and Clean u
   });
   const done = await renderH264();
   const set = `${vid}: LUT ${want}, Stabilize ${stab}; ${snd}: Clean up ${cleanup}; all three in the edit; the preview on screen ${lastStage.box.join("x")} in a ${lastStage.stage} px stage (${lastStage.win} window)`;
-  if (!REAL) return controlsOnly(`${set}; Render > H.264 answered "${done.said}" (the preview's mock renders no file)`);
+  if (!REAL) return controlsOnly(`${set}; Export video > H.264 answered "${done.said}" (the preview's mock renders no file)`);
   const out = path.join(filmPath, done.rel);
   let r;
   try {
@@ -1310,7 +1412,7 @@ await step("the chat writes edit/timeline.json: Contrast (not set by hand) shows
   const t0 = Date.now();
   await chatWrites(vid, { exposure: CHAT.exposure, contrast: CHAT.contrast });
   await page
-    .waitForFunction(([sel, want]) => [...document.querySelectorAll(`${sel} label.fsl`)].some((l) => l.querySelector(".fsl-l")?.textContent.trim() === "Contrast" && l.querySelector(".fsl-v")?.textContent.trim() === want), [LOOK, "+30"], { timeout: 5000 })
+    .waitForFunction(showsValue, [LOOK, "Contrast", "+30"], { timeout: 5000 })
     .catch(async () => {
       throw new Error(`5 s after the chat wrote Contrast 0.3 the Look dock shows Contrast ${await shownValue(LOOK, "Contrast")}`);
     });
@@ -1360,7 +1462,7 @@ await step('"Let the AI set this" on Exposure: the file drops it from the list a
   // The chat writes Exposure again: now it is the AI's to set, so its value stays.
   await chatWrites(vid, { exposure: CHAT.again });
   await page
-    .waitForFunction(([sel, want]) => [...document.querySelectorAll(`${sel} label.fsl`)].some((l) => l.querySelector(".fsl-l")?.textContent.trim() === "Exposure" && l.querySelector(".fsl-v")?.textContent.trim() === want), [LOOK, "+0.25 EV"], { timeout: 5000 })
+    .waitForFunction(showsValue, [LOOK, "Exposure", "+0.25 EV"], { timeout: 5000 })
     .catch(async () => {
       throw new Error(`5 s after the chat wrote Exposure ${CHAT.again} the Look dock shows ${await shownValue(LOOK, "Exposure")}`);
     });
@@ -1640,7 +1742,7 @@ await step(`a ${LONG.clips}-clip edit written by the chat renders at 1080p with 
   await page.waitForSelector('[data-item^="long-"]', { timeout: 15000 }).catch(() => {
     throw new Error("the Edit dock did not reload the edit the chat wrote");
   });
-  // Render > H.264 at the edit's 1920x1080, with every ffmpeg under the app watched.
+  // Export video > H.264 at the edit's 1920x1080, with every ffmpeg under the app watched.
   const watch = watchMemory({ root, name: "ffmpeg", everyMs: 250 });
   let mem = null;
   let done = null;
@@ -1729,7 +1831,7 @@ await step("the privacy blur on the edit: the phone-style clip with a box from i
   const box = boxOf(tl)[0];
   const done = await renderH264();
   const set = `${vid}: the row says ${times}, the live box on at both ends and off a step outside; the edit has it at ${secs(box.start)}-${secs(box.end)} s of the clip`;
-  if (!REAL) return controlsOnly(`${set}; Render > H.264 answered "${done.said}" (the preview's mock renders no file)`);
+  if (!REAL) return controlsOnly(`${set}; Export video > H.264 answered "${done.said}" (the preview's mock renders no file)`);
   const out = path.join(filmPath, done.rel);
   const r = chk.checkBlurFrames(FFMPEG, out, { start: box.start, end: box.end, source: MEDIA.blurPhone.made, toBox: (t) => clip.in + (t - clip.at) * sp });
   return `${set}; ${done.rel} in ${done.seconds.toFixed(1)} s: ${r.on} of ${r.frames} frames on screen while the box is on, all blurred (sd ${r.sdOn.toFixed(1)} at most, sharp ones ${r.sdOff.toFixed(0)}+), ${r.before} blurred just before and ${r.after} just after`;
