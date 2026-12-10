@@ -13,7 +13,7 @@ import { chat, isHarness, waitsForAnswer } from "../state/chat";
 import { film, mmss, sceneAt, seek, selected, setSelected } from "../state/film";
 import { release, setByHand, settings } from "../state/settings";
 import { captionStatus, lookNote } from "../state/film02";
-import { DOCK_NAMES, isCollapsed, moveRowDock, paneSize, ROW_DOCKS, setDock, toggleCollapsed, ui, type DockId } from "../state/ui";
+import { canMax, DOCK_NAMES, isCollapsed, maxDock, moveRowDock, paneSize, ROW_DOCKS, setDock, setMaxDock, toggleCollapsed, ui, type DockId } from "../state/ui";
 import { addScene, moveScenesBy, noteFocus, noteState, removeScenes, saveNote, stopJob, tell } from "../shell/actions";
 import { finishText, jobFor, jobs, lastJobFor, took } from "../state/jobs";
 import { openFilm } from "../state/film";
@@ -32,7 +32,8 @@ import { ScopesDock } from "./Scopes";
 
 let dragging: DockId | null = null;
 
-export function DockFrame(props: { id: DockId; sub?: string; width?: number; grow?: boolean; children: JSX.Element; row?: boolean; head?: JSX.Element }) {
+/** `minWidth`: the least a row dock is dragged to when it isn't one width for all its states (Scopes: by its panes). */
+export function DockFrame(props: { id: DockId; sub?: string; width?: number; minWidth?: number; grow?: boolean; children: JSX.Element; row?: boolean; head?: JSX.Element }) {
   const [over, setOver] = createSignal(false);
   // A row dock dragged to a width by the bars between docks (Studio.tsx) keeps it, and no longer fills the row.
   const set = () => (ROW_DOCKS.includes(props.id) ? paneSize("studio", props.id) : undefined);
@@ -49,8 +50,8 @@ export function DockFrame(props: { id: DockId; sub?: string; width?: number; gro
     >
       <div
         class="surf dock"
-        classList={{ over: over() }}
-        style={{ width: w() ? `${w()}px` : undefined, flex: props.grow && set() == null ? "1 1 0" : undefined }}
+        classList={{ over: over(), maxed: maxDock() === props.id && canMax(props.id) }}
+        style={{ width: w() ? `${w()}px` : undefined, "min-width": props.minWidth ? `${props.minWidth}px` : undefined, flex: props.grow && set() == null ? "1 1 0" : undefined }}
         data-dock={props.id}
         onDragOver={(e) => {
           if (!props.row || !dragging || dragging === props.id) return;
@@ -74,7 +75,10 @@ export function DockFrame(props: { id: DockId; sub?: string; width?: number; gro
             e.dataTransfer?.setData("text/plain", props.id);
           }}
           onDragEnd={() => (dragging = null)}
-          onDblClick={() => toggleCollapsed(props.id)}
+          // A double-click on the header's buttons (Maximize, Restore, close) is theirs: it doesn't fold the dock.
+          onDblClick={(e) => {
+            if (!(e.target as Element).closest("button")) toggleCollapsed(props.id);
+          }}
         >
           <span>{DOCK_NAMES[props.id]}</span>
           <Show when={props.sub}>
@@ -82,6 +86,18 @@ export function DockFrame(props: { id: DockId; sub?: string; width?: number; gro
           </Show>
           <span class="grow" />
           {props.head}
+          {/* 0.9.1: a panel under the player can have the whole player column, to show all it holds. */}
+          <Show when={canMax(props.id) && ui.view === "studio"}>
+            <Show
+              when={maxDock() === props.id}
+              fallback={<IB n="full" class="dmax" title={`Maximize ${DOCK_NAMES[props.id]}: it fills the player area until you restore it (Esc)`} onClick={() => setMaxDock(props.id)} />}
+            >
+              <button type="button" class="tbn sm pl dmax" title={`Put ${DOCK_NAMES[props.id]} back in its place (Esc)`} onClick={() => setMaxDock(null)}>
+                <I n="unfull" s="xs" />
+                Restore
+              </button>
+            </Show>
+          </Show>
           <IB n="x" title={`Close ${DOCK_NAMES[props.id]} (the Panels menu reopens it)`} onClick={() => setDock(props.id, false)} disabled={ui.locked} />
         </div>
         {props.children}

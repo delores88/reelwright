@@ -187,6 +187,22 @@ html.rsz-h, html.rsz-h * { cursor: row-resize !important; user-select: none; }
 .under > .editwrap { flex: 0 1 auto; min-height: 224px; }
 .under > .editwrap:has(> .editband.folded) { min-height: 0; }
 .under > .dockrow { flex: 0 1 auto; min-height: var(--dock-head); }
+/* A panel maximized from its header (0.9.1, Studio.tsx): it fills the player column. The picture, the
+   player bar, the bars and the other panels step aside (hidden, not closed) until Restore or Esc; the
+   Back-in-Auto question stays. Its own width and height in the row are kept for when it goes back. */
+.col.maxed > :not(.under) { display: none !important; }
+.col.maxed > .under { flex: 1 1 auto; overflow: hidden; }
+.col.maxed > .under > :not(.relq):not(:has(> .dock.maxed, > .editband > .dock.maxed)) { display: none !important; }
+.col.maxed > .under > :has(> .dock.maxed, > .editband > .dock.maxed) { flex: 1 1 auto; height: auto !important; min-height: 0 !important; overflow: hidden; }
+.col.maxed .dockrow > :not(.dock.maxed) { display: none !important; }
+.col.maxed .dockrow > .dock.maxed { flex: 1 1 auto !important; width: auto !important; min-width: 0 !important; }
+/* maximized, Scenes' list runs down as many columns as fit, and the Recorder's camera view stops growing
+   with the panel's width (at 40% of the window's height), so what they hold fits on a laptop's screen */
+.col.maxed .dock.maxed[data-dock="scenes"] > .ls { columns: 210px; column-gap: var(--sp-3); }
+.col.maxed .dock.maxed[data-dock="scenes"] > .ls > * { break-inside: avoid; }
+.col.maxed .dock.maxed .capview { width: 100%; max-width: calc(40vh * 16 / 9); margin-inline: auto; }
+.dh .dmax { flex: none; }
+.dh .tbn.dmax { height: var(--ctl-h-compact); padding: 0 var(--sp-2); gap: var(--sp-1); font-size: var(--fs-caption); }
 /* the row folded to its docks' headers (first run on a window too short for it, or dragged there): a click on a header opens it */
 .dockrow.folded .dh { cursor: pointer; }
 .dockrow.folded .dh:hover { background: var(--fill-hover); }
@@ -197,6 +213,14 @@ html.rsz-h, html.rsz-h * { cursor: row-resize !important; user-select: none; }
 .dockrow > .dock[data-dock="mixer"] { min-width: 248px; }
 .dockrow > .dock[data-dock="look"] { min-width: 256px; }
 .dockrow > .dock[data-dock="export"] { min-width: 236px; }
+/* 0.9.1: the narrowest each of these is with none of its content cut off at the side (measured on the
+   preview; 0.9.0 let the bars between docks take them to 160 px, which cut off the Transcript's pause
+   length, the Recorder's sources and the Publish cards). Scopes' follows its panes (Scopes.tsx). */
+.dockrow > .dock[data-dock="assets"] { min-width: 248px; }
+.dockrow > .dock[data-dock="transcript"] { min-width: 248px; }
+.dockrow > .dock[data-dock="recorder"] { min-width: 248px; }
+.dockrow > .dock[data-dock="accounts"] { min-width: 320px; }
+.dockrow > .dock[data-dock="jobs"] { min-width: 256px; }
 .ls { overflow-y: auto; }
 .rw:hover:not(.on):not(.sel) { background: var(--fill-hover); }
 .rw.dim .ell { opacity: .45; }

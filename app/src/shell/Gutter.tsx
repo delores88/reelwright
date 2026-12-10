@@ -7,7 +7,7 @@
 // Library's films first, as they fill whatever is left). When the owner or the panels giving room reach
 // their least or greatest size, the bar stops there and its line dims (.clamp) while the pointer goes
 // on. Where nothing can resize, the gap is drawn plain: no grip, no resize cursor, not a separator (0.9.0).
-import { createSignal, Show } from "solid-js";
+import { createSignal, onMount, Show } from "solid-js";
 
 /** A panel a bar resizes, or one that gives it room. */
 export interface Side {
@@ -18,6 +18,8 @@ export interface Side {
   min?: number;
   /** Greatest size in px. */
   max?: number;
+  /** False: `min` alone is the least, not the panel's CSS min-height too (the row of docks, whose min-height only keeps .under from squeezing it). */
+  css?: boolean;
 }
 
 /** What one press on a bar can do, measured on screen when it starts. */
@@ -39,10 +41,12 @@ export interface Split {
 /**
  * A bar that resizes `owner`. `after` says the owner is right of or under the bar. `givers` are the panels on
  * the bar's other side, in the order they give room when the owner grows; the first one also takes the room
- * when the owner shrinks. `settle` runs before the first change: it puts the panels' sizes on screen into the
- * saved ones, so a window that squeezed them doesn't make the drag jump.
+ * when the owner shrinks. `pushed`: panels past the owner, on its far side, that give way in order once the
+ * owner is at its least, so the bar still follows the pointer (the owner moves whole while they shrink).
+ * `settle` runs before the first change: it puts the panels' sizes on screen into the saved ones, so a window
+ * that squeezed them doesn't make the drag jump.
  */
-export function resizer(dir: "v" | "h", owner: Side, after: boolean, givers: Side[], settle?: () => void): () => Move {
+export function resizer(dir: "v" | "h", owner: Side, after: boolean, givers: Side[], settle?: () => void, pushed: Side[] = []): () => Move {
   return () => {
     const size = (s: Side) => {
       const el = s.el();
@@ -51,6 +55,7 @@ export function resizer(dir: "v" | "h", owner: Side, after: boolean, givers: Sid
       return dir === "v" ? r.width : r.height;
     };
     const least = (s: Side) => {
+      if (s.css === false) return s.min ?? 0;
       const el = s.el();
       const css = el ? parseFloat(getComputedStyle(el)[dir === "v" ? "minWidth" : "minHeight"]) : 0;
       return Math.max(s.min ?? 0, Number.isFinite(css) ? css : 0);
@@ -59,7 +64,10 @@ export function resizer(dir: "v" | "h", owner: Side, after: boolean, givers: Sid
     const gs = givers.filter((g) => g.el()).map((g) => ({ g, at: size(g), min: least(g), max: g.max ?? Infinity }));
     const room = gs.reduce((a, x) => a + Math.max(0, x.at - x.min), 0);
     const grow = Math.max(0, Math.min(o.max - o.at, room));
-    const shrink = gs.length ? Math.max(0, Math.min(o.at - o.min, gs[0].max - gs[0].at)) : 0;
+    const ps = pushed.filter((p) => p.el()).map((p) => ({ p, at: size(p), min: least(p), moved: false }));
+    const own = Math.max(0, o.at - o.min);
+    const push = ps.reduce((a, x) => a + Math.max(0, x.at - x.min), 0);
+    const shrink = gs.length ? Math.max(0, Math.min(own + push, gs[0].max - gs[0].at)) : 0;
     const sign = after ? -1 : 1;
     let settled = false;
     const to = (d: number) => {
@@ -75,7 +83,15 @@ export function resizer(dir: "v" | "h", owner: Side, after: boolean, givers: Sid
         take -= t;
         x.g.set?.(x.at - t + (i === 0 && g < 0 ? -g : 0));
       });
-      owner.set?.(o.at + g);
+      // Past the owner's least, the pushed panels give the rest (each set only once it has moved).
+      let rest = Math.max(0, -g - own);
+      for (const x of ps) {
+        const t = Math.min(rest, Math.max(0, x.at - x.min));
+        rest -= t;
+        if (t > 0 || x.moved) x.p.set?.(x.at - t);
+        x.moved ||= t > 0;
+      }
+      owner.set?.(g < 0 ? Math.max(o.at + g, Math.min(o.at, o.min)) : o.at + g);
       return sign * g;
     };
     return { to, now: o.at, lo: o.at - shrink, hi: o.at + grow };
@@ -99,6 +115,9 @@ export default function Gutter(props: { dir: "v" | "h"; split?: Split | null; ti
     const m = props.split?.begin();
     if (m) setAria({ now: Math.round(m.now), lo: Math.round(m.lo), hi: Math.round(m.hi) });
   };
+  // 0.9.1: measured once laid out and when the pointer comes over it too, not only on focus (0.9.0's bars
+  // said 0, 0 and 0 until focused, which read as bars that couldn't move).
+  onMount(() => requestAnimationFrame(refresh));
 
   const down = (e: PointerEvent) => {
     const split = props.split;
@@ -167,6 +186,9 @@ export default function Gutter(props: { dir: "v" | "h"; split?: Split | null; ti
         data-bar={props.name}
         data-clamp={stop() || undefined}
         onPointerDown={down}
+        onPointerEnter={() => {
+          if (!hot()) refresh();
+        }}
         onKeyDown={key}
         onFocus={refresh}
         onDblClick={() => {

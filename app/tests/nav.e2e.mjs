@@ -1302,7 +1302,7 @@ await check(`a short player shows an empty film's whole first steps: the heading
       return { stage: Math.round(st.height), out: parts.filter((el) => !inside(el)).map((el) => el.textContent.trim()), parts: parts.length, line: !!line?.checkVisibility() && inside(line) };
     });
   // The least window the app allows (960 x 600, tauri.conf.json), the picture's bar dragged up as far as
-  // it goes (30% of the window's height).
+  // it goes (160 px since 0.9.1; 30% of the window's height, 180 px, before).
   const short = await open({ query: "?chats=1&edit=none", theme: THEME, docks: ["director", "edit", "assets"] });
   await short.page.setViewportSize({ width: 960, height: 600 });
   await emptyFilm(short.page, "Short player film");
