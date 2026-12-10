@@ -10,7 +10,9 @@
 // - harness_artifacts: as the app lists the files changed in a film since it first
 //   looked, the files added to the film in this page (and with ?clip=1 the LUT its
 //   chat made, as state/finish.ts shows it); harness_media plays an added video as
-//   the preview's sample clip.
+//   the preview's sample clip (with ?madeurls=1 from an address of its own, as the app
+//   gives each file one, so the player loads it afresh when it takes the place of
+//   another, the edit's preview say).
 // - assets_original: put back or let go an original the page's check deleted or replaced as a
 //   chat would (window.__rwPreview.outsideChange), as rw_core::originals does.
 // ?assets=none starts the sample film with no assets.
@@ -279,7 +281,10 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
   if (cmd === "harness_media") {
     const file = String(args.file ?? "");
     const at = addedAt[String(args.path ?? "")]?.get(file);
-    if (at && kindOf(file) === "video") return { path: "/preview-clip.mp4", modified_ms: at };
+    if (at && kindOf(file) === "video") {
+      const own = new URLSearchParams(location.search).get("madeurls") === "1";
+      return { path: own ? `/preview-clip.mp4?made=${encodeURIComponent(file)}` : "/preview-clip.mp4", modified_ms: at };
+    }
     return undefined;
   }
   if (!["assets_index", "assets_add_staged", "assets_add_pick", "assets_remove", "assets_original", "tray_preferences"].includes(cmd)) return undefined;
