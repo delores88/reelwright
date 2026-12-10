@@ -111,7 +111,7 @@ export function Stage() {
           <div class="frame vid">
             {/* TODO(native-player): interim WebView2 video, inside the player area only. The preview never plays sound. */}
             <WarmFilter />
-            <video ref={(el) => { attachVideo(el); if (el) bindPreview(el); }} src={s().url} preload="auto" playsinline muted={isPreview() || s().kind === "scene"} disablepictureinpicture aria-label="The film" />
+            <video ref={(el) => { attachVideo(el); if (el) bindPreview(el); }} crossorigin="anonymous" src={s().url} preload="auto" playsinline muted={isPreview() || s().kind === "scene"} disablepictureinpicture aria-label="The film" />
             <LayerPreview />
             <Show when={nearNote()}>
               {(n) => (

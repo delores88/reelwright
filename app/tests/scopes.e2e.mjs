@@ -30,10 +30,10 @@ const CLIP = join(here, "fixtures", "preview-clip.mp4");
 if (!existsSync(CLIP)) throw new Error(`${CLIP} is missing; it is committed with this test`);
 const CLIP_BYTES = readFileSync(CLIP);
 /** The preview shows every shot as /preview-clip.mp4: served from the fixture with byte ranges, as the app's own media links are, so the player can seek in it. */
-function serveClip(route) {
+function serveClip(route, _request, extra = {}) {
   const n = CLIP_BYTES.length;
-  const m = /bytes=(d+)-(d*)/.exec(route.request().headers()["range"] ?? "");
-  const head = { "content-type": "video/mp4", "accept-ranges": "bytes" };
+  const m = /bytes=(\d+)-(\d*)/.exec(route.request().headers()["range"] ?? "");
+  const head = { "content-type": "video/mp4", "accept-ranges": "bytes", ...extra };
   if (!m) return route.fulfill({ status: 200, body: CLIP_BYTES, headers: head });
   const a = Number(m[1]);
   const b = m[2] ? Math.min(Number(m[2]), n - 1) : n - 1;
@@ -62,11 +62,11 @@ const errors = [];
 const LAYOUT = (theme) => ({ theme, view: "studio", mode: "manual", onboarded: true, rowHeight: 246, open: { auto: ["director", "look", "scopes"], manual: ["director", "look", "scopes"] } });
 
 /** A page on the preview at `dpr` device pixels per CSS pixel; the scopes' choices cleared on its first load. */
-async function open({ dpr = 1.5, width = 1707, height = 1066, layout = LAYOUT(THEME), fresh = true, query = "?clip=1&chats=1", ready = '[data-dock="look"] [data-pro-look]' } = {}) {
+async function open({ dpr = 1.5, width = 1707, height = 1066, layout = LAYOUT(THEME), fresh = true, query = "?clip=1&chats=1", ready = '[data-dock="look"] [data-pro-look]', clipHeaders = {} } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dpr });
   const page = await context.newPage();
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.route("**/preview-clip.mp4", serveClip);
+  await page.route("**/preview-clip.mp4", (r) => serveClip(r, null, clipHeaders));
   await page.addInitScript(
     ([layout, fresh]) => {
       if (sessionStorage.getItem("rw-test-loaded")) return;
@@ -454,6 +454,96 @@ await check("another film opened: with no clip of its own in the player, the doc
   assert(d.empty && d.panes === 0, `in ${other} the dock shows ${d.panes} blank pane(s) and says "${d.sub}"`);
   await page.screenshot({ path: join(SHOTS, `scopes-${THEME}-other-film.png`) });
   return `"${d.empty}"`;
+});
+
+/* ------------------------------------------------------------ live while playing */
+
+/** What the dock's pictures are now: element, live or not, and scope. */
+const livePictures = (p) => p.evaluate(() => [...document.querySelectorAll('[data-dock="scopes"] [data-scope-picture]')].map((e) => `${e.tagName.toLowerCase()}${e.hasAttribute("data-live") ? " live" : ""} ${e.dataset.scopePicture}`));
+/** The live waveform's trace: how bright it is in all, and how high its weight sits (0 top, 1 bottom). */
+const liveTrace = (p, kind = "waveform") =>
+  p.evaluate((kind) => {
+    const c = document.querySelector(`[data-dock="scopes"] canvas[data-live][data-scope-picture="${kind}"]`);
+    if (!c) return null;
+    const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    let sum = 0;
+    let rows = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = d[i] + d[i + 1] + d[i + 2];
+      sum += v;
+      rows += v * Math.floor(i / 4 / c.width);
+    }
+    return { sum, at: sum ? rows / sum / c.height : 0 };
+  }, kind);
+const headOf = (p) => p.evaluate(() => document.querySelector('[data-dock="scopes"] .dh')?.textContent ?? "");
+const playOn = (p) => p.locator('button.playb[aria-label="Play"]').click();
+const playOff = (p) => p.locator('button.playb[aria-label="Pause"]').click();
+
+await check("while the clip plays the scopes are live: drawn from the player's own frame about four times a second, with its live look, not dimmed and with no ffmpeg read; when it stops ffmpeg's exact read takes over", async () => {
+  const p = await open();
+  await shown(p, ["waveform", "vectorscope"]);
+  const before = (await asked(p)).length;
+  await playOn(p);
+  await p.waitForFunction(() => document.querySelectorAll('[data-dock="scopes"] canvas[data-live]').length === 2, null, { timeout: 5000 });
+  const live = await livePictures(p);
+  const said = await headOf(p);
+  // How often the trace changes: the clip moves every frame, so each read is a new trace.
+  const seen = [];
+  for (let i = 0; i < 20; i++) {
+    seen.push((await liveTrace(p))?.sum);
+    await p.waitForTimeout(100);
+  }
+  const reads = seen.filter((s, i) => i > 0 && s !== seen[i - 1]).length;
+  const dim = await p.evaluate(() => getComputedStyle(document.querySelector('[data-dock="scopes"] .sc-plot')).opacity);
+  // The look as the player shows it: Exposure up lifts the trace.
+  const low = await liveTrace(p);
+  await p.locator('[data-dock="look"] label.fsl', { has: p.locator(".fsl-l", { hasText: /^Exposure$/ }) }).locator("input").evaluate((el) => {
+    el.value = "0.8";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await p.waitForTimeout(800);
+  const high = await liveTrace(p);
+  await dock(p).screenshot({ path: join(SHOTS, `scopes-${THEME}-live.png`) });
+  const during = (await asked(p)).length;
+  await playOff(p);
+  await p.waitForFunction(() => document.querySelectorAll('[data-dock="scopes"] img[data-scope-picture]').length === 2 && !document.querySelector('[data-dock="scopes"] canvas[data-live]'), null, { timeout: 8000 });
+  const after = (await asked(p)).length;
+  const exact = await headOf(p);
+  await p.context().close();
+  assert(live.join(", ") === "canvas live waveform, canvas live vectorscope", `while playing the panes show ${live.join(", ")}`);
+  assert(said.includes("Live: the picture in the player"), `the dock says "${said}"`);
+  assert(dim === "1", `the live pictures are dimmed (${dim})`);
+  assert(reads >= 5 && reads <= 13, `the trace changed ${reads} times in 2 s (about 8 wanted)`);
+  assert(high.at < low.at - 0.02, `Exposure +0.8 didn't lift the trace: its weight sat at ${low.at.toFixed(3)}, then ${high.at.toFixed(3)}`);
+  assert(during === before, `ffmpeg was asked ${during - before} time(s) while playing`);
+  assert(after === during + 1 && exact.includes("The clip in the player, with its look"), `stopped: ${after - during} read(s), "${exact}"`);
+  return `${live.join(", ")}; ${reads} reads in 2 s; Exposure +0.8 lifted the trace's weight ${low.at.toFixed(3)} > ${high.at.toFixed(3)}; no ffmpeg read while playing, one when stopped`;
+});
+
+await check("the player's media from another origin, as the app's own media links are: named back, the scopes are live; naming another page, the player still plays (it asks again without) and the scopes say they update when it stops", async () => {
+  const q = "?clip=1&chats=1&mediaorigin=http://media.test";
+  const run = async (allow) => {
+    const p = await open({ query: q, clipHeaders: { "access-control-allow-origin": allow } });
+    await p.waitForFunction(() => document.querySelector("video")?.readyState >= 2, null, { timeout: 10000 });
+    await playOn(p);
+    await p.waitForTimeout(1500);
+    const got = await p.evaluate(() => {
+      const v = document.querySelector("video");
+      return { src: v.currentSrc, cors: v.getAttribute("crossorigin"), t: v.currentTime, paused: v.paused, live: document.querySelectorAll('[data-dock="scopes"] canvas[data-live]').length };
+    });
+    got.sub = await headOf(p);
+    await p.waitForTimeout(500);
+    got.later = await p.evaluate(() => document.querySelector("video").currentTime);
+    if (allow !== URL0.replace(/\/$/, "")) await dock(p).screenshot({ path: join(SHOTS, `scopes-${THEME}-refused.png`) });
+    await p.context().close();
+    return got;
+  };
+  const named = await run(URL0.replace(/\/$/, ""));
+  const other = await run("http://elsewhere.example");
+  assert(named.src.startsWith("http://media.test/") && named.cors === "anonymous" && named.live === 2 && named.sub.includes("Live"), `named back: ${JSON.stringify(named)}`);
+  assert(other.src.startsWith("http://media.test/") && other.cors === null && !other.paused && other.later > other.t, `naming another page, the player: ${JSON.stringify(other)}`);
+  assert(other.live === 0 && other.sub.includes("Updates when the player stops"), `naming another page, the scopes: ${JSON.stringify(other)}`);
+  return `named: live, ${named.live} panes; another page: played on without CORS (${other.t.toFixed(2)} s, then ${other.later.toFixed(2)} s), "Updates when the player stops"`;
 });
 
 /* ------------------------------------------------------------ on the Edit's preview */
