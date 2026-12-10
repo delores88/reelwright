@@ -22,6 +22,7 @@ import { inClip, onEdit, target } from "../state/clipfx";
 import { BRIGHT_MAX, BRIGHT_MIN, SCOPES, scopesUi, setScopesUi, shownPanes, type Pane, type ScopeKind } from "../state/scopes";
 import { playerVideo, playing, sessionClip } from "./player-state";
 import { readLive, targets as liveTargets, type LiveFrame } from "./live-scopes";
+import { cap } from "./capture-state";
 import { DockFrame } from "./Docks";
 import { I } from "../ui/icons";
 import "../styles/scopes.css";
@@ -82,6 +83,14 @@ const [live, setLive] = createSignal<LiveFrame | null>(null);
 /** The browser won't let the page read the player's frames (media from another origin that
  *  doesn't name it): the scopes wait for the player to stop. */
 const [refused, setRefused] = createSignal(false);
+/**
+ * A camera or screen take is starting or recording (capture-state.ts): live reads stop until Stop.
+ * The take's picture passes through the page's own thread (its gate), so a live read's 40 ms there
+ * held the picture back from the sound: measured in the installed 0.9.1, a camera take 107 to 217 ms
+ * out of sync with the scopes open, 17 and 20 ms with them closed. The camera's preview alone
+ * doesn't count: it writes no file, and it's open as long as the Recorder shows the camera.
+ */
+const recording = () => cap.phase === "starting" || cap.phase === "recording";
 
 export function ScopesDock(props: { width: number }) {
   const width = () => {
@@ -90,7 +99,8 @@ export function ScopesDock(props: { width: number }) {
     const panes = shownPanes();
     return Math.round(2 * EDGE + panes.reduce((sum, p) => sum + paneWidth(p.kind, h), 0) + GAP * (panes.length - 1));
   };
-  const sub = () => (playing() && what() ? (refused() ? "Updates when the player stops" : "Live: the picture in the player") : what());
+  const sub = () =>
+    playing() && what() ? (recording() ? "Paused while recording" : refused() ? "Updates when the player stops" : "Live: the picture in the player") : what();
   const least = () => {
     const n = shownPanes().length || 1;
     return Math.max(DOCK_LEAST, 2 * EDGE + n * PANE_LEAST + GAP * (n - 1));
@@ -257,8 +267,9 @@ function ScopesBody() {
   createEffect(on(() => film.path, () => (setS(null), setNote(null), setLive(null), setRefused(false)), { defer: true }));
   // Live while playing: the player's own frame, four times a second, one read at a time. A read
   // still out when the player stops, or another film opens, goes (it's of the last frame or film).
+  // Not while a take records: the last picture stays, dimmed, and the reads start again at Stop.
   createEffect(() => {
-    if (!playing() || !here()) return;
+    if (!playing() || !here() || recording()) return;
     let reading = false;
     let gone = false;
     // Media the browser won't let the page read isn't asked again until the player shows another.
@@ -269,7 +280,7 @@ function ScopesBody() {
       if (reading || !v || (refusedSrc && v.currentSrc === refusedSrc)) return;
       reading = true;
       const src = v.currentSrc;
-      void readLive(v)
+      void readLive(v, () => !gone)
         .then((got) => {
           if (gone) return;
           if (got === "refused") {
@@ -311,7 +322,7 @@ function ScopesBody() {
       <Show when={here()} fallback={<div class="faint sc-empty">Play a clip, or the edit's preview, to see its scopes.</div>}>
         <div
           class="sc-panes"
-          classList={{ playing: playing() && !live() }}
+          classList={{ playing: playing() && (!live() || recording()) }}
           ref={(el) => {
             panesEl = el;
             ro.observe(el);

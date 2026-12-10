@@ -71,9 +71,11 @@ const vecRgb = new Uint32Array(ROWS * ROWS * 3);
 
 /**
  * Read the player's frame as it shows it: "refused" when the browser won't let the page read it
- * (media from another origin that doesn't name this page), null when there's no frame yet.
+ * (media from another origin that doesn't name this page), null when there's no frame yet, or when
+ * `still` says the read is no longer wanted once the frame is in (a take started recording
+ * meanwhile: the counting below is the page's 40 ms).
  */
-export async function readLive(video: HTMLVideoElement): Promise<LiveFrame | "refused" | null> {
+export async function readLive(video: HTMLVideoElement, still: () => boolean = () => true): Promise<LiveFrame | "refused" | null> {
   const vw = video.videoWidth;
   const vh = video.videoHeight;
   if (video.readyState < 2 || !vw || !vh) return null;
@@ -82,6 +84,10 @@ export async function readLive(video: HTMLVideoElement): Promise<LiveFrame | "re
   try {
     bmp = await createImageBitmap(video, { resizeWidth: LIVE_W, resizeHeight: h, resizeQuality: "low" });
   } catch {
+    return null;
+  }
+  if (!still()) {
+    bmp.close();
     return null;
   }
   const t0 = performance.now();
