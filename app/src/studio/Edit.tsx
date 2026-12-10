@@ -1337,10 +1337,21 @@ function Inspector() {
 function foldToFit(row: HTMLElement) {
   const bar = row.closest<HTMLElement>(".dh");
   if (!bar) return;
+  // scrollWidth is rounded: a control that spills past the bar by under a pixel counts too (0.9.1: the
+  // Maximize button left the close button half a pixel past the edge at some widths).
+  const fits = () => {
+    if (bar.scrollWidth > bar.clientWidth + 1) return false;
+    const edge = Math.min(bar.getBoundingClientRect().right, bar.closest(".dock")?.getBoundingClientRect().right ?? Infinity) + 0.25;
+    for (const b of bar.querySelectorAll("button")) {
+      const r = b.getBoundingClientRect();
+      if (r.width && r.right > edge) return false;
+    }
+    return true;
+  };
   const fit = () => {
     for (let n = 0; n <= 3; n++) {
       row.dataset.fold = String(n);
-      if (bar.scrollWidth <= bar.clientWidth + 1) break;
+      if (fits()) break;
     }
   };
   fit();
