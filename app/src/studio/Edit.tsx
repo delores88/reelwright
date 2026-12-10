@@ -54,7 +54,7 @@ import { ItemPin, KeptNote } from "./Pin";
 import { pickStart } from "./player-state";
 import { FirstPass } from "./FirstPass";
 import { playing, refreshSource, sessionClip, setSessionClip, shuttle, stop, toggle } from "./player-state";
-import { dpr, frameAt, levelsOf, outlinePath, paint, quant, waveAmps } from "./edit/media";
+import { dpr, frameAt, levelsOf, paint, quant, waveLines } from "./edit/media";
 
 /* ------------------------------------------------------------ layout and local state */
 
@@ -888,24 +888,46 @@ function Filmstrip(props: { it: TlClip; x: number; w: number }) {
   );
 }
 
+/** The most waveform lines a clip draws whole; a wider clip draws the part on screen, in steps of WAVE_STEP lines. */
+const WAVE_LINES = 6000;
+const WAVE_STEP = 512;
+
 /**
- * A clip's sound as a thin outline, one column a device pixel (up to 6000 columns; a wider clip's
- * columns are wider), its centre line two thirds down the lane, under the clip's name, full scale
- * about two thirds of the lane (0.8.2: it was bars every 3 px, near full height, in dB).
+ * A clip's sound as thin vertical lines, one device pixel wide with a device pixel between them,
+ * mirrored about a centre line two thirds down the lane, under the clip's name. Heights are on the
+ * dB scale: full scale reaches 31% of the clip above and below the line (narration at about
+ * -11 dBFS about four fifths of that), and the clip's volume raises or lowers it. 0.8.2 drew an
+ * outline with linear height, so normal sound looked flat; 0.8.1 drew 3 px bars.
+ * A clip wider than WAVE_LINES lines (zoomed in on a long one) draws the part on screen and half a
+ * screen either side, so its path stays small; scrolling redraws it only every WAVE_STEP lines.
  */
-function Wave(props: { it: TlClip; w: number }) {
+function Wave(props: { it: TlClip; x: number; w: number }) {
+  const cols = () => Math.max(1, Math.floor((props.w * dpr()) / 2));
+  const part = createMemo<readonly [number, number]>(
+    () => {
+      const n = cols();
+      if (n <= WAVE_LINES) return [0, n];
+      const per = dpr() / 2;
+      const a = (scrollX() - props.x) * per;
+      const b = (scrollX() + viewW() - HEAD - props.x) * per;
+      const m = (b - a) / 2;
+      return [Math.max(0, Math.floor((a - m) / WAVE_STEP) * WAVE_STEP), Math.min(n, Math.ceil((b + m) / WAVE_STEP) * WAVE_STEP)];
+    },
+    [0, 0],
+    { equals: (p, q) => p[0] === q[0] && p[1] === q[1] },
+  );
   const shape = createMemo(() => {
     const lv = levelsOf(ed.path ?? film.path ?? "", props.it.source);
-    if (!lv) return null;
-    const cols = Math.min(6000, Math.max(8, Math.round(props.w * dpr())));
-    const wave = waveAmps(lv, props.it.in, props.it.out, cols, props.it.muted ? -60 : props.it.volume_db);
-    return { d: outlinePath(wave, 66.7, 31), n: wave.n };
+    const [a, b] = part();
+    if (!lv || b <= a) return null;
+    const k = dpr();
+    return { d: waveLines(lv, props.it.in, props.it.out, cols(), a, b, props.it.muted ? -60 : props.it.volume_db, 66.7, 31), left: (a * 2) / k, w: (b - a) * 2, k };
   });
   return (
     <Show when={shape()}>
       {(s) => (
-        <svg class="edwave" viewBox={`0 0 ${s().n} 100`} preserveAspectRatio="none" aria-hidden="true">
-          <path d={s().d} vector-effect="non-scaling-stroke" style={{ "stroke-width": `${1 / dpr()}px` }} />
+        <svg class="edwave" style={{ left: `${s().left}px`, width: `${s().w / s().k}px` }} viewBox={`0 0 ${s().w} 100`} preserveAspectRatio="none" aria-hidden="true">
+          <path d={s().d} vector-effect="non-scaling-stroke" style={{ "stroke-width": `${1 / s().k}px` }} />
         </svg>
       )}
     </Show>
@@ -956,7 +978,7 @@ function ItemView(props: { it: TlItem; track: TlTrack }) {
         <Filmstrip it={props.it as TlClip} x={x()} w={w()} />
       </Show>
       <Show when={props.it.kind === "clip" && props.track.kind === "audio"}>
-        <Wave it={props.it as TlClip} w={w()} />
+        <Wave it={props.it as TlClip} x={x()} w={w()} />
       </Show>
       <span class="edlbl" style={{ "padding-left": `${labelPad()}px` }}>
         <Show when={props.it.kind !== "clip"}>
