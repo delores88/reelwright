@@ -5,6 +5,7 @@
 import { createEffect, createRoot, createSignal, on } from "solid-js";
 import { film } from "../state/film";
 import { lib } from "../state/library";
+import { onMoved } from "../state/moved";
 import { lastLeft } from "../state/places";
 import { closeReview, review } from "../state/review";
 import { openSocials } from "../state/socialsNav";
@@ -58,6 +59,16 @@ function loadRecent(): { path: string; name: string }[] {
 }
 /** The films opened, the one on screen first (Ctrl+Tab, the switcher's Recent films), kept between runs. */
 const [recent, setRecent] = createSignal(loadRecent());
+// A film moved into a project keeps its place among the films used last (state/moved.ts).
+onMoved((moves) => {
+  const next = recent().map((r) => ({ ...r, path: moves.find((m) => m.from === r.path)?.to ?? r.path }));
+  setRecent(next);
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    // not kept this time
+  }
+});
 /** Whether Ctrl is held now (Ctrl+Tab opens the film it stopped on when Ctrl is let go). */
 let ctrlDown = false;
 export const ctrlHeld = () => ctrlDown;

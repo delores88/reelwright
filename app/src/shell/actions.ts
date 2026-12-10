@@ -3,7 +3,7 @@
 // Director's engine tools all reach the same thing (UX section 8).
 import { createSignal } from "solid-js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { inTauri, onStub, studio, type AudioLine, type DirectorTurn, type LibFilm, type LibLocation, type StageId, type Take, type Writer } from "../engine";
+import { inTauri, onStub, studio, type AudioLine, type DirectorTurn, type Gathered, type LibFilm, type LibLocation, type StageId, type Take, type Writer } from "../engine";
 import type { RecycleAsk } from "../engine";
 import { closeFilm, film, openFilm, reloadFilm, sceneAt, seek, selected as selectedScenes, setFilm, setSelected as setSelectedScenes } from "../state/film";
 import { lib, scan, selectedFilms, setLib } from "../state/library";
@@ -23,6 +23,7 @@ import { lineLabel, loadOpinion, nameOf, opinion, otherOf, secondOpinionOn, setO
 import { editHooks } from "../state/edit";
 import { addMedia, mediaHooks } from "../state/media";
 import { placeArea } from "../state/places";
+import { followMoves } from "../state/moved";
 
 /* ------------------------------------------------------------ status line */
 
@@ -798,14 +799,20 @@ export function toggleRecording() {
 
 /** New film: the dialog asks for the name, project and brief (shell/dialogs.tsx). */
 export const [newFilmOpen, setNewFilmOpen] = createSignal(false);
+/** The project New film was asked from (the project panel's +), which the dialog offers first. */
+export const [newFilmIn, setNewFilmIn] = createSignal<string | null>(null);
 export const [reviewSettingsOpen, setReviewSettingsOpen] = createSignal(false);
-export function newFilm() {
+export function newFilm(project: string | null = null) {
+  setNewFilmIn(project);
   setNewFilmOpen(true);
 }
-/** Make the folder with its brief, open it in the Studio, and start making it. */
-export async function createFilm(name: string, project: string | null, brief: string, start: boolean, shape: AspectRatio = "16:9", then?: "media") {
+/**
+ * Make the folder with its brief, open it in the Studio, and start making it. A film is always made in a project
+ * (0.9.2): `project` (an existing one), else the project called `newProject`, made when there is none.
+ */
+export async function createFilm(name: string, project: string | null, brief: string, start: boolean, shape: AspectRatio = "16:9", then?: "media", newProject: string | null = null) {
   try {
-    const made = await studio.newFilm(project, name, brief);
+    const made = await studio.newFilm(project, name, brief, newProject);
     // The shape chosen in New film is the film's own, before anything is made.
     if (shape !== "16:9") await film02.setFormat(made.path, shape).catch((e) => tell(why(e, "The film's shape could not be saved; it is 16:9.")));
     // The dialog closes once the new film is open, its name in the title bar. Closed before, the
@@ -820,16 +827,43 @@ export async function createFilm(name: string, project: string | null, brief: st
       setNewFilmOpen(false);
     }
     setFocusTick((n) => n + 1);
+    const where = projectNameOf(made.project) ?? shortRoot();
     if (start && brief.trim()) await makeFilm(made.path);
     else if (then === "media") {
-      tell(`Made "${made.name}" in ${shortRoot()}. Pick the footage to edit.`);
+      tell(`Made "${made.name}" in ${where}. Pick the footage to edit.`);
       void addMedia({ startEdit: true });
-    } else tell(`Made "${made.name}" in ${shortRoot()}. Add your footage (Ctrl+I), or say in the Director what the film is for.`);
+    } else tell(`Made "${made.name}" in ${where}. Add your footage (Ctrl+I), or say in the Director what the film is for.`);
     return null;
   } catch (e) {
     return why(e, "The film could not be made.");
   }
 }
+const projectNameOf = (id: string | null) => (id ? (lib.data?.projects.find((p) => p.id === id)?.name ?? id) : null);
+
+/**
+ * At start, before the Library is read (0.9.2: every film is in a project): films at the top of the Library, outside
+ * every project, made by an older version or put there in Explorer, are moved into projects by the engine
+ * (library_gather), and what the window keeps by their paths follows them. One that can't be moved stays where it is,
+ * and the notice says which and why.
+ */
+export async function gatherFilms() {
+  let done: Gathered;
+  try {
+    done = await studio.gather();
+  } catch {
+    return;
+  }
+  followMoves(done.moved);
+  const [moved, kept] = [done.moved, done.kept];
+  if (!moved.length && !kept.length) return;
+  const said: string[] = [];
+  if (moved.length === 1) said.push(`Moved "${moved[0].name}" into the project ${moved[0].project}, so every film is in a project.`);
+  else if (moved.length) said.push(`Moved ${moved.length} films into projects named after them (a Short goes with its film), so every film is in a project.`);
+  if (kept.length === 1) said.push(`"${kept[0].name}" stays where it was: ${kept[0].why} It moves into a project at the next start, or now with Library > Move to project.`);
+  else if (kept.length) said.push(`${kept.length} films stay where they were (${kept.map((k) => `"${k.name}"`).join(", ")}): ${kept[0].why} They move into projects at the next start, or now with Library > Move to project.`);
+  tell(said.join(" "), "info", "click");
+}
+
 export async function addExistingFolder() {
   if (!inTauri()) return tell("The Windows folder picker opens here in the app.");
   const project = ui.view === "library" && lib.scope.kind === "project" ? lib.scope.id : null;
@@ -945,22 +979,37 @@ export function renameFilm(f: LibFilm | undefined) {
     },
   });
 }
-/** Move films into a project, or (null) out of any project. Drag onto a project does the same. */
+/**
+ * Move films into a project, or (null) each into a new project named after it: a film is never moved out of every
+ * project (0.9.2). Drag onto a project does the same. What the window keeps by a film's path follows it, and the
+ * film on screen opens again from its new folder.
+ */
 export async function moveFilms(films: LibFilm[], project: string | null) {
-  const todo = films.filter((f) => f.project !== project);
+  const todo = films.filter((f) => (project === null ? f.project !== f.name : f.project !== project));
   if (!todo.length) return;
   if (todo.some((f) => jobFor(f.path))) return tell("A film being made cannot move. Wait for it, or stop it in the Jobs panel.");
+  // The film on screen lets go of its folder first, and opens again from where it went, in the same workspace.
+  const open = todo.find((f) => f.path === film.path);
+  const view = ui.view;
+  const reopen = async (f: LibFilm | null | undefined) => {
+    if (!f) return open && show("library");
+    await openLibFilm(f);
+    if (view !== "studio") show(view);
+  };
   try {
     // The destination is the project row shown, with its own native identity.
     const to = project ? lib.data?.projects.find((p) => p.id === project) : null;
     if (project && !to) throw { kind: "refused", title: "That project is not in the Library", detail: "It was not in the last scan.", fix: "Refresh the Library and try again." };
-    await studio.move(todo.map((f) => ({ selection_id: f.selection_id, path: f.path })), to ? { selection_id: to.selection_id, path: to.path } : null);
+    if (open) letFilmGo();
+    const now = await studio.move(todo.map((f) => ({ selection_id: f.selection_id, path: f.path })), to ? { selection_id: to.selection_id, path: to.path } : null);
+    followMoves(todo.map((f, i) => ({ from: f.path, to: now[i] ?? f.path })));
     const name = project ? lib.data?.projects.find((p) => p.id === project)?.name : null;
-    if (todo.some((f) => f.path === film.path)) closeCurrentFilm();
-    await afterOp(`Moved ${todo.length === 1 ? `"${todo[0].name}"` : `${todo.length} films`} ${name ? `into ${name}` : "out of their project"}.`, "click");
+    await afterOp(`Moved ${todo.length === 1 ? `"${todo[0].name}"` : `${todo.length} films`} ${name ? `into ${name}` : todo.length === 1 ? "into a new project named after it" : "each into a new project named after it"}.`, "click");
+    if (open) await reopen(lib.data?.films.find((f) => f.path === now[todo.indexOf(open)]));
   } catch (e) {
     tell(fail(e, "The films could not be moved."), "info", "click");
     await scan();
+    if (open) await reopen(lib.data?.films.find((f) => f.selection_id === open.selection_id));
   }
 }
 export async function archiveFilms(films: LibFilm[], restore: boolean) {

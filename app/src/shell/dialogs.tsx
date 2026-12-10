@@ -8,6 +8,7 @@ import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store";
 import type { Review, StageId } from "../engine";
 import { FORMATS, type AspectRatio } from "../engine/film02";
+import { film } from "../state/film";
 import { lib } from "../state/library";
 import { bothSignedIn, nameOf, otherOf } from "../state/opinion";
 import { setUi, ui } from "../state/ui";
@@ -25,6 +26,7 @@ import {
   confirm,
   createFilm,
   location,
+  newFilmIn,
   newFilmOpen,
   prompt,
   reviewSettingsOpen,
@@ -71,10 +73,21 @@ export function Modal(props: { title: string; sub?: string; width: number; onClo
 const WAY_KEY = "reelwright.newfilm.way";
 const today = () => `Untitled film ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
 
+/** The Project choice that makes a new project for the film (every film is in a project, 0.9.2). */
+const NEW_PROJECT = "+new";
+
 function NewFilm() {
-  const scoped = lib.scope.kind === "project" ? lib.scope.id : "";
+  // The film goes into the open project: the one the project panel's + was pressed in, the Library's project, or the
+  // open film's. With none of those, into a new project named after the film, which the user can name or change.
+  const live = (lib.data?.projects ?? []).filter((p) => !p.archived);
+  const openFilmProject = film.path ? (lib.data?.films.find((f) => f.path === film.path)?.project ?? null) : null;
+  const scoped = [newFilmIn(), ui.view === "library" && lib.scope.kind === "project" ? lib.scope.id : null, ui.view !== "library" ? openFilmProject : null].find((id) => id && live.some((p) => p.id === id)) ?? NEW_PROJECT;
   const [name, setName] = createSignal(today());
   const [project, setProject] = createSignal<string>(scoped);
+  // The new project's name follows the film's until the user types one.
+  const [ownName, setOwnName] = createSignal<string | null>(null);
+  const newName = () => ownName() ?? name().trim();
+  const folder = () => (project() === NEW_PROJECT ? newName() : project());
   const [brief, setBrief] = createSignal("");
   const [shape, setShape] = createSignal<AspectRatio>("16:9");
   const [error, setError] = createSignal<string | null>(null);
@@ -90,7 +103,8 @@ function NewFilm() {
   };
   const go = async (start: boolean, then?: "media") => {
     setBusy(true);
-    setError(await createFilm(name().trim(), project() || null, way() === "ai" ? brief() : "", start, shape(), then));
+    const fresh = project() === NEW_PROJECT;
+    setError(await createFilm(name().trim(), fresh ? null : project(), way() === "ai" ? brief() : "", start, shape(), then, fresh ? newName() || null : null));
     setBusy(false);
   };
   const who = () => (scriptProvider() === "codex" ? "Codex" : "Claude");
@@ -154,8 +168,8 @@ function NewFilm() {
         <label class="nfl">
           <span>Project</span>
           <select class="nfi" value={project()} onChange={(e) => setProject(e.currentTarget.value)} aria-label="Project">
-            <option value="">No project</option>
-            <For each={(lib.data?.projects ?? []).filter((p) => !p.archived)}>{(p) => <option value={p.id}>{p.name}</option>}</For>
+            <For each={live}>{(p) => <option value={p.id}>{p.name}</option>}</For>
+            <option value={NEW_PROJECT}>New project…</option>
           </select>
         </label>
         <label class="nfl">
@@ -165,6 +179,12 @@ function NewFilm() {
           </select>
         </label>
       </div>
+      <Show when={project() === NEW_PROJECT}>
+        <label class="nfl nfnp">
+          <span>New project's name</span>
+          <input class="nfi" value={newName()} onInput={(e) => setOwnName(e.currentTarget.value)} aria-label="New project's name" spellcheck={false} placeholder="The film's name" />
+        </label>
+      </Show>
       <Show when={way() === "ai"}>
       <label class="nfl">
         <span>Brief: what the film is for, who watches it, and what it should say</span>
@@ -184,13 +204,13 @@ function NewFilm() {
         />
       </label>
       <div class="faint nfh">
-        Saved as brief.md in {shortRoot()}\{project() ? `${project()}\\` : ""}
+        Saved as brief.md in {shortRoot()}\{folder() ? `${folder()}\\` : ""}
         {name().trim() || "…"}. {brief().trim() ? "Ctrl+Enter makes the film." : "Say what the film is for, then Make the film."}
       </div>
       </Show>
       <Show when={way() === "footage"}>
         <div class="faint nfh" data-way-note>
-          Made in {shortRoot()}\{project() ? `${project()}\\` : ""}
+          Made in {shortRoot()}\{folder() ? `${folder()}\\` : ""}
           {name().trim() || "…"}. The picker opens next; you can add more any time with File &gt; Add media (Ctrl+I) or by dropping files on the window.
         </div>
       </Show>

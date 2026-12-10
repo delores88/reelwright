@@ -7,7 +7,8 @@ import { createStore, reconcile } from "solid-js/store";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { inTauri, mediaUrl, studio, type FilmDetails, type LibFilm, type Library } from "../engine";
 
-export type Scope = { kind: "all" } | { kind: "recent" } | { kind: "needs" } | { kind: "archived" } | { kind: "project"; id: string } | { kind: "none" };
+// Every film is in a project (0.9.2): there is no "no project" scope.
+export type Scope = { kind: "all" } | { kind: "recent" } | { kind: "needs" } | { kind: "archived" } | { kind: "project"; id: string };
 export type SortKey = "name" | "project" | "length" | "status" | "edited";
 
 interface LibState {
@@ -151,6 +152,17 @@ export const STATUS_WORD: Record<LibFilm["status"], string> = { writing: "Writin
 export const statusOf = (f: LibFilm) => f.linkedin_posts?.length || f.instagram_posts?.length ? "Published" : (f.review ?? STATUS_WORD[f.status]);
 export const projectOf = (f: LibFilm) => lib.data?.projects.find((p) => p.id === f.project) ?? null;
 export const colorOf = (f: LibFilm) => projectOf(f)?.color ?? null;
+/**
+ * Where a film is: its project's name. Every film is in a project (0.9.2); one outside every project (one the start
+ * couldn't move yet, or one kept elsewhere on the computer) is named by the folder it is in ("In Videos\Reelwright").
+ */
+export const placeOf = (f: LibFilm) => {
+  const p = projectOf(f);
+  if (p) return p.name;
+  if (f.project) return f.project;
+  const parts = f.path.split("\\").slice(0, -1).filter(Boolean);
+  return `In ${parts.length > 2 ? parts.slice(-2).join("\\") : parts.join("\\")}`;
+};
 
 export function visible(scope: Scope = lib.scope): LibFilm[] {
   const d = lib.data;
@@ -169,7 +181,6 @@ export function visible(scope: Scope = lib.scope): LibFilm[] {
     if (s.kind === "recent" && (recent?.length ? !recent.includes(f.path) : now - f.edited_ms > RECENT_MS)) return false;
     if (s.kind === "needs" && !f.needs_you) return false;
     if (s.kind === "project" && f.project !== s.id) return false;
-    if (s.kind === "none" && f.project != null) return false;
     if (found) return found.has(f.path);
     return !q || f.name.toLowerCase().includes(q) || (projectOf(f)?.name.toLowerCase().includes(q) ?? false);
   });
