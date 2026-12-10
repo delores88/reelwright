@@ -644,10 +644,13 @@ await step("Preview: render the edit and play it in the player", async () => {
   await page.waitForFunction(() => ![...document.querySelectorAll(".edhb button")].some((b) => /Rendering/.test(b.textContent ?? "")), null, { timeout: REAL ? 300000 : 15000 });
   const said = await note();
   assert(!/could not/i.test(said), `the dock says: ${said}`);
-  // The dock plays the render as soon as it is ready: a video that is playing and moving on.
+  // The dock plays the render as soon as it is ready: the player's video (the one in its stage) playing
+  // and moving on. Only that one: another video may be playing on purpose, such as the Recorder's muted
+  // camera preview that realtest090 leaves open, and the first playing video in the page was that
+  // camera until the player started, then the player: its time "went back" by the camera's age.
   const playing = () => page.evaluate(() => {
-    const v = [...document.querySelectorAll("video")].find((x) => !x.paused && x.readyState >= 2);
-    if (!v) return null;
+    const v = document.querySelector(".stage video");
+    if (!v || v.paused || v.readyState < 2) return null;
     // Where it is on screen: the stage's height, the video's box, and what sits at its centre.
     const st = v.closest(".stage")?.getBoundingClientRect();
     const r = v.getBoundingClientRect();
