@@ -28,7 +28,7 @@ import { fin } from "../state/finish";
 import { film } from "../state/film";
 import { ed, view } from "../state/edit";
 import * as ops from "../state/editops";
-import { canon, editsOf, onEdit, target } from "../state/clipfx";
+import { canon, editsOf, target } from "../state/clipfx";
 import { sessionClip } from "./player-state";
 
 /** A stem, playing through WebAudio: its element, then what it sounds like in and out of its level. */
@@ -123,7 +123,7 @@ function nowOf(c: StemClip) {
   if (!hit || hit.item.kind !== "clip") return null;
   const clip = hit.item as TlClip;
   const t = target();
-  const e = onEdit() && t.snd?.id === c.id && !t.sndWhy ? fin.edits : editsOf(null, clip);
+  const e = playsEdit() && t.snd?.id === c.id && !t.sndWhy ? fin.edits : editsOf(null, clip);
   return { mute: e.mute || hit.track.muted, gain_db: e.gain_db, fade_in: e.fade_in, fade_out: e.fade_out, loudness: e.loudness, volume_db: clip.volume_db ?? 0, audio: canon(e.audio) };
 }
 /** The clip's settings as the preview was made with them. */
@@ -175,10 +175,15 @@ const shown = () => {
   const c = sessionClip();
   return c && c.film === film.path ? c : null;
 };
+/**
+ * The player plays the open film's edit preview. Said here, not with state/clipfx.ts onEdit():
+ * that one is about what the Look and Mixer act on, which need not be what the player plays.
+ */
+const playsEdit = () => !!shown()?.edit;
 /** The Edit preview in the player has stems, and they're loaded. */
 const editStems = () => {
   const s = stems();
-  return onEdit() && !!s && s.key === previewKey() && s.doc.stems.length > 0 ? s.doc : null;
+  return playsEdit() && !!s && s.key === previewKey() && s.doc.stems.length > 0 ? s.doc : null;
 };
 const previewKey = () => {
   const c = shown();
@@ -187,7 +192,7 @@ const previewKey = () => {
 /** Finish's clip has a level to play: anything but the voice tools. */
 const finishWants = () => {
   const e = fin.edits;
-  return !!shown() && !onEdit() && (e.mute || Math.abs(e.gain_db) > 1e-6 || e.fade_in > 0 || e.fade_out > 0 || e.loudness !== null);
+  return !!shown() && !playsEdit() && (e.mute || Math.abs(e.gain_db) > 1e-6 || e.fade_in > 0 || e.fade_out > 0 || e.loudness !== null);
 };
 const lanesOk = () => laneState().length > 0 && laneState().every((s) => s === "ok");
 
@@ -334,7 +339,7 @@ export function stemsWhy(): "voice" | "unmade" | "leveled" | "target" | null | u
   return differs(n.loudness, m.loudness) ? "target" : null;
 }
 /** Finish's clip plays its level live (else a boost is heard once saved, as before). */
-export const finishLive = () => !onEdit() && !laneState().some((s) => s === "failed") && typeof AudioContext !== "undefined";
+export const finishLive = () => !playsEdit() && !laneState().some((s) => s === "failed") && typeof AudioContext !== "undefined";
 /** Finish's clip plays a loudness target at one level: close to what saving makes of it, not the same. */
 export const finishTarget = () => finishLive() && fin.edits.loudness !== null;
 
