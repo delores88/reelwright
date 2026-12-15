@@ -65,8 +65,8 @@ fn scripted_chat() {
     let step = |action: &str| emit(json!({"event": "activity", "provider": "codex", "tool": "commandExecution", "action": action}));
     emit(json!({"event": "session_started", "provider": "codex", "session_id": "scripted-1"}));
     step("rw timeline sentences . --source assets/talk.wav --words words.json");
-    let f = rw_core::cut::Film::open(&film, None).unwrap();
-    rw_core::cut::list_sentences(&f, "assets/talk.wav", Some(Path::new("words.json"))).unwrap();
+    let mut f = rw_core::cut::Film::open(&film, None).unwrap();
+    rw_core::cut::list_sentences(&mut f, "assets/talk.wav", Some(Path::new("words.json"))).unwrap();
     step("rw timeline cut . --source assets/talk.wav --words words.json --keep s1 --keep s3");
     let mut f = rw_core::cut::Film::open(&film, None).unwrap();
     let keep = ["s1".to_owned(), "s3".to_owned()];

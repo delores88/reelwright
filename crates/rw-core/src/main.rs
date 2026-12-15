@@ -160,7 +160,7 @@ impl TimelineCmd {
         use rw_core::cut;
         child::contain_this_run()?;
         match self {
-            Self::Sentences { film, source, words } => cut::list_sentences(&cut::Film::open(&film, None)?, &source, words.as_deref()),
+            Self::Sentences { film, source, words } => cut::list_sentences(&mut cut::Film::open(&film, None)?, &source, words.as_deref()),
             Self::Cut { film, source, keep, words, video_track, audio_track, crossfade_frames, replace, dry_run, ffmpeg } => {
                 let mut f = cut::Film::open(&film, ffmpeg)?;
                 cut::cut(&mut f, &cut::CutPlan { source: &source, keep: &keep, words: words.as_deref(), video_track: &video_track, audio_track: &audio_track, crossfade_frames, replace, dry_run })
