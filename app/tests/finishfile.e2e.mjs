@@ -6,7 +6,8 @@
 // original" on an AI mark makes the original the user's; the pin's "Let the AI set this" takes the
 // path off the list; a file the chat broke is said, the values stay, and the next change writes a
 // good one. A chat file with no set_by_hand releases nothing; a removed file and one held open are
-// said plainly; log footage the app converted has no AI mark. Run in both themes:
+// said plainly; log footage the app converted has no AI mark. A file the chat removes while the clip
+// isn't open is offered back on the next play (0.9.2). Run in both themes:
 //   RW_PREVIEW_URL=http://127.0.0.1:1517/ RW_THEME=dark node tests/finishfile.e2e.mjs
 //   RW_PREVIEW_URL=http://127.0.0.1:1517/ RW_THEME=light node tests/finishfile.e2e.mjs
 import { createRequire } from "node:module";
@@ -243,6 +244,51 @@ await check("13. the chat holds the file open: the dock says so plainly and save
   const f = await fileWhen((f) => f && f.saturation !== s0, "the change wasn't saved once the file was let go");
   await look.screenshot({ path: join(SHOTS, `finishfile-held-${THEME}.png`) });
   return `"${said.replace(/\s+/g, " ").slice(0, 70)}…", then Saturation ${f.saturation.toFixed(2)} saved`;
+});
+
+/** The chat removes the clip's file while the clip isn't open (the page on the film without it), then the clip plays again. */
+async function removedWhileClosed(open) {
+  await page.goto(URL0 + "?chats=1");
+  await page.waitForFunction(() => !!window.__rwPreview, null, { timeout: 30000 });
+  await page.evaluate(([c, p]) => window.__rwPreview.chatRemovesFinish(c, p), [open.clip, open.path]);
+  assert((await page.evaluate(([c, p]) => window.__rwPreview.finishFile(c, p), [open.clip, open.path])) === null, "the file is still there");
+  await page.goto(URL0 + "?clip=1&chats=1");
+  await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await page.waitForFunction(() => window.__rwPreview.finishOpen() !== null, null, { timeout: 8000 });
+}
+
+await check("15. the chat removes the file while the clip isn't open: the next play offers it back, Put back writes it, Leave it removed isn't asked again", async () => {
+  const f0 = await file();
+  const open = await page.evaluate(() => window.__rwPreview.finishOpen());
+  await removedWhileClosed(open);
+  const offer = page.locator('[data-finish-removed="pic"]');
+  await offer.waitFor({ timeout: 4000 });
+  const text = (await offer.innerText()).replace(/\s+/g, " ").trim();
+  assert(/The chat removed this clip's finish; put it back\?/.test(text), text);
+  assert(notRed(await offer.evaluate((e) => getComputedStyle(e).color)), "the offer is red");
+  // Until then the docks show the clip as made, and nothing is written.
+  assert(Math.abs(Number(await slider(look, "Saturation").inputValue())) < 1e-6, "the docks didn't open on the clip as made");
+  assert((await file()) === null, "a file was written before Put back");
+  await look.screenshot({ path: join(SHOTS, `finishfile-removed-closed-${THEME}.png`) });
+  await offer.locator("button", { hasText: "Put back" }).click();
+  const f = await fileWhen((f) => f !== null, "Put back didn't write the file");
+  assert(f.saturation === f0.saturation && f.contrast === f0.contrast && f.warmth === f0.warmth && f.format === f0.format && f.layers.length === f0.layers.length, `values not put back: ${JSON.stringify([f.saturation, f.contrast, f.warmth, f.format, f.layers.length])}`);
+  assert(JSON.stringify(hand(f)) === JSON.stringify(hand(f0)), `pins not put back: ${JSON.stringify(hand(f0))} -> ${JSON.stringify(hand(f))}`);
+  await page.waitForFunction(() => !document.querySelector("[data-finish-removed]"), null, { timeout: 3000 });
+  assert(Math.abs(Number(await slider(look, "Saturation").inputValue()) - f0.saturation) < 1e-6, "the docks don't show the values put back");
+  await page.locator('[data-session-look] [data-byhand="saturation"]').first().waitFor({ timeout: 3000 });
+  // Removed again; this time the user leaves it removed: not asked again on the next play.
+  await removedWhileClosed(open);
+  await offer.waitFor({ timeout: 4000 });
+  await offer.locator("button", { hasText: "Leave it removed" }).click();
+  await page.waitForFunction(() => !document.querySelector("[data-finish-removed]"), null, { timeout: 3000 });
+  await page.reload();
+  await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await page.waitForFunction(() => window.__rwPreview.finishOpen() !== null, null, { timeout: 8000 });
+  await page.waitForTimeout(800);
+  assert((await page.locator("[data-finish-removed]").count()) === 0, "offered again after Leave it removed");
+  assert((await file()) === null, "Leave it removed wrote a file");
+  return `"${text}"; Put back wrote Saturation ${f.saturation.toFixed(2)} and ${hand(f).length} pins; Leave it removed not asked again`;
 });
 
 await check("14. log footage the app converted from its camera file has no AI mark", async () => {

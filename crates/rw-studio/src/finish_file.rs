@@ -28,6 +28,9 @@ use std::{
 
 /// Where the clips' Finish settings are, in the film.
 pub const DIR: &str = "edit/finish";
+/// Where the app keeps the last good settings it saw for each clip, under the same names (0.9.2): a
+/// file the chat removes while its clip isn't open is offered back the next time the clip plays.
+pub const KEPT_DIR: &str = ".reelwright/finish-kept";
 /// A settings file is a few kilobytes; anything far bigger isn't one.
 const MOST_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -187,6 +190,34 @@ pub fn path_of(film: &Path, clip: &str) -> Result<PathBuf> {
     Ok(film.join(DIR).join(p.parent().unwrap_or(Path::new(""))).join(file))
 }
 
+/// The clip's settings file, and where the app keeps the last good copy of it it saw.
+fn files(film: &Path, clip: &str) -> Result<(PathBuf, PathBuf)> {
+    let file = path_of(film, clip)?;
+    let rel = file.strip_prefix(film.join(DIR)).expect("a settings file is under edit/finish").to_path_buf();
+    Ok((file, film.join(KEPT_DIR).join(rel)))
+}
+
+/// Keep `bytes` (good settings) as the clip's last good copy, unless it already is. A copy that
+/// can't be written is no harm: the file itself is the settings.
+fn keep_copy(kept: &Path, bytes: &[u8]) {
+    if std::fs::read(replace::long(kept)).ok().as_deref() == Some(bytes) {
+        return;
+    }
+    let Some(dir) = kept.parent() else { return };
+    let _ = (|| -> std::io::Result<()> {
+        std::fs::create_dir_all(replace::long(dir))?;
+        let mut tmp = replace::temp_in(dir)?;
+        std::io::Write::write_all(&mut tmp, bytes)?;
+        tmp.persist(replace::long(kept)).map_err(|e| e.error)?;
+        Ok(())
+    })();
+}
+
+/// The last good settings the app saw in the clip's file, if it kept them.
+fn last_kept(kept: &Path) -> Option<Settings> {
+    std::fs::read(replace::long(kept)).ok().and_then(|b| parse(&b).ok())
+}
+
 /// A clip name longer than this (in UTF-16 units, as Windows counts) has a shortened settings file
 /// name: its first `SHORT_NAME` characters, `~`, and 16 hex digits of the SHA-256 of its path.
 pub const LONG_NAME: usize = 200;
@@ -207,6 +238,10 @@ pub struct State {
     /// the last good values the app had (never on the defaults): why it couldn't be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mended: Option<String>,
+    /// The clip has no file, but it had one the app saw (the chat removed it, perhaps while the
+    /// clip wasn't open): the last good settings it held, which [`put_back`] writes again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removed: Option<Value>,
 }
 
 /// The process's own view of each settings file: what it last read or wrote.
@@ -305,17 +340,20 @@ fn write_over(file: &Path, bytes: &[u8], was: Option<&[u8]>, held_for: std::time
     })
 }
 
-fn remember(seen: &mut HashMap<PathBuf, Seen>, file: &Path, bytes: Option<Vec<u8>>) {
+fn remember(seen: &mut HashMap<PathBuf, Seen>, file: &Path, kept: &Path, bytes: Option<Vec<u8>>) {
+    if let Some(b) = bytes.as_deref().filter(|b| parse(b).is_ok()) {
+        keep_copy(kept, b);
+    }
     seen.insert(file.to_path_buf(), Seen { stamp: stamp(file), bytes, again: false });
 }
 
 /// What is on disk now, after keeping the user's hand-set values against a write from outside (the
 /// chat's) since the app last read or wrote the file. `fresh`: whether there was such a write.
-fn absorb(seen: &mut HashMap<PathBuf, Seen>, file: &Path) -> Result<(Option<Vec<u8>>, ByHand, bool)> {
+fn absorb(seen: &mut HashMap<PathBuf, Seen>, file: &Path, copy: &Path) -> Result<(Option<Vec<u8>>, ByHand, bool)> {
     for _ in 0..3 {
         let now = read(file)?;
         let Some(known) = seen.get(file) else {
-            remember(seen, file, now.clone());
+            remember(seen, file, copy, now.clone());
             return Ok((now, ByHand::default(), false));
         };
         if known.bytes == now {
@@ -330,7 +368,7 @@ fn absorb(seen: &mut HashMap<PathBuf, Seen>, file: &Path) -> Result<(Option<Vec<
             if now.as_deref().is_none_or(|b| parse(b).is_err()) && before.as_deref().is_some_and(|b| parse(b).is_ok()) {
                 seen.get_mut(file).expect("known").stamp = stamp(file);
             } else {
-                remember(seen, file, now.clone());
+                remember(seen, file, copy, now.clone());
             }
             return Ok((now, ByHand::default(), true));
         };
@@ -343,7 +381,7 @@ fn absorb(seen: &mut HashMap<PathBuf, Seen>, file: &Path) -> Result<(Option<Vec<
         let fits = |e: &Value| serde_json::from_value::<Settings>(from_edit(e)).map(|_| ()).map_err(|e| e.to_string());
         let kept = byhand::keep(&as_edit(&old), &mut new_e, fits);
         if kept.kept.is_empty() && kept.relisted.is_empty() {
-            remember(seen, file, now.clone());
+            remember(seen, file, copy, now.clone());
             return Ok((now, kept, true));
         }
         let fixed: Settings = serde_json::from_value(from_edit(&new_e)).map_err(|e| StudioError::new("finish", "The clip's settings could not be kept", e.to_string(), "Try again."))?;
@@ -353,7 +391,7 @@ fn absorb(seen: &mut HashMap<PathBuf, Seen>, file: &Path) -> Result<(Option<Vec<
         let held_for = if seen.get(file).is_some_and(|k| k.again) { std::time::Duration::ZERO } else { replace::HELD_FOR };
         match write_over(file, &bytes, now.as_deref(), held_for) {
             Ok(()) => {
-                remember(seen, file, Some(bytes.clone()));
+                remember(seen, file, copy, Some(bytes.clone()));
                 return Ok((Some(bytes), kept, true));
             }
             // Written again meanwhile: look at the newer write, from what was known before both.
@@ -373,7 +411,7 @@ fn absorb(seen: &mut HashMap<PathBuf, Seen>, file: &Path) -> Result<(Option<Vec<
                     let first = !std::mem::replace(&mut k.again, true);
                     return Ok((now, if first { not } else { ByHand::default() }, first));
                 }
-                remember(seen, file, now.clone());
+                remember(seen, file, copy, now.clone());
                 return Ok((now, not, true));
             }
         }
@@ -385,35 +423,69 @@ fn absorb(seen: &mut HashMap<PathBuf, Seen>, file: &Path) -> Result<(Option<Vec<
 fn state(bytes: Option<&[u8]>, by_hand: ByHand) -> State {
     let revision = bytes.map(revision_of).unwrap_or_default();
     match bytes.map(parse) {
-        None => State { settings: None, revision, unreadable: None, by_hand, mended: None },
-        Some(Ok(s)) => State { settings: serde_json::to_value(s).ok(), revision, unreadable: None, by_hand, mended: None },
-        Some(Err(why)) => State { settings: None, revision, unreadable: Some(why), by_hand, mended: None },
+        None => State { settings: None, revision, unreadable: None, by_hand, mended: None, removed: None },
+        Some(Ok(s)) => State { settings: serde_json::to_value(s).ok(), revision, unreadable: None, by_hand, mended: None, removed: None },
+        Some(Err(why)) => State { settings: None, revision, unreadable: Some(why), by_hand, mended: None, removed: None },
     }
 }
 
 /// A clip's settings now (none while it has no file), after keeping the user's values against a
 /// write from outside since the app last saw the file.
 pub fn load(film: &Path, clip: &str) -> Result<State> {
-    let file = path_of(film, clip)?;
+    let (file, kept) = files(film, clip)?;
     let mut seen = seen_lock();
-    let (now, by_hand, _) = absorb(&mut seen, &file)?;
+    let (now, by_hand, _) = absorb(&mut seen, &file, &kept)?;
     // The docks open on what is there: with no file, a change goes on the clip as it was made, not
     // on values from before it was removed (those are kept only while the docks still show them).
+    // The last good values the app saw are offered back (0.9.1 forgot them, saying nothing).
     if now.is_none() {
-        remember(&mut seen, &file, None);
+        remember(&mut seen, &file, &kept, None);
+        return Ok(State { removed: last_kept(&kept).and_then(|s| serde_json::to_value(s).ok()), ..state(None, by_hand) });
     }
     Ok(state(now.as_deref(), by_hand))
+}
+
+/// Write the clip's last good settings back as its file, after the chat removed it ("put it
+/// back?"). Refused when the clip has a file again, or the app kept none.
+pub fn put_back(film: &Path, clip: &str) -> Result<State> {
+    let (file, kept) = files(film, clip)?;
+    let mut seen = seen_lock();
+    let (now, _, _) = absorb(&mut seen, &file, &kept)?;
+    if now.is_some() {
+        return Err(StudioError::new("finish", "The clip has a settings file again", "The chat wrote this clip's settings again since it removed them; the docks show what it wrote.", "Nothing to put back."));
+    }
+    let Some(last) = last_kept(&kept) else {
+        return Err(StudioError::new("finish", "There are no settings to put back", "Reelwright has no copy of this clip's settings from before they were removed.", "Set the clip again in the docks, or ask the chat."));
+    };
+    let bytes = to_bytes(&last.normal());
+    match write_over(&file, &bytes, None, replace::HELD_FOR) {
+        Ok(()) => {
+            remember(&mut seen, &file, &kept, Some(bytes.clone()));
+            Ok(state(Some(&bytes), ByHand::default()))
+        }
+        Err(None) => Err(StudioError::new("finish", "The clip has a settings file again", "The chat wrote this clip's settings while they were put back; the docks show what it wrote.", "Nothing to put back.")),
+        Err(Some(e)) => Err(e),
+    }
+}
+
+/// The user leaves the clip's settings removed: the last good copy goes, and isn't offered again.
+pub fn let_go(film: &Path, clip: &str) -> Result<()> {
+    let (_, kept) = files(film, clip)?;
+    match std::fs::remove_file(replace::long(&kept)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(StudioError::io("Forgetting the clip's settings", &e)),
+        _ => Ok(()),
+    }
 }
 
 /// For the watcher: the clip's settings when someone other than this process (the chat) wrote the
 /// file since this process last read or wrote it; None otherwise. The first look only remembers it.
 pub fn outside_change(film: &Path, clip: &str) -> Option<State> {
-    let file = path_of(film, clip).ok()?;
+    let (file, kept) = files(film, clip).ok()?;
     let mut seen = seen_lock();
     if seen.get(&file).is_some_and(|k| k.stamp == stamp(&file) && !k.again) {
         return None;
     }
-    let (now, by_hand, fresh) = absorb(&mut seen, &file).ok()?;
+    let (now, by_hand, fresh) = absorb(&mut seen, &file, &kept).ok()?;
     fresh.then(|| state(now.as_deref(), by_hand))
 }
 
@@ -450,11 +522,11 @@ fn lists_hand(bytes: &[u8]) -> bool {
 /// app had, and the reply says so (`mended`). With none, nothing is written unless `whole` says the
 /// changes are every value the docks have (then they are the file).
 pub fn set(film: &Path, clip: &str, changes: &Map<String, Value>, add: &[String], drop: &[String], whole: bool) -> Result<State> {
-    let file = path_of(film, clip)?;
+    let (file, kept) = files(film, clip)?;
     let mut seen = seen_lock();
     let mut said = ByHand::default();
     for _ in 0..3 {
-        let (now, by_hand, _) = absorb(&mut seen, &file)?;
+        let (now, by_hand, _) = absorb(&mut seen, &file, &kept)?;
         // The user's values are still owed to the chat's write (another program holds the file
         // past the retry): a change on that write would make it the base and lose them.
         if seen.get(&file).is_some_and(|k| k.again) {
@@ -507,7 +579,7 @@ pub fn set(film: &Path, clip: &str, changes: &Map<String, Value>, add: &[String]
         }
         match write_over(&file, &bytes, now.as_deref(), replace::HELD_FOR) {
             Ok(()) => {
-                remember(&mut seen, &file, Some(bytes.clone()));
+                remember(&mut seen, &file, &kept, Some(bytes.clone()));
                 return Ok(State { mended, ..state(Some(&bytes), said) });
             }
             Err(None) => continue,
@@ -542,6 +614,39 @@ mod tests {
         let f = path_of(film, clip).unwrap();
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(&f, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+    }
+
+    /// as-091-finish-removed-closed: the chat removes a clip's file while the clip isn't open (in
+    /// this run of the app, or after it was closed and started again): the next open offers the
+    /// last good values back, Put back writes them (the user's list with them), and Leave it removed
+    /// forgets them. 0.9.1 opened on the clip as made (exposure 0.0) and said nothing.
+    #[test]
+    fn a_file_the_chat_removes_while_the_clip_is_closed_is_offered_back() {
+        for restarted in [false, true] {
+            let f = film();
+            let (film, clip) = (f.path(), "out/intro.mp4");
+            set(film, clip, &map(json!({ "exposure": 0.4, "contrast": 0.2 })), &["exposure".into()], &[], false).unwrap();
+            let file = path_of(film, clip).unwrap();
+            if restarted {
+                seen_lock().remove(&file);
+            }
+            std::fs::remove_file(&file).unwrap();
+            let st = load(film, clip).unwrap();
+            assert!(st.settings.is_none(), "restarted {restarted}: the docks open on what is there");
+            let r = st.removed.unwrap_or_else(|| panic!("restarted {restarted}: the removed values weren't offered back"));
+            assert_eq!((r["exposure"].clone(), r["contrast"].clone(), r[BY_HAND].clone()), (json!(0.4), json!(0.2), json!(["exposure"])));
+            let back = put_back(film, clip).unwrap();
+            assert_eq!(back.settings.as_ref().map(|s| s["exposure"].clone()), Some(json!(0.4)));
+            let v = on_disk(film, clip);
+            assert_eq!((v["exposure"].clone(), v["contrast"].clone(), v[BY_HAND].clone()), (json!(0.4), json!(0.2), json!(["exposure"])), "restarted {restarted}");
+            // A file there again is nothing to put back; one the user leaves removed isn't offered again.
+            assert!(put_back(film, clip).is_err());
+            std::fs::remove_file(&file).unwrap();
+            assert!(load(film, clip).unwrap().removed.is_some());
+            let_go(film, clip).unwrap();
+            assert!(load(film, clip).unwrap().removed.is_none(), "restarted {restarted}: offered again after Leave it removed");
+            assert!(put_back(film, clip).is_err());
+        }
     }
 
     #[test]

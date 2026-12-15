@@ -847,6 +847,8 @@ fn main() {
             finish_file::finish_settings_get,
             finish_file::finish_settings_set,
             finish_file::finish_settings_close,
+            finish_file::finish_settings_put_back,
+            finish_file::finish_settings_let_go,
             this_computer,
             list_helpers,
             helper_preview,

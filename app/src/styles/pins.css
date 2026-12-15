@@ -21,6 +21,9 @@ label.flog > select { grid-row: 2; grid-column: 1 / -1; max-width: none; }
 /* Wraps: a value that couldn't go back, or one the chat took over, is read in full, not cut short. */
 .kept span { min-width: 0; overflow-wrap: anywhere; }
 /* In Look and Mixer it stays in sight while the dock scrolls (the dock's own background, no box). */
+/* A note that asks (the chat removed a clip's finish): its words, then its answers under them. */
+.kept-ask { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kept-acts { display: flex; flex-wrap: wrap; gap: 6px; }
 .kepts { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .fdock > .kepts { position: sticky; top: 0; z-index: 2; margin: -4px -10px 0; padding: 4px 10px; background: var(--surf); }
 .edins > .kepts { margin-left: auto; padding-left: var(--sp-3); white-space: normal; }

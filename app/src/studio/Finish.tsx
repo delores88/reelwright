@@ -14,7 +14,7 @@ import { DockPin } from "./Pin";
 import { inClip, liveLook, liveSound, onEdit, renderedLook, target, type SoundWhy } from "../state/clipfx";
 import { previewStale } from "../state/edit";
 import { sessionClip } from "./player-state";
-import { finishKept, finishTrouble, type FinishPart } from "../state/finishfile";
+import { finishKept, finishRemoved, finishTrouble, leaveFinishRemoved, putBackFinish, type FinishPart } from "../state/finishfile";
 import { FirstPassFinish } from "./FirstPass";
 import { finishFileOf } from "../engine/finishfile";
 import { I } from "../ui/icons";
@@ -142,7 +142,7 @@ export function FinishBar() {
 function FinishFileNotes(props: { part: FinishPart }) {
   const mine = () => finishKept().filter((k) => k.part === props.part);
   return (
-    <Show when={!onEdit() && (mine().length || finishTrouble())}>
+    <Show when={!onEdit() && (mine().length || finishTrouble() || finishRemoved())}>
       <div class="kepts" data-finish-kept={props.part}>
         <For each={mine()}>
           {(t) => (
@@ -152,6 +152,22 @@ function FinishFileNotes(props: { part: FinishPart }) {
             </div>
           )}
         </For>
+        <Show when={finishRemoved()}>
+          <div class="faint kept" role="status" data-finish-removed={props.part}>
+            <I n="file" s="xs" />
+            <div class="kept-ask">
+              <span title={finishFileOf(sessionClip()?.path ?? "")}>The chat removed this clip's finish; put it back?</span>
+              <div class="kept-acts">
+                <button type="button" class="tbn sm" onClick={() => void putBackFinish()}>
+                  Put back
+                </button>
+                <button type="button" class="tbn sm" onClick={leaveFinishRemoved}>
+                  Leave it removed
+                </button>
+              </div>
+            </div>
+          </div>
+        </Show>
         <Show when={finishTrouble()}>
           {(t) => (
             <div class="faint kept" role="status" data-finish-unreadable={t().kind}>

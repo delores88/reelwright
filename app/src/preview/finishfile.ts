@@ -78,10 +78,19 @@ function state(f: FileOn | undefined, by_hand: Rec = {}) {
 let heldUntil = 0;
 /** The last readable settings the app saw for each file (rw_studio::finish_file's SEEN). */
 const lastGood = new Map<string, Rec>();
+/** The last good copy the app keeps of each file on the pretend disk (finish_file's KEPT_DIR), for "put it back?". */
+const KEPT = "rw.preview.finishKept";
+const keptCopy = new Map<string, Rec>(JSON.parse(sessionStorage.getItem(KEPT) ?? "[]") as [string, Rec][]);
+const keepCopy = (k: string, s: Rec | null) => {
+  if (s) keptCopy.set(k, clone(s));
+  else keptCopy.delete(k);
+  sessionStorage.setItem(KEPT, JSON.stringify([...keptCopy]));
+};
 const write = (k: string, v: Rec) => {
   const s = normal(v);
   disk.set(k, { text: JSON.stringify(s, null, 2), rev: ++revs });
   lastGood.set(k, clone(s));
+  keepCopy(k, s);
   store();
 };
 
@@ -117,8 +126,26 @@ export function answer(cmd: string, args: Rec): unknown {
   if (cmd === "finish_settings_get") {
     open = { path, clip };
     const st = state(disk.get(k));
-    if (st.settings) lastGood.set(k, clone(st.settings));
+    if (st.settings) {
+      lastGood.set(k, clone(st.settings));
+      keepCopy(k, st.settings);
+    }
+    // No file: the docks open on the clip as made, and the last good copy is offered back.
+    if (!disk.get(k)?.text) {
+      return { ...st, removed: keptCopy.has(k) ? clone(keptCopy.get(k)!) : null };
+    }
     return st;
+  }
+  if (cmd === "finish_settings_put_back") {
+    if (disk.get(k)?.text) throw { kind: "finish", title: "The clip has a settings file again", detail: "The chat wrote this clip's settings again since it removed them; the docks show what it wrote.", fix: "Nothing to put back." };
+    const copy = keptCopy.get(k);
+    if (!copy) throw { kind: "finish", title: "There are no settings to put back", detail: "Reelwright has no copy of this clip's settings from before they were removed.", fix: "Set the clip again in the docks, or ask the chat." };
+    write(k, copy);
+    return state(disk.get(k));
+  }
+  if (cmd === "finish_settings_let_go") {
+    keepCopy(k, null);
+    return null;
   }
   if (cmd === "finish_settings_set") {
     if (Date.now() < heldUntil)

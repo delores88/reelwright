@@ -77,6 +77,13 @@ export type FileTrouble = { kind: "unreadable" | "gone"; why: string };
 const [trouble, setTrouble] = createSignal<FileTrouble | null>(null);
 /** What the app kept of the user's values when the chat wrote the clip's settings: a quiet line each. */
 export const finishKept = kept;
+/**
+ * The clip opened with no settings file, but the app kept the last good settings it saw in one (the
+ * chat removed it, maybe while the clip wasn't open): the docks offer them back (0.9.2; 0.9.1
+ * opened on the clip as made and said nothing).
+ */
+const [removed, setRemoved] = createSignal<{ key: string } | null>(null);
+export const finishRemoved = removed;
 /** The chat's settings file for the clip can't be read, or was removed: which, and why. */
 export const finishTrouble = trouble;
 
@@ -174,6 +181,8 @@ async function save() {
     synced = { key: base.key, snap: structuredClone(st.settings), hand: [...((st.settings.set_by_hand as string[] | undefined) ?? [])] };
     apply(st.settings, since, { add: handNow.filter((p) => !hand.includes(p)), drop: hand.filter((p) => !handNow.includes(p)) });
     setTrouble(null);
+    // A file is there again (the user's change made it): nothing is offered back any more.
+    setRemoved(null);
     said(st.by_hand);
     if (st.mended)
       setKept((k) => [...k, { part: "pic", text: `The chat's settings file for this clip ${st.mended === "the file was removed" ? "was removed" : "couldn't be read"}, so your change went on the values from before, and the file has them again.` }]);
@@ -208,6 +217,7 @@ function changedOutside(st: FinishFileState) {
   // Removed while the docks show it: they keep its values, and the next change writes them back.
   if (!st.settings) return void (fin.file === "loaded" && setTrouble({ kind: "gone", why: "" }));
   setTrouble(null);
+  setRemoved(null);
   if (!synced) return;
   // The user's changes not yet written stay theirs, and go next.
   const now = snapNow();
@@ -238,6 +248,7 @@ createRoot(() => {
         synced = null;
         setKept([]);
         setTrouble(null);
+        setRemoved(null);
         setFin("file", key ? "loading" : "none");
         if (!key) return void finishFile.close().catch(() => {});
         const c = sessionClip()!;
@@ -250,6 +261,7 @@ createRoot(() => {
             const mine = [...fin.edits.set_by_hand];
             if (settings) apply(settings, new Set(mine), { add: mine, drop: [] });
             if (st.unreadable) setTrouble({ kind: "unreadable", why: st.unreadable });
+            if (!settings && st.removed) setRemoved({ key });
             synced = { key, snap: structuredClone(settings ?? ORIGINAL), hand: [...((settings?.set_by_hand as string[] | undefined) ?? [])] };
             setFin("file", settings ? "loaded" : "absent");
             said(st.by_hand);
@@ -301,6 +313,34 @@ createRoot(() => {
     changedOutside(e.state);
   });
 });
+
+/** "Put back": the clip's last good settings, written back as its file and shown in the docks. */
+export async function putBackFinish() {
+  const c = sessionClip();
+  const key = clipKey();
+  if (!c || !key || removed()?.key !== key) return;
+  try {
+    const st = await finishFile.putBack(c.film, c.path);
+    if (clipKey() !== key || !st.settings) return;
+    setRemoved(null);
+    synced = { key, snap: structuredClone(st.settings), hand: [...((st.settings.set_by_hand as string[] | undefined) ?? [])] };
+    apply(st.settings);
+    setFin("file", "loaded");
+  } catch (e) {
+    setRemoved(null);
+    const err = e as { title?: string; detail?: string; fix?: string };
+    setFin("note", `${err.title ?? "The clip's settings could not be put back"}. ${err.detail ?? ""} ${err.fix ?? ""}`.trim());
+  }
+}
+
+/** "Leave it removed": the clip stays as made, and its old settings aren't offered again. */
+export function leaveFinishRemoved() {
+  const c = sessionClip();
+  const key = clipKey();
+  if (!c || !key || removed()?.key !== key) return;
+  setRemoved(null);
+  void finishFile.letGo(c.film, c.path).catch(() => {});
+}
 
 /** For the preview's checks: write now what is waiting. */
 export const flushFinish = () => save();
