@@ -839,7 +839,7 @@ await check("Finish's Use the graphics card and Export video's are one choice", 
   // A chat's film with a clip in the player (?chats=1&clip=1): the Mixer shows Finish's checkbox.
   await f.goto(URL0 + "?chats=1&clip=1");
   // 0.9.2: the film has an edit, so the Mixer waits on the edit's clip; Finish is "Change only <file>".
-  await f.locator("[data-session-mixer] [data-file-only]").click({ timeout: 15000 });
+  await f.locator("[data-file-only]").click({ timeout: 15000 });
   const box = f.locator("[data-session-mixer] label.pp-check input[type=checkbox]");
   await box.waitFor({ timeout: 15000 });
   assert(await box.isChecked(), "Finish's box isn't ticked with the choice on");

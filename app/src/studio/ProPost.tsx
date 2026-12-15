@@ -14,7 +14,7 @@ import { applyToEdit, AWAY, away, blurClock, changeFileOnly, editFilm, fileOnly,
 import { setUseCard, useCard } from "../state/card";
 import { ed, previewStale } from "../state/edit";
 import { I } from "../ui/icons";
-import { isCollapsed, isOpen, setDock } from "../state/ui";
+import { DOCK_NAMES, isCollapsed, isOpen, maxDock, setDock, ui, type DockId } from "../state/ui";
 import { DockPin, KeptNote } from "./Pin";
 import "../styles/propost.css";
 
@@ -78,30 +78,47 @@ export function EditHead(props: { part: "pic" | "snd" }) {
   );
 }
 
+/** The panels that change a clip in the edit of a film made by its chats: Layers, the Audio mixer and Look. */
+type ClipPanel = "contents" | "mixer" | "look";
+const CLIP_PANELS: DockId[] = ["contents", "mixer", "look"];
+/**
+ * The one of them that carries the two choices below: the first shown in the row (the one filling
+ * the window, when one does). The others point to it, so the same two buttons don't show three times.
+ */
+const choicePanel = (): DockId | null => {
+  const max = maxDock();
+  if (max && CLIP_PANELS.includes(max) && isOpen(max)) return max;
+  return ui.rowOrder.find((d) => CLIP_PANELS.includes(d) && isOpen(d) && !isCollapsed(d)) ?? null;
+};
+
 /**
  * In an edit film, when the player shows one of the film's files rather than the edit (0.9.2): the
- * dock says so, and the user picks which the tools change. The edit's clip is what the export has.
+ * panel says so, and the user picks which the tools change. The edit's clip is what the export has,
+ * so that choice is the filled button and says so; the file alone is the quiet one, and says it is
+ * not exported. They are stacked, each wrapping in a narrow panel.
  */
-export function FileInPlayer() {
-  const file = () => sessionClip()?.title ?? "";
+export function FileInPlayer(props: { panel: ClipPanel }) {
+  const file = () => sessionClip()?.title ?? "this file";
+  const here = () => {
+    const p = choicePanel();
+    return !p || p === props.panel;
+  };
   return (
     <Show when={editFilm() && playerOnFile() && (away() || fileOnly())}>
       <div class="pp-away" role="status" data-edit-away={fileOnly() ? "file" : "edit"}>
-        <span>
-          {fileOnly()
-            ? `Changing ${file()} only. It is saved as a new version of that file, and is not in the edit's export.`
-            : `The player shows ${file()}, not the edit. A change here would not be in the export.`}
-        </span>
-        <span class="pp-away-b">
-          <button type="button" class="tbn sm pl" data-apply-edit onClick={applyToEdit} disabled={!target().pic && !target().snd && !fileOnly()}>
-            Apply to the edit's clip{target().name && !fileOnly() ? ` (${target().name})` : ""}
-          </button>
-          <Show when={!fileOnly()}>
-            <button type="button" class="tbn sm" data-file-only onClick={changeFileOnly}>
-              Change only {file()}
+        <span>{fileOnly() ? `Changing ${file()} only. That is not exported with the film.` : `The player shows ${file()}, not the edit. Changes to this file are not in the film's export.`}</span>
+        <Show when={here()} fallback={<span class="faint" data-edit-away-see>{fileOnly() ? "To change the film instead, see" : "Choose what to change in"} the {DOCK_NAMES[choicePanel()!]} panel.</span>}>
+          <span class="pp-away-b">
+            <button type="button" class="pbn" data-apply-edit onClick={applyToEdit}>
+              {fileOnly() ? "Change the film's edit instead" : `Change ${target().name || "a clip"} in the film`} (this is what exports)
             </button>
-          </Show>
-        </span>
+            <Show when={!fileOnly()}>
+              <button type="button" class="tbn ol" data-file-only onClick={changeFileOnly}>
+                Change only this file (not exported with the film)
+              </button>
+            </Show>
+          </span>
+        </Show>
       </div>
     </Show>
   );

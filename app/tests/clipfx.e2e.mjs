@@ -276,6 +276,9 @@ await check("the narrow Look dock (960 px, beside the Director): Log footage on 
   await p2.goto(`${URL0}?chats=1&clip=1`);
   const sel = p2.locator("[data-session-look] .flog select");
   await sel.waitFor({ timeout: 30000 });
+  // 0.9.2: the film has an edit, so Look waits on the edit's clip until the user picks; Save is Finish's, on "Change only this file".
+  await p2.locator("[data-file-only]").click({ timeout: 30000 });
+  await p2.waitForSelector('[data-edit-away="file"]', { timeout: 10000 });
   const m = await p2.evaluate(() => {
     const row = document.querySelector("[data-session-look] .flog");
     const lab = row.querySelector("span");

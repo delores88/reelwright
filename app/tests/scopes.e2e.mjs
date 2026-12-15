@@ -80,7 +80,17 @@ async function open({ dpr = 1.5, width = 1707, height = 1066, layout = LAYOUT(TH
   );
   await page.goto(URL0 + query);
   await page.waitForSelector(ready, { timeout: 30000 });
+  if (!layout.open.manual.includes("edit") && /chats=1/.test(query)) await fileOnly(page);
   return page;
+}
+/**
+ * 0.9.2: the sample film has an edit, which is what its export is made from, so with one of its files
+ * in the player Look waits on the edit's clip until the user picks. The clip in the player with its
+ * own look, which these checks are about, is the second choice: "Change only this file".
+ */
+async function fileOnly(page) {
+  await page.locator("[data-file-only]").click({ timeout: 30000 });
+  await page.waitForSelector('[data-edit-away="file"]', { timeout: 10000 });
 }
 
 const dock = (page) => page.locator('[data-dock="scopes"]');
@@ -280,6 +290,7 @@ await check("2×: the vectorscope is read at twice its square and shows the midd
 await check("the choices are kept: after loading again the dock shows two panes, the vectorscope at 2× and the waveform at brightness 2", async () => {
   await page.reload();
   await page.waitForSelector('[data-dock="scopes"] [data-pane="1"]', { timeout: 30000 });
+  await fileOnly(page);
   const s = await shown(page, ["waveform", "vectorscope"]);
   assert((await pane(page, 1).locator("button.sc-tb").getAttribute("aria-pressed")) === "true", "2× wasn't kept");
   assert(s.panes[0].filter === "brightness(2)", `the brightness wasn't kept: "${s.panes[0].filter}"`);
@@ -318,6 +329,7 @@ await check("a window laid out by 0.8.x (Look open, no Scopes dock) gets the Sco
   }, old);
   await p.goto(URL0 + "?clip=1&chats=1");
   await p.waitForSelector('[data-dock="scopes"]', { timeout: 30000 });
+  await fileOnly(p);
   const order = await p.evaluate(() => [...document.querySelectorAll(".dockrow > [data-dock]")].map((d) => d.dataset.dock));
   assert(order.join(",") === "mixer,look,scopes,export", `the row is ${order.join(", ")}`);
   const s = await shown(p, ["parade", "waveform"]);
