@@ -269,9 +269,23 @@ await check(`${THEME}: Space in the Edit dock brings it back at the playhead and
 
 /** J or L in the Edit dock with a clip from the Scenes dock in the player: the edit's preview comes back at the Edit dock's
  * playhead and plays that way; K stops it with the two playheads together. Returns [from, to] in seconds. */
-async function shuttleBack(key, clip) {
+async function shuttleBack(key, clip, slowMeta = false) {
   const from = sec((await state()).edit);
   await pick(clip);
+  // slowMeta: the preview's loadedmetadata event reaches the player 150 ms after its readyState says it has metadata.
+  // Windows has that gap too, shorter (a frame or so, about one time in four here): a player that reads the video's
+  // time in it takes 0 for the playhead, and the preview plays from the start.
+  if (slowMeta)
+    await page.evaluate(() => {
+      const v = document.querySelector(".stage video");
+      const hold = (e) => {
+        if (!e.isTrusted) return;
+        e.stopImmediatePropagation();
+        v.removeEventListener("loadedmetadata", hold, true);
+        setTimeout(() => v.dispatchEvent(new Event("loadedmetadata")), 150);
+      };
+      v.addEventListener("loadedmetadata", hold, true);
+    });
   await keysToEdit();
   await page.keyboard.press(key);
   // Back in the player (J plays backwards by stepping a paused video, so only where it plays from is checked here).
@@ -298,6 +312,13 @@ await check(`${THEME}: L in the Edit dock brings it back and plays it on from th
   const [from, t] = await shuttleBack("l", "two.mp4");
   assert(t > from + 0.5 && t < from + 4, `L from ${from.toFixed(2)} s played to ${t.toFixed(2)} s`);
   seen.push(`L from ${from.toFixed(2)} s to ${t.toFixed(2)} s`);
+  return `${from.toFixed(2)} s → ${t.toFixed(2)} s`;
+});
+
+await check(`${THEME}: L with the preview's file slow to say it's read still plays on from the Edit dock's playhead, not from 0`, async () => {
+  const [from, t] = await shuttleBack("l", "one.mp4", true);
+  assert(t > from + 0.5 && t < from + 4, `L from ${from.toFixed(2)} s played to ${t.toFixed(2)} s`);
+  seen.push(`L (slow file) from ${from.toFixed(2)} s to ${t.toFixed(2)} s`);
   return `${from.toFixed(2)} s → ${t.toFixed(2)} s`;
 });
 
@@ -373,7 +394,9 @@ await ctx.close();
   /** The player shows another film's clip (so this film's scenes play), as after a visit to a film made by its chats. */
   const away = async () => {
     await sp.evaluate(async () => {
-      const m = await import("/src/studio/player-state.ts");
+      // The app's own copy of the module (the dev server adds ?t=... to one changed since it started).
+      const url = performance.getEntriesByType("resource").map((e) => e.name).find((n) => /\/src\/studio\/player-state\.ts(\?|$)/.test(n));
+      const m = await import(url ?? "/src/studio/player-state.ts");
       m.stop();
       m.setSessionClip({ film: "C:\\Other\\Made by its chats", path: "out/other.mp4", title: "other.mp4", url: "/preview-clip.mp4?made=other" });
       m.refreshSource();
