@@ -172,11 +172,13 @@
 .ed.compact .edtl { min-height: 90px; }
 .ed.compact .edscroll { scroll-padding-top: 22px; }
 .ed.compact .edrrow { height: 22px; }
-.ed.compact .edtick b { bottom: 3px; }
+/* The 22 px ruler is two rows of 11 px: the marker names on top (0 to 11), the time labels under them (11 to 22),
+   so a marker at a labelled time (one at 0:00) never lies over its label, as at full height. */
+.ed.compact .edtick b { bottom: 0; line-height: 11px; }
 .ed.compact .edtick.mj { height: 6px; }
 .ed.compact .edmk { top: 0; margin-left: -5px; }
 .ed.compact .edmk i { width: 10px; height: 10px; }
-.ed.compact .edmk em { line-height: 12px; }
+.ed.compact .edmk em { font-size: 10px; line-height: 11px; }
 .ed.compact .edphh { height: 8px; }
 .ed.compact .edph, .ed.compact .edsnap { top: 22px; }
 .ed.compact .edit, .ed.compact .edtrans { top: 2px; bottom: 2px; }

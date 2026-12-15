@@ -9,7 +9,8 @@
 // - at 1920x1080 with the row folded to its panels' names, all four tracks are whole in view;
 // - compact, the toolbar is one row of 28 px and the ruler 22 px; ripple delete, add a dissolve and add a
 //   marker are in a More tools button with a tooltip that names them, reached and used with the keyboard,
-//   its menu in plain words; every toolbar button is 24 px or more each way; nothing is red;
+//   its menu in plain words with no row cut off; every toolbar button is 24 px or more each way; nothing is red;
+//   the marker names on the ruler and its time labels don't lie over each other (compact or not);
 // - a tall band is as it was: toolbar and ruler 36 px, video tracks 56 px and audio tracks 44 px, the three
 //   tools in the toolbar and no More tools button; a band height the user saved is shown exactly as saved;
 // - with more tracks than a short band holds (two video tracks added), a newly opened timeline starts with the
@@ -141,6 +142,18 @@ const inView = (m) => m.tracks.map((t) => `${t.id} ${r0(t.seen)}/${r0(t.h)}`).jo
 const whole = (t) => t.seen >= t.h - TOL;
 const kinds = (m) => ({ video: m.tracks.filter((t) => t.id.startsWith("V")), audio: m.tracks.filter((t) => t.id.startsWith("A")) });
 const more = (page) => page.locator('.editwrap .edbar button[aria-label^="More tools"]');
+/** Marker names on the ruler that lie over its time labels (each "name over label"): both must be readable. */
+const clashes = (page) =>
+  page.evaluate(() => {
+    const boxes = (s) => [...document.querySelectorAll(s)].filter((e) => e.getClientRects().length).map((e) => ({ t: e.textContent.trim(), r: e.getBoundingClientRect() }));
+    const names = boxes(".editwrap .edmk em");
+    const labels = boxes(".editwrap .edtick b");
+    const over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+    return { names: names.length, labels: labels.length, hits: names.flatMap((n) => labels.filter((l) => over(n.r, l.r)).map((l) => `"${n.t}" over ${l.t}`)) };
+  });
+/** Menu rows whose words are cut off (shown with an ellipsis): every row must read whole. */
+const cutRows = (page) =>
+  page.locator(".pop .ml-l").evaluateAll((ls) => ls.filter((l) => l.scrollWidth > l.clientWidth + 0.5).map((l) => `"${l.textContent.trim()}" ${l.scrollWidth}/${l.clientWidth} px`));
 const isRed = (rgb) => {
   const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(rgb);
   return !!m && +m[1] > 150 && +m[1] > 1.8 * +m[2] && +m[1] > 1.8 * +m[3];
@@ -186,6 +199,13 @@ for (const theme of THEMES) {
       assert(!errors.length, `page errors: ${errors.join("; ")}`);
       return said;
     });
+    await check(`${theme} 1920x1080 with the row folded: in the compact ruler the marker names and the time labels don't lie over each other`, async () => {
+      const c = await clashes(page);
+      // The names show when the zoom gives a marker room for them (Edit.tsx, pps * 4 > 60): this window's fit does.
+      assert(c.names > 0 && c.labels > 0, `${c.names} marker names and ${c.labels} time labels on the ruler`);
+      assert(!c.hits.length, c.hits.join("; "));
+      return `${c.names} marker names, ${c.labels} time labels, none over another`;
+    });
     await page.screenshot({ path: join(SHOTS, `${theme}-1920x1080-row-folded.png`) });
     await context.close();
   }
@@ -222,6 +242,8 @@ for (const theme of THEMES) {
       const items = await page.locator('[role="menuitem"]').allInnerTexts();
       const words = items.map((t) => t.replace(/\s+/g, " ").trim());
       for (const w of ["Ripple delete", "Add a dissolve", "Add a marker"]) assert(words.some((t) => t.startsWith(w)), `no "${w}" in the menu: ${words.join(" | ")}`);
+      const cut = await cutRows(page);
+      assert(!cut.length, `cut off in the menu: ${cut.join("; ")}`);
       await page.screenshot({ path: join(SHOTS, `${theme}-1280x800-more-tools.png`) });
       // Down to "Add a marker" and Enter: the edit gets a marker.
       const before = await page.locator(".editwrap .edmk").count();
@@ -254,6 +276,8 @@ for (const theme of THEMES) {
       // A lane is its track's row; the first audio row has a 3 px line over it.
       assert(video.every((t) => near(t.h, 56)) && near(audio[0].h, 41) && near(audio[1].h, 44), said);
       assert((await more(page).count()) === 0, "a More tools button in a tall band");
+      const c = await clashes(page);
+      assert(c.names > 0 && !c.hits.length, `marker names over time labels: ${c.names} names; ${c.hits.join("; ")}`);
       for (const here of ["Ripple delete", "Add a dissolve", "Add a marker"]) assert((await page.locator(`.editwrap .edbar button[aria-label^="${here}"]`).count()) === 1, `"${here}" is not in the toolbar`);
       assert(!errors.length, `page errors: ${errors.join("; ")}`);
       return said;

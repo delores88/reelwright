@@ -1474,7 +1474,7 @@ function Toolbar() {
                 { label: "Ripple delete: delete and close the gap", accel: "Shift+Delete", disabled: !sel().length, run: () => deleteSel(true) },
                 { label: "Add a dissolve at the nearest cut", accel: "Ctrl+D", run: dissolveHere },
                 { label: "Add a marker at the playhead", accel: "M", run: markerHere },
-              ], { width: 360 })
+              ], { width: 400 })
             }
           >
             <I n="more" s="s" />
