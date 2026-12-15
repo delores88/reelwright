@@ -165,6 +165,37 @@ pub async fn timeline_render(app: tauri::AppHandle, path: String, quality: Quali
     .await
 }
 
+/// The edit preview's stems (0.9.2): each audio clip's sound before its level, by track, beside
+/// the preview, and what the player needs to play each clip's level live. None for a preview made
+/// before them; no stems when they couldn't be made.
+#[tauri::command]
+pub async fn timeline_preview_sound(app: tauri::AppHandle, path: String, preview: String) -> Result<Option<PreviewSound>, StudioError> {
+    let film = opened(&app, &path)?;
+    blocking(move || {
+        Ok(render::preview_sound(&film, &preview).map(|doc| {
+            let stems: Option<Vec<PreviewStem>> = doc.stems.iter().map(|s| rw_studio::media::reference(&film.join(&s.file)).map(|media| PreviewStem { track: s.track.clone(), media })).collect();
+            match stems {
+                Some(stems) => PreviewSound { sample_rate: doc.sample_rate, stems, clips: doc.clips },
+                None => PreviewSound { sample_rate: doc.sample_rate, stems: Vec::new(), clips: Vec::new() },
+            }
+        }))
+    })
+    .await
+}
+
+#[derive(serde::Serialize)]
+pub struct PreviewSound {
+    sample_rate: u32,
+    stems: Vec<PreviewStem>,
+    clips: Vec<render::StemClip>,
+}
+
+#[derive(serde::Serialize)]
+pub struct PreviewStem {
+    track: String,
+    media: rw_studio::media::MediaRef,
+}
+
 /// Write the edit for another editor (OTIO, FCPXML, Premiere's XML or an EDL) into out/.
 #[tauri::command]
 pub async fn timeline_export(app: tauri::AppHandle, path: String, to: Kind) -> Result<String, StudioError> {
