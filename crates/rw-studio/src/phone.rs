@@ -166,12 +166,14 @@ fn codex_step(p: &Value) -> Option<(String, String)> {
 }
 
 /// Whether one of the film's chats is working outside Reelwright right now: its AI session's
-/// own transcript was written within `within`. With no message running in Reelwright, that is
-/// a message sent to the chat from the phone or the web.
-pub fn working_outside(dir: &Path, film: &Path, within: Duration) -> bool {
+/// own transcript was written within `within`, and after `since` when that is given (the end of
+/// the last message sent in Reelwright, whose own last lines are not outside work). With no
+/// message running in Reelwright, that is a message sent to the chat from the phone or the web.
+pub fn working_outside(dir: &Path, film: &Path, within: Duration, since: Option<SystemTime>) -> bool {
     harness::chat_sessions(dir).into_iter().any(|(_, provider, session)| {
         let path = if provider == "codex" { codex_transcript(&session) } else { claude_transcript(&folder(film), &session) };
-        path.and_then(|p| fs::metadata(p).ok()).and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age <= within)
+        let written = path.and_then(|p| fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+        written.is_some_and(|t| t.elapsed().is_ok_and(|age| age <= within) && since.is_none_or(|s| t > s))
     })
 }
 

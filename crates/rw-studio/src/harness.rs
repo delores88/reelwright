@@ -90,6 +90,11 @@ const MAX_NOTES: usize = 200;
 /// A chat whose own session wrote its transcript this recently is taken to be working (on a
 /// message sent from the phone or the web when none is running in Reelwright).
 const OUTSIDE_WORK: std::time::Duration = std::time::Duration::from_secs(90);
+/// A transcript written no later than this after a message sent in Reelwright ended still
+/// counts as that message's own (the clocks of two files a moment apart).
+const OUTSIDE_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+/// Written (empty) in the film's chat folder each time a message sent in Reelwright ends.
+const MESSAGE_ENDED: &str = "message-ended";
 /// How the note starts for a change to the edit made while such a chat was working.
 pub const OUTSIDE_CHAT_NOTE: &str = "Timeline changed while this film's chat was working on a message sent outside Reelwright (your phone or the web)";
 
@@ -641,7 +646,10 @@ fn outside_edit(dir: &Path, film: &Path) -> Option<String> {
     // message sent to it from the phone or the web: its own session's transcript was just written.
     // That change is the chat's, as far as can be told, and the note says so (r1: it said "outside
     // the chat" for the chat's own phone-driven work).
-    let line = if crate::phone::working_outside(dir, film, OUTSIDE_WORK) {
+    // Written since the last message sent in Reelwright ended, that is: the lines that message
+    // left in the transcript are its own, not outside work.
+    let since = fs::metadata(dir.join(MESSAGE_ENDED)).and_then(|m| m.modified()).ok().map(|t| t + OUTSIDE_AFTER);
+    let line = if crate::phone::working_outside(dir, film, OUTSIDE_WORK, since) {
         format!("{OUTSIDE_CHAT_NOTE}: {what}")
     } else {
         format!("Timeline changed outside the chat: {what}")
@@ -937,6 +945,7 @@ impl Place for FilmPlace<'_> {
             t.edit = Some(crate::timeline::describe::describe_bytes(self.edit_before.as_deref(), after.as_deref()));
         }
         let _ = remember_edit(self.dir, after.as_deref());
+        let _ = fs::write(self.dir.join(MESSAGE_ENDED), b"");
         let Some(before) = self.before.take() else { return };
         match creative_artifacts::list(film, &before) {
             Ok(items) => {
@@ -1292,7 +1301,7 @@ mod tests {
             ("gh auth login --with-token ghp_abcdefghijklmnopqrstuvwxyz0123456789", "gh auth login --with-token [hidden]"),
             ("echo sk-ant-api03-abcdefghij", "echo [hidden]"),
             ("echo aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6kL9nP2r", "echo [hidden]"),
-            ("ffmpeg -i assets/raw/A001.mp4 -force_key_frames expr:gte(t,2) -x264-params keyint=48 -vf colorkey=0x00FF00:0.1 -metadata author=Ben out/cut.mp4", "ffmpeg -i assets/raw/A001.mp4 -force_key_frames expr:gte(t,2) -x264-params keyint=48 -vf colorkey=0x00FF00:0.1 -metadata author=Ben out/cut.mp4"),
+            ("ffmpeg -i assets/raw/A001.mp4 -force_key_frames expr:gte(t,2) -x264-params keyint=48 -vf colorkey=0x00FF00:0.1 -metadata author=Someone out/cut.mp4", "ffmpeg -i assets/raw/A001.mp4 -force_key_frames expr:gte(t,2) -x264-params keyint=48 -vf colorkey=0x00FF00:0.1 -metadata author=Someone out/cut.mp4"),
             ("rw timeline cut . --source assets/talk.wav --keep \"text:So the first ... the end.\" --replace", "rw timeline cut . --source assets/talk.wav --keep \"text:So the first ... the end.\" --replace"),
             ("sha256sum 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 C:\\Users\\x\\Films\\One\\out\\cut.mp4", "sha256sum 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 C:\\Users\\x\\Films\\One\\out\\cut.mp4"),
         ] {

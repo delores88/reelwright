@@ -203,12 +203,23 @@ fn main() {
         r#"{"timestamp":"2026-12-15T10:00:01.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"rw timeline cut . --source assets/talk.wav --keep s2 --replace\"]}"}}"#,
         r#"{"timestamp":"2026-12-15T10:00:05.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Kept sentence 2."}]}}"#,
     ];
-    std::fs::write(day.join("rollout-2026-12-15T10-00-00-scripted-1.jsonl"), lines.join("
-")).unwrap();
+    std::fs::write(day.join("rollout-2026-12-15T10-00-00-scripted-1.jsonl"), lines.join("\n")).unwrap();
     let added = rw_studio::phone::sync(&dir, &film);
     let st = harness::state(&dir).unwrap();
     let phone: Vec<Vec<&str>> = st.turns.iter().filter(|t| t.request_id.starts_with("phone-")).map(|t| t.steps.iter().map(|s| s.action.as_str()).collect()).collect();
     all &= check("a message sent from the phone joins the chat with its steps", added == 1 && phone == [["rw timeline cut . --source assets/talk.wav --keep s2 --replace"]], (added, &phone));
+    // The transcript as it stood when the last message sent in Reelwright ended is that message's
+    // own: another program's change to the edit then is still "outside the chat".
+    let path = film.join("edit/timeline.json");
+    let mut edit: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    edit["markers"] = json!([{"at": 1.0, "name": "Here"}]);
+    std::fs::write(&path, serde_json::to_string_pretty(&edit).unwrap()).unwrap();
+    let noted = harness::note_outside_edit(&dir, &film);
+    all &= check("another program's change just after a message is still outside the chat", noted.as_deref().is_some_and(|n| n.starts_with("Timeline changed outside the chat")), &noted);
+    // Later the phone's message has the session working again: its transcript grows.
+    std::thread::sleep(std::time::Duration::from_millis(2600));
+    let transcript = day.join("rollout-2026-12-15T10-00-00-scripted-1.jsonl");
+    std::fs::write(&transcript, format!("{}\n", lines.join("\n"))).unwrap();
     let mut f = rw_core::cut::Film::open(&film, None).unwrap();
     let keep = ["s2".to_owned()];
     rw_core::cut::cut(&mut f, &rw_core::cut::CutPlan { source: "assets/talk.wav", keep: &keep, words: Some(Path::new("words.json")), video_track: "V1", audio_track: "A1", crossfade_frames: 3, replace: true, dry_run: false }).unwrap();
