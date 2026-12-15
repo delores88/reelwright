@@ -353,7 +353,7 @@ export default function Navigator() {
             each={films()}
             fallback={
               <Show when={lib.data && shown() !== null} fallback={<div class="nv2-row none">{!lib.data ? "Reading the Library…" : "Choose a project above."}</div>}>
-                <div class="nv2-row none" data-no-films>
+                <div class="nv2-row none" data-no-films style={{ "flex-direction": "column", "align-items": "flex-start", gap: "4px", height: "auto" }}>
                   <span>
                     No films yet ·{" "}
                     <button type="button" class="lnk" onClick={() => void import("../shell/actions").then((m) => m.newFilm(shown()))}>
