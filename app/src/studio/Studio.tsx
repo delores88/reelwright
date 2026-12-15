@@ -67,10 +67,9 @@ const DOCK_MIN = 160;
  * headers instead; between 40% and 45% the row is open and the picture takes what is left. A dragged one
  * keeps its height until the picture would go under its floor (pictureFloor: 160 px on the window it was
  * dragged on, `at`), then gives way (down to its least height). When even the least heights don't fit, the
- * picture takes what is left (and .under keeps it 160 px or more). `need`: the height at which the Edit band
- * shows all its tracks (0.9.2); a never-dragged band takes it from the picture, down to 30% of the window.
+ * picture takes what is left (and .under keeps it 160 px or more).
  */
-export function underHeights(win: number, avail: number, band: number | null | undefined, row: number | null | undefined, fold = false, at?: number, need = 0) {
+export function underHeights(win: number, avail: number, band: number | null | undefined, row: number | null | undefined, fold = false, at?: number) {
   const target = Math.max(PICTURE_MIN, PICTURE_SHARE * win);
   const h: { band?: number; row?: number; folded?: boolean } = {};
   if (typeof band === "number") h.band = Math.max(BAND.min, Math.min(BAND.max, band));
@@ -84,10 +83,6 @@ export function underHeights(win: number, avail: number, band: number | null | u
   const room = avail - target - (h.band ?? 0) - (h.row ?? 0);
   const weight = auto.reduce((a, p) => a + p.def, 0);
   for (const p of auto) h[p.key] = Math.max(p.min, Math.min(p.def, (room * p.def) / weight));
-  // 0.9.2: a never-dragged Edit band takes what its tracks need (`need`), at most its default, while the picture
-  // keeps 30% of the window: at its least it showed one video track, and the audio tracks under it were out of
-  // sight (a newcomer on 1920x1080: "audio tracks are hidden"). The row keeps what it has.
-  if (band === null && need > h.band!) h.band = Math.max(h.band!, Math.min(need, BAND.def, avail - (h.row ?? 0) - Math.max(PICTURE_MIN, PICTURE_FLOOR * win)));
   // Dragged heights give way, in step, before the picture goes under its floor.
   const picture = avail - (h.band ?? 0) - (h.row ?? 0);
   const over = pictureFloor(win, picture, at) - picture;
@@ -222,52 +217,8 @@ export default function Studio() {
     window.removeEventListener("resize", measure);
   });
   createEffect(on([askRelease, () => review.open, bandSized, rowShown, () => isOpen("edit"), maxed], () => queueMicrotask(measure), { defer: true }));
-  /* The height at which the Edit band shows all its tracks (0.9.2): what it has around the tracks' own
-     scrolling area, and the ruler and every track in it (not the "add a track" line under them). Read again
-     when the band or its tracks change; 0 while there is no timeline in it (no edit yet, folded, maximized). */
-  const [tracksNeed, setTracksNeed] = createSignal(0);
-  let needWatch: ResizeObserver | undefined;
-  let needSeen: MutationObserver | undefined;
-  let needContent: Element | null = null;
-  let needFrame = 0;
-  const lookNeed = () => {
-    needFrame = 0;
-    const scroller = band?.querySelector<HTMLElement>(".edscroll");
-    const content = scroller?.querySelector<HTMLElement>(":scope > .edcontent") ?? null;
-    if (content !== needContent) {
-      if (needContent) needWatch?.unobserve(needContent);
-      if (content) needWatch?.observe(content);
-      needContent = content;
-    }
-    if (!band || !scroller || !content || maxed()) return setTracksNeed(0);
-    const add = content.querySelector<HTMLElement>(":scope > .edadd")?.offsetHeight ?? 0;
-    setTracksNeed(Math.ceil(band.getBoundingClientRect().height - scroller.clientHeight + content.offsetHeight - add));
-  };
-  const needSoon = () => {
-    if (!needFrame) needFrame = requestAnimationFrame(lookNeed);
-  };
-  onMount(() => {
-    needWatch = new ResizeObserver(needSoon);
-    needSeen = new MutationObserver(needSoon);
-    createEffect(() => {
-      bandSized();
-      maxed();
-      needSeen?.disconnect();
-      if (band && isOpen("edit")) {
-        needWatch?.observe(band);
-        // The timeline arrives after the band (the edit is read first), and a new one with another film.
-        needSeen?.observe(band, { childList: true, subtree: true });
-      }
-      needSoon();
-    });
-  });
-  onCleanup(() => {
-    needWatch?.disconnect();
-    needSeen?.disconnect();
-    if (needFrame) cancelAnimationFrame(needFrame);
-  });
   const heights = createMemo(() =>
-    underHeights(space().win, space().avail, bandSized() ? paneSize("studio", "edit") ?? null : undefined, rowShown() ? paneSize("studio", "row") ?? null : undefined, !ui.rowOpened, paneSize("studio", "draggedAt"), tracksNeed()),
+    underHeights(space().win, space().avail, bandSized() ? paneSize("studio", "edit") ?? null : undefined, rowShown() ? paneSize("studio", "row") ?? null : undefined, !ui.rowOpened, paneSize("studio", "draggedAt")),
   );
 
   /* The bars up and down the player column. The picture (or a review area in its place) fills what the

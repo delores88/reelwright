@@ -8,8 +8,7 @@
 // - a gap that can't resize (nothing under the player, a folded dock) is not drawn or announced as a bar;
 // - the picture isn't crowded out: on first run, at 1536x864, 1707x1066, 1920x1080 and 1920x1200, it gets
 //   45% of the window's height (the Edit band and the row take less than their defaults to leave it that),
-//   or at least 40% beside the band and the row at their least, or (0.9.2) at least 30% beside an Edit band
-//   that takes what its tracks need and no more (tests/layout-room.e2e.mjs); the row starts folded to its docks' headers
+//   or at least 40% beside the band and the row at their least; the row starts folded to its docks' headers
 //   only when it would leave the picture under 40% (and a 0.8.1 user's default heights count as first run);
 //   a height the user dragged keeps the picture it left on that window and taller ones, at least 160 px, and
 //   on a smaller one gives way to keep the picture the same share, at most 30% (0.9.1: 0.9.0 stopped every
@@ -262,21 +261,9 @@ const WINDOWS = [
 async function picture(page) {
   return page.evaluate(() => {
     const h = (s) => document.querySelector(s)?.getBoundingClientRect().height ?? 0;
-    // The height at which the Edit band shows all its tracks: what it has around the tracks' scrolling area, and the ruler and tracks in it.
-    const scroller = document.querySelector(".editwrap .edscroll");
-    const content = scroller?.querySelector(":scope > .edcontent");
-    const need = scroller && content ? h(".editwrap") - scroller.clientHeight + content.offsetHeight - (content.querySelector(":scope > .edadd")?.offsetHeight ?? 0) : 0;
-    return { picture: h(".body > .col.grow > .stage"), band: h(".editwrap"), row: h(".dockrow"), win: window.innerHeight, need };
+    return { picture: h(".body > .col.grow > .stage"), band: h(".editwrap"), row: h(".dockrow"), win: window.innerHeight };
   });
 }
-/** The Edit band's default height (Studio.tsx BAND.def). */
-const BAND_DEF = 380;
-/**
- * 0.9.2: a never-dragged Edit band takes what its tracks need, so the audio tracks show (a newcomer on
- * 1920x1080: "audio tracks are hidden"): above its least height, no more than its tracks need or its default,
- * and the picture keeps 30% of the window (the floor 0.9.0 gave drags).
- */
-const forTracks = (s) => s.band > BAND_MIN + TOL && s.band <= Math.min(s.need, BAND_DEF) + TOL && s.picture >= 0.3 * s.win - TOL;
 const pct = (x, win) => `${Math.round((x / win) * 1000) / 10}%`;
 /**
  * First run folds the row only when the row and the Edit band at their least heights would leave the picture
@@ -316,13 +303,13 @@ for (const theme of THEMES) {
         // player bar leave the picture 350 px (40.5%): that is the most there is, and it must get all of it.
         // At 1920x1080 the band and the row at their least leave it 42%: the row stays open.
         const least = near(s.band, BAND_MIN) && (near(s.row, ROW_FOLDED) || near(s.row, ROW_MIN));
-        assert(s.picture >= 0.44 * s.win || (least && s.picture >= 0.4 * s.win - TOL) || forTracks(s), said);
+        assert(s.picture >= 0.44 * s.win || (least && s.picture >= 0.4 * s.win - TOL), said);
         assert(!s.row || s.row >= ROW_MIN - TOL || near(s.row, ROW_FOLDED), `${said}: a row between its headers and its least height`);
         if (s.band && s.row) {
           const r = foldRule(s);
           assert(r.folded === r.mustFold, `${said}: ${r.folded ? "folded, though" : "open, though"} the row open at its least would leave the picture ${pct(r.ifOpen, s.win)}`);
         }
-        return `${said}${s.picture >= 0.44 * s.win ? "" : forTracks(s) ? " (the band shows its tracks)" : " (the band at its least)"}`;
+        return `${said}${s.picture < 0.44 * s.win ? " (the band at its least)" : ""}`;
       });
       if (name === "Manual with the Edit timeline") await page.screenshot({ path: join(SHOTS, `${theme}-first-run-${at}.png`) });
       await context.close();
@@ -408,7 +395,7 @@ for (const theme of THEMES) {
       await check(`${theme} ${at}: a 0.8.1 user with Edit and the row at their default heights keeps the row open`, async () => {
         const s = await picture(up.page);
         const said = `picture ${Math.round(s.picture)} px (${pct(s.picture, s.win)}), Edit band ${Math.round(s.band)}, row ${Math.round(s.row)}`;
-        assert(s.row >= ROW_MIN - TOL && (s.picture >= 0.4 * s.win - TOL || forTracks(s)), said);
+        assert(s.row >= ROW_MIN - TOL && s.picture >= 0.4 * s.win - TOL, said);
         return said;
       });
       await up.context.close();
@@ -713,7 +700,7 @@ for (const theme of THEMES) {
     await check(`${theme} 1700x1100: on first run with Edit, Look and Mixer, a V1 clip and the Look and Mixer controls take a real click (the row opened if it starts folded)`, async () => {
       const s0 = await picture(fx.page);
       const r0 = foldRule(s0);
-      assert(r0.folded === r0.mustFold && (s0.picture >= 0.4 * s0.win - TOL || forTracks(s0)), `first run: picture ${pct(s0.picture, s0.win)}, row ${Math.round(s0.row)}; the row open would leave ${pct(r0.ifOpen, s0.win)}`);
+      assert(r0.folded === r0.mustFold && s0.picture >= 0.4 * s0.win - TOL, `first run: picture ${pct(s0.picture, s0.win)}, row ${Math.round(s0.row)}; the row open would leave ${pct(r0.ifOpen, s0.win)}`);
       if (r0.folded) await fx.page.locator('.dockrow .dock[data-dock="look"] .dh > span').first().click();
       await fx.page.waitForSelector(".dockrow:not(.folded)", { timeout: 2000 });
       await fx.page.waitForTimeout(150);
