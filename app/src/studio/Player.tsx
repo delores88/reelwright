@@ -27,7 +27,7 @@ import { committed, ed, playerOnEdit, previewStale, renderEdit } from "../state/
 import { bins } from "../state/assets";
 import "../styles/start.css";
 import { addMedia } from "../state/media";
-import { exportWhat } from "./ExportSheet";
+import { editShape, exportWhat, openExport, RATE_FROM } from "./ExportSheet";
 import { bindPreview, ClipStrip, Lanes, LayerPreview, Ruler, WarmFilter } from "./Finish";
 
 const pad = (n: number, of: number) => (of >= 10 ? String(n).padStart(2, "0") : String(n));
@@ -402,9 +402,21 @@ function Readout(props: { narrow: boolean }) {
                 <Show when={i() > 0}>
                   <i>·</i>
                 </Show>
-                <button type="button" title={`${settings[id].why} Click to change it.`} onClick={(e) => explain(e.currentTarget, id)}>
-                  {text}
-                </button>
+                {/* A film cut on the Edit timeline: the size and frame rate are its edit's, as Export video says them. */}
+                <Show
+                  when={id === "size" && editShape()}
+                  fallback={
+                    <button type="button" title={`${settings[id].why} Click to change it.`} onClick={(e) => explain(e.currentTarget, id)}>
+                      {text}
+                    </button>
+                  }
+                >
+                  {(s) => (
+                    <button type="button" data-readout-edit title={`The edit's size and frames a second. ${RATE_FROM} Click to open Export video.`} onClick={() => openExport()}>
+                      {s().width}×{s().height} · {s().fps}
+                    </button>
+                  )}
+                </Show>
               </>
             )}
           </For>

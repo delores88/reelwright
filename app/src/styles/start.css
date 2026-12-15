@@ -25,6 +25,7 @@
 .xwhat { display: flex; gap: var(--sp-2); align-items: flex-start; color: var(--muted); line-height: var(--lh-body); }
 .xwhat > .i { flex: none; margin-top: 3px; color: var(--accent); }
 .xwhat b { color: var(--text); font-weight: var(--fw-strong); }
+.xwhat .xrate { display: block; margin-top: 2px; font-size: var(--fs-caption); color: var(--faint); }
 .xfield { display: flex; flex-direction: column; gap: 2px; }
 .xl { font-size: var(--fs-caption); color: var(--muted); }
 .xfield > .xl { margin-bottom: var(--sp-1); }
@@ -63,6 +64,7 @@
 .gs .gst p { margin: 2px 0 0; }
 .gs .tbn { flex: none; display: inline-flex; align-items: center; gap: 6px; }
 .gs .tbn kbd { margin-left: 2px; font-size: 11px; color: var(--faint); }
+.gsh { margin: var(--sp-4) 0 var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--hair); font-size: var(--fs-body); font-weight: var(--fw-strong); color: var(--text); }
 /* The title bar's film name: the button gives way to the bar, the name inside it is cut in the middle. */
 .mb .wt-film:not(.wt-back) { display: inline-flex; align-items: center; vertical-align: middle; }
 .mb .wt-film:not(.wt-back) > b { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; }

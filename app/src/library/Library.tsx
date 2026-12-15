@@ -8,7 +8,7 @@ import { createResource, createSignal, For, Match, onCleanup, onMount, Show, Swi
 import type { LibFilm } from "../engine";
 import { studio } from "../engine";
 import { s4 } from "../engine/slice4";
-import { ago, colorOf, gb, lib, projectOf, refreshOnFocus, scan, search, select, selectedFilms, setLib, statusOf, visible, type Scope, type SortKey } from "../state/library";
+import { ago, colorOf, gb, lib, progressOf, projectOf, refreshOnFocus, scan, search, select, selectedFilms, setLib, statusOf, statusTip, visible, type Scope, type SortKey } from "../state/library";
 import { isCollapsed, isOpen, paneSize, setDock, setPane, setUi, toggleCollapsed, ui } from "../state/ui";
 import { mmss } from "../state/film";
 import { addExistingFolder, archiveFilms, duplicateFilms, moveFilms, newFilm, openFromLibrary, openSettings, playFilm, recycleFilms, renameFilm, revealFilm, shortRoot, tell } from "../shell/actions";
@@ -35,7 +35,7 @@ const posterHtml = (f: LibFilm) => (posterOf(f) != null ? thumb(posterOf(f)!, f.
 function Status(props: { f: LibFilm }) {
   const k = () => stClass(props.f);
   return (
-    <span class={`st ${k()}`}>
+    <span class={`st ${k()}`} data-film-status title={statusTip(props.f)}>
       <Show when={k() === "n"}>
         <I n="quest" s="xs" />
       </Show>
@@ -308,8 +308,8 @@ function Grid() {
               </Show>
               <Status f={f} />
             </div>
-            <div class="ed">
-              {ago(f.edited_ms)} · {f.rendered_on ? (f.rendered_on === "Not yet" ? "not rendered" : `rendered on ${f.rendered_on}`) : `${f.scenes} scene${f.scenes === 1 ? "" : "s"}`}
+            <div class="ed" data-film-progress title={statusTip(f)}>
+              {ago(f.edited_ms)} · {progressOf(f)}
             </div>
           </div>
           );
