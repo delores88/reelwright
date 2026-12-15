@@ -4,14 +4,14 @@
 // Settings) by library_scan; selection works like a desktop list (click,
 // ctrl-click, shift-click), with a right-click menu. The file operations are
 // rw_studio's Library operations; Delete asks first, then uses the Recycle Bin.
-import { createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch, untrack } from "solid-js";
+import { createEffect, createResource, createSignal, For, on, Match, onCleanup, onMount, Show, Switch, untrack } from "solid-js";
 import type { LibFilm } from "../engine";
 import { studio } from "../engine";
 import { s4 } from "../engine/slice4";
-import { ago, colorOf, gb, lib, projectOf, refreshOnFocus, scan, search, select, selectedFilms, setLib, statusOf, visible, type Scope, type SortKey } from "../state/library";
+import { ago, colorOf, gb, keepSelectionInView, lib, placeOf, projectOf, refreshOnFocus, scan, search, select, selectedFilms, setLib, statusOf, visible, type Scope, type SortKey } from "../state/library";
 import { isCollapsed, isOpen, paneSize, setDock, setPane, setUi, toggleCollapsed, ui } from "../state/ui";
 import { mmss } from "../state/film";
-import { addExistingFolder, archiveFilms, duplicateFilms, moveFilms, newFilm, openFromLibrary, openSettings, playFilm, recycleFilms, renameFilm, revealFilm, shortRoot, tell } from "../shell/actions";
+import { addExistingFolder, archiveFilms, deleteProject, duplicateFilms, filmsInProject, moveFilms, newFilm, newProject, renameProject, openFromLibrary, openSettings, playFilm, recycleFilms, renameFilm, revealFilm, shortRoot, tell } from "../shell/actions";
 import { contextMenu, menuAt, type MenuItem } from "../shell/overlay";
 import Gutter, { type Side } from "../shell/Gutter";
 import { SideDirector, sideSplit } from "../studio/Studio";
@@ -76,8 +76,8 @@ function filmMenu(): MenuItem[] {
           run: () => void moveFilms(sel, p.id),
         })),
         { sep: true },
-        { label: "No project", icon: "x", run: () => void moveFilms(sel, null) },
-        { label: "New project...", icon: "plus", run: () => void newProject() },
+        // Every film is in a project (0.9.2): out of one is into another, a new one named after the film.
+        { label: one ? `A new project named "${sel[0]?.name}"` : "A new project for each, named after it", icon: "plus", run: () => void moveFilms(sel, null) },
       ],
     },
     { label: "Reveal in Explorer", icon: "laptop", accel: "Ctrl+Shift+E", disabled: !one, run: () => void revealFilm(sel[0]?.path) },
@@ -89,16 +89,15 @@ function filmMenu(): MenuItem[] {
   ];
 }
 
-async function newProject() {
-  // TODO(engine): a native name prompt; this round names it by date and it can be renamed in Explorer.
-  const name = `New project ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
-  try {
-    await studio.newProject(name, "c2");
-    await scan();
-    tell(`Made the project "${name}" in ${shortRoot()}.`);
-  } catch (e) {
-    tell((e as { detail?: string }).detail ?? "The project could not be made.");
-  }
+/** A project row's right-click menu (0.9.2): Rename, and Delete (an empty project only; one with films says so). */
+function projectMenu(id: string): MenuItem[] {
+  const n = filmsInProject(id).length;
+  return [
+    { label: "New film in this project", icon: "plus", run: () => newFilm(id) },
+    { sep: true },
+    { label: "Rename", icon: "edit", run: () => renameProject(id) },
+    { label: "Delete", icon: "trash", hint: n ? `holds ${n} film${n === 1 ? "" : "s"}` : "to the Recycle Bin", run: () => deleteProject(id) },
+  ];
 }
 
 /** The Projects and Details docks' widths until their bars are dragged (then ui.panes.library keeps them). */
@@ -111,17 +110,20 @@ function ProjectsDock() {
     recent: visible({ kind: "recent" }).length,
     needs: visible({ kind: "needs" }).length,
     archived: visible({ kind: "archived" }).length,
-    none: visible({ kind: "none" }).length,
   });
   const is = (s: Scope) => lib.scope.kind === s.kind && (s.kind !== "project" || (lib.scope.kind === "project" && lib.scope.id === s.id));
-  // Films dragged onto a project (or onto "No project") move there.
-  const dropTo = (s: Scope) => (s.kind === "project" ? s.id : s.kind === "none" ? null : undefined);
+  // Films dragged onto a project move there.
+  const dropTo = (s: Scope) => (s.kind === "project" ? s.id : undefined);
   const Row = (p: { s: Scope; icon?: string; swatch?: string; name: string; n: number; badge?: boolean }) => (
     <button
       type="button"
       class="pj"
       classList={{ on: is(p.s) }}
       onClick={() => setLib("scope", p.s)}
+      onContextMenu={(e) => {
+        const s = p.s;
+        if (s.kind === "project") contextMenu(e, () => projectMenu(s.id));
+      }}
       onDragOver={(e) => {
         if (dropTo(p.s) === undefined || !e.dataTransfer?.types.includes("application/x-rw-films")) return;
         e.preventDefault();
@@ -171,7 +173,7 @@ function ProjectsDock() {
           <div class="pjh">
             Projects
             <span class="grow" />
-            <IB n="plus" title="New project" onClick={() => void newProject()} />
+            <IB n="plus" title="New project…" onClick={() => newProject()} />
           </div>
           <For each={lib.data?.projects.filter((p) => !p.archived) ?? []}>
             {(p) => (
@@ -182,9 +184,6 @@ function ProjectsDock() {
             <div class="dempty">No projects yet. A project holds a client's or a series' films.</div>
           </Show>
           <div class="pjh other">Other</div>
-          <Show when={counts().none > 0}>
-            <Row s={{ kind: "none" }} icon="file" name="No project" n={counts().none} />
-          </Show>
           <Row s={{ kind: "archived" }} icon="folder" name="Archived" n={counts().archived} />
         </div>
         <div class="pjfoot">
@@ -368,7 +367,7 @@ function List() {
               </Show>
               <span class="nm ell">{f.name}</span>
               <span class="pj2">
-                <Show when={projectOf(f)} fallback={<span class="fa">No project</span>}>
+                <Show when={projectOf(f)} fallback={<span class="fa ell">{placeOf(f)}</span>}>
                   <Tag f={f} />
                   <span class="ell">{projectOf(f)!.name}</span>
                 </Show>
@@ -394,7 +393,7 @@ function Empty() {
       <span class="em">
         <I n="library" />
       </span>
-      <b>{lib.search ? "No films match that search" : "No films here yet"}</b>
+      <b data-empty-head>{lib.search ? "No films match that search" : lib.scope.kind === "project" ? "No films yet" : "No films here yet"}</b>
       <span>
         {lib.search
           ? "Try another word, or clear the search."
@@ -702,6 +701,8 @@ export default function LibraryView() {
     if (!lib.data) await scan();
     setReady(true);
   });
+  // Another project, or another of All films, Recent, Needs you and Archived: films left behind are let go.
+  createEffect(on(() => (lib.scope.kind === "project" ? `project:${lib.scope.id}` : lib.scope.kind), () => keepSelectionInView(), { defer: true }));
   return (
     <SideDirector>
       <Show when={isOpen("projects")}>

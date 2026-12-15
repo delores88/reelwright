@@ -85,12 +85,31 @@ pub async fn library_film_details(app: tauri::AppHandle, path: String) -> Studio
     blocking(move || library::details(&root, &path)).await
 }
 
-/// A new film folder in a project or in none, with its brief written into
-/// `brief.md` (an empty brief gets the film's name as a heading).
+/// A new film folder with its brief written into `brief.md` (an empty brief
+/// gets the film's name as a heading), always in a project (0.9.2): `project`,
+/// else the project called `new_project` (made when there is none), else one
+/// named after the film.
 #[tauri::command]
-pub async fn library_new_film(app: tauri::AppHandle, project: Option<String>, name: String, brief: Option<String>) -> StudioResult<Film> {
+pub async fn library_new_film(app: tauri::AppHandle, project: Option<String>, new_project: Option<String>, name: String, brief: Option<String>) -> StudioResult<Film> {
     let root = library_root(&app)?;
-    admitted(work::LIBRARY, move || library::new_film_with_brief(&root, project.as_deref(), &name, brief.as_deref())).await
+    admitted(work::LIBRARY, move || library::new_film_into(&root, project.as_deref(), new_project.as_deref(), &name, brief.as_deref())).await
+}
+
+/// Films kept at the top of the Library, outside every project (made by an
+/// older version, or put there in Explorer), each moved into a project with
+/// the Library's own Move; the app asks at start, before it reads the Library.
+/// Their Claude chats carry on in the new folders, as after Move to project.
+#[tauri::command]
+pub async fn library_gather(app: tauri::AppHandle) -> StudioResult<library::Gathered> {
+    let root = library_root(&app)?;
+    admitted(work::LIBRARY, move || {
+        let done = library::library_gather(&root)?;
+        for m in &done.moved {
+            rw_studio::live::carry_sessions(std::path::Path::new(&m.from), std::path::Path::new(&m.to));
+        }
+        Ok(done)
+    })
+    .await
 }
 
 /// A new project folder with its project.json.
@@ -98,6 +117,22 @@ pub async fn library_new_film(app: tauri::AppHandle, project: Option<String>, na
 pub async fn library_new_project(app: tauri::AppHandle, name: String, color: Option<String>) -> StudioResult<Project> {
     let root = library_root(&app)?;
     admitted(work::LIBRARY, move || library::new_project(&root, &name, color.as_deref())).await
+}
+
+/// Rename a project (0.9.2): the name the app shows; its folder and its films stay where they are.
+/// `selection_id` is the project row's Windows identity, so a stale row is refused.
+#[tauri::command]
+pub async fn library_rename_project(app: tauri::AppHandle, id: String, selection_id: String, name: String) -> StudioResult<String> {
+    let root = library_root(&app)?;
+    admitted(work::LIBRARY, move || library::rename_project(&root, &id, &selection_id, &name)).await
+}
+
+/// Delete a project (0.9.2): to the Windows Recycle Bin, only while it holds no film and nothing
+/// else; otherwise it is kept, and the answer says what it holds.
+#[tauri::command]
+pub async fn library_recycle_project(app: tauri::AppHandle, id: String, selection_id: String) -> StudioResult<()> {
+    let root = library_root(&app)?;
+    admitted(work::LIBRARY, move || library::library_recycle_empty_project(&root, &id, &selection_id)).await
 }
 
 /// Show a film's folder selected in Explorer. Only folders inside the Library.
@@ -475,7 +510,8 @@ pub async fn library_rename(app: tauri::AppHandle, film: Selected, name: String)
 }
 
 /// Move the selected films into the project row the user chose (its
-/// `selection_id` and shown path), or, with none, to the Library's top level.
+/// `selection_id` and shown path), or, with none, each into a project named
+/// after it (0.9.2: a film is never moved out of every project).
 #[tauri::command]
 pub async fn library_move(app: tauri::AppHandle, films: Vec<Selected>, project: Option<Selected>) -> StudioResult<Vec<Option<String>>> {
     let root = library_root(&app)?;
@@ -485,7 +521,11 @@ pub async fn library_move(app: tauri::AppHandle, films: Vec<Selected>, project: 
             .iter()
             .take(500)
             .map(|f| {
-                let moved = library::library_move_selected(&root, &f.selection_id, std::path::Path::new(&f.path), to).map(changed)?;
+                let path = std::path::Path::new(&f.path);
+                let moved = match to {
+                    Some(to) => library::library_move_selected(&root, &f.selection_id, path, Some(to)).map(changed)?,
+                    None => Some(library::display(&library::library_move_into_own_project(&root, &f.selection_id, path)?)),
+                };
                 // The film's Claude chats carry on in its new folder (Claude finds sessions by folder).
                 if let Some(new) = &moved {
                     rw_studio::live::carry_sessions(std::path::Path::new(&library::display(std::path::Path::new(&f.path))), std::path::Path::new(new));
@@ -1232,6 +1272,8 @@ mod tests {
         for name in [
             "library_new_film",
             "library_new_project",
+            "library_rename_project",
+            "library_recycle_project",
             "library_add_folder",
             "film_brief_set",
             "note_add",
@@ -1239,6 +1281,7 @@ mod tests {
             "library_duplicate",
             "library_rename",
             "library_move",
+            "library_gather",
             "library_archive",
             "library_recycle_confirmed",
         ] {

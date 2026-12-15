@@ -9,7 +9,7 @@ import { PreviewHost } from "./studio/Preview";
 import { PhoneHost } from "./studio/Phone";
 import { AnimationEditor } from "./studio/Animate";
 import Navigator, { ChatsManager } from "./studio/Navigator";
-import { refreshJobs } from "./shell/actions";
+import { gatherFilms, refreshJobs } from "./shell/actions";
 import StatusBar from "./shell/StatusBar";
 import TitleBar from "./shell/TitleBar";
 import Studio, { SideDirector } from "./studio/Studio";
@@ -103,6 +103,9 @@ export default function App() {
     void watchOpinions();
     // The updater's state, and what its automatic check finds (state/updates.ts).
     void startUpdates();
+    // Every film is in a project (0.9.2): films left at the top of the Library by an older version or
+    // Explorer move into projects first, so the Library read next and the film reopened are where they are now.
+    await gatherFilms();
     // On start with no film open, the Library opens (BRIEF item 6). The
     // browser preview opens its sample film instead, like the mockups.
     await scan();

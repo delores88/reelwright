@@ -230,12 +230,25 @@ pub fn documents() -> Result<PathBuf> {
     }
 }
 
+/// The destination as FileRenameInfo takes it. A path of 248 characters or more (past Windows'
+/// 260-character limit once a file in it is named) goes in its long form, `\\?\C:\...` or
+/// `\\?\UNC\server\share\...`, as Rust's own `fs::rename` sends it; a shorter one goes as it is.
+fn rename_target(absolute: &Path) -> Vec<u16> {
+    let plain: Vec<u16> = absolute.as_os_str().encode_wide().collect();
+    let text = absolute.to_string_lossy();
+    if plain.len() < 248 || text.starts_with(r"\\?\") || text.starts_with(r"\\.\") {
+        return plain;
+    }
+    let long = match text.strip_prefix(r"\\") {
+        Some(unc) => format!(r"\\?\UNC\{unc}"),
+        None => format!(r"\\?\{text}"),
+    };
+    std::ffi::OsStr::new(&long).encode_wide().collect()
+}
+
 #[doc(hidden)]
 pub fn rename_dir(file: &File, destination: &Path) -> Result<()> {
-    let wide: Vec<u16> = std::path::absolute(destination)?
-        .as_os_str()
-        .encode_wide()
-        .collect();
+    let wide = rename_target(&std::path::absolute(destination)?);
     let bytes = wide.len() * 2;
     // FileNameLength counts the path bytes only. The Win32 path conversion
     // also consumes a terminating WCHAR; never rely on allocator padding.

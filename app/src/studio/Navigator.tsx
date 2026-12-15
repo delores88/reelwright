@@ -6,16 +6,15 @@ import { onPhone, phoneItems } from "./Phone";
 import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { studio, type FilmChat, type LibFilm } from "../engine";
-import { lib, scan } from "../state/library";
+import { lib, scan, setLib } from "../state/library";
 import { film } from "../state/film";
 import { busyIn } from "../state/busy";
-import { goProject as openProjectFilm } from "../shell/nav";
 import { MidName } from "../ui/MidName";
 import { aiName, archiveChat, chat, currentChat, loadArchived, newChat, openChat, pickChat, refreshChats } from "../state/chat";
 import { openLibFilm, setConfirm, setPrompt, tell } from "../shell/actions";
 import { menuAt } from "../shell/overlay";
 import { Modal } from "../shell/dialogs";
-import { setDock, setUi } from "../state/ui";
+import { setDock, setUi, ui } from "../state/ui";
 import { clips, playClip } from "./SessionClips";
 import { sessionClip } from "./player-state";
 import { kindOfFile, previewFile } from "./Preview";
@@ -137,22 +136,35 @@ function chatMenu(f: LibFilm, c: FilmChat) {
   ];
 }
 
-/** The project the panel shows: the open film's, unless the user picked another (kept per session). */
+/** The project the panel shows: the open film's, unless the user picked another (kept per session). Every film is
+ *  in a project (0.9.2), so there is no "no project" to pick; one kept by an older version is let go. */
 const [picked, setPicked] = createSignal<string | null | undefined>(undefined);
 const PROJECT_KEY = "rw.nav.project";
 try {
   const v = localStorage.getItem(PROJECT_KEY);
-  if (v !== null) setPicked(v === "" ? null : v);
+  if (v) setPicked(v);
 } catch {
   // none kept
 }
 function pickProject(id: string | null) {
-  setPicked(id);
+  setPicked(id ?? undefined);
   try {
-    localStorage.setItem(PROJECT_KEY, id ?? "");
+    if (id) localStorage.setItem(PROJECT_KEY, id);
+    else localStorage.removeItem(PROJECT_KEY);
   } catch {
     // not kept this time
   }
+}
+
+/** Show a project's films (0.9.2, the film switcher's project rows): in the Library, its films; elsewhere, the project
+ *  panel opens on it. Nothing opens until a film is chosen. */
+export function showProject(id: string) {
+  if (ui.view === "library") {
+    setLib("scope", { kind: "project", id });
+    return;
+  }
+  if (!navOpen()) toggleNav();
+  pickProject(id);
 }
 
 const shortAgo = (ms: number) => {
@@ -269,20 +281,28 @@ export default function Navigator() {
       },
     ),
   );
-  const shown = () => (picked() === undefined ? openProject() : picked()!);
   const projects = () => (lib.data?.projects ?? []).filter((p) => !p.archived);
+  // A picked project that is gone (renamed, archived) gives way to the open film's.
+  const shown = () => {
+    const p = picked();
+    return p && (!lib.data || projects().some((x) => x.id === p)) ? p : openProject();
+  };
   const project = () => projects().find((p) => p.id === shown());
+  /** The open film when it is outside every project: one the start couldn't move (it was in use), or one kept
+   *  elsewhere on the computer. The panel shows it alone, with a way into a project. */
+  const loose = () => (shown() === null ? (lib.data?.films.find((f) => f.path === film.path && !f.project) ?? null) : null);
   // By name, so a film stays where it is when it is clicked (0.9.0: the open film used to jump to the top).
   const films = () =>
-    (lib.data?.films ?? []).filter((f) => (f.project ?? null) === (shown() ?? null) && !f.archived).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+    shown() === null
+      ? [loose()].filter((f): f is LibFilm => !!f)
+      : (lib.data?.films ?? []).filter((f) => f.project === shown() && !f.archived).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
   /**
-   * Choosing a project goes to it (0.9.0): its film used last, else its newest, opens as it was left.
-   * A project with no films yet keeps the film on screen, and the panel says where that is.
+   * Choosing a project shows its films in the panel (0.9.2); the film on screen stays until one is clicked. (0.9.0
+   * opened the project's last film at once, and a newcomer opened a film by mistake that way.) A project with no
+   * films says so, with New film.
    */
-  const goProject = (id: string | null) => {
-    pickProject(id);
-    openProjectFilm(id);
-  };
+  const goProject = (id: string) => pickProject(id);
+  const intoOwnProject = (f: LibFilm) => void import("../shell/actions").then((m) => m.moveFilms([f], null));
   const elsewhere = () => {
     if (!film.path || films().some((f) => f.path === film.path)) return null;
     const f = lib.data?.films.find((x) => x.path === film.path);
@@ -295,8 +315,9 @@ export default function Navigator() {
       () => [
         { head: "Projects" },
         ...projects().map((p) => ({ label: p.name, swatch: p.color ? `--${p.color}` : "--faint", checked: shown() === p.id, run: () => goProject(p.id) })),
-        { label: "Not in a project", icon: "folder", checked: shown() === null, run: () => goProject(null) },
+        ...(loose() ? [{ sep: true }, { label: `A new project named "${loose()!.name}"`, detail: "The open film moves into it", icon: "plus", run: () => intoOwnProject(loose()!) }] : []),
         { sep: true },
+        { label: "New project…", icon: "plus", run: () => void import("../shell/actions").then((m) => m.newProject()) },
         { label: "Manage projects and films…", icon: "library", run: () => setUi("view", "library") },
         { label: "Manage chats…", icon: "newchat", run: () => void openChatsManager() },
       ],
@@ -315,7 +336,7 @@ export default function Navigator() {
         <div class="nv2-head">
           <button type="button" class="nv2-proj" title="Switch project" onClick={projectMenu}>
             <i class="sw" style={{ background: project()?.color ? `var(--${project()!.color})` : "var(--faint)" }} />
-            <span class="ell">{project()?.name ?? "Not in a project"}</span>
+            <span class="ell">{project()?.name ?? "Choose a project"}</span>
             <I n="cd" s="xs" />
           </button>
           <IB n="collapse" title="Hide the project panel (Ctrl+B)" onClick={toggleNav} />
@@ -323,14 +344,37 @@ export default function Navigator() {
         <div class="nv2-label">
           <span>Films</span>
           <span class="grow" />
-          <button type="button" class="nv2-act vis" title="New film in this project" aria-label="New film" onClick={() => void import("../shell/actions").then((m) => m.newFilm())}>
+          <button type="button" class="nv2-act vis" title="New film in this project" aria-label="New film" onClick={() => void import("../shell/actions").then((m) => m.newFilm(shown()))}>
             <I n="plus" s="xs" />
           </button>
         </div>
         <div class="nv2-tree">
-          <For each={films()} fallback={<div class="nv2-row none">{lib.data ? `No films in this project yet.${elsewhere() ? ` ${elsewhere()}` : ""}` : "Reading the Library…"}</div>}>
+          <For
+            each={films()}
+            fallback={
+              <Show when={lib.data && shown() !== null} fallback={<div class="nv2-row none">{!lib.data ? "Reading the Library…" : "Choose a project above."}</div>}>
+                <div class="nv2-row none" data-no-films style={{ "flex-direction": "column", "align-items": "flex-start", gap: "4px", height: "auto" }}>
+                  <span>
+                    No films yet ·{" "}
+                    <button type="button" class="lnk" onClick={() => void import("../shell/actions").then((m) => m.newFilm(shown()))}>
+                      New film
+                    </button>
+                  </span>
+                  <Show when={elsewhere()}>{(w) => <span class="faint">{w()}</span>}</Show>
+                </div>
+              </Show>
+            }
+          >
             {(f) => <FilmNode f={f} />}
           </For>
+          <Show when={loose()}>
+            {(f) => (
+              <button type="button" class="nv2-row nv2-m more" data-into-project title={`Move "${f().name}" and its files into a new project named after it`} onClick={() => intoOwnProject(f())}>
+                <I n="plus" s="xs" />
+                <span class="ell">Put it in its own project</span>
+              </button>
+            )}
+          </Show>
         </div>
       </div>
     </Show>

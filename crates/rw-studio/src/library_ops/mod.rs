@@ -2,6 +2,8 @@
 #[allow(dead_code)]
 #[path = "../../../rw-components/src/disk.rs"]
 pub(crate) mod disk;
+mod gather;
+pub use gather::{Gathered, GatheredFilm, KeptFilm, library_gather, library_move_into_own_project};
 mod operations;
 mod recycle_batch;
 pub use recycle_batch::{RecycleBatchFailure, RecycleBatchPhase, library_recycle_batch_confirmed, library_recycle_batch_confirmed_each, recycle_kept_words, recycle_not_closed_words, recycle_stopped_words};
@@ -236,15 +238,7 @@ pub fn library_duplicate(
     project: Option<&str>,
     name: &str,
 ) -> StudioResult<FilmChange> {
-    change(
-        root,
-        film,
-        Edit::Copy {
-            project,
-            name,
-            short: false,
-        },
-    )
+    copy_into_project(root, film, project, name, false)
 }
 pub fn library_make_short(
     root: &Path,
@@ -252,15 +246,21 @@ pub fn library_make_short(
     project: Option<&str>,
     name: &str,
 ) -> StudioResult<FilmChange> {
-    change(
-        root,
-        film,
-        Edit::Copy {
-            project,
-            name,
-            short: true,
-        },
-    )
+    copy_into_project(root, film, project, name, true)
+}
+/// A copy goes into `project`, or with none (a film outside every project), into a project
+/// named after the copy (0.9.2: every film is in a project), taken away again, empty, when
+/// the copy can't be made.
+fn copy_into_project(root: &Path, film: &str, project: Option<&str>, name: &str, short: bool) -> StudioResult<FilmChange> {
+    if let Some(project) = project {
+        return change(root, film, Edit::Copy { project: Some(project), name, short });
+    }
+    let (folder, made) = super::library::ensure_project(root, name)?;
+    let copied = change(root, film, Edit::Copy { project: Some(&folder), name, short });
+    if copied.is_err() && made {
+        super::library::remove_empty_project(&root.join(&folder));
+    }
+    copied
 }
 fn change_selected(root: &Path, id: &str, path: &Path, edit: Edit<'_>) -> StudioResult<FilmChange> {
     let mut index = super::library::index_for(root)?;
@@ -345,6 +345,29 @@ pub fn library_recycle(_root: &Path, _film: &str) -> StudioResult<FilmChange> {
     Err(StudioError::refused(
         "Confirm the film shown in the Library before recycling it.",
     ))
+}
+
+/// Delete a project (0.9.2): its folder goes to the Windows Recycle Bin, only while it holds no
+/// film and nothing else; otherwise nothing is deleted and the answer says what it holds.
+pub fn library_recycle_empty_project(root: &Path, id: &str, selection_id: &str) -> StudioResult<()> {
+    let dir = super::library::project_dir(root, id, selection_id)?;
+    let (films, other) = super::library::project_contents(&dir)?;
+    if !films.is_empty() {
+        let n = films.len();
+        return Err(StudioError::refused(format!(
+            "\"{id}\" still holds {n} film{}. Move {} to another project or delete {} first; nothing was deleted.",
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "it" } else { "them" },
+            if n == 1 { "it" } else { "them" },
+        )));
+    }
+    if !other.is_empty() {
+        return Err(StudioError::refused(format!(
+            "\"{id}\" holds other things put there in Explorer ({}). Nothing was deleted.",
+            other.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+        )));
+    }
+    windows_mutations::recycle_folder(&dir, selection_id).map_err(|e| StudioError::refused(format!("The project could not go to the Recycle Bin: {e}")))
 }
 
 pub fn library_search(root: &Path, filter: &Filter) -> StudioResult<Vec<Film>> {

@@ -13,12 +13,13 @@ import settingsMd from "../../../docs/SETTINGS.md?raw";
 import type { LibFilm } from "../engine";
 import { busyIn } from "../state/busy";
 import { film } from "../state/film";
-import { lib, scan } from "../state/library";
+import { lib, placeOf, projectOf, scan } from "../state/library";
 import { setDock, type DockId } from "../state/ui";
 import { I, IB } from "../ui/icons";
 import { openLibFilm, tell } from "./actions";
 import { COMMANDS, MENUS, type Command } from "./commands";
-import { back, ctrlHeld, goBack, goProject, placeName, recentFilms } from "./nav";
+import { back, ctrlHeld, goBack, placeName, recentFilms } from "./nav";
+import { showProject } from "../studio/Navigator";
 import { closeOverlay, openOverlay, overlay } from "./overlay";
 import "../styles/finder.css";
 
@@ -233,10 +234,9 @@ function settingRows(): Row[] {
   return [...own, ...clip];
 }
 
-const projectName = (f: LibFilm) => {
-  const p = f.project ? lib.data?.projects.find((x) => x.id === f.project) : null;
-  return p ? `${p.name}${p.archived ? " (archived)" : ""}` : (f.project ?? "");
-};
+/** The film's project; every film is in one (0.9.2). One the start couldn't move yet, or one kept elsewhere on the
+ *  computer, is named by the folder it is in. */
+const projectName = (f: LibFilm) => `${placeOf(f)}${projectOf(f)?.archived ? " (archived)" : ""}`;
 const projectSwatch = (f: LibFilm) => {
   const p = f.project ? lib.data?.projects.find((x) => x.id === f.project) : null;
   return p?.color ? `--${p.color}` : "--faint";
@@ -246,7 +246,7 @@ function filmRow(f: LibFilm, group: string): Row {
     key: `film:${f.path}`,
     label: f.name,
     tag: "Film",
-    where: projectName(f) || "Not in a project",
+    where: projectName(f),
     swatch: projectSwatch(f),
     busy: busyIn(f.path),
     checked: f.path === film.path,
@@ -267,7 +267,7 @@ function filmRows(all: boolean): Row[] {
     rows.push(...films.filter((f) => !seen.has(f.path)).sort(byName).map((f) => filmRow(f, "All films")));
     for (const p of (lib.data?.projects ?? []).filter((x) => !x.archived)) {
       const n = films.filter((f) => f.project === p.id).length;
-      rows.push({ key: `project:${p.id}`, label: p.name, tag: "Project", detail: `${n} film${n === 1 ? "" : "s"}: opens the one used last`, swatch: p.color ? `--${p.color}` : "--faint", group: "Projects", run: () => goProject(p.id) });
+      rows.push({ key: `project:${p.id}`, label: p.name, tag: "Project", detail: n ? `${n} film${n === 1 ? "" : "s"}: shows them` : "No films yet", swatch: p.color ? `--${p.color}` : "--faint", group: "Projects", run: () => showProject(p.id) });
     }
     rows.push({ key: "go:library", label: "Open the Library", detail: "Every film and project, to open, rename, move or delete", icon: "library", accel: COMMANDS["view.library2"].accel, group: "Library", run: () => COMMANDS["view.library2"].run() });
   }
@@ -474,7 +474,7 @@ function Cycle() {
             </span>
             <span class="fnd-l">
               <span class="fnd-n">{f.name}</span>
-              <small classList={{ busy: !!busyIn(f.path) }}>{busyIn(f.path) ?? (f.path === film.path ? "On screen now" : projectName(f) || "Not in a project")}</small>
+              <small classList={{ busy: !!busyIn(f.path) }}>{busyIn(f.path) ?? (f.path === film.path ? "On screen now" : projectName(f))}</small>
             </span>
           </div>
         )}

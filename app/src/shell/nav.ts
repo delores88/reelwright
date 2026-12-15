@@ -5,7 +5,7 @@
 import { createEffect, createRoot, createSignal, on } from "solid-js";
 import { film } from "../state/film";
 import { lib } from "../state/library";
-import { lastLeft } from "../state/places";
+import { onMoved } from "../state/moved";
 import { closeReview, review } from "../state/review";
 import { openSocials } from "../state/socialsNav";
 import { setUi, ui, VIEW_NAMES, type View } from "../state/ui";
@@ -58,6 +58,16 @@ function loadRecent(): { path: string; name: string }[] {
 }
 /** The films opened, the one on screen first (Ctrl+Tab, the switcher's Recent films), kept between runs. */
 const [recent, setRecent] = createSignal(loadRecent());
+// A film moved into a project keeps its place among the films used last (state/moved.ts).
+onMoved((moves) => {
+  const next = recent().map((r) => ({ ...r, path: moves.find((m) => m.from === r.path)?.to ?? r.path }));
+  setRecent(next);
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    // not kept this time
+  }
+});
 /** Whether Ctrl is held now (Ctrl+Tab opens the film it stopped on when Ctrl is let go). */
 let ctrlDown = false;
 export const ctrlHeld = () => ctrlDown;
@@ -116,22 +126,6 @@ export async function goForward() {
   await goTo(to);
 }
 const here = (): Place => ({ view: ui.view, film: film.path ? { path: film.path, name: film.name } : null });
-
-/**
- * Choosing a project goes to it: its film used last this run, else its newest. False when it has no films
- * (the film on screen stays).
- */
-export function goProject(id: string | null): boolean {
-  const inIt = (lib.data?.films ?? []).filter((f) => (f.project ?? null) === id && !f.archived);
-  if (!inIt.length) return false;
-  if (inIt.some((f) => f.path === film.path)) return true;
-  const last = lastLeft(inIt.map((f) => f.path));
-  const order = recent().map((r) => r.path);
-  const used = inIt.filter((f) => order.includes(f.path)).sort((a, b) => order.indexOf(a.path) - order.indexOf(b.path))[0];
-  const next = inIt.find((f) => f.path === last) ?? used ?? [...inIt].sort((a, b) => (b.edited_ms ?? 0) - (a.edited_ms ?? 0))[0];
-  void openLibFilm(next);
-  return true;
-}
 
 createRoot(() => {
   window.addEventListener("keydown", (e) => (ctrlDown = e.ctrlKey), true);
