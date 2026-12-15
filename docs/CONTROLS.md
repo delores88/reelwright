@@ -98,6 +98,7 @@ The chat re-cuts the edit freely; these aren't listed in `set_by_hand`, and Edit
 | A track's mute, lock and name | `app/src/studio/Edit.tsx` "Lock" | `edit/timeline.json` a track's `muted`, `locked`, `name` | Edit > Undo |
 | Link and unlink picture and sound | `app/src/studio/Edit.tsx` "Link picture and sound" | `edit/timeline.json` an item's `link` | Edit > Undo |
 | Cut words in the Transcript | `app/src/studio/Transcript.tsx` | `edit/timeline.json` the items | Edit > Undo |
+| Make a Short from this: the shape, the one crop frame and the part of the film | `app/src/shell/ShortDialog.tsx` "Make a Short from this" | the Short's `edit/timeline.json` `width`, `height`, `item.crop` (the same on every clip), an item's `at`, `in`, `out`. Making the Short as its own film is the app's; the chat has no command for that yet (`SHORTS.md`) | Edit > Undo in the Short |
 
 ## The film
 
