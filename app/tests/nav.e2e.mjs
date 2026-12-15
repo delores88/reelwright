@@ -41,6 +41,7 @@ const STATE_ITEM = "reelwright.window.v1";
 const results = [];
 let failed = 0;
 async function check(name, fn) {
+  if (process.env.RW_ONLY && !name.includes(process.env.RW_ONLY)) return;
   try {
     const note = await fn();
     results.push({ name, ok: true });
