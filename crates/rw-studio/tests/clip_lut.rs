@@ -47,7 +47,8 @@ fn near(a: [u8; 3], b: [i32; 3], tol: i32) -> bool {
     (0..3).all(|i| (a[i] as i32 - b[i]).abs() <= tol)
 }
 
-/// The chat's step: `rw timeline look <film> --items <items> [--lut <lut>] [--set path=value]...`.
+/// The chat's step: `rw timeline look <film> --items <items> [--lut <lut>] [--set path=value]...`
+/// (with neither, it reads each clip's look).
 fn chat_sets(film: &Path, items: &str, lut: Option<&str>, set: &[&str]) -> Value {
     if let Some(rw) = std::env::var_os("RW_EXE") {
         let mut c = Command::new(rw);
@@ -62,7 +63,8 @@ fn chat_sets(film: &Path, items: &str, lut: Option<&str>, set: &[&str]) -> Value
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         return serde_json::from_str(text.trim()).unwrap_or_else(|_| panic!("rw timeline look said: {text} {}", String::from_utf8_lossy(&out.stderr)));
     }
-    let mut values: Vec<(String, Value)> = lut.map(|l| ("color.lut".to_owned(), json!(l))).into_iter().collect();
+    // `--lut none` takes a LUT off, as the program reads it.
+    let mut values: Vec<(String, Value)> = lut.map(|l| ("color.lut".to_owned(), if l == "none" { Value::Null } else { json!(l) })).into_iter().collect();
     values.extend(set.iter().map(|s| rw_core::cut::setting(s).unwrap()));
     match rw_core::cut::look(&rw_core::cut::Film::open(film, None).unwrap(), items, &values, false) {
         Ok(v) => v,
@@ -155,6 +157,7 @@ fn each_clip_wears_its_own_lut_and_a_clip_without_one_is_untouched() {
     println!("rw timeline look --items all: {all}");
     assert_eq!(all["ok"], true, "{all}");
     assert_eq!(all["left_as_set_by_hand"], json!(["graphic color.lut"]), "{all}");
+    assert_eq!(all["clips"], json!(["cam-a", "cam-b"]), "the graphic was counted as changed: {all}");
     let b = chat_sets(film, "source:assets/cam-b.mp4", Some("assets/luts/invert.cube"), &[]);
     println!("rw timeline look --items source:assets/cam-b.mp4: {b}");
     assert_eq!((b["ok"].clone(), b["clips"].clone()), (json!(true), json!(["cam-b"])), "{b}");
@@ -162,7 +165,12 @@ fn each_clip_wears_its_own_lut_and_a_clip_without_one_is_untouched() {
     let none = chat_sets(film, "cam-a", Some("assets/luts/missing.cube"), &[]);
     assert_ne!(none["ok"], true, "{none}");
 
-    // Read back, as the chat reads it (the file) and as the render does.
+    // Read back: with the program (nothing to set lists each clip's look), in the file, and as
+    // the render reads it.
+    let read = chat_sets(film, "all", None, &[]);
+    println!("rw timeline look (read): {read}");
+    let looks: Vec<(String, Value, Value)> = read["looks"].as_array().expect("the looks are listed").iter().map(|l| (l["id"].as_str().unwrap().to_owned(), l["lut"].clone(), l["set_by_hand"].clone())).collect();
+    assert_eq!(looks, [("cam-a".to_owned(), json!("assets/luts/swap.cube"), json!([])), ("graphic".to_owned(), Value::Null, json!(["color.lut"])), ("cam-b".to_owned(), json!("assets/luts/invert.cube"), json!([]))]);
     let on_disk: Value = serde_json::from_slice(&std::fs::read(a("edit/timeline.json")).unwrap()).unwrap();
     let lut_of = |i: usize| on_disk["tracks"][0]["items"][i]["effects"]["color"]["lut"].clone();
     assert_eq!((lut_of(0), lut_of(1), lut_of(2)), (json!("assets/luts/swap.cube"), Value::Null, json!("assets/luts/invert.cube")));
@@ -208,4 +216,9 @@ fn each_clip_wears_its_own_lut_and_a_clip_without_one_is_untouched() {
     println!("camera A before the grade {before:?}, after {after:?}; unchanged frames: camera A {}/30, the graphic {}/30, camera B {}/30", same2(0, 30), same2(30, 60), same2(60, 90));
     assert!(after.iter().map(|v| *v as i32).sum::<i32>() > before.iter().map(|v| *v as i32).sum::<i32>() + 30, "camera A didn't get brighter: {before:?} to {after:?}");
     assert_eq!((same2(0, 30), same2(30, 60), same2(60, 90)), (0, 30, 30), "camera A's grade reached another clip, or missed its own");
+
+    // `--lut none` takes camera B's LUT off; camera A keeps its own.
+    let off = chat_sets(film, "cam-b", Some("none"), &[]);
+    assert_eq!((off["ok"].clone(), off["clips"].clone()), (json!(true), json!(["cam-b"])), "{off}");
+    assert_eq!(luts(&edit(film)), [("cam-a".to_owned(), Some("assets/luts/swap.cube".to_owned())), ("graphic".to_owned(), None), ("cam-b".to_owned(), None)]);
 }

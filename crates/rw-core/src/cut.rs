@@ -753,11 +753,12 @@ pub fn joins(film: &mut Film) -> Result<Value> {
 
 /* ------------------------------------------------------------ look */
 
-/// Set look values on video clips: `items` are ids, or `all`, or `source:<path>`. `set` holds
-/// dotted effect paths and their JSON values (`color.lut`, `log`, `exposure`, ...). A value the
-/// user set by hand (its path in the clip's `set_by_hand`) is left and said.
+/// Set look values on video clips, or with nothing to set, read them. `items` are ids, or `all`,
+/// or `source:<path>`. `set` holds dotted effect paths and their JSON values (`color.lut`, `log`,
+/// `exposure`, ...; `null` clears one). Each clip keeps its own: a LUT set on one clip is no other
+/// clip's. A value the user set by hand (its path in the clip's `set_by_hand`) is left and said,
+/// and a clip where every value asked for is the user's is not counted as changed.
 pub fn look(film: &Film, items: &str, set: &[(String, Value)], dry_run: bool) -> Result<Value> {
-    ensure!(!set.is_empty(), "Say what to set: --lut, --log or --set path=value.");
     let mut edit = film.edit()?.context("The film has no edit yet (edit/timeline.json).")?;
     for (path, v) in set {
         if path == "color.lut"
@@ -766,11 +767,15 @@ pub fn look(film: &Film, items: &str, set: &[(String, Value)], dry_run: bool) ->
             let lut = relative(lut)?;
             ensure!(film.dir.join(&lut).is_file(), "The LUT {lut} is not in the film.");
             ensure!(lut.to_lowercase().ends_with(".cube"), "A LUT is a .cube file.");
+            // As the render checks it (rw-studio's find_lut), so the chat hears now, not at the save.
+            let text = std::fs::read_to_string(film.dir.join(&lut)).ok().with_context(|| format!("The LUT {lut} could not be read as text."))?;
+            let size = text.lines().find_map(|l| l.trim().strip_prefix("LUT_3D_SIZE").and_then(|n| n.trim().parse::<u32>().ok()));
+            ensure!(size.is_some_and(|n| (2..=256).contains(&n)), "{lut} is not a 3D .cube LUT (it has no LUT_3D_SIZE).");
         }
     }
     let wanted: Option<HashSet<&str>> = (items != "all" && !items.starts_with("source:")).then(|| items.split(',').map(str::trim).collect());
     let by_source = items.strip_prefix("source:").map(|s| s.replace('\\', "/"));
-    let (mut changed, mut kept) = (Vec::new(), Vec::new());
+    let (mut matched, mut changed, mut kept, mut looks) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for tr in edit["tracks"].as_array_mut().into_iter().flatten().filter(|t| t["kind"] == "video") {
         for it in tr["items"].as_array_mut().into_iter().flatten().filter(|i| i["kind"] == "clip") {
             let id = it["id"].as_str().unwrap_or("").to_owned();
@@ -782,10 +787,19 @@ pub fn look(film: &Film, items: &str, set: &[(String, Value)], dry_run: bool) ->
             if !pick {
                 continue;
             }
+            matched.push(id.clone());
+            let by_hand: Vec<String> = it["effects"]["set_by_hand"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_owned)).collect();
+            if set.is_empty() {
+                // Reading: the clip's own look as it is in the edit, and which values are the user's.
+                let mut effects = it["effects"].as_object().cloned().unwrap_or_default();
+                effects.remove("set_by_hand");
+                looks.push(json!({"id": id, "source": it["source"], "at": it["at"], "lut": effects.get("color").map(|c| c["lut"].clone()).unwrap_or(Value::Null), "log": effects.get("log").cloned().unwrap_or(Value::Null), "effects": effects, "set_by_hand": by_hand}));
+                continue;
+            }
             if !it["effects"].is_object() {
                 it["effects"] = json!({});
             }
-            let by_hand: Vec<String> = it["effects"]["set_by_hand"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_owned)).collect();
+            let mut any = false;
             for (path, v) in set {
                 if by_hand.iter().any(|p| p == path) {
                     kept.push(format!("{id} {path}"));
@@ -800,20 +814,32 @@ pub fn look(film: &Film, items: &str, set: &[(String, Value)], dry_run: bool) ->
                     at = &mut at[*p];
                 }
                 at[parts[parts.len() - 1]] = v.clone();
+                any = true;
             }
-            changed.push(id);
+            if any {
+                changed.push(id);
+            }
         }
     }
     if let Some(w) = &wanted {
-        let missing: Vec<&&str> = w.iter().filter(|x| !changed.iter().any(|c| c == **x)).collect();
+        let missing: Vec<&&str> = w.iter().filter(|x| !matched.iter().any(|c| c == **x)).collect();
         ensure!(missing.is_empty(), "No video clip in the edit is called {:?}.", missing);
     }
-    ensure!(!changed.is_empty(), "No video clip in the edit matched \"{items}\".");
-    if !dry_run {
+    ensure!(!matched.is_empty(), "No video clip in the edit matched \"{items}\".");
+    let clips = |n: usize| format!("{n} clip{}", if n == 1 { "" } else { "s" });
+    if set.is_empty() {
+        let with = looks.iter().filter(|l| l["lut"].is_string()).count();
+        return Ok(json!({"ok": true, "summary": format!("{}: {with} with a LUT, {} without.", clips(looks.len()), looks.len() - with), "looks": looks}));
+    }
+    if !dry_run && !changed.is_empty() {
         film.write_edit(&edit)?;
     }
     let what = set.iter().map(|(k, v)| format!("{k} = {v}")).collect::<Vec<_>>().join(", ");
-    Ok(json!({"ok": true, "summary": format!("Set {what} on {} clip{}.", changed.len(), if changed.len() == 1 { "" } else { "s" }), "clips": changed, "left_as_set_by_hand": kept}))
+    let mut summary = if changed.is_empty() { format!("Nothing set: every value asked for ({what}) is one the user set by hand.") } else { format!("Set {what} on {}.", clips(changed.len())) };
+    if !kept.is_empty() {
+        summary.push_str(&format!(" Left as the user set by hand: {}.", kept.join(", ")));
+    }
+    Ok(json!({"ok": true, "summary": summary, "clips": changed, "left_as_set_by_hand": kept}))
 }
 
 /* ------------------------------------------------------------ short */

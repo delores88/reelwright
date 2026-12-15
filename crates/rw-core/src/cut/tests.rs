@@ -227,6 +227,61 @@ fn look_sets_a_lut_on_chosen_clips_and_leaves_hand_set_values() {
     assert_eq!(one["clips"], json!(["cut3-v"]));
 }
 
+/// 0.9.2: each clip's own LUT. Asked with nothing to set, look reads every clip's look; a clip
+/// whose value is the user's is not counted as changed; a LUT the render would refuse is refused
+/// when it is set; null takes a LUT off.
+#[test]
+fn look_reads_each_clips_look_and_counts_only_the_clips_it_changed() {
+    let (dir, mut f) = film();
+    let keep = vec!["s1".to_owned(), "s2".to_owned(), "s3".to_owned()];
+    cut(&mut f, &CutPlan { source: "assets/talk.wav", keep: &keep, words: Some(Path::new("words.json")), video_track: "V1", audio_track: "A1", crossfade_frames: 2, replace: false, dry_run: false }).unwrap();
+    let cube = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
+    std::fs::write(dir.path().join("assets/Camera.cube"), cube).unwrap();
+    std::fs::write(dir.path().join("assets/Graphics.cube"), cube).unwrap();
+    std::fs::write(dir.path().join("assets/Flat.cube"), "LUT_1D_SIZE 2\n0 0 0\n1 1 1\n").unwrap();
+    // The user set cut2-v's LUT (none) by hand.
+    let mut e = f.edit().unwrap().unwrap();
+    e["tracks"][0]["items"][1]["effects"] = json!({"color": {"lut": null}, "set_by_hand": ["color.lut"]});
+    f.write_edit(&e).unwrap();
+
+    // One LUT on every clip: two are changed, the user's is left and said.
+    let r = look(&f, "all", &[("color.lut".into(), json!("assets/Camera.cube"))], false).unwrap();
+    assert_eq!(r["clips"], json!(["cut1-v", "cut3-v"]), "{r}");
+    assert_eq!(r["left_as_set_by_hand"], json!(["cut2-v color.lut"]));
+    let said = r["summary"].as_str().unwrap();
+    assert!(said.contains("on 2 clips") && said.contains("Left as the user set by hand: cut2-v color.lut"), "{said}");
+    // Asked for the user's clip alone: nothing is set, the file is not written, and it is said.
+    let before = std::fs::read(f.edit_path()).unwrap();
+    let only = look(&f, "cut2-v", &[("color.lut".into(), json!("assets/Camera.cube"))], false).unwrap();
+    assert_eq!((only["ok"].clone(), only["clips"].clone()), (json!(true), json!([])), "{only}");
+    assert!(only["summary"].as_str().unwrap().starts_with("Nothing set"), "{only}");
+    // Another LUT on one clip is that clip's alone.
+    look(&f, "cut3-v", &[("color.lut".into(), json!("assets/Graphics.cube")), ("exposure".into(), json!(0.2))], false).unwrap();
+    // A .cube the render would refuse (no 3D table) is refused now, and changes nothing.
+    let changed = std::fs::read(f.edit_path()).unwrap();
+    assert_ne!(before, changed);
+    let flat = look(&f, "cut1-v", &[("color.lut".into(), json!("assets/Flat.cube"))], false).unwrap_err().to_string();
+    assert!(flat.contains("not a 3D .cube LUT"), "{flat}");
+
+    // Reading: every clip's own LUT and values, which are the user's, and nothing written.
+    let read = look(&f, "all", &[], false).unwrap();
+    assert_eq!(std::fs::read(f.edit_path()).unwrap(), changed, "reading wrote the edit");
+    let looks = read["looks"].as_array().unwrap();
+    assert_eq!(looks.iter().map(|l| (l["id"].as_str().unwrap(), l["lut"].clone())).collect::<Vec<_>>(), [("cut1-v", json!("assets/Camera.cube")), ("cut2-v", Value::Null), ("cut3-v", json!("assets/Graphics.cube"))]);
+    assert_eq!((looks[1]["set_by_hand"].clone(), looks[0]["set_by_hand"].clone()), (json!(["color.lut"]), json!([])));
+    assert_eq!(looks[2]["effects"]["exposure"], 0.2);
+    assert_eq!(looks[0]["source"], "assets/talk.wav");
+    assert_eq!(read["summary"], "3 clips: 2 with a LUT, 1 without.");
+    let one = look(&f, "cut3-v", &[], false).unwrap();
+    assert_eq!((one["looks"].as_array().unwrap().len(), one["summary"].clone()), (1, json!("1 clip: 1 with a LUT, 0 without.")));
+    assert!(look(&f, "nobody", &[], false).is_err());
+
+    // null takes a clip's LUT off; the others keep theirs.
+    look(&f, "cut3-v", &[("color.lut".into(), Value::Null)], false).unwrap();
+    let after = look(&f, "all", &[], false).unwrap();
+    assert_eq!(after["looks"].as_array().unwrap().iter().map(|l| l["lut"].clone()).collect::<Vec<_>>(), [json!("assets/Camera.cube"), Value::Null, Value::Null]);
+}
+
 #[test]
 fn a_short_puts_every_clip_in_one_portrait_crop_window() {
     let (dir, mut f) = film();

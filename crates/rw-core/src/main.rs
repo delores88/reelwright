@@ -113,12 +113,13 @@ enum TimelineCmd {
         ffmpeg: Option<PathBuf>,
     },
     /// Set a LUT, a log conversion or any look value (SETTINGS.md) on video clips, never baked.
+    /// Each clip keeps its own. With nothing to set, lists each clip's look as it is now.
     Look {
         film: PathBuf,
         /// `all`, clip ids (`cut1-v,cut2-v`), or `source:assets/raw/A001.mp4`.
         #[arg(long, default_value = "all")]
         items: String,
-        /// A .cube LUT in the film (sets `color.lut`).
+        /// A .cube LUT in the film, or `none` to take a clip's LUT off (sets `color.lut`).
         #[arg(long)]
         lut: Option<String>,
         /// `slog3_cine`, `slog3` or `none` (sets `log`).
@@ -169,7 +170,7 @@ impl TimelineCmd {
             Self::Look { film, items, lut, log, set, dry_run } => {
                 let mut values = Vec::new();
                 if let Some(l) = lut {
-                    values.push(("color.lut".to_owned(), json!(l)));
+                    values.push(("color.lut".to_owned(), if l == "none" { Value::Null } else { json!(l) }));
                 }
                 if let Some(l) = log {
                     anyhow::ensure!(matches!(l.as_str(), "slog3_cine" | "slog3" | "none"), "--log is slog3_cine, slog3 or none.");
