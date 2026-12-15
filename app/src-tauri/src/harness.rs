@@ -91,6 +91,8 @@ pub async fn harness_state(app: tauri::AppHandle, path: String) -> Result<State,
     blocking(move || {
         // Messages the film's chats had on the phone join them first (cheap when nothing changed).
         rw_studio::phone::sync(&dir, &film);
+        // So does a change another program made to the edit while nobody watched (0.9.2).
+        let _ = harness::note_outside_edit(&dir, &film);
         harness::state(&dir).map_err(card)
     })
     .await

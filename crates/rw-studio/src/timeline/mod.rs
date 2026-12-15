@@ -670,6 +670,22 @@ pub fn to_bytes(t: &Timeline) -> Result<Vec<u8>> {
     Ok(s.into_bytes())
 }
 
+/// Told after the Studio itself wrote a film's edit (a save, Undo, a new edit, an import, a
+/// transcript cut, a recording placed): the app keeps the film chat's history from calling that
+/// a change made outside the chat (0.9.2, `harness::edit_written_by_studio`).
+static ON_STUDIO_WRITE: std::sync::OnceLock<Box<dyn Fn(&Path) + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Set once, at start: what to do after the Studio writes a film's edit.
+pub fn on_studio_write(f: impl Fn(&Path) + Send + Sync + 'static) {
+    let _ = ON_STUDIO_WRITE.set(Box::new(f));
+}
+
+fn studio_wrote(film: &Path) {
+    if let Some(f) = ON_STUDIO_WRITE.get() {
+        f(film);
+    }
+}
+
 /// The process's own view of each film's edit: what it last read or wrote. The watcher compares
 /// against it to tell the chat's writes from the Studio's, and the same lock keeps a save, an
 /// undo and a watch check from interleaving.
@@ -950,6 +966,7 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
         (Some(earlier), Some(prev)) => keep_written(&mut seen, film, earlier, prev).err().map(|e| not_kept_words("this change", &e)),
         _ => None,
     };
+    studio_wrote(film);
     Ok(Saved { revision, can_undo: can_undo_here(&seen, film), not_kept: not_kept.or(before_chat_not_kept) })
 }
 
@@ -993,6 +1010,7 @@ pub fn undo(film: &Path) -> Result<Undone> {
         seen.get_mut(film).expect("an edit is held").held.pop();
         let revision = revision_of(&bytes);
         remember(&mut seen, film, Some(bytes));
+        studio_wrote(film);
         return Ok(Undone { timeline: Some(timeline), revision, can_undo: can_undo_here(&seen, film), took_back, took_back_revision });
     }
     // The newest version this Reelwright can read; any it can't (torn, hand-edited, or from a
@@ -1031,6 +1049,7 @@ pub fn undo(film: &Path) -> Result<Undone> {
     let revision = revision_of(&bytes);
     remember(&mut seen, film, Some(bytes));
     std::fs::remove_file(&newest).map_err(io("Tidying the earlier edit"))?;
+    studio_wrote(film);
     Ok(Undone { timeline: Some(timeline), revision, can_undo: can_undo_here(&seen, film), took_back, took_back_revision })
 }
 
