@@ -378,6 +378,45 @@ await check("every button in the edit view's toolbars, panel headers and panels 
   return `${seen} buttons and pickers with ${[...new Set(PANELS.flat())].join(", ")} open, each with a tooltip`;
 });
 
+await check("every button in the Library has a tooltip: its toolbar, the films as posters and as a list, the Projects and Details panels with one film and with two picked", async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1", width: 1707, height: 1066 });
+  await p.keyboard.press("Control+l");
+  await p.waitForSelector(".pc.new", { timeout: 8000 });
+  await p.waitForTimeout(800);
+  // The chat's own answer buttons (.arow: "Show them", "Undo") are the chat's words, not the app's controls.
+  const libNoTip = async () => (await noTip(p)).filter((t) => !/^(Show them|Open the script|Undo) /.test(t));
+  const bad = [];
+  let seen = 0;
+  const look = async (what) => {
+    await p.waitForTimeout(400);
+    seen += await p.evaluate(() => [...document.querySelectorAll("button, select, [role=button]")].filter((b) => b.checkVisibility()).length);
+    bad.push(...(await libNoTip()).map((t) => `${t} [${what}]`));
+  };
+  const chips = await p.evaluate(() => [...document.querySelectorAll(".chipf")].map((b) => `${b.textContent.trim().split(/\s+/)[0]}: ${b.getAttribute("data-tip") ?? ""}`));
+  const tile = await p.evaluate(() => document.querySelector(".pc.new")?.getAttribute("data-tip") ?? "");
+  await look("posters");
+  await p.screenshot({ path: join(SHOTS, `tips-library-${THEME}.png`) });
+  // One film picked: the Details panel's buttons.
+  const cards = p.locator(".pc:not(.new)");
+  assert((await cards.count()) >= 2, "the preview's Library has fewer than two films");
+  await cards.nth(0).click();
+  await look("one film picked");
+  await cards.nth(1).click({ modifiers: ["Control"] });
+  await look("two films picked");
+  await p.screenshot({ path: join(SHOTS, `tips-library-two-${THEME}.png`) });
+  // As a list: the column headings sort.
+  await p.locator('button[role="radio"][data-tip="List"]').click();
+  await p.waitForSelector(".lrs", { timeout: 3000 });
+  await look("list");
+  await c.close();
+  assert(seen > 100, `only ${seen} buttons were looked at`);
+  assert(!bad.length, `${new Set(bad).size} with no tooltip: ${[...new Set(bad)].join("; ")}`);
+  for (const name of ["Status", "Project", "Date", "Sort"]) assert(chips.some((t) => t.startsWith(`${name}: `) && t.length > name.length + 12), `the toolbar's ${name} has no tooltip in words: ${JSON.stringify(chips)}`);
+  assert(/new film/i.test(tile) && /drop/i.test(tile), `the New film tile's tooltip: ${JSON.stringify(tile)}`);
+  assert(e.length === 0, e.join(" | "));
+  return `${seen} buttons and pickers over four looks, each with a tooltip; ${chips.join(" | ")}`;
+});
+
 await browser.close();
 console.log(`${passed} passed, ${failed} failed (${THEME})`);
 process.exit(failed ? 1 : 0);
