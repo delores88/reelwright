@@ -6,6 +6,12 @@
 //   - the title bar's film switcher opens film B (The Missing Loaf), whose edit has the same clips by
 //     the same paths but whose sound is quiet: its audio lanes draw short lines, asked of film B;
 //   - back to film A by the switcher: its lanes are tall again.
+//   - a file replaced under the same name (0.9.2): the window comes back with nothing changed and the
+//     sound is not read again; with the file's size or its time last changed different, it is read
+//     again and its lanes draw the new sound;
+//   - a file replaced while another film is open: its lanes draw the new sound when its film opens again.
+// What a file is (size, time last changed) is what the test hands the preview (window.__rwMedia, as the
+// engine's harness_media gives it).
 // The levels are what the test hands the preview (window.__rwLevels, as the engine's harness_levels gives
 // them: 0-100 every 0.05 s), by which film is open when they are asked for. Light or dark by RW_THEME.
 //
@@ -120,6 +126,113 @@ await check(`two films with the same clips by the same paths: each film's audio 
     assert(Object.keys(a).every((k) => Math.abs((back[k] ?? -1) - a[k]) < 0.02), `film A after film B: ${summary(back)}, first ${summary(a)}`);
     assert(errors.length === 0, errors.join(" | "));
     return `film A ${summary(a)}; film B ${summary(b)}; film A again ${summary(back)}`;
+  } finally {
+    await ctx.close();
+  }
+});
+
+/** One film open, every file as the test says it is: its levels, its size and its time last changed. */
+async function openGiven() {
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+  await ctx.addInitScript(([theme, loud]) => {
+    localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme, view: "studio", mode: "auto", open: { auto: ["director", "edit"], manual: ["director", "edit"] }, onboarded: true }));
+    // Levels by film (the film open when they are asked for), and how many times they were asked for.
+    window.__rwFilm = "A";
+    window.__rwLevelOf = { A: loud, B: loud };
+    window.__rwAsks = 0;
+    window.__rwLevels = new Proxy({}, {
+      get: () => {
+        window.__rwAsks++;
+        return Array.from({ length: 2000 }, () => window.__rwLevelOf[window.__rwFilm]);
+      },
+    });
+    // What every file is, by film: its size and when it was last changed.
+    window.__rwFileOf = { A: { bytes: 1000, modified_ms: 1000 }, B: { bytes: 1000, modified_ms: 1000 } };
+    window.__rwMedia = new Proxy({}, { get: () => window.__rwFileOf[window.__rwFilm] });
+  }, [THEME, LOUD]);
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(URL0 + "?film=Front%20Desk%20Tour&edit=talk");
+  await page.waitForSelector(".vsw");
+  await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
+  return { page, ctx, errors };
+}
+const asks = (page) => page.evaluate(() => window.__rwAsks);
+/** The window comes back from another app; the lanes as drawn once any new read has landed. */
+async function windowBack(page) {
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForTimeout(1500);
+  return laneHeights(page);
+}
+const same = (a, b) => Object.keys(a).length > 0 && Object.keys(a).every((k) => Math.abs((b[k] ?? -1) - a[k]) < 0.02);
+const below = (a, b) => Object.keys(a).length > 0 && Object.keys(a).every((k) => b[k] !== undefined && b[k] < a[k] - 0.15);
+
+await check(`a file replaced under the same name: its sound is read again, and only then (${THEME})`, async () => {
+  const { page, ctx, errors } = await openGiven();
+  try {
+    const first = await lanesDrawn(page, "Front Desk Tour");
+    assert(Object.keys(first).length >= 1 && Math.max(...Object.values(first)) > 0.5, `the loud sound isn't drawn: ${summary(first)}`);
+    const n0 = await asks(page);
+    assert(n0 >= 1, "the sound was never asked for");
+    // The window comes back with every file as it was: nothing is read again.
+    const still = await windowBack(page);
+    const n1 = await asks(page);
+    assert(n1 === n0, `nothing changed, but the sound was read again (${n0} reads, then ${n1})`);
+    assert(same(first, still), `nothing changed, but the lanes did: ${summary(first)} then ${summary(still)}`);
+    // The file is replaced by a quieter one (another size, changed later): read again, drawn lower.
+    await page.evaluate((quiet) => {
+      window.__rwLevelOf.A = quiet;
+      window.__rwFileOf.A = { bytes: 2400, modified_ms: 2000 };
+    }, QUIET);
+    const replaced = await windowBack(page);
+    const n2 = await asks(page);
+    await page.screenshot({ path: join(SHOTS, `replaced-${THEME}.png`) });
+    assert(n2 > n1, `the file was replaced, but its sound was not read again (${n1} reads before and after)`);
+    assert(below(first, replaced), `the lanes still draw the old file's sound: ${summary(replaced)}, the old file's ${summary(first)}`);
+    // Replaced again by a file of another size saved at the very same time: its size alone tells.
+    await page.evaluate((loud) => {
+      window.__rwLevelOf.A = loud;
+      window.__rwFileOf.A = { bytes: 2600, modified_ms: 2000 };
+    }, LOUD);
+    const bySize = await windowBack(page);
+    assert(same(first, bySize), `another size at the same time: the lanes still draw the old file's sound: ${summary(bySize)}, want ${summary(first)}`);
+    // And by a file of the same size changed later: its time alone tells.
+    await page.evaluate((quiet) => {
+      window.__rwLevelOf.A = quiet;
+      window.__rwFileOf.A = { bytes: 2600, modified_ms: 3000 };
+    }, QUIET);
+    const byTime = await windowBack(page);
+    assert(below(first, byTime), `the same size changed later: the lanes still draw the old file's sound: ${summary(byTime)}, the old file's ${summary(first)}`);
+    assert(errors.length === 0, errors.join(" | "));
+    return `first ${summary(first)} (${n0} reads); window back, nothing changed: ${n1} reads; replaced ${summary(replaced)} (${n2} reads); by size ${summary(bySize)}; by time ${summary(byTime)}`;
+  } finally {
+    await ctx.close();
+  }
+});
+
+await check(`a file replaced while another film is open: its lanes draw the new sound when its film opens again (${THEME})`, async () => {
+  const { page, ctx, errors } = await openGiven();
+  try {
+    const first = await lanesDrawn(page, "Front Desk Tour");
+    assert(Object.keys(first).length >= 1 && Math.max(...Object.values(first)) > 0.5, `the loud sound isn't drawn: ${summary(first)}`);
+    const other = await switchTo(page, "missing loaf", "The Missing Loaf", "B");
+    assert(same(first, other), `film B's own loud sound isn't drawn: ${summary(other)}`);
+    // Film A's files are replaced by quieter ones while film B is the one open.
+    await page.evaluate((quiet) => {
+      window.__rwLevelOf.A = quiet;
+      window.__rwFileOf.A = { bytes: 2400, modified_ms: 2000 };
+    }, QUIET);
+    const back = await switchTo(page, "front desk", "Front Desk Tour", "A");
+    await page.waitForTimeout(1200);
+    const settled = await laneHeights(page);
+    assert(below(first, settled), `film A's lanes still draw its old file's sound: ${summary(settled)} (at once ${summary(back)}), the old file's ${summary(first)}`);
+    // Film B's files were not replaced: its lanes are as they were.
+    const again = await switchTo(page, "missing loaf", "The Missing Loaf", "B");
+    await page.waitForTimeout(1200);
+    assert(same(other, await laneHeights(page)), `film B's lanes changed though its files didn't: ${summary(await laneHeights(page))}, were ${summary(other)} (at once ${summary(again)})`);
+    assert(errors.length === 0, errors.join(" | "));
+    return `film A ${summary(first)}; replaced while film B was open; film A again ${summary(settled)}; film B unchanged`;
   } finally {
     await ctx.close();
   }

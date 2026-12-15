@@ -311,7 +311,9 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
       return madeFiles.get(String(args.source ?? "")) ?? null;
     case "harness_media": {
       const file = String(args.file ?? "");
-      if (isShot(file)) return { path: "/preview-clip.mp4", modified_ms: 1 };
+      // A test says what a file is now (window.__rwMedia): a file replaced under the same name.
+      const now = givenMedia(file);
+      if (isShot(file) || now) return { path: "/preview-clip.mp4", bytes: now?.bytes ?? 0, modified_ms: now?.modified_ms ?? 1 };
       return undefined;
     }
     case "harness_levels": {
@@ -332,6 +334,16 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
  */
 export function givenLevels(file: string): number[] | null {
   const given = (globalThis as { __rwLevels?: Record<string, number[]> }).__rwLevels;
+  return given?.[file] ?? given?.["*"] ?? null;
+}
+
+/**
+ * A file's size and time last changed as a test hands them to the preview (`window.__rwMedia`: a
+ * file's own, or "*" for every file; read at each ask, so a test can replace a file while the page
+ * is open), as the engine's harness_media gives them.
+ */
+function givenMedia(file: string): { bytes: number; modified_ms: number } | null {
+  const given = (globalThis as { __rwMedia?: Record<string, { bytes: number; modified_ms: number }> }).__rwMedia;
   return given?.[file] ?? given?.["*"] ?? null;
 }
 
