@@ -138,11 +138,11 @@ function Approval(props: { chat: string; p: SetupPart }) {
         </div>
         <pre class="cmdcode clamp">{props.p.text}</pre>
         <div class="cmdacts">
-          <button type="button" class="pbn" data-action="allow" onClick={() => void answer(props.chat, props.p, true)}>
+          <button type="button" class="pbn" data-action="allow" title="Let the AI do this one step" onClick={() => void answer(props.chat, props.p, true)}>
             Allow
           </button>
           <span class="grow" />
-          <button type="button" class="tbn pl" data-action="deny" onClick={() => void answer(props.chat, props.p, false)}>
+          <button type="button" class="tbn pl" data-action="deny" title="Stop the AI from doing this step" onClick={() => void answer(props.chat, props.p, false)}>
             Don't allow
           </button>
         </div>
@@ -212,10 +212,10 @@ export default function SetupChat(props: { platform: Social }) {
           <I n="cd" s="xs" />
         </button>
         <span class="grow" />
-        <button type="button" class="tbn ol sm" data-action="setup" onClick={() => void startFor(props.platform)}>
+        <button type="button" class="tbn ol sm" data-action="setup" title={`Start a new chat where the AI walks you through setting up ${SOCIAL_NAMES[props.platform]}, step by step`} onClick={() => void startFor(props.platform)}>
           Set up {SOCIAL_NAMES[props.platform]}
         </button>
-        <button type="button" class="tbn sm" data-action="ask" onClick={() => void newChat(null)}>
+        <button type="button" class="tbn sm" data-action="ask" title="Start a new chat for a question about setup, on any platform" onClick={() => void newChat(null)}>
           Ask about setup
         </button>
       </div>
@@ -254,7 +254,7 @@ export default function SetupChat(props: { platform: Social }) {
                   <span>
                     <b>{f.name}</b>
                   </span>
-                  <button type="button" class="x" aria-label={`Remove ${f.name}`} onClick={() => setSetup("files", (l) => l.filter((x) => x.path !== f.path))}>
+                  <button type="button" class="x" title={`Take ${f.name} off this message`} aria-label={`Remove ${f.name}`} onClick={() => setSetup("files", (l) => l.filter((x) => x.path !== f.path))}>
                     <I n="x" s="xs" />
                   </button>
                 </span>

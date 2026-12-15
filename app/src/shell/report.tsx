@@ -89,16 +89,16 @@ function ReportDialog() {
           when={!saved()}
           fallback={
             <>
-              <button type="button" class="tbn" data-action="report-show-file" onClick={() => void act("file")}>
+              <button type="button" class="tbn" data-action="report-show-file" title="Show the saved report file in Explorer" onClick={() => void act("file")}>
                 <I n="folder" s="s" />
                 Show in Explorer
               </button>
-              <button type="button" class="tbn" data-action="report-open-page" onClick={() => void act("page")}>
+              <button type="button" class="tbn" data-action="report-open-page" title="Open the Marketplace page where you send the saved report" onClick={() => void act("page")}>
                 <I n="globe" s="s" />
                 Open the report page
               </button>
               <span class="grow" />
-              <button type="button" class="pbn big" onClick={() => setReportOpen(false)}>
+              <button type="button" class="pbn big" title="Close this; the report stays saved" onClick={() => setReportOpen(false)}>
                 Done
               </button>
             </>
@@ -106,10 +106,10 @@ function ReportDialog() {
         >
           <span class="faint">Nothing has been sent. Saving writes this file on your PC and opens the report page.</span>
           <span class="grow" />
-          <button type="button" class="tbn big pl" onClick={() => setReportOpen(false)}>
+          <button type="button" class="tbn big pl" title="Close this: nothing is saved or sent (Esc)" onClick={() => setReportOpen(false)}>
             Cancel
           </button>
-          <button type="button" class="pbn big" data-action="report-save" disabled={busy() || !prepared()} onClick={() => void save()}>
+          <button type="button" class="pbn big" data-action="report-save" disabled={busy() || !prepared()} title="Write the report to a file on this PC and open the report page: nothing is sent by itself" onClick={() => void save()}>
             <I n="download" s="s" />
             Save report…
           </button>

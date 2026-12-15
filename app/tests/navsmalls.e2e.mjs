@@ -8,6 +8,8 @@
 //   hidden, and a tooltip in plain words either way.
 // - Every button in a toolbar or a panel's header has a tooltip, with every panel open; the same in
 //   the Library (toolbar, posters, list, Projects and Details panels) and in the Machines view.
+// - The same in the Socials view (each platform, its account and its three tabs), in Settings and in
+//   each dialog the menus open; a tooltip says what pressing does, not the button's own words again.
 // - A film with two clips, left on the older one, comes back on it when a clip's file is slow to read.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -445,6 +447,215 @@ await check("every button of the app's own in the Machines view has a tooltip", 
   assert(!bad.length, `${bad.length} with no tooltip: ${bad.join("; ")}`);
   assert(e.length === 0, e.join(" | "));
   return `${n} buttons, each with a tooltip`;
+});
+
+/** The app's own visible buttons, pickers, choices and switches under these roots: what each says, its tooltip, and whether it is
+ *  inside the window (a button past its edge can't be pointed at). Menus and the chat's answer buttons are not counted. */
+const tipsIn = (p, roots) =>
+  p.evaluate(
+    (roots) =>
+      [...new Set([...document.querySelectorAll(roots)].flatMap((r) => [...r.querySelectorAll("button, select, a[href], [role=button], [role=radio], [role=switch], [role=tab], [role=checkbox]")]))]
+        .filter((b) => b.checkVisibility() && b.getBoundingClientRect().width > 0)
+        .filter((b) => !b.closest(".mb .menu") && !b.closest(".pop:not(.fnd-pop)") && !b.closest(".arow"))
+        .map((b) => {
+          // The words the button shows (a picker shows its choices, an icon alone shows none).
+          const words = b.tagName === "SELECT" ? "" : (b.textContent ?? "").trim().replace(/\s+/g, " ");
+          const r = b.getBoundingClientRect();
+          const inView = r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+          return { says: words.slice(0, 40) || b.getAttribute("aria-label") || b.className.toString() || b.tagName, words, tip: (b.getAttribute("data-tip") ?? "").trim(), inView };
+        }),
+    roots,
+  );
+/** The ones with no tooltip, or with one that only repeats the words the button already shows. */
+const poorTips = (list) => list.filter((b) => !b.tip || (b.words && b.tip.toLowerCase() === b.words.toLowerCase())).map((b) => (b.tip ? `${b.says} (its tooltip repeats it)` : b.says));
+
+await check("every button in the Socials view has a tooltip that says what pressing it does: each platform's row, account and three tabs, with the setup chat", async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1", width: 1707, height: 1066 });
+  await p.keyboard.press("Control+4");
+  await p.waitForSelector(".socials .socr", { timeout: 8000 });
+  await p.waitForTimeout(800);
+  const bad = [];
+  let seen = 0;
+  const named = new Map();
+  const platforms = await p.evaluate(() => [...document.querySelectorAll(".socr")].map((b) => b.getAttribute("data-platform")));
+  assert(platforms.length >= 4, `the Socials view lists ${platforms.join(", ") || "no platforms"}`);
+  for (const plat of platforms) {
+    await p.locator(`.socr[data-platform="${plat}"]`).click();
+    await p.waitForTimeout(250);
+    const tabs = await p.evaluate(() => [...document.querySelectorAll(".socright .dh .t")].map((b) => b.getAttribute("data-tab")));
+    assert(tabs.length === 3, `${plat} shows the tabs ${tabs.join(", ")}`);
+    for (const t of tabs) {
+      await p.locator(`.socright .dh .t[data-tab="${t}"]`).click();
+      await p.waitForTimeout(300);
+      const all = await tipsIn(p, "body");
+      seen += all.length;
+      bad.push(...poorTips(all).map((s) => `${s} [${plat}, ${t}]`));
+      for (const b of all) named.set(b.says, b.inView ? b.tip : "");
+    }
+  }
+  // The buttons the 0.9.2 audit found with nothing: each is inside the window and says something of its own.
+  const has = (re) => [...named].some(([says, tip]) => re.test(says) && tip.length >= 12);
+  const lacking = [/^YouTube/, /^LinkedIn/, /^Instagram/, /^TikTok/, /^Connect YouTube$/, /^Do it myself$/, /^Why it works this way$/, /^Guided setup$/, /^Here's exactly what Reelwright/, /^Set up YouTube$/, /^Ask about setup$/].filter((re) => !has(re)).map(String);
+  // Resting on a platform's row shows its tooltip (the app's own, not the browser's).
+  const row = p.locator('.socr[data-platform="linkedin"]');
+  await p.mouse.move(900, 700);
+  await row.hover();
+  await p.waitForTimeout(800);
+  const shown = await tipNow(p);
+  await p.screenshot({ path: join(SHOTS, `tips-socials-${THEME}.png`) });
+  const native = await p.evaluate(() => document.querySelectorAll(".socials [title]").length);
+  // In a smaller window too, Guided setup's chat fits beside the platforms: its buttons are inside the window and show their tooltips.
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.locator('.socr[data-platform="youtube"]').click();
+  await p.locator('.socright .dh .t[data-tab="guided"]').click();
+  await p.waitForTimeout(500);
+  const small = await p.evaluate(() => {
+    const r = document.querySelector(".socright").getBoundingClientRect();
+    return { right: Math.round(r.right), width: innerWidth };
+  });
+  const smallTips = [];
+  for (const re of [/^Set up YouTube$/, /^Ask about setup$/]) {
+    const b = p.locator(".socright button", { hasText: re }).first();
+    await p.mouse.move(5, 795);
+    await p.waitForTimeout(200);
+    const ok = await b.hover({ timeout: 3000 }).then(() => true, () => false);
+    await p.waitForTimeout(800);
+    smallTips.push(`${re.source.slice(1, -1)}: ${ok ? JSON.stringify(await tipNow(p)) : "can't be pointed at"}`);
+  }
+  await p.screenshot({ path: join(SHOTS, `tips-socials-guided-1280-${THEME}.png`) });
+  await c.close();
+  assert(seen > 250, `only ${seen} buttons were looked at`);
+  assert(!bad.length, `${new Set(bad.map((b) => b.replace(/ \[.*$/, ""))).size} with no tooltip of their own: ${[...new Set(bad)].join("; ")}`);
+  assert(!lacking.length, `not on screen with a tooltip in words: ${lacking.join(", ")}`);
+  assert(/LinkedIn/.test(shown ?? "") && !/^LinkedIn$/.test(shown ?? ""), `resting on LinkedIn's row shows ${JSON.stringify(shown)}`);
+  assert(native === 0, `${native} in the Socials view still carry the browser's own tooltip`);
+  assert(small.right <= small.width, `at 1280x800 Guided setup runs to x ${small.right}, past the window's edge`);
+  assert(smallTips.every((t) => /: "[^"]{12,}"$/.test(t)), `at 1280x800, resting on the setup chat's buttons: ${smallTips.join("; ")}`);
+  assert(e.length === 0, e.join(" | "));
+  return `${seen} buttons and pickers over ${platforms.length} platforms and 3 tabs, each with a tooltip; LinkedIn's row: "${shown}"`;
+});
+
+// Every menu command that opens a dialog or a finder over the window, by the menu it is in.
+const DIALOGS = [
+  ["File", "New film", "New film"],
+  ["File", "Open a film", null],
+  ["File", "Manage chats", "Chats"],
+  ["File", "Use chats on your phone", "Your chats on your phone"],
+  ["File", "Library location", "Settings"],
+  ["File", "Export video", "Export video"],
+  ["Edit", "Find a command", null],
+  ["Film", "Review settings", "Review settings"],
+  ["Machines", "Hardware check", "Hardware check"],
+  ["Tools", "Settings", "Settings"],
+  ["Help", "Getting started", "Getting started"],
+  ["Help", "Keyboard shortcuts", null],
+  ["Help", "Claude Code setup", "Set up Claude Code"],
+  ["Help", "Check for updates", "Settings"],
+  ["Help", "Send a report", "Send a report"],
+];
+await check("every button in Settings and in each dialog the menus open has a tooltip that says what pressing it does", async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour&chats=1", width: 1707, height: 1066 });
+  await p.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
+  await p.waitForTimeout(600);
+  const bad = [];
+  const counts = [];
+  let seen = 0;
+  let startTip = "";
+  const look = async (what) => {
+    const all = await tipsIn(p, ".dlg, .fnd");
+    seen += all.length;
+    counts.push(`${what} ${all.length}`);
+    bad.push(...poorTips(all).map((s) => `${s} [${what}]`));
+    return all;
+  };
+  for (const [menu, item, title] of DIALOGS) {
+    await p.locator(`.mb .menu button[data-menu="${menu}"]`).dispatchEvent("mousedown");
+    await p.waitForSelector(".pop.menu-dd", { timeout: 3000 });
+    await p.locator(".pop.menu-dd button, .pop.menu-dd [role=menuitem]", { hasText: item }).first().click();
+    await p.waitForSelector(title ? `.dlg[aria-label="${title}"]` : ".fnd", { timeout: 5000 });
+    await p.waitForTimeout(700);
+    const all = await look(`${menu} > ${item}`);
+    assert(all.length >= 1, `${menu} > ${item} opened with no buttons to look at`);
+    if (title === "New film") {
+      // Its other way to start shows other buttons at the foot.
+      const other = (await p.locator('.dlg [data-way="ai"]').getAttribute("aria-checked")) === "true" ? "footage" : "ai";
+      await p.locator(`.dlg [data-way="${other}"]`).click();
+      await p.waitForTimeout(300);
+      await look(`${menu} > ${item}, the other way`);
+    }
+    if (title === "Chats") {
+      // Rename opens a dialog of its own over it.
+      await p.locator(".dlg button", { hasText: /^Rename$/ }).first().click();
+      await p.waitForSelector('.dlg[aria-label="Rename chat"]', { timeout: 5000 });
+      await p.waitForTimeout(400);
+      await look(`${menu} > ${item} > Rename`);
+      await p.keyboard.press("Escape");
+      await p.waitForTimeout(300);
+    }
+    if (title === "Export video") {
+      // This film exports its Edit timeline: that renders in place, on the Edit timeline's own button, not in Jobs.
+      const what = await p.locator("[data-export-what]").getAttribute("data-export-what");
+      startTip = `${what}: ${await p.locator("[data-export-start]").getAttribute("data-tip")}`;
+    }
+    if (title === "Settings" && menu === "Tools") await p.screenshot({ path: join(SHOTS, `tips-settings-${THEME}.png`) });
+    await p.keyboard.press("Escape");
+    await p.waitForFunction(() => !document.querySelector(".dlg, .fnd"), null, { timeout: 5000 });
+  }
+  await c.close();
+  assert(seen > 80, `only ${seen} buttons were looked at`);
+  assert(!bad.length, `${new Set(bad).size} with no tooltip of their own: ${[...new Set(bad)].join("; ")}`);
+  assert(/^edit: .*Edit timeline/.test(startTip) && !/Jobs/.test(startTip), `Export video's Start, for a film whose Edit timeline is exported, says ${JSON.stringify(startTip)}`);
+  assert(e.length === 0, e.join(" | "));
+  return `${seen} buttons and pickers in ${DIALOGS.length} dialogs and finders, each with a tooltip (${counts.join(", ")})`;
+});
+
+// The files of the Socials view, Settings and the menus' dialogs. Some of their buttons show only in some states (a sign-in
+// under way, an update to install, a saved report, nothing to export, the phone's trust step), so each <button> is read from
+// the source as well: every one carries a title, which the app turns into its tooltip.
+const TIPPED = ["socials/Socials.tsx", "socials/SetupChat.tsx", "shell/dialogs.tsx", "shell/onboarding.tsx", "shell/report.tsx", "shell/GettingStarted.tsx", "studio/ExportSheet.tsx", "studio/Phone.tsx", "screens/Hardware.tsx"];
+/** Each `<button ...>` opening tag in a .tsx file that has no title, by its line. */
+function untitledButtons(file) {
+  const s = readFileSync(join(here, "..", "src", file), "utf8");
+  const out = [];
+  for (let i = s.indexOf("<button"); i >= 0; i = s.indexOf("<button", i + 1)) {
+    // The tag ends at the first > outside braces and quotes (an arrow's => is inside braces).
+    let j = i + 7;
+    for (let depth = 0, q = null; j < s.length; j++) {
+      const ch = s[j];
+      if (q) {
+        if (ch === q && s[j - 1] !== "\\") q = null;
+      } else if (ch === '"' || ch === "'" || ch === "`") q = ch;
+      else if (ch === "{") depth++;
+      else if (ch === "}") depth--;
+      else if (ch === ">" && depth === 0) break;
+    }
+    if (!/\stitle=/.test(s.slice(i, j))) out.push(`${file}:${s.slice(0, i).split("\n").length}`);
+  }
+  return out;
+}
+await check("every button in the Socials view, Settings and the menus' dialogs has a tooltip, in every state: Settings signed out, with an update waiting, and each button in the source", async () => {
+  const missing = TIPPED.flatMap(untitledButtons);
+  const total = TIPPED.reduce((n, f) => n + (readFileSync(join(here, "..", "src", f), "utf8").match(/<button\b/g) ?? []).length, 0);
+  // Settings with Claude Code signed out and an update waiting for its approval, after an update's setup that may still run.
+  const { page: p, ctx: c, errors: e } = await open({ query: "?claude=signedout&update=awaiting_approval&guard=stale", width: 1707, height: 1066 });
+  await p.keyboard.press("Control+,");
+  await p.waitForSelector('.dlg[aria-label="Settings"]', { timeout: 5000 }).catch(async () => {
+    await p.locator('.mb .menu button[data-menu="Tools"]').dispatchEvent("mousedown");
+    await p.locator(".pop.menu-dd button, .pop.menu-dd [role=menuitem]", { hasText: "Settings" }).first().click();
+    await p.waitForSelector('.dlg[aria-label="Settings"]', { timeout: 5000 });
+  });
+  await p.waitForTimeout(900);
+  const all = await tipsIn(p, ".dlg");
+  const says = all.map((b) => b.says);
+  const bad = poorTips(all);
+  await p.screenshot({ path: join(SHOTS, `tips-settings-states-${THEME}.png`) });
+  await c.close();
+  for (const want of [/^Sign in to Claude$/, /^Open browser$/, /^Continue anyway$/]) assert(says.some((w) => want.test(w)), `Settings in these states shows no ${want.source}: ${says.join(", ")}`);
+  assert(!bad.length, `in Settings, signed out with an update waiting: ${bad.join("; ")}`);
+  assert(total > 60, `only ${total} buttons in the source`);
+  assert(!missing.length, `${missing.length} of ${total} buttons in the source have no title: ${missing.join(", ")}`);
+  assert(e.length === 0, e.join(" | "));
+  return `${total} buttons in ${TIPPED.length} files, each with a title; Settings signed out with an update waiting: ${all.length}, each with a tooltip`;
 });
 
 await browser.close();

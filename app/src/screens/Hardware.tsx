@@ -21,10 +21,10 @@ export function HardwareDialog() {
         <>
           <span class="faint">Nothing was installed or changed.</span>
           <span class="grow" />
-          <button type="button" class="tbn ol" onClick={() => void runHardwareCheck()} disabled={hardware.busy}>
+          <button type="button" class="tbn ol" title="Look at this computer's processor, memory and graphics card again" onClick={() => void runHardwareCheck()} disabled={hardware.busy}>
             {hardware.busy ? "Checking…" : "Check again"}
           </button>
-          <button type="button" class="pbn big" onClick={() => setHardware("open", false)}>
+          <button type="button" class="pbn big" title="Close the hardware check (Esc)" onClick={() => setHardware("open", false)}>
             Done
           </button>
         </>

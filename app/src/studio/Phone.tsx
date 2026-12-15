@@ -120,6 +120,7 @@ export function PhoneHost() {
                 <button
                   type="button"
                   class="tbn big"
+                  title="Open a Claude Code window in your Library, where you answer its question about trusting the folder"
                   onClick={() => {
                     if (s.kind !== "trust") return;
                     void studio.phoneTrust(s.key).catch(() => tell("Claude Code could not be opened."));
@@ -130,6 +131,7 @@ export function PhoneHost() {
                 <button
                   type="button"
                   class="pbn big"
+                  title="Send this chat to your phone again, once you have answered Claude Code"
                   onClick={() => {
                     if (s.kind !== "trust") return;
                     close();
@@ -140,7 +142,7 @@ export function PhoneHost() {
                 </button>
               </Show>
               <Show when={s.kind !== "trust"}>
-                <button type="button" class="pbn big" onClick={close}>
+                <button type="button" class="pbn big" title="Close this (Esc)" onClick={close}>
                   OK
                 </button>
               </Show>
