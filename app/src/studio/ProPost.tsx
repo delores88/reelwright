@@ -10,7 +10,7 @@ import { made } from "../state/assets";
 import { addBlur, applyVoice, audioChanged, fin, fixChanged, gradeTables, removeBlur, resetFix, setFin, updateBlur, voiceSet, type BlurBox } from "../state/finish";
 import { cleanPoints, CURVES, dotFromPush, pchip, pushFromDot, type Curves, type Pt, type Wheel } from "../state/grade";
 import { sessionClip } from "./player-state";
-import { blurClock, onEdit, target } from "../state/clipfx";
+import { applyToEdit, AWAY, away, blurClock, changeFileOnly, editFilm, fileOnly, onEdit, playerOnFile, target } from "../state/clipfx";
 import { setUseCard, useCard } from "../state/card";
 import { ed, previewStale } from "../state/edit";
 import { I } from "../ui/icons";
@@ -66,13 +66,44 @@ export function EditHead(props: { part: "pic" | "snd" }) {
   return (
     <>
       <div class="pp-edhead" data-edit-target={props.part}>
-        <Show when={!why()} fallback={<span class="pp-why">{why()}</span>}>
+        <Show when={!why() || why() === AWAY} fallback={<span class="pp-why">{why()}</span>}>
           <b class="ell">{target().name}</b>
-          <span class="faint">{props.part === "pic" ? "picture" : "sound"}, in the edit</span>
+          <span class="faint">
+            {props.part === "pic" ? "picture" : "sound"}, in the edit{target().how === "playhead" ? ", under the playhead" : ""}
+          </span>
         </Show>
       </div>
       <KeptNote part={props.part} />
     </>
+  );
+}
+
+/**
+ * In an edit film, when the player shows one of the film's files rather than the edit (0.9.2): the
+ * dock says so, and the user picks which the tools change. The edit's clip is what the export has.
+ */
+export function FileInPlayer() {
+  const file = () => sessionClip()?.title ?? "";
+  return (
+    <Show when={editFilm() && playerOnFile() && (away() || fileOnly())}>
+      <div class="pp-away" role="status" data-edit-away={fileOnly() ? "file" : "edit"}>
+        <span>
+          {fileOnly()
+            ? `Changing ${file()} only. It is saved as a new version of that file, and is not in the edit's export.`
+            : `The player shows ${file()}, not the edit. A change here would not be in the export.`}
+        </span>
+        <span class="pp-away-b">
+          <button type="button" class="tbn sm pl" data-apply-edit onClick={applyToEdit} disabled={!target().pic && !target().snd && !fileOnly()}>
+            Apply to the edit's clip{target().name && !fileOnly() ? ` (${target().name})` : ""}
+          </button>
+          <Show when={!fileOnly()}>
+            <button type="button" class="tbn sm" data-file-only onClick={changeFileOnly}>
+              Change only {file()}
+            </button>
+          </Show>
+        </span>
+      </div>
+    </Show>
   );
 }
 

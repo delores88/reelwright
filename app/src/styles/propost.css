@@ -68,3 +68,7 @@
 .pp-edhead { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 2px 0 4px; border-bottom: 1px solid var(--hair); }
 .pp-edhead b { font-weight: 600; color: var(--text); }
 .pp-why { color: var(--text); }
+.pp-away { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 6px; padding: 6px 8px; border: 1px solid var(--hair); border-left: 3px solid var(--accent); border-radius: 4px; color: var(--text); }
+.pp-away-b { display: flex; flex-wrap: wrap; gap: 6px; }
+.pp-away-b button { max-width: 100%; white-space: normal; text-align: left; height: auto; }
+.lyl-row input { flex: 1; min-width: 0; background: transparent; color: var(--text); border: 1px solid var(--hair); border-radius: 3px; padding: 1px 4px; font: inherit; }
