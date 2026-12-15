@@ -4,7 +4,8 @@
 // loud, undo, settings, help. Each finds the command or panel that does it as the first row; the things
 // to do come before the films and projects (so "short" and Enter makes a Short instead of opening a film
 // with "short" in its name); Enter does what the first row says; and a search that finds nothing says
-// which words to try, each a button that types it.
+// which words to try, each a button that types it. The film switcher (Ctrl+O) is not the Find box: there the
+// films still come first, so "the" and Enter opens the film named with it.
 // Screenshots of the box in light and dark are written for a person to look at.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -283,6 +284,39 @@ await check(`what was found before is still found: shortcuts, a setting, a panel
   assert(/60-second copy of "/.test(short.sub) || (short.off && /film/i.test(short.sub)), `Make a Short does not say which film it copies: "${short.sub}"`);
   assert(e.length === 0 && e2.length === 0, [...e, ...e2].join(" | "));
   return `in the Library: "${title.name}" (${title.sub}); "${short.name}" (${short.sub})`;
+});
+
+await check(`the film switcher (Ctrl+O) still puts the films first: "the" and Enter opens the film named with it, not the Library (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open();
+  const before = await filmNow(p);
+  await p.keyboard.press("Control+O");
+  await p.waitForSelector('.fnd[data-finder="films"] input', { timeout: 3000 });
+  const the = await find(p, "the");
+  const short = await find(p, "short");
+  const lib = await find(p, "library");
+  // Nothing found here is said the switcher's way, with no words to try (those are the Find box's).
+  await find(p, "zzqq");
+  const none = await p.$eval(".fnd-none", (n) => ({ text: n.textContent ?? "", tries: n.querySelectorAll("[data-try]").length }));
+  await find(p, "the");
+  await p.screenshot({ path: join(SHOTS, `find-switcher-${THEME}.png`) });
+  await p.keyboard.press("Enter");
+  const opened = await p.waitForFunction(() => /^The Missing Loaf/.test(document.querySelector(".wt-film b")?.textContent ?? ""), null, { timeout: 4000 }).then(() => true, () => false);
+  const after = await filmNow(p);
+  const view = await p.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? "{}").view, STATE_ITEM);
+  await c.close();
+  const goLib = the.findIndex((r) => r.key === "go:library");
+  assert(before && !/^The Missing Loaf/.test(before), `the film open at the start is ${before}`);
+  assert(isFilm(the[0] ?? { key: "" }) && /^The Missing Loaf/.test(the[0].name), `"the": first is "${the[0]?.name}" (${the[0]?.key}); rows: ${the.slice(0, 4).map((r) => r.name).join(" / ")}`);
+  assert(the[0].on, `"the": Enter would not open "${the[0].name}"`);
+  assert(goLib > 0, `"the": Open the Library is row ${goLib + 1}; it is still found, after the film named with it`);
+  assert(isFilm(short[0] ?? { key: "" }) && /short/i.test(short[0].name), `"short": first is "${short[0]?.name}" (${short[0]?.key})`);
+  assert(short.every((r) => !r.key.startsWith("do:") && !r.key.startsWith("cmd:")), `"short": the switcher lists a command: ${short.map((r) => r.name).join(" / ")}`);
+  assert(lib.some((r) => r.key === "go:library"), `"library" does not find Open the Library: ${lib.map((r) => r.name).join(" / ")}`);
+  assert(/No film or project/.test(none.text) && none.tries === 0, `nothing found reads "${none.text}" with ${none.tries} words to try`);
+  assert(opened, `Enter on "the" left ${after} on screen (view: ${view})`);
+  assert(view !== "library", `Enter on "the" went to the Library`);
+  assert(e.length === 0, e.join(" | "));
+  return `"the": ${the.slice(0, 3).map((r) => r.name).join(" / ")}; Enter opened ${after}`;
 });
 
 await browser.close();

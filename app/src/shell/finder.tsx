@@ -364,21 +364,22 @@ function filmRows(all: boolean): Row[] {
 /**
  * Every word typed is in the row's name, its menu or its extra words. First what an everyday word means (ALSO),
  * then the things to do found by their own name or words, then the films and projects, then the rest; in each,
- * rows whose name starts with it come first.
+ * rows whose name starts with it come first. That order is the Find box's (everyday): the film switcher and the
+ * shortcuts list keep the plain one, by name only, so a film's name is not outranked there by "Open the Library".
  */
-function match(rows: Row[], q: string): Row[] {
+function match(rows: Row[], q: string, everyday: boolean): Row[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return rows;
   const scored: { r: Row; s: number }[] = [];
   for (const r of rows) {
     const name = r.label.toLowerCase();
-    const own = `${name} ${(r.words ?? "").toLowerCase()} ${alsoWords(r.key)}`;
+    const own = `${name} ${(r.words ?? "").toLowerCase()}${everyday ? ` ${alsoWords(r.key)}` : ""}`;
     const hay = `${own} ${(r.where ?? "").toLowerCase()} ${(r.detail ?? "").toLowerCase()} ${(r.tag ?? "").toLowerCase()} ${(r.accel ?? "").toLowerCase()}`;
     if (!words.every((w) => hay.includes(w))) continue;
     const first = words[0];
     const s = (name === q.toLowerCase() ? 0 : name.startsWith(first) ? 1 : new RegExp(`\\b${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(name) ? 2 : name.includes(first) ? 3 : 4) * 2 + (r.disabled ? 1 : 0);
-    const pin = alsoRank(r.key, words);
-    const tier = pin !== null ? pin : isPlace(r) ? 200 : words.every((w) => own.includes(w)) ? 100 : 300;
+    const pin = everyday ? alsoRank(r.key, words) : null;
+    const tier = !everyday ? 0 : pin !== null ? pin : isPlace(r) ? 200 : words.every((w) => own.includes(w)) ? 100 : 300;
     scored.push({ r, s: tier * 10 + s });
   }
   return scored.sort((a, b) => a.s - b.s).map((x) => x.r);
@@ -409,7 +410,7 @@ function Finder(props: { mode: FinderMode }) {
     const text = q().trim();
     // With nothing typed the palette starts with the films used last and the commands.
     const base = props.mode === "palette" && !text ? all().filter((r) => r.group !== "All films" && r.group !== "Projects" && r.group !== "Settings") : all();
-    return match(base, text);
+    return match(base, text, props.mode === "palette");
   });
   const go = (r: Row | undefined) => {
     if (!r || r.disabled) return;
