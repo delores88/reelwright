@@ -196,6 +196,38 @@ await check(`The chat's mode reads the same in the Library as in the film, with 
   return `"${inFilm.text}" in ${filmName} and in the Library; menu starts "${inFilm.menu[0]}"`;
 });
 
+// With no film open the Library's chat can run nothing (it answers "Open a film to talk to the Director"), so it
+// states no mode. Before, it read "Ask first" there while the film just closed, and the next one opened, read
+// "No asking". The rest of the composer stays, and the mode is back, unchanged, when a film is opened again.
+await check(`With no film open the Library's chat states no mode; the film's mode is back when it is opened again (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1" });
+  await p.waitForSelector('[data-picker="behavior"]', { timeout: 15000 });
+  const read = () => p.$$eval('[data-picker="behavior"]', (xs) => xs.map((x) => x.textContent.replace(/\s+/g, " ").trim()));
+  const filmName = await p.evaluate(() => document.querySelector(".wt-film b")?.textContent ?? null);
+  const inFilm = await read();
+  await p.keyboard.press("Control+w");
+  await p.waitForSelector(".pgrid div.pc .nm", { timeout: 15000 });
+  await p.waitForSelector('[data-picker="model"]', { timeout: 5000 });
+  await p.waitForTimeout(300);
+  const noFilm = await read();
+  const rest = await p.evaluate(() => ({ model: !!document.querySelector('[data-picker="model"]'), send: !!document.querySelector(".send"), film: document.querySelector(".wt-film b")?.textContent ?? null }));
+  await p.screenshot({ path: join(SHOTS, `chat-mode-no-film-${THEME}.png`) });
+  // Open the same film again from its card.
+  const cardAt = await p.evaluate((n) => [...document.querySelectorAll(".pgrid div.pc")].findIndex((x) => x.querySelector(".nm")?.textContent === n), filmName);
+  assert(cardAt >= 0, `no card for ${filmName} in the Library`);
+  await p.locator(".pgrid div.pc").nth(cardAt).dblclick();
+  await p.waitForSelector('[data-picker="behavior"]', { timeout: 15000 });
+  await p.waitForFunction((n) => document.querySelector(".wt-film b")?.textContent === n, filmName, { timeout: 15000 });
+  const again = await read();
+  await c.close();
+  assert(inFilm.length === 1 && (inFilm[0] === "Runs without asking" || inFilm[0] === "No asking"), `the film's chat mode: ${JSON.stringify(inFilm)}`);
+  assert(noFilm.length === 0, `with no film open the Library's chat reads "${noFilm[0]}"; ${filmName} read "${inFilm[0]}"`);
+  assert(rest.model && rest.send, `the rest of the composer went with it: ${JSON.stringify(rest)}`);
+  assert(JSON.stringify(again) === JSON.stringify(inFilm), `opened again, ${filmName} reads ${JSON.stringify(again)}; it read ${JSON.stringify(inFilm)}`);
+  assert(e.length === 0, e.join(" | "));
+  return `"${inFilm[0]}" in ${filmName}; no mode button with no film open; "${again[0]}" when it is opened again`;
+});
+
 /* ------------------------------------------------------------ (d) Help > Getting started */
 
 await check(`Getting started says where titles, music, color and volume are, and each button opens what it names (${THEME})`, async () => {
@@ -247,6 +279,11 @@ await check(`Getting started says where titles, music, color and volume are, and
   assert(/Add media/.test(by.music.text) && /Add media/.test(by.music.button), `music: ${JSON.stringify(by.music)}`);
   assert(/Look/.test(by.color.text) && by.color.button.startsWith("Look"), `color: ${JSON.stringify(by.color)}`);
   assert(/Audio mixer/.test(by.volume.text) && by.volume.button.startsWith("Audio mixer"), `volume: ${JSON.stringify(by.volume)}`);
+  // The words say only what the app does: Look and the Audio mixer change the timeline's clip while the player
+  // shows the edit (after Preview), the clip's own Volume is under the timeline, and nothing sends music to a chat.
+  assert(/Preview/.test(by.color.text) && /select a clip/i.test(by.color.text), `color doesn't say when Look changes the edit's clip: "${by.color.text}"`);
+  assert(/line under the timeline/.test(by.volume.text) && /Preview/.test(by.volume.text), `volume doesn't say when the mixer changes the edit's clip: "${by.volume.text}"`);
+  assert(!/Director|chat/i.test(by.music.text) && /Assets/.test(by.music.text), `music points at the chat: "${by.music.text}"`);
   assert(fits, "the sheet or one of its buttons runs off the window");
   assert(opened.color?.includes("look"), `Color's button didn't open the Look panel: ${JSON.stringify(opened.color)}`);
   assert(opened.volume?.includes("mixer") && opened.volume.includes("look"), `Volume's button didn't open the Audio mixer: ${JSON.stringify(opened.volume)}`);

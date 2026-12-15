@@ -52,7 +52,11 @@ const showPanel = (d: DockId) => {
 const panelKey = (d: DockId) => COMMANDS[`dock.${d}`]?.accel;
 
 /** Things people look for next. `run` opens the control the text names; `tip` says what the button does.
- *  The shortcut is read when shown: this module and the commands import each other. */
+ *  The shortcut is read when shown: this module and the commands import each other.
+ *  Each text says only what this version does (checked against 0.9.1): Look and the Audio mixer change the
+ *  timeline's selected clip only while the player shows the edit, so Color and Volume say to press Preview
+ *  first; music in a film that has an edit is only kept in Assets, so Music stops there. When a control to
+ *  place music by hand is in the app, Music should name it. */
 const MORE: { id: string; icon: string; title: string; text: string; button: string; tip: string; accel: () => string | undefined; run: () => void }[] = [
   {
     id: "titles",
@@ -68,7 +72,7 @@ const MORE: { id: string; icon: string; title: string; text: string; button: str
     id: "music",
     icon: "sound",
     title: "Music",
-    text: "Add the music file with Add media. In a new film it goes on its own sound track under your clips. In a film that already has an edit it waits in Assets: ask the Director to put it under the edit.",
+    text: "Add the music file with Add media. In a new film it goes on its own sound track under your clips. In a film that already has an edit it is kept in the Assets panel.",
     button: "Add media…",
     tip: "Pick a music file to add to this film (Ctrl+I)",
     accel: () => COMMANDS["film.media"].accel,
@@ -78,7 +82,7 @@ const MORE: { id: string; icon: string; title: string; text: string; button: str
     id: "color",
     icon: "sun",
     title: "Color",
-    text: "Select a clip on the Edit timeline, then open the Look panel: exposure, contrast, color and LUTs for that clip.",
+    text: "On the Edit timeline, press Preview so the player shows your edit, and select a clip. The Look panel then changes that clip: exposure, contrast, color and LUTs.",
     button: DOCK_NAMES.look,
     tip: "Opens the Look panel beside the Edit timeline",
     accel: () => panelKey("look"),
@@ -88,7 +92,7 @@ const MORE: { id: string; icon: string; title: string; text: string; button: str
     id: "volume",
     icon: "vol",
     title: "Volume",
-    text: "Select a sound clip on the Edit timeline: its Volume and Mute are in the line under the timeline. The Audio mixer has the level and the meters for the selected clip.",
+    text: "Select a sound clip on the Edit timeline: its Volume and Mute are in the line under the timeline. After Preview, while the player shows your edit, the Audio mixer has that clip's level and the meters.",
     button: DOCK_NAMES.mixer,
     tip: "Opens the Audio mixer beside the Edit timeline",
     accel: () => panelKey("mixer"),
