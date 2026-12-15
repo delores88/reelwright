@@ -10,6 +10,8 @@
 //     on screen; there is no "No project";
 //   - "Not in a project" is gone from the Navigator, the film switcher and the Library (no "No project" row, list
 //     cell or Move target; Move to project offers a new project named after the film instead).
+//   - one name, one project: Rename and New project… refuse a name another project shows (the dialog stays and says
+//     why); a renamed project is found by the name it shows, and the name it left makes a new project.
 // A screenshot of each check goes to RW_SHOTS for a person to look at.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -443,6 +445,119 @@ await check(`the film switcher's project row shows that project's films, even an
   assert(e.length === 0, e.join(" | "));
   return `row "${sub.replace(/\n/g, " ")}"; panel "${none.replace(/\n/g, " ")}"`;
 });
+
+/* ------------------------------------------------------------ one name, one project (0.9.2 review repair) */
+
+/** The name dialog's own note (why the name was refused), with its colour as the page shows it. */
+const refusal = (dlg) =>
+  dlg.locator(".nferr").evaluate((el) => {
+    const [r, g, b] = (getComputedStyle(el).color.match(/[\d.]+/g) ?? []).map(Number);
+    return { text: el.textContent.trim(), red: r > 170 && g < 110 && b < 110, cls: el.className };
+  });
+/** Right-click a project row, Rename, type `to`, press Rename. The dialog is left as it is (open when refused). */
+async function renameRow(p, from, to) {
+  await p.locator('[data-pane="projects"] .pj', { hasText: from }).first().click({ button: "right" });
+  await p.locator(".pop [role=menuitem]", { hasText: "Rename" }).first().click();
+  const dlg = p.locator(".dlg", { hasText: "Rename project" });
+  await dlg.waitFor({ timeout: 3000 });
+  await dlg.locator('input[aria-label="Name"]').fill(to);
+  await dlg.locator("button", { hasText: "Rename" }).click();
+  return dlg;
+}
+const oneNameEach = (rows) => new Set(rows.map((r) => r.name.trim().toLowerCase())).size === rows.length;
+
+await check(`Rename to a name another project shows is refused in the dialog, in any letter case, and no two projects show one name (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ view: "library" });
+  await p.waitForSelector('[data-pane="projects"] .pj');
+  const before = await projectsNow(p);
+  const retail = before.find((x) => /Retail/.test(x.name));
+  const planning = before.find((x) => /Planning/.test(x.name));
+  const taken = retail.name.toUpperCase();
+  const dlg = await renameRow(p, planning.name, taken);
+  // Said at once: a rename that went through closes the dialog, and the rest would wait for a note that never comes.
+  const refused = await dlg.locator(".nferr").waitFor({ timeout: 4000 }).then(() => true, () => false);
+  if (!refused) {
+    const now = await projectsNow(p);
+    await p.screenshot({ path: join(SHOTS, `projects-rename-taken-${THEME}.png`) });
+    await c.close();
+    throw new Error(`renaming ${planning.name} to "${taken}" was accepted: the projects now show ${now.map((x) => x.name).join(", ")}`);
+  }
+  const why = await refusal(dlg);
+  const stillOpen = (await dlg.count()) === 1;
+  const during = await projectsNow(p);
+  await p.screenshot({ path: join(SHOTS, `projects-rename-taken-${THEME}.png`) });
+  // Another name in the same dialog goes through.
+  await dlg.locator('input[aria-label="Name"]').fill("Plans");
+  await dlg.locator("button", { hasText: "Rename" }).click();
+  await p.waitForFunction(async () => (await import("/src/state/library.ts")).lib.data.projects.some((x) => x.name === "Plans"), null, { timeout: 5000 });
+  await dlg.waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
+  const after = await projectsNow(p);
+  const rows = await projectRows(p);
+  await c.close();
+  assert(stillOpen && why.text === `Another project is already called "${taken}". Choose another name.`, `the dialog: open ${stillOpen}, "${why.text}"`);
+  assert(!why.red && !/\b(err|bad|danger)\b/.test(why.cls), `the note is in a warning colour: ${JSON.stringify(why)}`);
+  assert(JSON.stringify(during) === JSON.stringify(before), `a refused rename changed the projects: ${during.map((x) => x.name).join(", ")}`);
+  assert(after.find((x) => x.id === planning.id)?.name === "Plans" && oneNameEach(after), `after: ${after.map((x) => `${x.id} shown as ${x.name}`).join(", ")}`);
+  assert(rows.filter((r) => r === retail.name).length === 1 && rows.includes("Plans"), `the rows: ${rows.join(", ")}`);
+  assert(e.length === 0, e.join(" | "));
+  return `"${why.text}"; then ${planning.name} -> Plans`;
+});
+
+await check(`after a rename, New project… refuses the name the project now shows, New film with that name typed goes into it, and the name it left makes a new project (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ view: "library" });
+  await p.waitForSelector('[data-pane="projects"] .pj');
+  const retail = (await projectsNow(p)).find((x) => /Retail/.test(x.name));
+  const rdlg = await renameRow(p, retail.name, "Stores");
+  await p.waitForFunction(async () => (await import("/src/state/library.ts")).lib.data.projects.some((x) => x.name === "Stores"), null, { timeout: 5000 });
+  await rdlg.waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
+  const renamed = await projectsNow(p);
+  // New project… with the name the renamed project shows: refused in the dialog, nothing made.
+  await p.locator('[data-pane="projects"] .pjh button').first().click();
+  const dlg = p.locator(".dlg", { hasText: "New project" });
+  await dlg.waitFor({ timeout: 3000 });
+  await dlg.locator('input[aria-label="Name"]').fill("stores");
+  await dlg.locator("button", { hasText: "Make the project" }).click();
+  const refused = await dlg.locator(".nferr").waitFor({ timeout: 4000 }).then(() => true, () => false);
+  if (!refused) {
+    const now = await projectsNow(p);
+    await p.screenshot({ path: join(SHOTS, `projects-new-taken-${THEME}.png`) });
+    await c.close();
+    throw new Error(`New project… "stores" was accepted beside the project renamed to Stores: ${now.map((x) => `${x.id} shown as ${x.name}`).join(", ")}`);
+  }
+  const why = await refusal(dlg);
+  const during = await projectsNow(p);
+  await p.screenshot({ path: join(SHOTS, `projects-new-taken-${THEME}.png`) });
+  // The name the renamed project left is free: the new project shows it, in a folder of its own.
+  await dlg.locator('input[aria-label="Name"]').fill(retail.name);
+  await dlg.locator("button", { hasText: "Make the project" }).click();
+  await p.waitForFunction(async (n) => (await import("/src/state/library.ts")).lib.data.projects.some((x) => x.name === n), retail.name, { timeout: 5000 }).catch(() => {});
+  const leftNote = (await dlg.count()) ? await dlg.locator(".nferr").textContent().catch(() => "") : "";
+  if (await dlg.count()) await dlg.locator("button", { hasText: "Cancel" }).click();
+  const made = await projectsNow(p);
+  const fresh = made.find((x) => x.name === retail.name);
+  const scope = await p.evaluate(async () => JSON.stringify((await import("/src/state/library.ts")).lib.scope));
+  const emptyHead = await p.locator("[data-empty-head]").textContent().catch(() => null);
+  // New film with the renamed project's name typed as a new project's name: it goes into the renamed project.
+  const nf = await newFilmDialog(p);
+  await nf.sel.selectOption("+new");
+  await nf.dlg.locator('input[aria-label="Film name"]').fill("Aisle walk");
+  await nf.dlg.locator('input[aria-label="New project\'s name"]').fill("Stores");
+  await make(p, nf.dlg, "Aisle walk");
+  const film = (await films(p)).find((x) => x.name === "Aisle walk");
+  const last = await projectsNow(p);
+  await p.screenshot({ path: join(SHOTS, `projects-renamed-new-film-${THEME}.png`) });
+  await c.close();
+  const all = (rows) => rows.map((x) => `${x.id} shown as ${x.name}`).join(", ");
+  assert(why.text === 'Another project is already called "stores". Choose another name.' && !why.red, `the dialog: ${JSON.stringify(why)}`);
+  assert(JSON.stringify(during) === JSON.stringify(renamed), `a refused New project… changed the projects: ${all(during)}`);
+  assert(fresh && fresh.id !== retail.id && made.length === renamed.length + 1, `New project… "${retail.name}": ${all(made)}${leftNote ? `; the dialog said "${leftNote}"` : ""}`);
+  assert(scope === JSON.stringify({ kind: "project", id: fresh.id }) && emptyHead === "No films yet", `the Library shows ${scope}, "${emptyHead}"`);
+  assert(film?.project === retail.id && film.path === at(retail.id, "Aisle walk"), `the film: ${JSON.stringify(film)}`);
+  assert(last.length === made.length && last.filter((x) => x.name === "Stores").length === 1 && oneNameEach(last), `after New film: ${all(last)}`);
+  assert(e.length === 0, e.join(" | "));
+  return `"${why.text}"; ${retail.name} again in folder "${fresh.id}"; Aisle walk in ${film.path}`;
+});
+
 
 await browser.close();
 console.log(failed ? `${failed} failed` : "all passed");

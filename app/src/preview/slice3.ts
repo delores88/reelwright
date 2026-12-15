@@ -23,24 +23,36 @@ export function libraryOps(lib: Library) {
     f.id = p ? `${p.id}/${name}` : name;
     f.edited_ms = now();
   };
-  /** As rw_studio's new_project_named: a project for a film, its colour picked from its name. */
-  const addProject = (id: string) => {
+  /** As rw_studio's new_project_named: a project in the folder `id`, shown as `name`, its colour picked from its name. */
+  const addProject = (id: string, name = id) => {
     const colors = ["c1", "c2", "c3", "c4", "c5", "c6"];
-    const color = colors[[...id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 0) % colors.length];
-    const p = { id, selection_id: sampleSelectionId(`project ${id}`), name: id, color, archived: false, path: `${ROOT}\\${id}` };
+    const color = colors[[...name].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 0) % colors.length];
+    const p = { id, selection_id: sampleSelectionId(`project ${id}`), name, color, archived: false, path: `${ROOT}\\${id}` };
     lib.projects.push(p);
     return p;
   };
+  /** As rw_studio's project_showing: the project that shows `name`, in any letter case (Rename keeps a project's folder,
+   *  so its id may be another name). */
+  const showing = (name: string, but?: { id: string }) => lib.projects.find((x) => x !== but && x.name.trim().toLowerCase() === name.trim().toLowerCase());
+  /** As rw_studio's free_folder: the next folder name nothing at the top of the Library has, `name 2`, `name 3`... */
+  const freeFolder = (name: string) => {
+    for (let n = 2; n <= 100; n++) if (!onTop(`${name} ${n}`)) return `${name} ${n}`;
+    throw { kind: "refused", title: "That is not in the Library", detail: `There are too many folders called "${name}" in the Library already.`, fix: "Pick a film from the Library and try again." };
+  };
+  /** What Rename project and New project… say for a name another project already shows. */
+  const nameTaken = (name: string) => ({ kind: "refused", title: "That is not in the Library", detail: `Another project is already called "${name}". Choose another name.`, fix: "Pick a film from the Library and try again." });
   /** A folder at the top of the Library other than `but`: a project, or a film outside every project. */
   const onTop = (id: string, but?: LibFilm) => lib.projects.some((x) => x.id === id) || films.some((x) => x !== but && x.project === null && x.path === `${ROOT}\\${id}`);
-  /** As rw_studio::library::ensure_project: the project called `name`, made when there is none; a film of that name at the
-   *  top of the Library passes it to `name 2`, `name 3`... */
+  /** As rw_studio::library::ensure_project: the project that shows `name`, made when there is none; a film of that name
+   *  at the top of the Library passes it to `name 2`, `name 3`...; the folder of a project renamed to something else
+   *  passes the new one, still shown as `name`, to the next free folder. */
   const ensureProject = (name: string) => {
     for (let n = 1; n <= 100; n++) {
       const id = n === 1 ? name : `${name} ${n}`;
-      const p = lib.projects.find((x) => x.id === id);
+      const p = showing(id);
       if (p) return p;
       if (!onTop(id)) return addProject(id);
+      if (lib.projects.some((x) => x.id === id)) return addProject(freeFolder(id), id);
     }
     throw { kind: "refused", title: "That is not in the Library", detail: `There are too many folders called "${name}" in the Library already.`, fix: "Pick a film from the Library and try again." };
   };
@@ -49,11 +61,13 @@ export function libraryOps(lib: Library) {
   const ownProject = (f: LibFilm) => {
     for (let n = 1; n <= 100; n++) {
       const id = n === 1 ? f.name : `${f.name} ${n}`;
-      const p = lib.projects.find((x) => x.id === id);
-      const free = p ? !films.some((x) => x !== f && x.path === `${p.path}\\${f.name}`) : !onTop(id, f) || f.path === `${ROOT}\\${id}`;
+      const p = showing(id);
+      const renamedAway = !p && lib.projects.some((x) => x.id === id);
+      const free = p ? !films.some((x) => x !== f && x.path === `${p.path}\\${f.name}`) : renamedAway || !onTop(id, f) || f.path === `${ROOT}\\${id}`;
       if (!free) continue;
-      rehome(f, (p ?? addProject(id)).id);
-      return id;
+      const into = p ?? (renamedAway ? addProject(freeFolder(id), id) : addProject(id));
+      rehome(f, into.id);
+      return into.id;
     }
     throw { kind: "refused", title: "That is not in the Library", detail: `There are too many folders called "${f.name}" in the Library already.`, fix: "Pick a film from the Library and try again." };
   };
@@ -146,11 +160,14 @@ export function libraryOps(lib: Library) {
         return f.path;
       });
     },
-    /** library_new_project: a project folder with that name; one already at the top of the Library is refused. */
+    /** library_new_project: a project showing that name. A name another project shows is refused; the folder of a project
+     *  renamed to something else passes the new one to the next free folder; a film with the name at the top is refused. */
     newProject(args: Record<string, unknown>) {
       const name = plain(String(args.name));
-      if (onTop(name)) throw { kind: "io", title: "Reelwright could not use a folder", detail: `Making the project "${name}": something with that name is already there.`, fix: "Check the folder in Explorer, then try again." };
-      const p = addProject(name);
+      if (showing(name)) throw nameTaken(name);
+      const renamedAway = lib.projects.some((x) => x.id === name);
+      if (!renamedAway && onTop(name)) throw { kind: "io", title: "Reelwright could not use a folder", detail: `Making the project "${name}": something with that name is already there.`, fix: "Check the folder in Explorer, then try again." };
+      const p = addProject(renamedAway ? freeFolder(name) : name, name);
       if (args.color) p.color = String(args.color);
       return structuredClone(p);
     },
@@ -160,10 +177,12 @@ export function libraryOps(lib: Library) {
       if (!p) throw { kind: "refused", title: "That is not in the Library", detail: `The project "${String(args.id)}" changed. Refresh the Library.`, fix: "Pick a film from the Library and try again." };
       return p;
     },
-    /** library_rename_project: the name shown; the folder (id, path) and the films stay. */
+    /** library_rename_project: the name shown; the folder (id, path) and the films stay. A name another project shows is refused. */
     renameProject(args: Record<string, unknown>) {
       const p = this.projectRow(args);
-      p.name = plain(String(args.name));
+      const name = plain(String(args.name));
+      if (showing(name, p)) throw nameTaken(name);
+      p.name = name;
       return p.name;
     },
     /** library_recycle_project: an empty project only; one with films is refused and says how many. */
