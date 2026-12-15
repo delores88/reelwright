@@ -3,7 +3,7 @@
 // player, Director and the Controls strip. Every other dock is in the Docks
 // menu, and each mode remembers its own docks.
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
-import { canMax, DOCK_NAMES, isCollapsed, isOpen, maxDock, paneSize, ROW_FOLDED, setMaxDock, setPane, setRowOpener, setUi, SIZE_DEFAULTS, ui, type DockId } from "../state/ui";
+import { canMax, DIRECTOR, directorFor, DOCK_NAMES, isCollapsed, isOpen, maxDock, paneSize, ROW_FOLDED, setDirector, setMaxDock, setPane, setRowOpener, setUi, SIZE_DEFAULTS, ui, winWidth, type DockId } from "../state/ui";
 import { askRelease, byHandCount, releaseAll, setAskRelease } from "../shell/actions";
 import Gutter, { resizer, type Side, type Split } from "../shell/Gutter";
 import { I } from "../ui/icons";
@@ -67,9 +67,10 @@ const DOCK_MIN = 160;
  * headers instead; between 40% and 45% the row is open and the picture takes what is left. A dragged one
  * keeps its height until the picture would go under its floor (pictureFloor: 160 px on the window it was
  * dragged on, `at`), then gives way (down to its least height). When even the least heights don't fit, the
- * picture takes what is left (and .under keeps it 160 px or more).
+ * picture takes what is left (and .under keeps it 160 px or more). `need`: the height at which the Edit band
+ * shows all its tracks (0.9.2); a never-dragged band takes it from the picture, down to 30% of the window.
  */
-export function underHeights(win: number, avail: number, band: number | null | undefined, row: number | null | undefined, fold = false, at?: number) {
+export function underHeights(win: number, avail: number, band: number | null | undefined, row: number | null | undefined, fold = false, at?: number, need = 0) {
   const target = Math.max(PICTURE_MIN, PICTURE_SHARE * win);
   const h: { band?: number; row?: number; folded?: boolean } = {};
   if (typeof band === "number") h.band = Math.max(BAND.min, Math.min(BAND.max, band));
@@ -83,6 +84,10 @@ export function underHeights(win: number, avail: number, band: number | null | u
   const room = avail - target - (h.band ?? 0) - (h.row ?? 0);
   const weight = auto.reduce((a, p) => a + p.def, 0);
   for (const p of auto) h[p.key] = Math.max(p.min, Math.min(p.def, (room * p.def) / weight));
+  // 0.9.2: a never-dragged Edit band takes what its tracks need (`need`), at most its default, while the picture
+  // keeps 30% of the window: at its least it showed one video track, and the audio tracks under it were out of
+  // sight (a newcomer on 1920x1080: "audio tracks are hidden"). The row keeps what it has.
+  if (band === null && need > h.band!) h.band = Math.max(h.band!, Math.min(need, BAND.def, avail - (h.row ?? 0) - Math.max(PICTURE_MIN, PICTURE_FLOOR * win)));
   // Dragged heights give way, in step, before the picture goes under its floor.
   const picture = avail - (h.band ?? 0) - (h.row ?? 0);
   const over = pictureFloor(win, picture, at) - picture;
@@ -92,9 +97,12 @@ export function underHeights(win: number, avail: number, band: number | null | u
   return h;
 }
 
+/** The Director's width on this window: its default follows the window, a dragged width is the user's (ui.ts directorFor). */
 export function directorWidth() {
-  return Math.max(320, Math.min(760, ui.directorWidth[ui.view]));
+  return directorFor(winWidth(), ui.directorWidth[ui.view], SIZE_DEFAULTS.directorWidth[ui.view], ui.directorAt[ui.view]);
 }
+/** The Director was never dragged in this workspace: its width follows the window. */
+const directorAuto = () => ui.directorAt[ui.view] == null && ui.directorWidth[ui.view] === SIZE_DEFAULTS.directorWidth[ui.view];
 
 /** The panel in the middle of the window that fills what the side panels leave: the player column, the Library's films. */
 const middle = () => document.querySelector(".body > .col.grow");
@@ -105,8 +113,10 @@ const width = (el: Element | null | undefined) => el?.getBoundingClientRect().wi
  * shrinks them below their saved widths, and a drag that started from the saved ones would jump.
  */
 export function settleSides() {
+  // The Director is kept only where the window squeezed it under the width it is given: one that follows
+  // the window, or shows a saved width as it is, has nothing to settle (and keeps following, or its saved width).
   const director = document.querySelector(".body > .director");
-  if (director && width(director) >= 320) setUi("directorWidth", ui.view, width(director));
+  if (director && width(director) >= DIRECTOR.min && !directorAuto() && Math.abs(width(director) - directorWidth()) > 0.5) setDirector(ui.view, width(director));
   for (const id of ["projects", "details"]) {
     const el = document.querySelector(`.body > [data-pane="${id}"]`);
     if (el) setPane(ui.view, id, width(el));
@@ -121,11 +131,11 @@ export function sideSplit(owner: Side, after: boolean, reset: () => void): Split
 export function SideDirector(props: { children: any }) {
   const director: Side = {
     el: () => document.querySelector(".body > .director"),
-    set: (w) => setUi("directorWidth", ui.view, w),
-    min: 320,
-    max: 760,
+    set: (w) => setDirector(ui.view, w),
+    min: DIRECTOR.min,
+    max: DIRECTOR.max,
   };
-  const split = () => sideSplit(director, ui.directorSide === "right", () => setUi("directorWidth", ui.view, SIZE_DEFAULTS.directorWidth[ui.view]));
+  const split = () => sideSplit(director, ui.directorSide === "right", () => setDirector(ui.view, null));
   return (
     <Show when={isOpen("director")} fallback={props.children}>
       <Show
@@ -212,8 +222,52 @@ export default function Studio() {
     window.removeEventListener("resize", measure);
   });
   createEffect(on([askRelease, () => review.open, bandSized, rowShown, () => isOpen("edit"), maxed], () => queueMicrotask(measure), { defer: true }));
+  /* The height at which the Edit band shows all its tracks (0.9.2): what it has around the tracks' own
+     scrolling area, and the ruler and every track in it (not the "add a track" line under them). Read again
+     when the band or its tracks change; 0 while there is no timeline in it (no edit yet, folded, maximized). */
+  const [tracksNeed, setTracksNeed] = createSignal(0);
+  let needWatch: ResizeObserver | undefined;
+  let needSeen: MutationObserver | undefined;
+  let needContent: Element | null = null;
+  let needFrame = 0;
+  const lookNeed = () => {
+    needFrame = 0;
+    const scroller = band?.querySelector<HTMLElement>(".edscroll");
+    const content = scroller?.querySelector<HTMLElement>(":scope > .edcontent") ?? null;
+    if (content !== needContent) {
+      if (needContent) needWatch?.unobserve(needContent);
+      if (content) needWatch?.observe(content);
+      needContent = content;
+    }
+    if (!band || !scroller || !content || maxed()) return setTracksNeed(0);
+    const add = content.querySelector<HTMLElement>(":scope > .edadd")?.offsetHeight ?? 0;
+    setTracksNeed(Math.ceil(band.getBoundingClientRect().height - scroller.clientHeight + content.offsetHeight - add));
+  };
+  const needSoon = () => {
+    if (!needFrame) needFrame = requestAnimationFrame(lookNeed);
+  };
+  onMount(() => {
+    needWatch = new ResizeObserver(needSoon);
+    needSeen = new MutationObserver(needSoon);
+    createEffect(() => {
+      bandSized();
+      maxed();
+      needSeen?.disconnect();
+      if (band && isOpen("edit")) {
+        needWatch?.observe(band);
+        // The timeline arrives after the band (the edit is read first), and a new one with another film.
+        needSeen?.observe(band, { childList: true, subtree: true });
+      }
+      needSoon();
+    });
+  });
+  onCleanup(() => {
+    needWatch?.disconnect();
+    needSeen?.disconnect();
+    if (needFrame) cancelAnimationFrame(needFrame);
+  });
   const heights = createMemo(() =>
-    underHeights(space().win, space().avail, bandSized() ? paneSize("studio", "edit") ?? null : undefined, rowShown() ? paneSize("studio", "row") ?? null : undefined, !ui.rowOpened, paneSize("studio", "draggedAt")),
+    underHeights(space().win, space().avail, bandSized() ? paneSize("studio", "edit") ?? null : undefined, rowShown() ? paneSize("studio", "row") ?? null : undefined, !ui.rowOpened, paneSize("studio", "draggedAt"), tracksNeed()),
   );
 
   /* The bars up and down the player column. The picture (or a review area in its place) fills what the
@@ -325,6 +379,39 @@ export default function Studio() {
     };
   };
 
+  /* The row holds more panels than fit (each already at its least width): it scrolls sideways, and a button
+     at each edge with more beyond it says so and brings the next ones in (0.9.2; a newcomer on 1920x1080:
+     "the bottom panel row runs off the right edge", with only a thin scrollbar to say there was more). */
+  const [beyond, setBeyond] = createSignal<{ left: DockId[]; right: DockId[] }>({ left: [], right: [] }, { equals: (a, b) => a.left.join() === b.left.join() && a.right.join() === b.right.join() });
+  let rowWatch: ResizeObserver | undefined;
+  const lookBeyond = () => {
+    if (!row) return;
+    const r = row.getBoundingClientRect();
+    const out = { left: [] as DockId[], right: [] as DockId[] };
+    for (const d of row.querySelectorAll<HTMLElement>(":scope > .dock[data-dock]")) {
+      const b = d.getBoundingClientRect();
+      // A panel counts as out of sight when its name, at its left, can't be read: under 48 px of it shows.
+      if (b.left < r.left - 0.5 && b.right - r.left < 48) out.left.push(d.dataset.dock as DockId);
+      else if (b.right > r.right + 0.5 && r.right - b.left < 48) out.right.push(d.dataset.dock as DockId);
+    }
+    // Cut off at an edge, with every name still readable: the cue still shows there is more that way.
+    if (!out.left.length && row.scrollLeft > 0.5) out.left = [rowDocks()[0]];
+    if (!out.right.length && row.scrollLeft + row.clientWidth < row.scrollWidth - 0.5) out.right = [rowDocks()[rowDocks().length - 1]];
+    setBeyond(out);
+  };
+  const slideRow = (way: -1 | 1) => row?.scrollBy({ left: way * Math.max(240, row.clientWidth * 0.75), behavior: "smooth" });
+  const beyondNames = (side: "left" | "right") => beyond()[side].map((d) => DOCK_NAMES[d]).join(", ");
+  const beyondTip = (side: "left" | "right") => `${beyond()[side].length === 1 ? "Another panel" : "More panels"} this way: ${beyondNames(side)}. Click to bring ${beyond()[side].length === 1 ? "it" : "them"} into view, or scroll sideways.`;
+  createEffect(() => {
+    rowDocks();
+    heights();
+    directorWidth();
+    ui.panes.studio && Object.values(ui.panes.studio);
+    maxed();
+    queueMicrotask(lookBeyond);
+  });
+  onCleanup(() => rowWatch?.disconnect());
+
   return (
     <SideDirector>
       <div class="col grow" classList={{ maxed: !!maxed() }} ref={col}>
@@ -388,6 +475,10 @@ export default function Studio() {
               ref={(el) => {
                 row = el;
                 el.addEventListener("dblclick", keepDock, true);
+                el.addEventListener("scroll", lookBeyond, { passive: true });
+                rowWatch?.disconnect();
+                rowWatch = new ResizeObserver(lookBeyond);
+                rowWatch.observe(el);
               }}
               // On a window too short for all of .under, the row gives way down to its least height (or the
               // smaller height it was dragged to), then .under scrolls: it isn't squeezed to its headers.
@@ -395,6 +486,13 @@ export default function Studio() {
               title={rowFolded() ? "Click a panel's name, or drag the bar above, to open the panels" : undefined}
               onClick={openRow}
             >
+              <Show when={beyond().left.length}>
+                <span class="rowcue l">
+                  <button type="button" title={beyondTip("left")} aria-label={`Show the panels to the left: ${beyondNames("left")}`} onClick={() => slideRow(-1)}>
+                    <I n="cl" s="s" />
+                  </button>
+                </span>
+              </Show>
               <For each={rowDocks()}>
                 {(d, i) => (
                   <>
@@ -405,6 +503,13 @@ export default function Studio() {
                   </>
                 )}
               </For>
+              <Show when={beyond().right.length}>
+                <span class="rowcue r">
+                  <button type="button" title={beyondTip("right")} aria-label={`Show the panels to the right: ${beyondNames("right")}`} onClick={() => slideRow(1)}>
+                    <I n="cr" s="s" />
+                  </button>
+                </span>
+              </Show>
             </div>
           </Show>
         </div>
