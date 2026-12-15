@@ -282,6 +282,59 @@ fn look_reads_each_clips_look_and_counts_only_the_clips_it_changed() {
     assert_eq!(after["looks"].as_array().unwrap().iter().map(|l| l["lut"].clone()).collect::<Vec<_>>(), [json!("assets/Camera.cube"), Value::Null, Value::Null]);
 }
 
+/// A value the user set by hand stays when the chat sets the group it is in (`color={"lut": ...}`
+/// over the user's `color.lut`), clears that group, or sets a value inside a group that is the
+/// user's. The answer names the user's value, the clip is not counted, and the other clips are set.
+#[test]
+fn look_leaves_a_hand_set_value_asked_for_through_its_group() {
+    let (dir, mut f) = film();
+    let keep = vec!["s1".to_owned(), "s2".to_owned(), "s3".to_owned()];
+    cut(&mut f, &CutPlan { source: "assets/talk.wav", keep: &keep, words: Some(Path::new("words.json")), video_track: "V1", audio_track: "A1", crossfade_frames: 2, replace: false, dry_run: false }).unwrap();
+    std::fs::write(dir.path().join("assets/Camera.cube"), "LUT_3D_SIZE 2
+0 0 0
+1 0 0
+0 1 0
+1 1 0
+0 0 1
+1 0 1
+0 1 1
+1 1 1
+").unwrap();
+    // The user set cut2-v's LUT (none) and exposure by hand; its temperature is the chat's.
+    let users = json!({"color": {"lut": null, "temperature": 0.1}, "exposure": 0.1, "set_by_hand": ["color.lut", "exposure"]});
+    let mut e = f.edit().unwrap().unwrap();
+    e["tracks"][0]["items"][1]["effects"] = users.clone();
+    f.write_edit(&e).unwrap();
+    let fx = |f: &Film, i: usize| f.edit().unwrap().unwrap()["tracks"][0]["items"][i]["effects"].clone();
+
+    // The whole color group on every clip: the user's clip is left as it is and named.
+    let r = look(&f, "all", &[("color".into(), json!({"lut": "assets/Camera.cube"}))], false).unwrap();
+    assert_eq!(r["clips"], json!(["cut1-v", "cut3-v"]), "{r}");
+    assert_eq!(r["left_as_set_by_hand"], json!(["cut2-v color (the user set color.lut)"]), "{r}");
+    assert!(r["summary"].as_str().unwrap().contains("on 2 clips"), "{r}");
+    assert_eq!(fx(&f, 1), users, "the user's clip changed");
+    assert_eq!((fx(&f, 0)["color"]["lut"].clone(), fx(&f, 2)["color"]["lut"].clone()), (json!("assets/Camera.cube"), json!("assets/Camera.cube")));
+    // Clearing the group on the user's clip alone: nothing is set, and it is said.
+    let cleared = look(&f, "cut2-v", &[("color".into(), Value::Null)], false).unwrap();
+    assert_eq!(cleared["clips"], json!([]), "{cleared}");
+    assert!(cleared["summary"].as_str().unwrap().starts_with("Nothing set"), "{cleared}");
+    assert_eq!(fx(&f, 1), users);
+    // A value beside the user's in the same group is the chat's to set; so is a name that only
+    // starts like the user's.
+    let beside = look(&f, "cut2-v", &[("color.temperature".into(), json!(0.3)), ("exposure_note".into(), json!(1))], false).unwrap();
+    assert_eq!((beside["clips"].clone(), beside["left_as_set_by_hand"].clone()), (json!(["cut2-v"]), json!([])), "{beside}");
+    assert_eq!((fx(&f, 1)["color"]["temperature"].clone(), fx(&f, 1)["color"]["lut"].clone()), (json!(0.3), Value::Null));
+    // A group that is the user's: a value inside it is left.
+    let mut e = f.edit().unwrap().unwrap();
+    e["tracks"][0]["items"][2]["effects"]["set_by_hand"] = json!(["color"]);
+    f.write_edit(&e).unwrap();
+    let inside = look(&f, "cut3-v", &[("color.lut".into(), Value::Null)], false).unwrap();
+    assert_eq!((inside["clips"].clone(), inside["left_as_set_by_hand"].clone()), (json!([]), json!(["cut3-v color.lut (the user set color)"])), "{inside}");
+    assert_eq!(fx(&f, 2)["color"]["lut"], "assets/Camera.cube");
+    // A LUT named through the group is checked as `color.lut` is: one that isn't in the film is refused.
+    assert!(look(&f, "cut1-v", &[("color".into(), json!({"lut": "assets/none.cube"}))], false).is_err());
+}
+
 #[test]
 fn a_short_puts_every_clip_in_one_portrait_crop_window() {
     let (dir, mut f) = film();

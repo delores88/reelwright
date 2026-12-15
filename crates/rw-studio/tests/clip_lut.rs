@@ -164,6 +164,10 @@ fn each_clip_wears_its_own_lut_and_a_clip_without_one_is_untouched() {
     // A LUT that isn't in the film is refused and changes nothing.
     let none = chat_sets(film, "cam-a", Some("assets/luts/missing.cube"), &[]);
     assert_ne!(none["ok"], true, "{none}");
+    // Asked through the whole color group, the user's "None" on the graphic still stays.
+    let group = chat_sets(film, "graphic", None, &[r#"color={"lut":"assets/luts/invert.cube"}"#]);
+    println!("rw timeline look --items graphic --set color={{\"lut\":...}}: {group}");
+    assert_eq!((group["ok"].clone(), group["clips"].clone()), (json!(true), json!([])), "the user's LUT choice was set through its group: {group}");
 
     // Read back: with the program (nothing to set lists each clip's look), in the file, and as
     // the render reads it.
