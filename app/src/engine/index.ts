@@ -872,8 +872,13 @@ export const studio = {
   phoneTrust: (path: string) => call<unknown>("harness_phone_trust", { path }),
   harnessStop: (path: string, requestId: string) => call<unknown>("harness_stop", { path, requestId }),
   harnessAnswer: (path: string, requestId: string, approvalId: string, allow: boolean) => call<unknown>("harness_answer", { path, requestId, approvalId, allow }),
-  /** The user's answer to a question Claude Code showed in a live chat: a choice (from 0), or null to leave it. */
-  harnessLiveAnswer: (path: string, requestId: string, question: string, choice: number | null) => call<unknown>("harness_live_answer", { path, requestId, question, choice }),
+  /**
+   * The user's answer to a question Claude Code showed in a live chat. Its folder-trust question takes
+   * `yes` (Trust this folder) and no choice; any other takes one of its own choices (from 0); neither
+   * leaves it unanswered. The engine refuses a choice for the trust question and a yes for any other.
+   */
+  harnessLiveAnswer: (path: string, requestId: string, question: string, choice: number | null, yes: boolean) =>
+    call<unknown>("harness_live_answer", { path, requestId, question, choice, yes }),
   /** Everything the session has made in the film's folder, newest first. */
   harnessArtifacts: (path: string) => call<HarnessArtifact[]>("harness_artifacts", { path }),
   /** A player link for one of the film's own files (an artifact), checked to be inside the film. */
@@ -1021,8 +1026,10 @@ export interface ChatPart {
   /** A Director question that asks before changing the film: the change, and the tool call it came from ("undo", "remove_scene"). */
   confirm?: { target: EditTarget; call: string; reason: string; result?: DirectorEditResult };
   /** A question Claude Code shows in its terminal on this PC (a live film chat): "trust" for its
-   *  folder-trust question, "other" for any other; its words as the terminal shows them; the folder. */
-  live?: { kind: "trust" | "other"; screen: string; folder: string };
+   *  folder-trust question about this film's folder, "other" for any other; its words as the terminal
+   *  shows them; the folder Claude Code's own question names (trust only); `again` when the screen
+   *  changed before an earlier answer could be typed, so that answer confirmed nothing. */
+  live?: { kind: "trust" | "other"; screen: string; folder: string; again?: boolean };
 }
 export interface Note {
   n: number;

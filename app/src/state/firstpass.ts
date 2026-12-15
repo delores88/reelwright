@@ -9,9 +9,13 @@
 // A request is never sent while another message is running or a question waits for the user's
 // answer (it waits, then goes), and never for a clip with a value set by hand; a clip in the
 // player is asked about once. Clips the chat put on the edit itself aren't asked about: it set
-// them as it chose. Nor are files the app rendered itself (the edit's exports and previews) or a
-// copied film's clips (Duplicate, Make a Short), and clips added close together go as one request
-// (0.9.2). The chat shows the request as one plain line ("Setting colour and sound for 3 new
+// them as it chose. Nor are files the app rendered itself (the edit's exports and previews), and
+// clips added close together go as one request (0.9.2). In a film just made as a copy (Duplicate,
+// Make a Short) nothing goes on its own for the clip in the player until the copy's chat has been
+// used: the clip waits behind "Let the AI set this clip", whether it came with the copy or the
+// user added it, and it is never remembered as asked unless it was sent (the first 0.9.2 cut
+// skipped every clip in a copy and remembered it as asked, so a file the user added to a copy was
+// never set). The chat shows the request as one plain line ("Setting colour and sound for 3 new
 // clips…"); when one fails, nothing more goes on its own until Retry, and its one failure line
 // replaces the last (0.9.1 stacked a "Claude stopped" card per request).
 //
@@ -39,6 +43,8 @@ export interface NewClip {
   where: "edit" | "finish";
   /** The file, from the film's folder. */
   file: string;
+  /** It plays in a film just made as a copy: it waits for the user's click and never goes on its own. */
+  held?: boolean;
 }
 
 export const [fp, setFp] = createStore<{
@@ -55,17 +61,20 @@ export const [fp, setFp] = createStore<{
 
 /**
  * A file the app rendered itself is no new footage: the edit's exports and previews (out/timeline-*,
- * and what this session exported), its stems, variants and music previews, and anything in exports/.
+ * and what this session exported), its stems, variants and music previews, and the film's other
+ * versions in exports/ (the Library counts that folder as renders too: rw-studio library.rs). A
+ * folder of the user's with a like name (export/) is theirs.
  * 0.9.1 asked the chat to set the look and sound of the edit's own export when it played.
  */
 export function appRendered(file: string): boolean {
   const f = file.replace(/\\/g, "/").replace(/^\.\//, "");
   if (ed.exports.includes(f) || ed.preview === f) return true;
-  return /^out\/(timeline-[^/]*|stems\/.*|variants\/.*|music-preview-[^/]*)$/i.test(f) || /^exports?\//i.test(f);
+  return /^out\/(timeline-[^/]*|stems\/.*|variants\/.*|music-preview-[^/]*)$/i.test(f) || /^exports\//i.test(f);
 }
 
-/* A film made as a copy (Duplicate, Make a Short) has its clips already: they aren't asked about
-   again. From the first message its chat finishes there, clips it makes are new as usual. */
+/* A film made as a copy (Duplicate, Make a Short) has its clips already: nothing goes on its own
+   for the clip in its player (it waits for the user's click). From the first message its chat
+   finishes there, clips are new as usual. */
 const COPY = (path: string) => `rw.firstpass.copy.${path}`;
 /** The film at `path` was just made as a copy of another (shell/actions.ts duplicateFilms). */
 export function markCopy(path: string) {
@@ -164,9 +173,11 @@ function flush(byClick = false) {
   const path = fp.film;
   if (!path || path !== film.path) return false;
   const done = asked(path);
-  const now = fp.waiting.filter((c) => (c.where === "edit" || !done.has(c.key)) && stillNew(c));
+  const all = fp.waiting.filter((c) => (c.where === "edit" || !done.has(c.key)) && stillNew(c));
   // Gone from the edit, set by hand or by the chat meanwhile: nothing to ask about those.
-  setFp("waiting", now);
+  setFp("waiting", all);
+  // A fresh copy's clip in the player goes only on the user's click.
+  const now = byClick ? all : all.filter((c) => !c.held);
   if (!now.length || (!byClick && !aiSetsNewClips())) return false;
   // The last one didn't go through: nothing more goes on its own until Retry.
   if (!byClick && fp.failed) return false;
@@ -184,7 +195,7 @@ function flush(byClick = false) {
     path,
     now.filter((c) => c.where === "finish").map((c) => c.key),
   );
-  setFp({ waiting: [], sent: { at: Date.now(), files: now.map((c) => c.file) } });
+  setFp({ waiting: all.filter((c) => !now.includes(c)), sent: { at: Date.now(), files: now.map((c) => c.file) } });
   return true;
 }
 /** "Let the AI set them": the waiting request, now (when it's off, or it waits behind a running message). */
@@ -201,10 +212,15 @@ function queue(clips: NewClip[]) {
   const path = film.path;
   if (!path || !clips.length) return;
   const done = asked(path);
-  // Files the app rendered itself, and a copied film's clips in the player, are never asked about.
-  const mine = clips.filter((c) => appRendered(c.file) || (c.where === "finish" && isCopy(path)));
+  // Files the app rendered itself are never asked about.
+  const mine = clips.filter((c) => appRendered(c.file));
   if (mine.length) markAsked(path, mine.filter((c) => c.where === "finish").map((c) => c.key));
-  const fresh = clips.filter((c) => !mine.includes(c) && (c.where === "edit" || !done.has(c.key)) && !fp.waiting.some((w) => w.key === c.key));
+  // In a film just made as a copy, the clip in the player waits for the user's click (held): it may
+  // have come with the copy, or be a file the user added, and only a clip that was sent is remembered.
+  const copy = isCopy(path);
+  const fresh = clips
+    .filter((c) => !mine.includes(c) && (c.where === "edit" || !done.has(c.key)) && !fp.waiting.some((w) => w.key === c.key))
+    .map((c): NewClip => (copy && c.where === "finish" ? { ...c, held: true } : c));
   if (!fresh.length) return;
   setFp("waiting", (w) => [...w, ...fresh]);
   // Clips added one after another (a drop, then another) are one request.

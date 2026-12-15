@@ -4,12 +4,19 @@
 // with no way to answer, so the chat never worked in a new film (newcomer test, Dec 15).
 // On the browser preview (?chats=1&liveq=trust|other), the film chat's first message meets the question
 // as the engine's film-harness "question" event, and the turn waits for harness_live_answer:
-//   1. trust: a card says "Claude Code asks whether to trust this film's folder", names the folder,
-//      and has Trust this folder and Not now; Trust this folder answers yes (the engine picks Claude
-//      Code's own yes, its second choice in 2.1 after "No, exit": live.rs tests) and the message carries on;
-//   2. Not now sends no choice, and the message ends with one plain line;
+//   1. trust: a card says "Claude Code asks whether to trust this film's folder", names the folder
+//      Claude Code's own question names, and has Trust this folder and Not now; Trust this folder
+//      sends an explicit yes and no choice number, and the message carries on;
+//   2. Not now sends neither a yes nor a choice, and the message ends with one plain line;
 //   3. any other question shows as the terminal shows it (lines and runs of spaces kept), with its own
-//      choices and Cancel; a choice goes to Claude Code and the message carries on.
+//      choices and Cancel; a choice goes to Claude Code and the message carries on;
+//   4. when Claude Code's screen changed before the answer could be typed (?liveq=changed), the
+//      question it shows now is asked on a new card that says the earlier answer confirmed nothing.
+// This suite proves the chat's side only: the card, and what it sends. The preview stands in for the
+// engine here and refuses what the engine refuses (a choice number for the trust question). What the
+// engine reads from Claude Code's screen, what it types and when are proven in
+// crates/rw-studio/src/live.rs (mod questions, mod answering: a stand-in terminal) and harness.rs
+// (a_live_question_waits_for_its_own_answer_or_stop).
 // Run in both themes (from app/, the preview running):
 //   RW_PREVIEW_URL=http://127.0.0.1:1577/ RW_THEME=dark node tests/chattrust.e2e.mjs
 //   RW_PREVIEW_URL=http://127.0.0.1:1577/ RW_THEME=light node tests/chattrust.e2e.mjs
@@ -79,7 +86,11 @@ await check(`${THEME}: 1. the trust question is a plain card; Trust this folder 
   await card.locator('button[data-action="trust"]').click();
   await replyShown(page);
   const a = await answers(page);
-  assert(a.length === 1 && a[0].choice === 0, `the engine was sent ${JSON.stringify(a)} (Trust this folder is choice 0; the engine finds Claude Code's own yes)`);
+  assert(a.length === 1 && a[0].yes === true && a[0].choice === null, `the engine was sent ${JSON.stringify(a)} (Trust this folder is an explicit yes with no choice number; the engine types Claude Code's one yes)`);
+  // The card claims only what the engine checked: the folder is the one Claude Code's question names.
+  assert(!/Only this folder is trusted/.test(body), `an unproven claim is on the card: ${body}`);
+  assert(/the folder its question names/.test(body), body);
+  assert(!(await card.locator("[data-live-again]").count()), "a first question is marked as asked again");
   assert((await card.locator(".qdone").innerText()).replace(/\s+/g, " ").trim() === "Answered: Trust this folder", await card.locator(".qdone").innerText());
   assert(!(await page.getByText("Claude stopped").count()), "a Claude stopped card after trusting");
   await page.screenshot({ path: join(SHOTS, `chattrust-after-${THEME}.png`) });
@@ -95,7 +106,7 @@ await check(`${THEME}: 2. Not now leaves it unanswered and the message ends with
   await card.locator('button[data-action="not-now"]').click();
   await page.waitForFunction(() => document.body.innerText.includes("Not trusted yet."), null, { timeout: 10000 });
   const a = await answers(page);
-  assert(a.length === 1 && a[0].choice === null, JSON.stringify(a));
+  assert(a.length === 1 && a[0].choice === null && a[0].yes === false, `Not now sent ${JSON.stringify(a)}`);
   const lines = await page.getByText("Not trusted yet.").count();
   assert(lines === 1, `${lines} failure lines`);
   assert(!(await page.getByText(REPLY).count()), "it carried on");
@@ -118,8 +129,34 @@ await check(`${THEME}: 3. another question shows as the terminal shows it, with 
   await card.locator("button", { hasText: "No, stop" }).click();
   await replyShown(page);
   const a = await answers(page);
-  assert(a.length === 1 && a[0].choice === 1, JSON.stringify(a));
+  assert(a.length === 1 && a[0].choice === 1 && a[0].yes === false, JSON.stringify(a));
+  assert(!(await card.locator(".livq-folder").count()), "a folder is named on a question that isn't the folder's trust");
   await ctx.close();
+});
+
+await check(`${THEME}: 4. the screen changed before the answer was typed: what it asks now is a new card, and it says so`, async () => {
+  const { page, ctx } = await sent("changed");
+  const first = page.locator('.qcard[data-live="trust"]');
+  await first.waitFor({ timeout: 10000 });
+  await first.locator('button[data-action="trust"]').click();
+  const second = page.locator('.qcard[data-live="other"]');
+  await second.waitFor({ timeout: 10000 });
+  const note = (await second.locator("[data-live-again]").innerText()).replace(/\s+/g, " ").trim();
+  assert(/confirmed nothing/.test(note), note);
+  const color = await second.locator("[data-live-again]").evaluate((e) => getComputedStyle(e).color);
+  const [r, g, b] = color.match(/\d+/g).map(Number);
+  assert(!(r > 150 && g < 110 && b < 110), `the note is red: ${color}`);
+  const buttons = (await second.locator("button").allInnerTexts()).map((x) => x.trim());
+  assert(JSON.stringify(buttons) === JSON.stringify(["Yes, continue", "No, stop", "Cancel"]), `the new question's own choices: ${JSON.stringify(buttons)}`);
+  assert(!(await page.getByText(REPLY).count()), "the message carried on before the new question was answered");
+  await second.screenshot({ path: join(SHOTS, `chattrust-again-${THEME}.png`) });
+  await second.locator('button[data-action="cancel"]').click();
+  await page.waitForFunction(() => document.body.innerText.includes("You didn't answer Claude Code's question"), null, { timeout: 10000 });
+  const a = await answers(page);
+  assert(JSON.stringify(a.map((x) => [x.yes, x.choice])) === JSON.stringify([[true, null], [false, null]]), JSON.stringify(a));
+  assert(!(await page.getByText(REPLY).count()), "it carried on");
+  await ctx.close();
+  return note;
 });
 
 await browser.close();

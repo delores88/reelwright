@@ -2,11 +2,15 @@
 // paid model on its own for the edit's own export playing and for a Short's copied clips, each shown as
 // its raw text, and each failure added another "Claude stopped" card. On the browser preview:
 //   1. the edit's own export (out/timeline-1.mp4) playing with nothing set asks nothing;
-//   2. a copied film's clip (Duplicate, Make a Short) playing with nothing set asks nothing;
+//   2. a copied film's clip (Duplicate, Make a Short) playing with nothing set asks nothing on its
+//      own: it waits behind "Let the AI set this clip", is not remembered as asked, and one click sends it;
 //   3. two edits made one after the other go as ONE request, shown in the chat as one plain line
 //      ("Setting colour and sound for N new clips…"), not the request's text;
 //   4. a request that fails leaves one plain line and nothing more goes on its own; the bar offers
 //      Retry, and a second failure replaces the first line instead of stacking.
+//   5. a file the user adds to a copied film is not lost: nothing is remembered as asked while it
+//      waits, and once the copy's chat has been used it is sent on its own like any new clip;
+//   6. footage in a folder of the user's named like the app's (export/) is still sent.
 // The rule stays: a clip the chat made still gets its request on its own (firstpass.e2e check 7).
 // Run in both themes (from app/, the preview running):
 //   RW_PREVIEW_URL=http://127.0.0.1:1577/ RW_THEME=dark node tests/firstpass-quiet.e2e.mjs
@@ -81,11 +85,28 @@ async function newEdit(page, label) {
 }
 const thread = (page) => page.evaluate(() => document.querySelector(".director, .dir, [data-dock='director']")?.innerText ?? document.body.innerText);
 
+/** The file plays in the player (also on a build whose preview has no ?clipfile=, so the check fails there for its own reason). */
+async function plays(page, file) {
+  await page.evaluate(async (f) => {
+    const m = await import("/src/studio/player-state.ts");
+    const now = m.sessionClip();
+    if (now && now.path !== f) {
+      m.setSessionClip({ ...now, path: f, title: f.split("/").pop() });
+      m.refreshSource();
+    }
+  }, file);
+}
+/** What a check stored for the film goes with it, also when the check fails: the checks share one browser profile. */
+const forget = (page, path) => page.evaluate((p) => { localStorage.removeItem(`rw.firstpass.copy.${p}`); localStorage.removeItem(`rw.firstpass.${p}`); }, path).catch(() => {});
+const remembered = (page, path) => page.evaluate((p) => JSON.parse(localStorage.getItem(`rw.firstpass.${p}`) ?? "[]"), path);
+
 await check(`${THEME}: 1. the edit's own export playing with nothing set asks nothing`, async () => {
-  const page = await open("?clip=1&chats=1&clipfile=out/timeline-1.mp4");
+  const EXPORT = "out/timeline-1.mp4";
+  const page = await open(`?clip=1&chats=1&clipfile=${EXPORT}`);
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
-  await page.waitForTimeout(4500);
-  const s = await sends(page);
+  await plays(page, EXPORT);
+  await page.waitForTimeout(6000);
+  const s = (await sends(page)).filter((x) => x.text.includes(EXPORT));
   assert(s.length === 0, `the export was sent: ${s.map((x) => x.text.slice(0, 120)).join(" | ")}`);
   await page.close();
 });
@@ -96,14 +117,29 @@ await check(`${THEME}: 2. a copied film's clip playing with nothing set asks not
   const path = await page.evaluate(() => window.__rwPreview.filmOpened());
   await page.evaluate((p) => localStorage.setItem(`rw.firstpass.copy.${p}`, "1"), path);
   await page.evaluate((p) => localStorage.removeItem(`rw.firstpass.${p}`), path);
+  try {
   await page.reload();
   await page.waitForSelector("[data-firstpass] .fpass-sw", { timeout: 60000 });
   await answerTheWriter(page);
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
   await page.waitForTimeout(4500);
   assert((await sends(page)).length === 0, "the copied clip was sent");
-  await page.evaluate((p) => localStorage.removeItem(`rw.firstpass.copy.${p}`), path);
-  await page.close();
+  // It waits for a click instead, and nothing says it was asked.
+  const ask = page.locator("button[data-firstpass-ask]", { hasText: "Let the AI set this clip" }).first();
+  await ask.waitFor({ timeout: 4000 });
+  const before = await remembered(page, path);
+  assert(before.length === 0, `remembered as asked without being sent: ${JSON.stringify(before)}`);
+  await ask.click();
+  const s = await sendsWhen(page, 1, 8000, "the click sent nothing");
+  await page.waitForTimeout(2500);
+  assert((await sends(page)).length === 1, `${(await sends(page)).length} requests for one click`);
+  assert(s[0].text.includes("out/reelwright-launch-16x9.mp4"), s[0].text.slice(0, 200));
+  const after = await remembered(page, path);
+  assert(after.length === 1, `after it was sent: ${JSON.stringify(after)}`);
+  } finally {
+    await forget(page, path);
+    await page.close();
+  }
 });
 
 await check(`${THEME}: 3. two edits one after the other go as one request, shown as one plain line`, async () => {
@@ -145,6 +181,47 @@ await check(`${THEME}: 4. a failed request leaves one plain line, nothing more g
   await sendsWhen(page, 2, 8000, "Retry sent nothing");
   await page.waitForTimeout(1500);
   assert((await count()) === 1, `${await count()} failure lines after Retry failed again`);
+  await page.close();
+});
+
+await check(`${THEME}: 5. a file the user adds to a copied film is not lost: sent once the copy's chat has been used`, async () => {
+  const USER = "assets/new-interview.mp4";
+  const page = await open(`?clip=1&chats=1&clipfile=${USER}`);
+  const path = await page.evaluate(() => window.__rwPreview.filmOpened());
+  await page.evaluate((p) => { localStorage.setItem(`rw.firstpass.copy.${p}`, "1"); localStorage.removeItem(`rw.firstpass.${p}`); }, path);
+  try {
+  await page.reload();
+  await page.waitForSelector("[data-firstpass] .fpass-sw", { timeout: 60000 });
+  await answerTheWriter(page);
+  await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await page.waitForTimeout(4500);
+  const during = (await sends(page)).length;
+  assert(during === 0, `${during} sent on its own in a fresh copy`);
+  const kept = await remembered(page, path);
+  assert(kept.length === 0, `the user's file is remembered as asked though nothing was sent: ${JSON.stringify(kept)}`);
+  // The copy's first chat message ended: the copy mark goes (firstpass.ts). The file plays again.
+  await page.evaluate((p) => localStorage.removeItem(`rw.firstpass.copy.${p}`), path);
+  await page.reload();
+  await page.waitForSelector("[data-firstpass] .fpass-sw", { timeout: 60000 });
+  await answerTheWriter(page);
+  await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  const s = await sendsWhen(page, 1, 8000, "the user's own new file was never sent");
+  assert(s[0].text.includes(USER), s[0].text.slice(0, 200));
+  return `0 while a fresh copy, ${s.length} after`;
+  } finally {
+    await forget(page, path);
+    await page.close();
+  }
+});
+
+await check(`${THEME}: 6. footage in the user's own export/ folder is still sent`, async () => {
+  const USER = "export/interview.mp4";
+  const page = await open(`?clip=1&chats=1&clipfile=${USER}`);
+  await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  const s = await sendsWhen(page, 1, 8000, "not sent");
+  assert(s[0].text.includes(USER), s[0].text.slice(0, 200));
+  const path = await page.evaluate(() => window.__rwPreview.filmOpened());
+  await page.evaluate((p) => localStorage.removeItem(`rw.firstpass.${p}`), path);
   await page.close();
 });
 

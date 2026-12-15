@@ -742,12 +742,16 @@ export async function answerQuestion(key: string, part: ChatPart, text: string, 
   markAnswered(key, part.qid, answer);
   try {
     if (part.qid.startsWith("live:")) {
-      // A question Claude Code showed on this PC: the choice goes to its terminal (null: left unanswered).
+      // A question Claude Code showed on this PC. Its folder trust takes a yes or nothing, never a
+      // choice number: only Trust this folder is a yes, and the engine types Claude Code's one yes.
+      // Any other question takes one of Claude Code's own choices; the card's last button (Cancel)
+      // leaves it unanswered.
       const [, rid, question] = part.qid.split(":");
-      const at = (part.options ?? []).indexOf(answer);
-      // The last choice is the card's own Not now or Cancel. Trust this folder is Claude Code's yes (the engine finds it).
-      const choice = at >= 0 && at < (part.options ?? []).length - 1 ? at : null;
-      await studio.harnessLiveAnswer(key, rid, question, choice);
+      const said = part.options ?? [];
+      const at = said.indexOf(answer);
+      const trust = part.live?.kind === "trust";
+      const choice = !trust && at >= 0 && at < said.length - 1 ? at : null;
+      await studio.harnessLiveAnswer(key, rid, question, choice, trust && answer === TRUST_YES);
       return;
     }
     if (part.qid.startsWith("harness:")) {
@@ -904,6 +908,9 @@ function preparedFailure(key: string, rid: string, why: string): ChatPart[] {
   return [{ kind: "acts", acts: [{ text: `**Colour and sound weren't set** · ${short} Retry is on AI sets each clip in the Edit panel.`, off: true }], rid }];
 }
 
+/** The trust card's yes. Its other button, and anything else, is no answer. */
+const TRUST_YES = "Trust this folder";
+
 /** Messages whose remaining commands the user allowed all at once. */
 const allowAll = new Set<string>();
 /** Allow this command and every later one in the same message (the card's "Allow all" button). */
@@ -943,11 +950,12 @@ function harnessEvent(key: string, rid: string, e: Record<string, unknown>) {
       origin: "director",
       who: trust ? "Claude Code asks whether to trust this film's folder" : "Claude Code asks a question on this PC",
       text: String(e.text ?? "").slice(0, 8000),
-      options: trust ? ["Trust this folder", "Not now"] : [...said, "Cancel"],
+      options: trust ? [TRUST_YES, "Not now"] : [...said, "Cancel"],
       allowText: false,
       qid,
       rid,
-      live: { kind: trust ? "trust" : "other", screen: String(e.text ?? "").slice(0, 8000), folder: String(e.folder ?? "") },
+      // The folder is the one Claude Code's own question names (the engine sends it only for trust).
+      live: { kind: trust ? "trust" : "other", screen: String(e.text ?? "").slice(0, 8000), folder: typeof e.folder === "string" ? e.folder : "", again: e.again === true },
     });
     return;
   }
