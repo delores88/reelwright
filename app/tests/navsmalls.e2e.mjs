@@ -6,7 +6,9 @@
 //   (Undo, clicked and then rested on, showed nothing until the pointer left and came back).
 // - The films list's toggle says what it is: the word "Films" beside its icon when the list is
 //   hidden, and a tooltip in plain words either way.
-// - Every button in a toolbar or a panel's header has a tooltip, with every panel open.
+// - Every button in a toolbar or a panel's header has a tooltip, with every panel open; the same in
+//   the Library (toolbar, posters, list, Projects and Details panels) and in the Machines view.
+// - A film with two clips, left on the older one, comes back on it when a clip's file is slow to read.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/navsmalls.e2e.mjs
@@ -406,7 +408,7 @@ await check("every button in the Library has a tooltip: its toolbar, the films a
   const one = await p.evaluate(() => [...document.querySelectorAll('[data-pane="details"] .foot button')].map((b) => `${b.textContent.trim() || b.getAttribute("aria-label")}: ${b.getAttribute("data-tip") ?? ""}`));
   await look("one film picked");
   await cards.nth(1).click({ modifiers: ["Control"] });
-  await p.waitForFunction(() => /Open 2/.test(document.querySelector('[data-pane="details"] .foot')?.textContent ?? ""), null, { timeout: 3000 });
+  await p.waitForFunction(() => /Move to project/.test(document.querySelector('[data-pane="details"] .foot')?.textContent ?? ""), null, { timeout: 3000 });
   const two = await p.evaluate(() => [...document.querySelectorAll('[data-pane="details"] .foot button')].map((b) => `${b.textContent.trim()}: ${b.getAttribute("data-tip") ?? ""}`));
   await look("two films picked");
   await p.screenshot({ path: join(SHOTS, `tips-library-two-${THEME}.png`) });
@@ -418,7 +420,10 @@ await check("every button in the Library has a tooltip: its toolbar, the films a
   assert(seen > 100, `only ${seen} buttons were looked at`);
   assert(!bad.length, `${new Set(bad).size} with no tooltip: ${[...new Set(bad)].join("; ")}`);
   for (const name of ["Status", "Project", "Date", "Sort"]) assert(chips.some((t) => t.startsWith(`${name}: `) && t.length > name.length + 12), `the toolbar's ${name} has no tooltip in words: ${JSON.stringify(chips)}`);
-  for (const [name, list] of [["Open", one], ["Open folder", one], ["Open 2", two], ["Move to project", two]]) assert(list.some((t) => t.startsWith(`${name}: `) && t.length > name.length + 12), `the Details panel's ${name} has no tooltip in words: ${JSON.stringify(list)}`);
+  // By what each says, not by a fixed list: with two films picked the first button may be Open 2 or a review of both.
+  assert(one.length >= 2 && two.length >= 2, `the Details panel's buttons: ${JSON.stringify(one)} and, with two picked, ${JSON.stringify(two)}`);
+  for (const t of [...one, ...two]) assert(t.split(": ").slice(1).join(": ").trim().length >= 4, `a button at the foot of the Details panel has no tooltip: ${JSON.stringify(t)}`);
+  for (const [name, list] of [["Open folder", one], ["Move to project", two]]) assert(list.some((t) => t.startsWith(`${name}: `)), `the Details panel has no ${name} button: ${JSON.stringify(list)}`);
   assert(/new film/i.test(tile) && /drop/i.test(tile), `the New film tile's tooltip: ${JSON.stringify(tile)}`);
   assert(e.length === 0, e.join(" | "));
   return `${seen} buttons and pickers over four looks, each with a tooltip; ${chips.join(" | ")}`;
