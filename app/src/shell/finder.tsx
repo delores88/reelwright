@@ -8,15 +8,19 @@
 //     each is busy with, every film and project; choosing a project opens its film used last.
 // Ctrl+Tab moves between the films used last (hold Ctrl, Tab again for the next, let go to open).
 // Up, Down and Enter, or a click; Escape closes.
+// Everyday words (0.9.2): title, text, caption, vertical, short, music, song, colour, volume, export, delete project
+// and the like find what does it (ALSO, below), the things to do come before the films, and a search that finds
+// nothing says which words to try.
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import settingsMd from "../../../docs/SETTINGS.md?raw";
 import type { LibFilm } from "../engine";
 import { busyIn } from "../state/busy";
 import { film } from "../state/film";
-import { lib, scan } from "../state/library";
-import { setDock, type DockId } from "../state/ui";
+import { view as editView } from "../state/edit";
+import { lib, scan, selectedFilms } from "../state/library";
+import { setDock, ui, type DockId } from "../state/ui";
 import { I, IB } from "../ui/icons";
-import { openLibFilm, tell } from "./actions";
+import { duplicateFilms, openLibFilm, showPanel, tell } from "./actions";
 import { COMMANDS, MENUS, type Command } from "./commands";
 import { back, ctrlHeld, goBack, goProject, placeName, recentFilms } from "./nav";
 import { closeOverlay, openOverlay, overlay } from "./overlay";
@@ -63,6 +67,10 @@ const WORDS: Record<string, string> = {
   "view.library2": "films projects open",
   "mode.toggle": "auto automatic manual mode",
   "film.draft": "render make export",
+  "film.export": "render download save mp4 file share finish",
+  "film.projects": "project projects delete remove rename new folder move",
+  "edit.undo": "take back revert mistake",
+  "help.start": "help how guide tutorial learn",
   "film.publish": "upload youtube linkedin instagram share",
   "tools.settings": "preferences options",
   "view.theme": "dark light theme colors",
@@ -73,11 +81,11 @@ const WORDS: Record<string, string> = {
   "help.keys": "keyboard shortcuts keys",
   "dock.director": "chat ai claude codex",
   "dock.accounts": "publish upload socials",
-  "dock.contents": "layers",
+  "dock.contents": "layers title text logo",
   "dock.effects": "animation keyframes",
   "dock.mixer": "audio sound volume",
   "dock.look": "color grade scopes lut",
-  "dock.export": "export format settings",
+  "dock.export": "export format settings size shape",
   "dock.assets": "media footage files import add",
   "dock.edit": "timeline cut",
 };
@@ -121,7 +129,8 @@ function commandRows(onlyKeys: boolean): Row[] {
       cmds: [id],
       group: onlyKeys ? (menu ?? "Player and timeline") : panel ? "Panels" : "Commands",
       words: WORDS[id],
-      run: () => c.run(),
+      // A panel found here is shown (open, unfolded, in view): the Panels menu's row would close one that is open.
+      run: panel && !onlyKeys ? () => showPanel(id.slice(5) as DockId) : () => c.run(),
     });
   }
   const rows = [...byName.values()];
@@ -211,6 +220,80 @@ function picker(which: "model" | "effort" | "behavior") {
   setTimeout(() => document.querySelector<HTMLElement>(`.comp [data-picker="${which}"]`)?.click(), 80);
 }
 
+/* ------------------------------------------------------------ everyday words (0.9.2) */
+
+/** The film a Short is made from: the one selected in the Library, or the one that is open. */
+const shortFrom = (): LibFilm | undefined => {
+  const sel = ui.view === "library" ? selectedFilms() : [];
+  return sel.length === 1 ? sel[0] : sel.length ? undefined : lib.data?.films.find((f) => f.path === film.path);
+};
+/** A title on the edit: the Edit timeline's Title tool; in a film without an edit, the Layers panel. */
+function addTitle() {
+  if (!editView.tl) {
+    showPanel("contents");
+    return tell("Titles and text are in the Layers panel.");
+  }
+  showPanel("edit");
+  void import("../studio/Edit").then((m) => m.setTool("title"));
+  tell("The Title tool is on. Click a video track on the Edit timeline where the title should start.");
+}
+/** Music: the Audio mixer, with its list of sounds to add open where the film's mixer has one. */
+function addMusic() {
+  showPanel("mixer");
+  setTimeout(() => document.querySelector<HTMLButtonElement>('[data-dock="mixer"] [data-action="add-music"]:not(:disabled)')?.click(), 160);
+}
+/** Things a newcomer asks for by an everyday word, that no menu names that way. */
+function everydayRows(): Row[] {
+  const from = shortFrom();
+  return [
+    { key: "do:title", label: "Add a title", icon: "text", where: "Edit timeline, Title tool (T)", disabled: film.path ? null : "Open a film first", run: addTitle },
+    {
+      key: "do:short",
+      label: "Make a Short from this film",
+      icon: "video",
+      detail: from ? `A 60-second copy of "${from.name}"` : undefined,
+      where: "Library, right-click a film",
+      disabled: from ? null : "Open a film first, or select one film in the Library",
+      run: () => from && duplicateFilms([from], true),
+    },
+    { key: "do:music", label: "Add music", icon: "sound", where: "Audio mixer", disabled: film.path ? null : "Open a film first", run: addMusic },
+  ].map((r) => ({ ...r, group: "Commands" }));
+}
+/**
+ * Everyday words and the rows they mean, the best answer first. A typed word that starts one of these
+ * (three letters or more) puts the rows at the top, and each row is found by every word of its line.
+ */
+export const ALSO: { words: string; rows: string[] }[] = [
+  { words: "title titles text caption captions subtitle subtitles heading lettering", rows: ["do:title", "cmd:dock.contents"] },
+  { words: "short shorts reel reels tiktok", rows: ["do:short"] },
+  { words: "vertical portrait upright phone", rows: ["do:short", "cmd:dock.export"] },
+  { words: "music song songs soundtrack tune", rows: ["do:music", "cmd:dock.mixer"] },
+  { words: "volume loud louder quiet quieter", rows: ["cmd:dock.mixer"] },
+  { words: "colour colours color colors grade grading tint", rows: ["cmd:dock.look"] },
+  { words: "export render download mp4", rows: ["cmd:film.export", "cmd:dock.export"] },
+  { words: "project projects", rows: ["cmd:film.projects"] },
+  { words: "undo revert", rows: ["cmd:edit.undo"] },
+  { words: "settings preferences options", rows: ["cmd:tools.settings"] },
+  { words: "help guide tutorial", rows: ["cmd:help.start", "cmd:help.keys"] },
+];
+/** Words to try, offered when nothing is found. */
+const TRY = ["title", "music", "colour", "volume", "export", "short", "undo", "settings", "help"];
+/** Where a row stands for the words typed: its place in the first ALSO line a typed word starts, or none. */
+function alsoRank(key: string, typed: string[]): number | null {
+  let best: number | null = null;
+  for (const a of ALSO) {
+    const i = a.rows.indexOf(key);
+    if (i < 0) continue;
+    const said = a.words.split(" ");
+    if (!typed.some((w) => w.length >= 3 && said.some((x) => x.startsWith(w)))) continue;
+    if (best === null || i < best) best = i;
+  }
+  return best;
+}
+const alsoWords = (key: string) => ALSO.filter((a) => a.rows.includes(key)).map((a) => a.words).join(" ");
+/** A film or a project, not something to do. */
+const isPlace = (r: Row) => r.key.startsWith("film:") || r.key.startsWith("project:");
+
 function settingRows(): Row[] {
   const own: Row[] = [
     { key: "set:model", label: "Which AI answers in the chat", words: "model claude codex provider auto", where: "the chat's box", run: () => picker("model") },
@@ -276,18 +359,25 @@ function filmRows(all: boolean): Row[] {
 
 /* ------------------------------------------------------------ matching */
 
-/** Every word typed is in the row's name, its menu or its extra words; rows whose name starts with it come first. */
+/**
+ * Every word typed is in the row's name, its menu or its extra words. First what an everyday word means (ALSO),
+ * then the things to do found by their own name or words, then the films and projects, then the rest; in each,
+ * rows whose name starts with it come first.
+ */
 function match(rows: Row[], q: string): Row[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return rows;
   const scored: { r: Row; s: number }[] = [];
   for (const r of rows) {
     const name = r.label.toLowerCase();
-    const hay = `${name} ${(r.where ?? "").toLowerCase()} ${(r.detail ?? "").toLowerCase()} ${(r.tag ?? "").toLowerCase()} ${(r.words ?? "").toLowerCase()} ${(r.accel ?? "").toLowerCase()}`;
+    const own = `${name} ${(r.words ?? "").toLowerCase()} ${alsoWords(r.key)}`;
+    const hay = `${own} ${(r.where ?? "").toLowerCase()} ${(r.detail ?? "").toLowerCase()} ${(r.tag ?? "").toLowerCase()} ${(r.accel ?? "").toLowerCase()}`;
     if (!words.every((w) => hay.includes(w))) continue;
     const first = words[0];
     const s = (name === q.toLowerCase() ? 0 : name.startsWith(first) ? 1 : new RegExp(`\\b${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(name) ? 2 : name.includes(first) ? 3 : 4) * 2 + (r.disabled ? 1 : 0);
-    scored.push({ r, s });
+    const pin = alsoRank(r.key, words);
+    const tier = pin !== null ? pin : isPlace(r) ? 200 : words.every((w) => own.includes(w)) ? 100 : 300;
+    scored.push({ r, s: tier * 10 + s });
   }
   return scored.sort((a, b) => a.s - b.s).map((x) => x.r);
 }
@@ -295,7 +385,7 @@ function match(rows: Row[], q: string): Row[] {
 /* ------------------------------------------------------------ the box */
 
 const TITLES: Record<FinderMode, { place: string; empty: string }> = {
-  palette: { place: "Find a command, panel, setting or film", empty: "Nothing by that name. Try another word, or Help > Getting started." },
+  palette: { place: "Find a command, panel, setting or film", empty: "Nothing found for that. Try one plain word for what you want to do:" },
   keys: { place: "Find a keyboard shortcut", empty: "No shortcut by that name." },
   films: { place: "Find a film or project", empty: "No film or project by that name. The Library has them all." },
 };
@@ -311,7 +401,7 @@ function Finder(props: { mode: FinderMode }) {
     if (props.mode === "films") return filmRows(true);
     const films = filmRows(true).filter((r) => r.key !== "go:library");
     // The films used last (and Back) first: going back to a film is the commonest move.
-    return [...films.filter((r) => r.group === "Go" || r.group === "Recent films"), ...commandRows(false), ...settingRows(), ...films.filter((r) => r.group !== "Go" && r.group !== "Recent films")];
+    return [...films.filter((r) => r.group === "Go" || r.group === "Recent films"), ...everydayRows(), ...commandRows(false), ...settingRows(), ...films.filter((r) => r.group !== "Go" && r.group !== "Recent films")];
   });
   const rows = createMemo(() => {
     const text = q().trim();
@@ -334,6 +424,12 @@ function Finder(props: { mode: FinderMode }) {
     }
     setAt(i);
     list?.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ block: "nearest" });
+  };
+  /** A word offered when nothing was found: typed for them. */
+  const tryWord = (w: string) => {
+    setQ(w);
+    setAt(Math.max(0, rows().findIndex((r) => !r.disabled)));
+    input?.focus();
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "ArrowDown") move(1);
@@ -362,7 +458,26 @@ function Finder(props: { mode: FinderMode }) {
         <IB n="x" title="Close (Esc)" onClick={closeOverlay} />
       </div>
       <div class="fnd-list" ref={list} role="listbox" aria-label={TITLES[props.mode].place}>
-        <For each={rows()} fallback={<div class="fnd-none">{TITLES[props.mode].empty}</div>}>
+        <For
+          each={rows()}
+          fallback={
+            <div class="fnd-none" data-none={props.mode}>
+              {TITLES[props.mode].empty}
+              <Show when={props.mode === "palette"}>
+                <div class="fnd-try">
+                  <For each={TRY}>
+                    {(w) => (
+                      <button type="button" class="tbn sm ol" data-try={w} title={`Find "${w}"`} onClick={() => tryWord(w)}>
+                        {w}
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <div class="fnd-or">Or say what you want in the chat (Ctrl+J), or open Help &gt; Getting started.</div>
+              </Show>
+            </div>
+          }
+        >
           {(r, i) => (
             <>
               <Show when={!q().trim() && (i() === 0 || rows()[i() - 1].group !== r.group)}>
