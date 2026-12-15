@@ -12,13 +12,16 @@ import { addLayer, anyChange, clearTrim, fin, FORMATS, levelAt, LOGS, lookChange
 import { BlurOverlay, EditHead, EditNote, FileInPlayer, GpuOption, GradeSvg, LookTools, SoundTools } from "./ProPost";
 import { DockPin } from "./Pin";
 import { inClip, liveLook, liveSound, onEdit, renderedLook, renderedTimeline, showsEdit, target, type SoundWhy } from "../state/clipfx";
-import { commit, committed, previewStale, ph, seekEdit, view } from "../state/edit";
+import { commit, committed, previewStale, ph, view } from "../state/edit";
 import * as ops from "../state/editops";
 import { markHand } from "../state/pins";
 import type { Timeline, TlTitle } from "../engine/timeline";
-import { playing, sessionClip } from "./player-state";
+import { sessionClip } from "./player-state";
 import { finishKept, finishTrouble, type FinishPart } from "../state/finishfile";
 import { FirstPassFinish } from "./FirstPass";
+// The playhead goes into a title added from Layers (EditLayers.addTitle).
+import { seekEdit } from "../state/edit";
+import { playing } from "./player-state";
 import { finishFileOf } from "../engine/finishfile";
 import { I } from "../ui/icons";
 import { dpr, waveLines } from "./edit/media";
