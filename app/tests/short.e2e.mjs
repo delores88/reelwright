@@ -6,6 +6,7 @@
 // - a drag puts the frame's centre under the pointer and keeps it inside the picture; the arrow keys nudge it;
 // - a part that ends before it starts is explained in plain words, not in red, and nothing is made;
 // - every new control has a tooltip, and the dialog reads in this theme (run once with RW_THEME=dark, once light);
+// - with the film open and clips selected in the timeline, the part starts from them; another film starts whole;
 // - Make the Short asks the host for the shape, the window and the part (studio.duplicate's `cut`), and the Short
 //   shows as its own film in the same project;
 // - the cut the dialog sent, run through ffmpeg with the filter the renderer writes for a clip's crop window
@@ -278,6 +279,47 @@ await check("that cut, through the renderer's filter, exports 1080x1350 showing 
     return `${probe.width}x${probe.height}, ${probe.nb_read_frames} frames, at the join ${seen[0]}`;
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await check("with the film open, the part starts from what is selected in the timeline", async () => {
+  // The preview's edit: clip-2 and clip-3 (with their sound) run from 6.5 s to 20.5 s.
+  const p = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  p.on("pageerror", (e) => errors.push(String(e)));
+  try {
+    await p.route("**/preview-clip.mp4", (route) => route.fulfill({ path: join(here, "fixtures", "preview-clip.mp4"), contentType: "video/mp4" }).catch(() => {}));
+    await p.addInitScript((theme) => {
+      localStorage.setItem("reelwright.window.v1", JSON.stringify({ ...(theme ? { theme } : {}), view: "studio", mode: "auto", open: { auto: ["director", "edit"], manual: ["director", "edit"] }, onboarded: true }));
+    }, process.env.RW_THEME ?? null);
+    await p.goto(URL0);
+    await p.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
+    await p.locator('[data-item="clip-2"]').click({ position: { x: 8, y: 8 } });
+    await p.locator('[data-item="clip-3"]').click({ position: { x: 8, y: 8 }, modifiers: ["Control"] });
+    await p.keyboard.press("Control+l");
+    await p.waitForSelector(".pgrid div.pc .nm", { timeout: 10000 });
+    const open = (await p.locator("[data-back] b").innerText()).trim();
+    const all = (await p.locator(".pgrid div.pc .nm").allInnerTexts()).map((n) => n.trim());
+    const d = p.locator('[role="dialog"][aria-label="Make a Short from this"]');
+    const ask = async (name) => {
+      await p.locator(".pgrid").click({ position: { x: 2, y: 2 } });
+      await p.locator(".pgrid div.pc").nth(all.indexOf(name)).click({ button: "right" });
+      await p.getByText("Make a Short from this", { exact: true }).first().click();
+      await d.waitFor({ timeout: 5000 });
+      return { said: (await d.locator("[data-short-source]").innerText()).trim(), from: await d.locator("[data-short-from]").inputValue(), to: await d.locator("[data-short-to]").inputValue(), sum: (await d.locator("[data-short-summary]").innerText()).replace(/\s+/g, " ") };
+    };
+    assert(all.includes(open), `the open film ${open} isn't in the Library`);
+    const mine = await ask(open);
+    assert(mine.said.startsWith("From what is selected in the timeline.") && mine.from === "6.5" && mine.to === "20.5" && mine.sum.includes("0:14 long"), JSON.stringify(mine));
+    await d.locator("[data-short-make]").click();
+    await d.waitFor({ state: "detached", timeout: 10000 });
+    const sent = (await p.evaluate(() => window.__rwPreview.shorts())).at(-1);
+    assert(sent.cut.from === 6.5 && sent.cut.to === 20.5 && sent.cut.aspect === "4:5" && sent.cut.across === 0.5, JSON.stringify(sent));
+    // Another film (not the one open) has no selection to start from: the whole film.
+    const other = await ask(all.find((n) => n !== open && n !== `${open} Short`));
+    assert(other.said.startsWith("The whole film.") && other.from === "0", JSON.stringify(other));
+    return `${mine.from} s to ${mine.to} s`;
+  } finally {
+    await p.close().catch(() => {});
   }
 });
 

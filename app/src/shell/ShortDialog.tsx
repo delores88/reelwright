@@ -208,7 +208,7 @@ export function ShortDialog() {
           <span class="muted">seconds</span>
         </div>
         <div class="shhint" data-short-source>
-          {picked.length ? `From the ${picked.length === 1 ? "clip" : `${picked.length} clips`} selected in the timeline.` : open ? "The whole edit. Select clips in the timeline first to start from them." : "The whole film. Open the film and select clips in the timeline to start from them."}
+          {picked.length ? "From what is selected in the timeline. Change the seconds to move it." : open ? "The whole edit. Select clips in the timeline first to start from them." : "The whole film. Open the film and select clips in the timeline to start from them."}
         </div>
         <Show when={error()}>
           <div class="nferr" data-short-error>
