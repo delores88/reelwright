@@ -1126,6 +1126,9 @@ export async function chooseLocation(reset: boolean) {
     if (!l) return;
     setLocation(l);
     closeCurrentFilm();
+    // Every film is in a project (0.9.2): films at the top of the folder chosen move into projects now, as at start,
+    // not at the next start (until then the project panel wouldn't list them).
+    await gatherFilms();
     await scan();
     // The tray's standing preferences are kept per Library.
     void loadPrefs();
