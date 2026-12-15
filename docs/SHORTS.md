@@ -36,4 +36,4 @@ What the chat can do:
 
 - In a Short that exists, read and set the same values in its `edit/timeline.json`: the frame's shape is `width` and `height`, the window is each video clip's `crop` (keep it the same on every clip), and the part is the clips' `in`, `out` and `at`.
 - In a copy made from a film with no edit, make the Short the brief asks for (the shape is in the brief and in `film.json` `aspect_ratio`).
-- Where `rw timeline short` is available (`SETTINGS.md`, `item.crop`), cut a short of a part of the edit through one window into `edit/shorts/<name>.json` inside the same film. That file is not a Short film in the Library.
+- Say which part of the film suits a Short (its start and end in seconds on the edit), so the user can make it with Make a Short from this. 0.9.2 has no `rw timeline short`: the one way to cut a Short is the app's (`rw_studio::timeline::short`), so the preview and the export come from the same renderer.
