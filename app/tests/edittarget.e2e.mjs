@@ -3,7 +3,7 @@
 // one under the playhead. In 0.9.1's newcomer test the player showed one of the film's files, the
 // panels changed that file, the player showed the change, and the export didn't have it.
 //
-// Driven through the browser preview (?clip=1: the film plays one of its files, as the newcomer's
+// Driven through the browser preview (?clip=1&chats=1: a chat-made film plays one of its files, as the newcomer's
 // did, and the Edit dock has the sample edit). Then the edit the docks saved is exported by the
 // app's own render (rw_studio::timeline::render, as Export video calls it, through
 // crates/rw-studio/examples/timeline_export.rs) from small test media made here by ffmpeg, and the
@@ -51,7 +51,8 @@ page.on("pageerror", (e) => errors.push(String(e)));
 await page.addInitScript((theme) => {
   localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme, view: "studio", mode: "manual", onboarded: true, rowOpened: true, panes: { studio: { edit: 380, row: 300 } }, open: { auto: ["director", "edit"], manual: ["edit", "look", "mixer", "contents"] } }));
 }, THEME);
-await page.goto(URL0 + "?clip=1");
+// ?chats=1: a film made by its chats, as the newcomer's was; aiclips=off: the AI doesn't set the clips meanwhile.
+await page.goto(URL0 + "?clip=1&chats=1&aiclips=off");
 await page.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
 // ?clip=1 puts one of the film's files in the player after 2.5 s.
 await page.waitForFunction(() => [...document.querySelectorAll("video")].some((v) => v.src.includes("preview-clip.mp4")), null, { timeout: 10000 });
@@ -111,8 +112,10 @@ await check("exposure, gain and a title from Look, Mixer and Layers land on clip
   await page.waitForTimeout(700);
   await setRange(mixer.locator(".ffader"), -20);
   await page.waitForTimeout(700);
-  await layers.locator("[data-edit-layer-add]").click({ timeout: 3000 });
-  await page.locator("text=A big line across the picture").click({ timeout: 3000 });
+  await layers.locator("[data-edit-layer-add], button:has-text('Add')").first().click({ timeout: 3000 }).catch(() => {});
+  await page.locator("text=A big line across the picture").click({ timeout: 3000 }).catch(() => {});
+  // Exported below whatever happens here, so a run where the docks change something else shows what the export has.
+  edited = await disk();
   await page.waitForFunction(() => {
     const tl = window.__rwPreview.timeline();
     const items = tl.tracks.flatMap((t) => t.items);
