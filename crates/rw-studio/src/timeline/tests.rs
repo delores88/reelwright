@@ -2552,6 +2552,58 @@ fn a_short_is_one_part_of_the_edit_through_one_window() {
     }
 }
 
+/// A Short whose part starts or ends inside a dissolve is still an edit the app takes (0.9.2
+/// review: a start at 4.7 s, inside b's dissolve from 4.5 to 5 s, left a's tail overlapping b with
+/// no transition, which a save refuses). It opens on the clip fading in; the other's tail is left out,
+/// picture and sound alike.
+#[test]
+fn a_short_that_starts_inside_a_dissolve_is_an_edit_the_app_takes() {
+    use short::{Plan, cut};
+    let t = sample(30.0);
+    let ids = |s: &Timeline, track: &str| -> Vec<(String, f64)> { s.tracks.iter().filter(|k| k.id == track).flat_map(|k| k.items.iter()).filter_map(|i| if let Item::Clip(c) = i { Some((c.id.clone(), (c.at * 1000.0).round() / 1000.0)) } else { None }).collect() };
+    for from in [4.5 + 1.0 / 30.0, 4.7, 4.95] {
+        let s = cut(&t, &Plan { aspect: "4:5".into(), across: 0.5, down: 0.5, from, to: Some(9.0) }).unwrap();
+        validate(&s).unwrap_or_else(|e| panic!("from {from}: {}", e.detail));
+        assert_eq!(ids(&s, "V1"), [("b".to_owned(), 0.0)], "from {from}: the Short opens on the clip fading in");
+        assert_eq!(ids(&s, "A1"), [("bs".to_owned(), 0.0)], "from {from}: and on its sound");
+        let b = s.tracks[0].items.iter().find_map(|i| if let Item::Clip(c) = i { Some(c.clone()) } else { None }).unwrap();
+        assert!(b.transition_in.is_none() && (b.src_in - (1.0 + from - 4.5)).abs() < 1e-6, "{b:?}");
+    }
+    // A start before the dissolve keeps both clips and the dissolve; an end inside it is fine too.
+    let s = cut(&t, &Plan { aspect: "4:5".into(), across: 0.5, down: 0.5, from: 4.0, to: Some(4.6) }).unwrap();
+    validate(&s).unwrap();
+    assert_eq!(ids(&s, "V1"), [("a".to_owned(), 0.0), ("b".to_owned(), 0.5)]);
+}
+
+/// A Short made from a Short stays inside the first one's window (0.9.2 review: 4:5 Right, then
+/// 9:16 Left of that, showed the left of the source picture, which the first Short never showed).
+/// The new window is a part of the window each clip already has.
+#[test]
+fn a_short_of_a_short_stays_inside_the_first_window() {
+    use short::{Plan, cut};
+    let plan = |aspect: &str, across: f64| Plan { aspect: aspect.into(), across, down: 0.5, from: 0.0, to: Some(12.0) };
+    let crops = |s: &Timeline| -> Vec<(f64, f64, f64, f64)> { s.tracks.iter().filter(|k| k.kind == TrackKind::Video).flat_map(|k| k.items.iter()).filter_map(|i| if let Item::Clip(c) = i { c.crop() } else { None }).collect() };
+    let first = cut(&sample(30.0), &plan("4:5", 1.0)).unwrap();
+    assert!(crops(&first).iter().all(|c| *c == (0.55, 0.0, 0.45, 1.0)), "{:?}", crops(&first));
+    for (across, x) in [(0.0, 0.55), (0.5, 0.616797), (1.0, 0.683594)] {
+        let second = cut(&first, &plan("9:16", across)).unwrap();
+        validate(&second).unwrap();
+        assert_eq!((second.width, second.height), (1080, 1920));
+        let got = crops(&second);
+        assert!(!got.is_empty());
+        for (cx, cy, cw, ch) in got {
+            // 9:16 of a 1080-high picture is 607.5 px wide: 0.316406 of 1920, inside 0.55..1.
+            assert!((cx - x).abs() < 2e-6 && cy == 0.0 && (cw - 0.316406).abs() < 2e-6 && ch == 1.0, "across {across}: {cx} {cy} {cw} {ch}");
+            assert!(cx >= 0.55 - 1e-6 && cx + cw <= 1.0 + 2e-6, "across {across}: {cx}..{} is outside the first Short's window", cx + cw);
+        }
+        // What the Short records is the window on the edit it was cut from (the first Short's frame).
+        assert_eq!(second.extra["short"]["crop"]["w"], json!(0.703125));
+    }
+    // The same shape again, whole: the window is unchanged.
+    let again = cut(&first, &plan("4:5", 0.5)).unwrap();
+    assert!(crops(&again).iter().all(|c| *c == (0.55, 0.0, 0.45, 1.0)), "{:?}", crops(&again));
+}
+
 /// The picture is cut into windows, each its own ffmpeg: what a window holds doesn't grow with
 /// the edit, no cut falls inside a dissolve, and the windows cover every frame once.
 #[test]
