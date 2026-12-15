@@ -662,7 +662,9 @@ await check("after a clip that wouldn't load with CORS, the next clip is asked f
 /* ------------------------------------------------------------ on the Edit's preview */
 
 const EDIT_LAYOUT = { theme: THEME, view: "studio", mode: "manual", onboarded: true, rowHeight: 246, panes: { studio: { edit: 380, row: 246 } }, open: { auto: ["director", "edit"], manual: ["edit", "look", "scopes", "mixer"] } };
-const ed = await open({ layout: EDIT_LAYOUT, query: "", ready: '[data-item="clip-1"]' });
+// ?stems=0: a preview made before 0.9.2, so the live volume below is 0.9.0's (with stems, the
+// player plays every clip's level live: tests/livesound.e2e.mjs).
+const ed = await open({ layout: EDIT_LAYOUT, query: "?stems=0", ready: '[data-item="clip-1"]' });
 const tlOf = () => ed.evaluate(() => window.__rwPreview.timeline());
 const item = (tl, id) => tl.tracks.flatMap((t) => t.items).find((i) => i.id === id);
 const player = ed.locator("video").first();
@@ -772,7 +774,7 @@ await check("the Look dock opens at its top on another clip: scrolled down to it
   return `scrolled ${down} px, back to 0 on clip-3`;
 });
 
-await check("live volume: under the music the Mixer says the change is heard once rendered; with the clip alone, turning it down is heard in the player at once, turning it up past the preview is explained", async () => {
+await check("live volume on a preview made before 0.9.2 (no stems): under the music the Mixer says the change is heard once rendered; with the clip alone, turning it down is heard in the player at once, turning it up past the preview is explained", async () => {
   await selectClip("clip-2");
   await seekClip("clip-2");
   await stepVolume("ArrowLeft", 12);
