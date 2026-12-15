@@ -5,7 +5,9 @@
 // to do come before the films and projects (so "short" and Enter makes a Short instead of opening a film
 // with "short" in its name); Enter does what the first row says; and a search that finds nothing says
 // which words to try, each a button that types it. The film switcher (Ctrl+O) is not the Find box: there the
-// films still come first, so "the" and Enter opens the film named with it.
+// films still come first, so "the" and Enter opens the film named with it. "Add music" opens Add music… (in a film
+// with an edit the music goes on the Edit timeline) and "Manage projects and films" opens the Library's Projects
+// panel, where a project's right-click menu has Rename and Delete.
 // Screenshots of the box in light and dark are written for a person to look at.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -317,6 +319,50 @@ await check(`the film switcher (Ctrl+O) still puts the films first: "the" and En
   assert(view !== "library", `Enter on "the" went to the Library`);
   assert(e.length === 0, e.join(" | "));
   return `"the": ${the.slice(0, 3).map((r) => r.name).join(" / ")}; Enter opened ${after}`;
+});
+
+await check(`"Add music" opens Add music… for the edit, and "Manage projects and films" leads to a project's Rename and Delete (${THEME})`, async () => {
+  // A film with an edit, the Projects panel closed (the docks open are the Director and the Edit timeline).
+  const { page: p, ctx: c, errors: e } = await open();
+  const notice = () => p.evaluate(() => [...document.querySelectorAll('[role="status"], .notice, .toast')].map((n) => n.textContent ?? "").join(" | "));
+  await palette(p);
+  const music = (await find(p, "add music")).find((r) => r.key === "do:music");
+  await p.keyboard.press("Enter");
+  const picker = await p.waitForSelector('.dlg[aria-label="Add sound"]', { timeout: 3000 }).then(() => p.$eval('.dlg[aria-label="Add sound"]', (d) => d.textContent ?? ""), () => null);
+  const place = await p.evaluate(async () => (await import("/src/state/addmusic.ts")).musicPlace());
+  const mixer = await p.locator('[data-dock="mixer"]').count();
+  if (picker !== null) await p.keyboard.press("Escape");
+  await p.waitForSelector(".dlg", { state: "detached", timeout: 3000 }).catch(() => {});
+  await palette(p);
+  const proj = (await find(p, "delete project"))[0];
+  await p.keyboard.press("Enter");
+  const pane = await p.waitForSelector('[data-pane="projects"] .pj', { timeout: 4000 }).then(() => true, () => false);
+  const said = await notice();
+  const view = await p.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? "{}").view, STATE_ITEM);
+  const row = p.locator('[data-pane="projects"] .pj', { hasText: "Retail" }).first();
+  let menu = [];
+  if (pane && (await row.count())) {
+    await row.click({ button: "right" });
+    await p.waitForSelector(".pop [role=menuitem]", { timeout: 3000 }).catch(() => {});
+    menu = (await p.locator(".pop [role=menuitem]").allTextContents()).map((t) => t.trim());
+    await p.screenshot({ path: join(SHOTS, `find-projects-${THEME}.png`) });
+    await p.keyboard.press("Escape");
+  }
+  await c.close();
+  assert(music, `"add music" does not find Add music`);
+  assert(/Add music…/.test(music.sub) && /Audio mixer/.test(music.sub) && /empty audio track/.test(music.sub), `Add music does not name the control: "${music.sub}"`);
+  assert(/Edit timeline/.test(music.sub), `Add music does not say it goes on the edit: "${music.sub}"`);
+  assert(picker !== null, "Enter on Add music did not open Add music… (the Add sound picker)");
+  assert(/Edit timeline/.test(picker), `the picker is not the one that places on the edit: "${picker.slice(0, 120)}"`);
+  assert(place && typeof place.at === "number", `nothing waits to go on the edit: ${JSON.stringify(place)}`);
+  assert(mixer === 1, "the Audio mixer is not open beside it");
+  assert(is(proj, "cmd:film.projects") && /right-click a project to rename or delete/i.test(proj.sub), `"delete project": "${proj?.name}" (${proj?.sub})`);
+  assert(view === "library", `Enter on Manage projects and films left the ${view} view`);
+  assert(pane, "the Library's Projects panel is not open");
+  assert(/Right-click a project/.test(said), `no word on where Rename and Delete are: "${said}"`);
+  assert(menu.some((t) => /^Rename/.test(t)) && menu.some((t) => /^Delete/.test(t)), `a project's right-click menu: ${menu.join(" | ") || "none"}`);
+  assert(e.length === 0, e.join(" | "));
+  return `Add music: ${music.sub}; projects: ${proj.sub}; menu: ${menu.join(" / ")}`;
 });
 
 await browser.close();

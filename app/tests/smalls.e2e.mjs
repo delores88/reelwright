@@ -265,6 +265,15 @@ await check(`Getting started says where titles, music, color and volume are, and
   opened.color = await press("color");
   opened.volume = await press("volume");
   opened.titles = await press("titles");
+  // Music's button opens Add music… itself, set to place on the edit.
+  // (Getting started closes and the picker opens in its place, so this is not press().)
+  if (!(await p.locator(".dlg ol.gs").count())) await help();
+  await p.locator('.dlg [data-more="music"] button').click();
+  const musicPicker = await p.waitForSelector('.dlg[aria-label="Add sound"]', { timeout: 3000 }).then(() => p.$eval('.dlg[aria-label="Add sound"]', (d) => d.textContent ?? ""), () => null);
+  if (musicPicker !== null) await p.keyboard.press("Escape");
+  await p.waitForSelector(".dlg", { state: "detached", timeout: 3000 }).catch(() => {});
+  await p.waitForTimeout(250);
+  opened.music = await docks();
   // A second press never closes the panel it opened.
   opened.colorAgain = await press("color");
   await c.close();
@@ -276,17 +285,20 @@ await check(`Getting started says where titles, music, color and volume are, and
   }
   const by = Object.fromEntries(entries.map((x) => [x.id, x]));
   assert(/Title tool/.test(by.titles.text) && /Edit timeline/.test(by.titles.button), `titles: ${JSON.stringify(by.titles)}`);
-  assert(/Add media/.test(by.music.text) && /Add media/.test(by.music.button), `music: ${JSON.stringify(by.music)}`);
+  // This film has an edit: Music names the real control, Add music… on an empty audio track or in the Audio mixer.
+  assert(/Add music…/.test(by.music.text) && /empty audio track/.test(by.music.text) && /Audio mixer/.test(by.music.text) && by.music.button.startsWith("Add music…"), `music: ${JSON.stringify(by.music)}`);
   assert(/Look/.test(by.color.text) && by.color.button.startsWith("Look"), `color: ${JSON.stringify(by.color)}`);
   assert(/Audio mixer/.test(by.volume.text) && by.volume.button.startsWith("Audio mixer"), `volume: ${JSON.stringify(by.volume)}`);
   // The words say only what the app does: Look and the Audio mixer change the timeline's clip while the player
   // shows the edit (after Preview), the clip's own Volume is under the timeline, and nothing sends music to a chat.
   assert(/Preview/.test(by.color.text) && /select a clip/i.test(by.color.text), `color doesn't say when Look changes the edit's clip: "${by.color.text}"`);
   assert(/line under the timeline/.test(by.volume.text) && /Preview/.test(by.volume.text), `volume doesn't say when the mixer changes the edit's clip: "${by.volume.text}"`);
-  assert(!/Director|chat/i.test(by.music.text) && /Assets/.test(by.music.text), `music points at the chat: "${by.music.text}"`);
+  assert(!/Director|chat/i.test(by.music.text) && /Edit timeline/.test(by.music.text), `music points at the chat, or not at the edit: "${by.music.text}"`);
   assert(fits, "the sheet or one of its buttons runs off the window");
   assert(opened.color?.includes("look"), `Color's button didn't open the Look panel: ${JSON.stringify(opened.color)}`);
   assert(opened.volume?.includes("mixer") && opened.volume.includes("look"), `Volume's button didn't open the Audio mixer: ${JSON.stringify(opened.volume)}`);
+  assert(musicPicker !== null && /Edit timeline/.test(musicPicker), `Music's button did not open Add music… for the edit: ${musicPicker?.slice(0, 100)}`);
+  assert(opened.music?.includes("mixer"), `Music's button did not open the Audio mixer: ${JSON.stringify(opened.music)}`);
   assert(opened.titles?.includes("edit"), `Titles' button closed the Edit timeline: ${JSON.stringify(opened.titles)}`);
   assert(opened.colorAgain?.includes("look"), `a second press closed the Look panel: ${JSON.stringify(opened.colorAgain)}`);
   assert(e.length === 0, e.join(" | "));

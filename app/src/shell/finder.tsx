@@ -16,12 +16,13 @@ import settingsMd from "../../../docs/SETTINGS.md?raw";
 import type { LibFilm } from "../engine";
 import { busyIn } from "../state/busy";
 import { film } from "../state/film";
+import { addMusic as openAddMusic, editFilm } from "../state/addmusic";
 import { lib, placeOf, projectOf, scan } from "../state/library";
-import { setDock, type DockId } from "../state/ui";
+import { isCollapsed, setDock, toggleCollapsed, type DockId } from "../state/ui";
 import { I, IB } from "../ui/icons";
 import { duplicateFilms, openLibFilm, showPanel, tell } from "./actions";
 import { COMMANDS, MENUS, type Command } from "./commands";
-import { back, ctrlHeld, goBack, placeName, recentFilms } from "./nav";
+import { back, ctrlHeld, goBack, goView, placeName, recentFilms } from "./nav";
 import { showProject } from "../studio/Navigator";
 import { closeOverlay, openOverlay, overlay } from "./overlay";
 import { view as editView } from "../state/edit";
@@ -124,7 +125,7 @@ function commandRows(onlyKeys: boolean): Row[] {
       key: `cmd:${id}`,
       label,
       tag: panel ? "Panel" : SETTING_CMDS.has(id) ? "Setting" : undefined,
-      where,
+      where: id === "film.projects" && !onlyKeys ? PROJECTS_WHERE : where,
       accel: c.accel,
       icon: c.icon,
       checked: c.checked?.(),
@@ -133,7 +134,7 @@ function commandRows(onlyKeys: boolean): Row[] {
       group: onlyKeys ? (menu ?? "Player and timeline") : panel ? "Panels" : "Commands",
       words: WORDS[id],
       // A panel found here is shown (open, unfolded, in view): the Panels menu's row would close one that is open.
-      run: panel && !onlyKeys ? () => showPanel(id.slice(5) as DockId) : () => c.run(),
+      run: panel && !onlyKeys ? () => showPanel(id.slice(5) as DockId) : id === "film.projects" && !onlyKeys ? manageProjects : () => c.run(),
     });
   }
   const rows = [...byName.values()];
@@ -240,10 +241,27 @@ function addTitle() {
   void import("../studio/Edit").then((m) => m.setTool("title"));
   tell("The Title tool is on. Click a video track on the Edit timeline where the title should start.");
 }
-/** Music: the Audio mixer, with its list of sounds to add open where the film's mixer has one. */
+/** Music: the Audio mixer, and its Add music… open. In a film with an edit what is picked goes on an audio
+ *  track of the Edit timeline at the playhead, as from the mixer's own Add music… (state/addmusic.ts). */
 function addMusic() {
   showPanel("mixer");
-  setTimeout(() => document.querySelector<HTMLButtonElement>('[data-dock="mixer"] [data-action="add-music"]:not(:disabled)')?.click(), 160);
+  openAddMusic();
+}
+const PROJECTS_WHERE = "Library, Projects panel: right-click a project to rename or delete it";
+/** Projects and films: the Library with its Projects panel open, where a project's right-click menu renames or
+ *  deletes it (library/Library.tsx projectMenu); the films' own menu moves, renames and deletes them. */
+function manageProjects() {
+  goView("library");
+  setDock("projects", true);
+  if (isCollapsed("projects")) toggleCollapsed("projects");
+  const n = (lib.data?.projects ?? []).filter((p) => !p.archived).length;
+  tell(n ? "Right-click a project in the Projects panel to rename or delete it. Right-click a film to move, rename or delete it." : "No projects yet: File > New project… makes one. Right-click a film to move, rename or delete it.");
+  setTimeout(() => {
+    const el = document.querySelector<HTMLElement>('[data-pane="projects"]');
+    if (!el) return;
+    el.classList.add("fnd-hit");
+    setTimeout(() => el.classList.remove("fnd-hit"), 1600);
+  }, 120);
 }
 /** Things a newcomer asks for by an everyday word, that no menu names that way. */
 function everydayRows(): Row[] {
@@ -259,7 +277,15 @@ function everydayRows(): Row[] {
       disabled: from ? null : "Open a film first, or select one film in the Library",
       run: () => from && duplicateFilms([from], true),
     },
-    { key: "do:music", label: "Add music", icon: "sound", where: "Audio mixer", disabled: film.path ? null : "Open a film first", run: addMusic },
+    {
+      key: "do:music",
+      label: "Add music",
+      icon: "sound",
+      // A film with an edit: the new Add music… (fix/092-ux-cleanup) puts it on the Edit timeline. Else the mixer's Add sound.
+      where: editFilm() ? "Add music… in the Audio mixer or on an empty audio track: it goes on the Edit timeline" : "Audio mixer, Add sound",
+      disabled: film.path ? null : "Open a film first",
+      run: addMusic,
+    },
   ].map((r) => ({ ...r, group: "Commands" }));
 }
 /**

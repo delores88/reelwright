@@ -2,6 +2,7 @@
 // it, for someone who opened the app and doesn't know what comes first. Under them (0.9.2), where titles,
 // music, color and volume are: each entry names the real control and its button opens it.
 import { createSignal, For } from "solid-js";
+import { addMusic, editFilm } from "../state/addmusic";
 import { film } from "../state/film";
 import { type DockId, DOCK_NAMES, setDock } from "../state/ui";
 import { I } from "../ui/icons";
@@ -55,9 +56,12 @@ const panelKey = (d: DockId) => COMMANDS[`dock.${d}`]?.accel;
  *  The shortcut is read when shown: this module and the commands import each other.
  *  Each text says only what this version does (checked against 0.9.1): Look and the Audio mixer change the
  *  timeline's selected clip only while the player shows the edit, so Color and Volume say to press Preview
- *  first; music in a film that has an edit is only kept in Assets, so Music stops there. When a control to
- *  place music by hand is in the app, Music should name it. */
-const MORE: { id: string; icon: string; title: string; text: string; button: string; tip: string; accel: () => string | undefined; run: () => void }[] = [
+ *  first. Music in a film that has an edit goes on the Edit timeline with Add music… (on an empty audio track
+ *  or in the Audio mixer, from fix/092-ux-cleanup), so in such a film Music names it and its button opens it;
+ *  Add media there only keeps the file in Assets. `button` and `tip` may be read when shown. */
+type Said = string | (() => string);
+const said = (x: Said) => (typeof x === "function" ? x() : x);
+const MORE: { id: string; icon: string; title: string; text: Said; button: Said; tip: Said; accel: () => string | undefined; run: () => void }[] = [
   {
     id: "titles",
     icon: "text",
@@ -72,11 +76,18 @@ const MORE: { id: string; icon: string; title: string; text: string; button: str
     id: "music",
     icon: "sound",
     title: "Music",
-    text: "Add the music file with Add media. In a new film it goes on its own sound track under your clips. In a film that already has an edit it is kept in the Assets panel.",
-    button: "Add media…",
-    tip: "Pick a music file to add to this film (Ctrl+I)",
-    accel: () => COMMANDS["film.media"].accel,
-    run: () => COMMANDS["film.media"].run(),
+    text: () =>
+      editFilm()
+        ? "This film has an edit, so music goes on the Edit timeline: press Add music… on an empty audio track or in the Audio mixer, search free music or pick a file of your own, and it goes on an audio track at the playhead. Add media only keeps a file in the Assets panel."
+        : "Add the music file with Add media. In a new film it goes on its own sound track under your clips. In a film that has an edit, Add music… on an empty audio track or in the Audio mixer puts it on the Edit timeline.",
+    button: () => (editFilm() ? "Add music…" : "Add media…"),
+    tip: () => (editFilm() ? "Opens Add music…: search free music (CC0 and CC BY, with its credit) or pick a file; it goes on an audio track at the playhead" : "Pick a music file to add to this film (Ctrl+I)"),
+    accel: () => (editFilm() ? undefined : COMMANDS["film.media"].accel),
+    run: () => {
+      if (!editFilm()) return COMMANDS["film.media"].run();
+      showPanel("mixer");
+      addMusic();
+    },
   },
   {
     id: "color",
@@ -158,19 +169,19 @@ export function GettingStarted() {
               </span>
               <div class="gst">
                 <b>{m.title}</b>
-                <p class="muted">{m.text}</p>
+                <p class="muted">{said(m.text)}</p>
               </div>
               <button
                 type="button"
                 class="tbn ol"
                 disabled={!film.path}
-                title={film.path ? m.tip : "Open a film first (Ctrl+O), or make one"}
+                title={film.path ? said(m.tip) : "Open a film first (Ctrl+O), or make one"}
                 onClick={() => {
                   close();
                   m.run();
                 }}
               >
-                {m.button}
+                {said(m.button)}
                 {m.accel() ? <kbd>{m.accel()}</kbd> : null}
               </button>
             </li>
