@@ -275,6 +275,16 @@ pub fn library_make_short_cut(
     plan: &crate::timeline::short::Plan,
 ) -> StudioResult<(FilmChange, Option<serde_json::Value>)> {
     crate::timeline::short::frame(&plan.aspect)?;
+    // The part is tried on the source film's edit first, so a part with nothing in it leaves no copy behind.
+    let source = (|| -> Result<Film> {
+        let mut index = super::library::index_for(root)?;
+        index.rebuild()?;
+        index.details(&object_id(root, film)?)
+    })()
+    .map_err(studio_error)?;
+    if let Ok(bytes) = std::fs::read(crate::timeline::file(&source.path)) {
+        crate::timeline::short::cut(&crate::timeline::parse(&bytes)?, plan)?;
+    }
     let made = library_make_short(root, film, project, name)?;
     let Some(new) = &made.film else { return Ok((made, None)) };
     let cut = crate::timeline::short::apply(&new.path, plan)?;
@@ -521,6 +531,10 @@ mod tests {
         // A shape that isn't a Short's is refused before anything is copied.
         assert!(library_make_short_cut(root, "Opening", Some("Documentaries"), "Wide", &Plan { aspect: "16:9".into(), ..plan.clone() }).is_err());
         assert!(!project.join("Wide").exists());
+        // So is a part past the end of the edit (20 s long): no half-made Short is left in the project.
+        let late = library_make_short_cut(root, "Opening", Some("Documentaries"), "Late", &Plan { from: 500.0, to: None, ..plan.clone() });
+        assert!(late.as_ref().is_err_and(|e| e.detail == "That part of the edit is empty."), "{:?}", late.err());
+        assert!(!project.join("Late").exists());
         // A film with no edit: the copy's brief asks for the shape instead.
         let plain = root.join("Plain");
         fs::create_dir(&plain)?;
