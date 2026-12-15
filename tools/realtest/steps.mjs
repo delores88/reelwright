@@ -3,6 +3,19 @@
 import fs from "node:fs";
 
 /**
+ * The Edit dock's note once Export video has ended, well or not: the source of a pattern (flag i)
+ * for a wait inside the page. The app's wording lives here alone, and app/tests/exports.e2e.mjs
+ * reads the note the app really shows with it, so a change of wording fails there in seconds and
+ * not at the end of a real run's half-hour wait.
+ */
+export const EXPORT_ENDED = "Exported to .+\\.|could not";
+
+/** The exported video's path in the film's folder ("out/timeline-1.mp4"), from that note's text; null when it names none. */
+export function exportedVideo(said) {
+  return String(said ?? "").match(/Exported to (.+?\.mp4)\./)?.[1] ?? null;
+}
+
+/**
  * Whether the --skip list (each lower-cased) leaves out step `n`, named `name`. A number skips that
  * step only, with or without the leading zero the run prints (6 or 06); anything else skips every
  * step whose name has it ("lufs", "0.5x"). A number used to match names too, so --skip 1 also left

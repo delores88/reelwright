@@ -112,7 +112,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as chk from "./checks080.mjs";
-import { aiSetsEachClipOff, readFilmJson, skips } from "./steps.mjs";
+import { aiSetsEachClipOff, EXPORT_ENDED, exportedVideo, readFilmJson, skips } from "./steps.mjs";
 import { checkFrameCount, checkPeakMemory, checkUprightPortrait, gb, makePhoneClip, videoFps, watchMemory } from "./checks.mjs";
 
 /* ------------------------------------------------------------ arguments */
@@ -614,9 +614,9 @@ async function renderH264(timeout = 1800000) {
   await sheet.waitFor({ state: "detached", timeout: 5000 }).catch(() => {
     throw new Error("the Export video sheet stays open after Start");
   });
-  await page.waitForFunction(() => /Rendered to .+\.|could not/i.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: REAL ? timeout : 20000, polling: 500 });
+  await page.waitForFunction((ended) => new RegExp(ended, "i").test(document.querySelector(".ednote")?.textContent ?? ""), EXPORT_ENDED, { timeout: REAL ? timeout : 20000, polling: 500 });
   const said = await edNote();
-  const rel = said.match(/Rendered to (.+?\.mp4)\./)?.[1];
+  const rel = exportedVideo(said);
   assert(rel, `Export video > H.264: the dock says ${said}`);
   return { rel, seconds: (Date.now() - t0) / 1000, said };
 }

@@ -15,6 +15,8 @@ import { createRequire } from "node:module";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+// How the real-app runs (tools/realtest/realtest070 and 080) wait for Export video and read its file.
+import { EXPORT_ENDED, exportedVideo } from "../../tools/realtest/steps.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pw = process.env.RW_PLAYWRIGHT ? createRequire(join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
@@ -122,6 +124,16 @@ async function playing(page) {
     }
     await page.screenshot({ path: join(SHOTS, `note-${THEME}.png`) });
     return `${text} · ${whole}`;
+  });
+
+  // The real-app runs wait up to half an hour for this note and stop when it never matches: its
+  // wording changed once (0.9.1 "Rendered to", 0.9.2 "Exported to") and they kept the old word.
+  await check(`the real-app runs' wait reads this note, with its buttons, and names the same file (${THEME})`, async () => {
+    // As they read it: the whole note's text, the buttons' words included.
+    const said = await page.evaluate(() => document.querySelector(".ednote")?.textContent?.trim() ?? "");
+    assert(new RegExp(EXPORT_ENDED, "i").test(said), `tools/realtest's wait (/${EXPORT_ENDED}/i) never matches the note "${said}": realtest070 and 080 would wait out their time and fail`);
+    assert(exportedVideo(said) === rel, `tools/realtest reads "${exportedVideo(said)}" from the note "${said}", not ${rel}`);
+    return `"${said}" gives ${exportedVideo(said)}`;
   });
 
   await check(`Show in folder asks Explorer to select the exported file (${THEME})`, async () => {
