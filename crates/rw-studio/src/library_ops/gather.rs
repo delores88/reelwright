@@ -609,7 +609,7 @@ mod tests {
     }
 
     /// A Library at a place the user chose on another drive (Settings > Library location, such as
-    /// D:\Reelwright; its index stays under LOCALAPPDATA on C:), named with another case and a
+    /// D:\Films; its index stays under LOCALAPPDATA on C:), named with another case and a
     /// trailing backslash: the films at its top move into projects inside it, and a film registered
     /// from elsewhere stays where it is. Needs RW_LIBRARY_TEST_SECOND_VOLUME, a scratch folder on
     /// another NTFS volume; skipped without it.
