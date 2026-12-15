@@ -45,6 +45,8 @@ pub const CROSSFADE_FRAMES: u32 = 3;
 pub const OWN_REACH: f64 = 0.8;
 /// A stretch of speech this much on both sides of a cut (by the transcript) has the cut inside it.
 const STRADDLE: f64 = 0.03;
+/// Overlaps with the words on each side of a cut that differ by less than this are even.
+const EVEN: f64 = 0.02;
 /// How near the transcript's own boundary a dip must be to take the cut: the transcript is
 /// trusted to point at a dip only when it points right at it (a dip after a short first word,
 /// 100 ms on, is not the boundary).
@@ -245,8 +247,9 @@ impl Envelope {
     /// the side whose words (by the transcript) it overlaps more; one the transcript has no word
     /// on goes to the nearer side when that is within the transcript's error (SEARCH), and is
     /// otherwise not the passage's. `passage_after`: the passage is after the cut (an in point).
-    /// "dip": the transcript has the words back to back and the sound has no pause between them,
-    /// only a dip. None: no such pause within reach.
+    /// "dip": the transcript has the words back to back (neither a gap nor an overlap of a
+    /// pause's length) and the sound has no pause between them, only a dip. None: no such pause
+    /// within reach.
     fn boundary(&self, t: f64, around: Around, passage_after: bool) -> Option<(f64, f64, &'static str)> {
         let isl = self.islands(t - SEARCH - 1.0, t + SEARCH + 1.0);
         if isl.is_empty() {
@@ -260,14 +263,15 @@ impl Envelope {
             if ob >= STRADDLE
                 && oa >= STRADDLE
                 && let (Some(b), Some(a)) = (b, a)
-                && a - b < MIN_GAP
+                && (a - b).abs() < MIN_GAP
                 && let Some((s, e)) = self.dip(i.x.max(b.min(a) - DIP_REACH), i.y.min(b.max(a) + DIP_REACH))
             {
                 return Some((s, e, "dip"));
             }
-            after_cut.push(if oa > ob {
+            // As good as even (a transcript whose words overlap): the nearer side, then the passage's.
+            after_cut.push(if oa > ob + EVEN {
                 true
-            } else if ob > oa {
+            } else if ob > oa + EVEN {
                 false
             } else {
                 let da = a.map_or(f64::INFINITY, |a| (a - i.y).max(0.0));

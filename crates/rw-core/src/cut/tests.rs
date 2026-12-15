@@ -432,6 +432,23 @@ fn a_dip_after_a_short_first_word_is_not_taken_for_the_sentence_boundary() {
     assert!(b >= 4.30 && b < 5.10, "it ends at {b} s");
 }
 
+/// A transcript scrambled word by word (each 300 ms late or early in turn, so words overlap and
+/// change places) still keeps each passage whole: the passage's last word is not cut off at a
+/// dip because the next word's time falls before it.
+#[test]
+fn a_scrambled_transcript_still_keeps_each_passage_whole() {
+    let words = three(0.60);
+    let (dir, mut f) = film_of(&words, &[], 0.0, 24.0);
+    let list: Vec<Value> = words.iter().enumerate().map(|(i, (w, s, e))| (w, s + if i % 2 == 0 { 0.3 } else { -0.3 }, e + if i % 2 == 0 { 0.3 } else { -0.3 })).map(|(w, s, e)| json!({"word": w, "start": s, "end": e})).collect();
+    std::fs::write(dir.path().join("words.json"), Value::Array(list).to_string()).unwrap();
+    let r = cut_of(&mut f, &["s1", "s2"], true).unwrap();
+    let clips = kept(&f);
+    assert!(clips[0].0 <= 1.00 && clips[0].1 >= 2.50 && clips[0].1 <= 3.10, "the first passage is {:?}
+{r:#}", clips[0]);
+    assert!(clips[1].0 <= 3.10 && clips[1].0 > 2.50 && clips[1].1 >= 4.30 && clips[1].1 < 5.10, "the second passage is {:?}: \"So\" starts at 3.10, \"delta.\" ends at 4.30
+{r:#}", clips[1]);
+}
+
 /// A clip's own start and end are checked where no other clip meets them: one clip alone that
 /// ends inside a word is not "No joins ... clean". Music (no picture linked) is not speech.
 #[test]
