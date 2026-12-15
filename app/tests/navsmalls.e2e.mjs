@@ -186,6 +186,58 @@ await check("two films with no scenes, each with its own clip: each comes back o
   return `A back at ${backA.clock} on "${backA.shows}"; B back at ${backB.clock} on "${backB.shows}"`;
 });
 
+/** Drop one more video on the open film's Assets panel, and wait until the film lists it as a clip. */
+async function dropClip(p, file) {
+  await p.evaluate((file) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(4096)], file, { type: "video/mp4" }));
+    const bin = document.querySelector("[data-asset-bin]");
+    for (const type of ["dragenter", "dragover", "drop"]) bin.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
+  }, file);
+  // Dropped files are listed under the Scenes panel's "Work files": open that list, then look for the file.
+  await p.waitForFunction(() => /Work files \(2\)|Hide work files/.test(document.querySelector(".sclips .sclip.work")?.textContent ?? ""), null, { timeout: 8000 });
+  if (await p.evaluate(() => /Work files \(/.test(document.querySelector(".sclips .sclip.work")?.textContent ?? ""))) await p.locator(".sclips .sclip.work").click();
+  await p.waitForFunction((file) => [...document.querySelectorAll(".sclips .sclip:not(.work)")].some((b) => (b.textContent ?? "").includes(file)), file, { timeout: 8000 });
+}
+
+await check("a film with two clips, left on the older one for a film with its own clip: it comes back on that clip at its time, not on the newest from the start, when a clip's file takes as long to read as in the app", async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1&edit=none", docks: DOCKS_A });
+  await clipFilm(p, "Clip film A", "take-a.mp4");
+  // A newer clip in the same film: the film's newest is no longer the one in the player.
+  await dropClip(p, "take-a2.mp4");
+  await p.waitForTimeout(500);
+  await p.locator(".sclips .sclip:not(.work)", { hasText: "take-a.mp4" }).first().click();
+  await p.waitForFunction(() => (document.querySelector(".srcov")?.textContent ?? "").includes("take-a.mp4"), null, { timeout: 8000 });
+  await p.waitForTimeout(900);
+  if (await p.evaluate(() => !document.querySelector(".stage video")?.paused)) await p.keyboard.press("k");
+  await scrubTo(p, 0.6);
+  const leftA = await player(p);
+  const listed = await p.evaluate(() => [...document.querySelectorAll(".sclips .sclip:not(.work) .sc-t > .ell:not(.sc-m)")].map((s) => s.textContent));
+  assert(/take-a\.mp4/.test(leftA.shows ?? "") && leftA.video > 5 && leftA.video < 9, `film A's player was not moved into its older clip: ${JSON.stringify(leftA)}`);
+  assert(listed[0] === "take-a2.mp4" && listed.includes("take-a.mp4"), `film A's clips, newest first: ${JSON.stringify(listed)}`);
+  await clipFilm(p, "Clip film B", "take-b.mp4");
+  await scrubTo(p, 0.25);
+  const leftB = await player(p);
+  assert(/take-b\.mp4/.test(leftB.shows ?? "") && leftB.video > 2 && leftB.video < 4, `film B's player was not moved into its clip: ${JSON.stringify(leftB)}`);
+  // From here a clip's file takes 1.5 s to read before it can play, longer than a film takes to open.
+  await p.evaluate(() => window.__rwPreview.assetLock({ holdMediaMs: 1500 }));
+  await toFilm(p, "Clip film A");
+  await p.waitForTimeout(1800);
+  const backA = await player(p);
+  await p.screenshot({ path: join(SHOTS, `place-slow-a-${THEME}.png`) });
+  await toFilm(p, "Clip film B");
+  await p.waitForTimeout(1800);
+  const backB = await player(p);
+  await c.close();
+  for (const [name, left, back] of [["A", leftA, backA], ["B", leftB, backB]]) {
+    assert(back.shows === left.shows, `film ${name} was left showing "${left.shows}" and came back showing "${back.shows}"`);
+    assert(back.clock === left.clock, `film ${name}'s clock was left at ${left.clock} and came back at ${back.clock}`);
+    assert(back.video !== null && Math.abs(back.video - left.video) <= 0.1, `film ${name}'s picture was left at ${left.video} s and came back at ${back.video} s`);
+  }
+  assert(e.length === 0, e.join(" | "));
+  return `A (clips ${listed.join(", ")}) back at ${backA.clock} on "${backA.shows}"; B back at ${backB.clock} on "${backB.shows}"`;
+});
+
 /* ------------------------------------------------------------ tooltips */
 
 await check("Undo: resting on it shows its tooltip, and again after it is clicked, once the pointer moves on it and rests", async () => {
