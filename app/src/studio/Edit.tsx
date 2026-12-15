@@ -1566,7 +1566,7 @@ function Body() {
     const p = ed.path;
     if (!p) return;
     if (!bins[p]?.index) void loadAssets(p);
-    for (const a of bins[p]?.index?.assets ?? []) knowLength(a.file, a.duration_ms ? a.duration_ms / 1000 : null);
+    for (const a of bins[p]?.index?.assets ?? []) knowLength(p, a.file, a.duration_ms ? a.duration_ms / 1000 : null);
   });
   let scrollRaf = 0;
   const onScroll = () => {
