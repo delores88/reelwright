@@ -465,6 +465,11 @@ impl Builder<'_> {
         if on_source && let Some(l) = &look {
             f.push(l.clone());
         }
+        // A clip's crop window (`crop`, fractions of the source picture) comes after a look that
+        // works on the source's own frames and before the scale, so it fills the frame or its box.
+        if let Some((x, y, w, h)) = c.crop() {
+            f.push(format!("crop=w=trunc(iw*{}/2)*2:h=trunc(ih*{}/2)*2:x=trunc(iw*{}):y=trunc(ih*{})", num(w), num(h), num(x), num(y)));
+        }
         // Each edit frame shows the source frame on screen at its time (in + k x speed in source
         // time), at any speed and from a source at any rate. The source's frames fall between the
         // edit's (at 2x every other one exactly halfway; a 25 or 60 fps source anywhere), and
@@ -493,6 +498,10 @@ impl Builder<'_> {
         let boxed = self.box_of(c);
         match boxed {
             Some((_, _, bw, bh)) => f.push(format!("scale={bw}:{bh}:force_original_aspect_ratio=decrease")),
+            // A crop window that fills the frame is the frame's shape to within a pixel of the
+            // source (it is cut on even pixels): it is grown to cover the frame and the pixel over
+            // trimmed, so a Short has no hairline bars at its edges.
+            None if c.crop().is_some() => f.push(format!("scale={0}:{1}:force_original_aspect_ratio=increase,crop={0}:{1}", self.w, self.h)),
             None => f.push(format!("scale={}:{}:force_original_aspect_ratio=decrease", self.w, self.h)),
         }
         f.push("setsar=1".into());

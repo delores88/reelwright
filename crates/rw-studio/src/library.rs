@@ -19,7 +19,7 @@
 //! registered external films. [`plain_name`] validates new folder names.
 
 pub use crate::library_ops::{
-    FilmChange, library_archive, library_duplicate, library_make_short, library_move,
+    FilmChange, library_archive, library_duplicate, library_make_short, library_make_short_cut, library_move,
     library_recents, library_recycle, library_recycle_confirmed, library_prepare_recycle, RecycleConfirmation,
     library_rename, library_restore, library_search, library_move_selected, library_rename_selected,
     library_archive_selected, library_restore_selected, library_recycle_empty_project, library_gather, library_move_into_own_project, Gathered, GatheredFilm, KeptFilm, library_recycle_batch_confirmed, library_recycle_batch_confirmed_each, RecycleBatchFailure, RecycleBatchPhase, recycle_kept_words, recycle_not_closed_words, recycle_stopped_words,

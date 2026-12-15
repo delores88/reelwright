@@ -724,6 +724,8 @@ export function installPreview() {
     replaceFilm: (path: string) => libOps.replace(path),
     pendingDeletes: () => libOps.pendingCount(),
     recycled: () => libOps.recycled(),
+    /** Every Make a Short asked of the host (0.9.2): the film, the project, the name and the cut (shape, window, part). */
+    shorts: () => libOps.shorts(),
     /** Each film of a delete takes this long to reach the Recycle Bin (0.8.1 checks: Keep the rest mid-batch). */
     recycleHold: (ms: number) => libOps.recycleHold(ms),
     /** The app isn't asked to close its open film when a delete reaches it, and the delete waits `ms` for it (0: as the host). */

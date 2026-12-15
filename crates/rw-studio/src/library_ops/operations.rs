@@ -164,7 +164,7 @@ fn stage_copy(
         output.seek(SeekFrom::End(0))?;
         writeln!(
             output,
-            "\n\nMake this film a 60-second vertical Short with a 9:16 aspect ratio."
+            "\n\n{SHORT_BRIEF}"
         )?;
         output.sync_all()?;
     }
@@ -180,6 +180,39 @@ fn stage_copy(
     // the old pathname so a later user-created folder there cannot be removed.
     let _ = staging.keep();
     Ok(staged_id)
+}
+
+/// The sentence a Short's brief gets when the copy is made (`stage_copy`).
+const SHORT_BRIEF: &str = "Make this film a 60-second vertical Short with a 9:16 aspect ratio.";
+
+/// After a Short was cut by hand (0.9.2, `timeline::short`): its film.json and brief say the
+/// shape and the part of the source film it really has, not the 60-second 9:16 default.
+/// `cut` is what the edit's `short` key holds; none when the film has no edit to cut.
+pub(super) fn short_made(dir: &Path, plan: &crate::timeline::short::Plan, cut: Option<&Value>) -> Result<()> {
+    let aspect = plan.aspect.trim();
+    let mut meta = meta_object(dir)?;
+    meta["aspect_ratio"] = json!(aspect);
+    meta["short"]["aspect_ratio"] = json!(aspect);
+    let sentence = match cut {
+        Some(c) => {
+            let (from, to) = (c["from"].as_f64().unwrap_or(0.0), c["to"].as_f64().unwrap_or(0.0));
+            meta["short"]["target_duration_seconds"] = json!(((to - from) * 100.0).round() / 100.0);
+            meta["short"]["from_seconds"] = json!(from);
+            meta["short"]["to_seconds"] = json!(to);
+            meta["short"]["crop"] = c["crop"].clone();
+            format!("This film is a {aspect} Short: {from:.1} s to {to:.1} s of the source film's edit, every shot through one crop window (the `crop` on each clip in edit/timeline.json). Keep that one window for the whole Short.")
+        }
+        None => format!("Make this film a 60-second Short with a {aspect} aspect ratio."),
+    };
+    atomic_json(&dir.join("film.json"), &meta)?;
+    let brief = dir.join("brief.md");
+    let text = fs::read_to_string(&brief).unwrap_or_default();
+    let text = if text.contains(SHORT_BRIEF) { text.replace(SHORT_BRIEF, &sentence) } else { format!("{}\n\n{sentence}\n", text.trim_end()) };
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(text.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist(&brief)?;
+    Ok(())
 }
 
 pub(super) struct PublishedFilm {

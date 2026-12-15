@@ -489,14 +489,20 @@ fn changed(c: library::FilmChange) -> Option<String> {
     c.film.map(|f| library::display(&f.path))
 }
 
-/// Duplicate a film as a new film, or make a Short from it (`short`).
+/// Duplicate a film as a new film, or make a Short from it (`short`). `cut` (0.9.2) is the
+/// Short's shape, its one crop window and its part of the edit, as the dialog or the chat chose
+/// them (`rw_studio::timeline::short::Plan`); without it a Short is the 60-second 9:16 brief.
 #[tauri::command]
-pub async fn library_duplicate(app: tauri::AppHandle, path: String, project: Option<String>, name: String, short: bool) -> StudioResult<Option<String>> {
+pub async fn library_duplicate(app: tauri::AppHandle, path: String, project: Option<String>, name: String, short: bool, cut: Option<rw_studio::timeline::short::Plan>) -> StudioResult<Option<String>> {
     let root = library_root(&app)?;
     admitted(work::LIBRARY, move || {
         let project = project.filter(|p| !p.is_empty());
         let name = library::plain_name(&name)?;
-        let c = if short { library::library_make_short(&root, &path, project.as_deref(), &name)? } else { library::library_duplicate(&root, &path, project.as_deref(), &name)? };
+        let c = match (short, &cut) {
+            (true, Some(plan)) => library::library_make_short_cut(&root, &path, project.as_deref(), &name, plan)?.0,
+            (true, None) => library::library_make_short(&root, &path, project.as_deref(), &name)?,
+            _ => library::library_duplicate(&root, &path, project.as_deref(), &name)?,
+        };
         Ok(changed(c))
     })
     .await

@@ -115,11 +115,19 @@ export function libraryOps(lib: Library) {
             : `${done} of ${total} films went to the Recycle Bin. The other ${rest} stay in the Library.`;
     return { kind: "stopped", title: "Delete stopped", detail, fix: done ? "You can put them back from the Recycle Bin until it is emptied." : "" };
   };
+  const shorts: unknown[] = [];
   return {
+    /** Every Make a Short the host was asked for: the film, the project, the name and the cut. */
+    shorts: () => shorts,
     duplicate(args: Record<string, unknown>) {
       const f = find(String(args.path));
       if (!f) return null;
-      const copy: LibFilm = { ...f, selection_id: sampleSelectionId(`${f.id} copy ${now()}`), review: args.short ? "Writing" : f.review, seconds: args.short ? 60 : f.seconds };
+      // A Short cut by hand (0.9.2) is refused as the host refuses it, and is as long as its part of the film.
+      const cut = args.short ? (args.cut as { aspect: string; across: number; down: number; from: number; to: number | null } | null) : null;
+      if (cut && !["9:16", "4:5", "1:1"].includes(cut.aspect)) throw { kind: "short", title: "The Short could not be made", detail: `A Short is 9:16, 4:5 or 1:1, not "${cut.aspect}".`, fix: "Pick one of the three shapes." };
+      if (cut && (cut.to ?? f.seconds ?? cut.from + 60) - cut.from < 0.1) throw { kind: "short", title: "The Short could not be made", detail: "That part of the edit is empty.", fix: "Pick a start before the end, inside the edit." };
+      if (args.short) shorts.push({ path: String(args.path), project: (args.project as string | null) ?? null, name: String(args.name), cut });
+      const copy: LibFilm = { ...f, selection_id: sampleSelectionId(`${f.id} copy ${now()}`), review: args.short ? "Writing" : f.review, seconds: cut ? (cut.to ?? f.seconds ?? cut.from + 60) - cut.from : args.short ? 60 : f.seconds };
       const name = plain(String(args.name));
       rehome(copy, (args.project as string | null) ?? ensureProject(name).id, name);
       films.unshift(copy);

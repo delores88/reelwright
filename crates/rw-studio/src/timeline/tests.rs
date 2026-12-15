@@ -1777,13 +1777,15 @@ fn the_settings_reference_covers_every_control_and_names_real_fields() {
     // 2. Every entry is a real field: what each kind of thing has when written out.
     let edits = serde_json::to_value(crate::finish::Edits::default()).unwrap();
     let items: Vec<Value> = [
-        r#"{ "id": "c", "kind": "clip", "source": "assets/a.mov", "in": 0, "out": 1, "at": 0 }"#,
+        // `crop` (0.9.2) is a clip's own key, read by `Clip::crop`; nothing writes it by default.
+        r#"{ "id": "c", "kind": "clip", "source": "assets/a.mov", "in": 0, "out": 1, "at": 0, "crop": { "x": 0.25, "y": 0, "w": 0.5, "h": 1 } }"#,
         r#"{ "id": "t", "kind": "title", "text": "T", "at": 0, "duration": 1 }"#,
         r#"{ "id": "i", "kind": "image", "source": "assets/a.png", "at": 0, "duration": 1, "x": 0, "y": 0, "w": 1, "h": 1 }"#,
     ]
     .iter()
     .map(|j| serde_json::to_value(serde_json::from_str::<Item>(j).unwrap()).unwrap())
     .collect();
+    assert_eq!(serde_json::from_value::<Item>(items[0].clone()).ok().and_then(|i| if let Item::Clip(c) = i { c.crop() } else { None }), Some((0.25, 0.0, 0.5, 1.0)), "item.crop is the key Clip::crop reads");
     let edit = serde_json::to_value(parse(SAMPLE.as_bytes()).unwrap()).unwrap();
     // A path's `[i]` is each item of a list (the view's panes): checked on the first.
     let has = |v: &Value, path: &str| path.split('.').try_fold(v, |v, k| match k.strip_suffix("[i]") {
@@ -2483,6 +2485,120 @@ fn render_windows_cut_clips_and_titles_on_their_own_frames() {
     let g = render::video(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), (300, 530)).unwrap();
     assert!(g.files.is_empty() && !g.filter.contains("drawbox"), "{}", g.filter);
     assert_eq!(g.inputs.len(), 1, "{:?}", g.inputs);
+}
+
+/// A clip's crop window (0.9.2, `rw timeline short`): its part of the source picture, cut out
+/// before the scale so it fills a portrait frame; a window outside the picture is none.
+#[test]
+fn a_crop_window_is_cut_before_the_scale() {
+    let scratch = tempfile::tempdir().unwrap();
+    let film = Path::new("C:/films/demo");
+    let fonts = Fonts { regular: None, semibold: None, bold: None };
+    let mut t = sample(29.97);
+    t.width = 1080;
+    t.height = 1350;
+    if let Item::Clip(c) = &mut t.tracks[0].items[0] {
+        c.extra.insert("crop".into(), json!({ "x": 0.395, "y": 0.0, "w": 0.45, "h": 1.0 }));
+        assert_eq!(c.crop(), Some((0.395, 0.0, 0.45, 1.0)));
+    }
+    let g = render::video(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), (0, 100)).unwrap();
+    assert!(g.filter.contains("crop=w=trunc(iw*0.45/2)*2:h=trunc(ih*1/2)*2:x=trunc(iw*0.395):y=trunc(ih*0),settb="), "{}", g.filter);
+    assert!(g.filter.contains("scale=1080:1350:force_original_aspect_ratio=increase,crop=1080:1350,setsar=1"), "{}", g.filter);
+    for bad in [json!({ "x": 0.7, "w": 0.45 }), json!({ "w": 0 }), json!({ "x": "left" }), json!({})] {
+        if let Item::Clip(c) = &mut t.tracks[0].items[0] {
+            c.extra.insert("crop".into(), bad.clone());
+            assert_eq!(c.crop(), None, "{bad}");
+        }
+    }
+}
+
+/// A Short's crop window (0.9.2, Make a Short): the largest window of the Short's shape inside
+/// the picture, slid across it by Left (0), Centre (0.5), Right (1) or a drag in between.
+#[test]
+fn a_shorts_window_is_the_largest_of_its_shape_slid_across_the_picture() {
+    use short::{frame, window};
+    assert_eq!((frame("9:16").unwrap(), frame("4:5").unwrap(), frame(" 1:1 ").unwrap()), ((1080, 1920), (1080, 1350), (1080, 1080)));
+    assert!(frame("16:9").is_err() && frame("").is_err());
+    // 4:5 of a 1920x1080 picture is 864 of its 1920 pixels wide, all of its height.
+    assert_eq!(window((1080, 1350), 1920, 1080, 0.0, 0.5), (0.0, 0.0, 0.45, 1.0));
+    assert_eq!(window((1080, 1350), 1920, 1080, 0.5, 0.5), (0.275, 0.0, 0.45, 1.0));
+    assert_eq!(window((1080, 1350), 1920, 1080, 1.0, 0.5), (0.55, 0.0, 0.45, 1.0));
+    assert_eq!(window((1080, 1350), 1920, 1080, 0.25, 0.0), (0.1375, 0.0, 0.45, 1.0));
+    assert_eq!(window((1080, 1920), 1920, 1080, 0.5, 0.5), (0.341797, 0.0, 0.316406, 1.0));
+    assert_eq!(window((1080, 1080), 1920, 1080, 1.0, 0.5), (0.4375, 0.0, 0.5625, 1.0));
+    // A portrait picture: a square window slides down it instead.
+    assert_eq!(window((1080, 1080), 1080, 1920, 0.5, 0.0), (0.0, 0.0, 1.0, 0.5625));
+    assert_eq!(window((1080, 1080), 1080, 1920, 0.5, 1.0), (0.0, 0.4375, 1.0, 0.5625));
+    // The same shape already: all of it. Outside 0..1 stays inside the picture.
+    assert_eq!(window((1080, 1920), 1080, 1920, 0.3, 0.7), (0.0, 0.0, 1.0, 1.0));
+    assert_eq!(window((1080, 1350), 1920, 1080, 7.0, -2.0), (0.55, 0.0, 0.45, 1.0));
+    assert_eq!(window((1080, 1350), 1920, 1080, f64::NAN, 0.5), (0.275, 0.0, 0.45, 1.0));
+}
+
+/// The Short of an edit: the chosen part of it from 0, in the Short's frame, the SAME crop window
+/// on every full-frame video clip (no per-shot punch-ins), sound cut to the same part, pictures
+/// moved with the window; the result is an edit the renderer takes, with the window in its graph.
+#[test]
+fn a_short_is_one_part_of_the_edit_through_one_window() {
+    use short::{Plan, cut};
+    let t = sample(30.0);
+    let plan = Plan { aspect: "4:5".into(), across: 0.5, down: 0.5, from: 2.0, to: Some(12.0) };
+    let s = cut(&t, &plan).unwrap();
+    assert_eq!((s.width, s.height, s.fps), (1080, 1350, 30.0));
+    validate(&s).unwrap();
+    let clips = |t: &Timeline, kind: TrackKind| -> Vec<Clip> { t.tracks.iter().filter(|k| k.kind == kind).flat_map(|k| k.items.iter()).filter_map(|i| if let Item::Clip(c) = i { Some(c.clone()) } else { None }).collect() };
+    let video = clips(&s, TrackKind::Video);
+    assert_eq!(video.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["a", "b", "d"], "c and the logo start after 12 s");
+    for c in &video {
+        assert_eq!(c.crop(), Some((0.275, 0.0, 0.45, 1.0)), "{}: one window for every shot", c.id);
+    }
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    // a ran 0-5 s from 2 s into its source: the Short starts 2 s in, so 4 s into the source.
+    let a = &video[0];
+    assert!(near(a.at, 0.0) && near(a.src_in, 4.0) && near(a.out, 7.0), "{a:?}");
+    // b keeps its dissolve (its head isn't cut) and moves 2 s earlier.
+    let b = &video[1];
+    assert!(near(b.at, 2.5) && near(b.src_in, 1.0) && b.transition_in.is_some(), "{b:?}");
+    // Sound: the same part, no crop.
+    let sound = clips(&s, TrackKind::Audio);
+    let by = |id: &str| sound.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("{id} in {sound:?}"));
+    assert!(near(by("as").at, 0.0) && near(by("as").src_in, 4.0) && by("as").crop().is_none());
+    assert!(near(by("m").src_in, 2.0) && near(by("m").out, 10.0) && near(by("m").at, 0.0), "{:?}", by("m"));
+    assert!(sound.iter().all(|c| c.id != "cs"));
+    // The title ran 1-3 s: its last second opens the Short.
+    let title = s.tracks.iter().flat_map(|k| k.items.iter()).find_map(|i| if let Item::Title(x) = i { Some(x.clone()) } else { None }).unwrap();
+    assert!(near(title.at, 0.0) && near(title.duration, 1.0), "{title:?}");
+    assert_eq!(s.extra["short"]["crop"], json!({ "x": 0.275, "y": 0.0, "w": 0.45, "h": 1.0 }));
+    assert_eq!((s.extra["short"]["from"].as_f64(), s.extra["short"]["to"].as_f64()), (Some(2.0), Some(12.0)));
+    // The source edit is untouched, and the renderer cuts the window for the preview and the export.
+    assert_eq!(t, sample(30.0));
+    let scratch = tempfile::tempdir().unwrap();
+    let fonts = Fonts { regular: None, semibold: None, bold: None };
+    for quality in [Quality::Final, Quality::Preview] {
+        let g = render::video(Path::new("C:/films/demo"), &s, quality, Format::H264, &media(), &fonts, scratch.path(), (0, 100)).unwrap();
+        assert!(g.filter.contains("crop=w=trunc(iw*0.45/2)*2:h=trunc(ih*1/2)*2:x=trunc(iw*0.275):y=trunc(ih*0)"), "{}", g.filter);
+        let (w, h) = render::size(&s, quality);
+        assert!(g.filter.contains(&format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}")), "{}", g.filter);
+        assert_eq!(w * 5, h * 4, "{w}x{h} is 4:5");
+    }
+
+    // A clip at 2x cut at both ends, and a picture that moves with the window or falls outside it.
+    let fast = cut(&t, &Plan { aspect: "1:1".into(), across: 1.0, down: 0.5, from: 14.0, to: Some(14.5) }).unwrap();
+    let c = clips(&fast, TrackKind::Video).into_iter().find(|c| c.id == "c").unwrap();
+    assert!(near(c.at, 0.0) && (c.src_in - 4.0 / 3.0).abs() < 1e-3 && (c.out - 7.0 / 3.0).abs() < 1e-3 && near(c.duration(), 0.5), "{c:?}");
+    assert_eq!(c.crop(), Some((0.4375, 0.0, 0.5625, 1.0)));
+    let logo = |across: f64| {
+        let s = cut(&t, &Plan { aspect: "4:5".into(), across, down: 0.5, from: 16.0, to: None }).unwrap();
+        s.tracks.iter().flat_map(|k| k.items.iter()).find_map(|i| if let Item::Image(x) = i { Some((x.x, x.y, x.w, x.h, x.at)) } else { None })
+    };
+    // Right: the window starts 1056 px in and grows 1.25x to 1080 wide; the logo was at 1700, 40, 180x80.
+    let at = logo(1.0).unwrap();
+    assert!((at.0, at.1, at.2, at.3) == (805.0, 50.0, 225.0, 100.0) && (at.4 - (500.0 / 30.0 - 16.0)).abs() < 1e-6, "{at:?}");
+    assert_eq!(logo(0.0), None, "the logo is outside the left window");
+    // Nothing to cut: a range past the end, an end before the start, a shape that isn't a Short's.
+    for bad in [Plan { from: 500.0, ..plan.clone() }, Plan { from: 5.0, to: Some(5.0), ..plan.clone() }, Plan { aspect: "16:9".into(), ..plan.clone() }] {
+        assert!(cut(&t, &bad).is_err(), "{bad:?}");
+    }
 }
 
 /// The picture is cut into windows, each its own ffmpeg: what a window holds doesn't grow with
@@ -3267,6 +3383,69 @@ mod real {
             tops.push(blue(top));
         }
         assert_ne!(tops[0], tops[1], "90 and 270 degrees turn opposite ways");
+    }
+
+    /// Make a Short (0.9.2): a 4:5 Short of a 320x180 film whose picture is four bands (red,
+    /// green, blue, white, 80 px each) exports 1080x1350 showing the chosen window and nothing
+    /// else: Right is the last 144 px (64 of blue, 80 of white), Left the first (80 red, 64 green).
+    /// The range is the chosen part: the source turns from the bands to grey at 2 s.
+    #[test]
+    #[ignore]
+    fn real_short_exports_its_shape_and_the_chosen_window() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        let bands = "color=c=red:s=80x180:r=30:d=4[a];color=c=0x00ff00:s=80x180:r=30:d=4[b];color=c=blue:s=80x180:r=30:d=4[c];color=c=white:s=80x180:r=30:d=4[d];[a][b][c][d]hstack=inputs=4,drawbox=enable='gte(t,2)':color=gray:t=fill";
+        make(&ff, &film.join("assets/bands.mp4"), &["-f", "lavfi", "-i", bands, "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"]);
+        let mut t = Timeline { fps: 30.0, width: 320, height: 180, ..Timeline::default() };
+        let (mut v, mut a) = (clip("v", "assets/bands.mp4", 0.0, 4.0, 0.0), clip("a", "assets/bands.mp4", 0.0, 4.0, 0.0));
+        (v.link, a.link) = (Some("a".into()), Some("v".into()));
+        t.tracks[0].items = vec![Item::Clip(v)];
+        t.tracks[1].items = vec![Item::Clip(a)];
+        let red = |c: [u8; 3]| c[0] > 180 && c[1] < 70 && c[2] < 70;
+        let green = |c: [u8; 3]| c[1] > 180 && c[0] < 70 && c[2] < 70;
+        let blue = |c: [u8; 3]| c[2] > 180 && c[0] < 70 && c[1] < 70;
+        let white = |c: [u8; 3]| c.iter().all(|v| *v > 200);
+        for (across, shape, size) in [(1.0, "4:5", (1080u32, 1350u32)), (0.0, "4:5", (1080, 1350)), (0.5, "9:16", (1080, 1920)), (0.5, "1:1", (1080, 1080))] {
+            replace(film, t.clone()).unwrap();
+            let plan = short::Plan { aspect: shape.into(), across, down: 0.5, from: 0.5, to: Some(1.5) };
+            let made = short::apply(film, &plan).unwrap().expect("the film has an edit");
+            let s = load(film).unwrap().timeline.unwrap();
+            let out = film.join(render::render(&ff, film, &s, Quality::Final, Format::H264, |_| {}).unwrap());
+            let m = probe(&ff, &out).unwrap();
+            println!("{shape} across {across}: {}x{}, {:.2} s, window {}", m.width, m.height, m.seconds, made["crop"]);
+            assert_eq!((m.width, m.height), size, "{shape}");
+            assert!((m.seconds - 1.0).abs() < 0.1, "1 s of the edit: {}", m.seconds);
+            assert_eq!(frame_count(&ff, &out), 30);
+            let (w, h) = size;
+            // No bars: the corners and the edges' middles are picture, never black.
+            for (x, y) in [(0, 0), (w - 8, 0), (0, h - 8), (w - 8, h - 8), (w / 2, 0), (w / 2, h - 8), (0, h / 2), (w - 8, h / 2)] {
+                let c = color(&ff, &out, 10, (x, y, 8, 8));
+                assert!(c.iter().any(|v| *v > 120), "{shape} across {across}: black at {x},{y}: {c:?}");
+            }
+            if shape != "4:5" {
+                continue;
+            }
+            // 144 source px fill 1080: 7.5 output px each. The join of the two bands is at 480 (Right,
+            // 64 px of blue then white) or 600 (Left, 80 px of red then green), all the way down.
+            for y in [100, 675, 1250] {
+                let (l, r, near_l, near_r) = if across == 1.0 { (20, 1000, 440, 520) } else { (20, 1000, 560, 640) };
+                let at = |x: u32| color(&ff, &out, 10, (x, y, 30, 30));
+                if across == 1.0 {
+                    assert!(blue(at(l)) && blue(at(near_l - 15)) && white(at(near_r)) && white(at(r)), "Right, y {y}: {:?} {:?} {:?} {:?}", at(l), at(near_l - 15), at(near_r), at(r));
+                } else {
+                    assert!(red(at(l)) && red(at(near_l - 15)) && green(at(near_r)) && green(at(r)), "Left, y {y}: {:?} {:?} {:?} {:?}", at(l), at(near_l - 15), at(near_r), at(r));
+                }
+            }
+        }
+        // The whole edit as a Short runs into the grey part; the 0.5-1.5 s one above never did.
+        replace(film, t.clone()).unwrap();
+        short::apply(film, &short::Plan { aspect: "4:5".into(), across: 0.0, down: 0.5, from: 1.5, to: None }).unwrap();
+        let s = load(film).unwrap().timeline.unwrap();
+        let out = film.join(render::render(&ff, film, &s, Quality::Final, Format::H264, |_| {}).unwrap());
+        let (early, late) = (color(&ff, &out, 3, (20, 600, 30, 30)), color(&ff, &out, 60, (20, 600, 30, 30)));
+        assert!(red(early) && late.iter().all(|v| (100..160).contains(v)), "1.5 s on: red, then grey from 2 s: {early:?} {late:?}");
+        assert_eq!(frame_count(&ff, &out), 75);
     }
 
     /// Folders with an apostrophe, brackets, a comma and a semicolon in their names: the film's,

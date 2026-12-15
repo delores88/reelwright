@@ -78,6 +78,7 @@ The Mixer's **Voice** button sets `audio` to `{ "cleanup": 0.35, "highpass": 80,
 | `item.muted` | A sound clip is silent; a video clip is left out | `true` / `false` | `false` | Edit: Mute / Unmute; Mixer: Mute (on the sound clip) |
 | `item.out` | Where a clip ends in its source; its length on the edit is `(out - in) / speed` | seconds of the source, after `in` | | Edit: dragging a clip's end, or a Speed that would run into the next clip (listed with `item.speed`) |
 | `item.duration` | A title's or a picture's length | seconds, more than 0 | | Edit: Length |
+| `item.crop` | The part of the source picture a video clip shows (0.9.2) | `{ "x", "y", "w", "h" }`, fractions of the source picture, 0..1 from its top left; left out, the whole picture | none | `rw timeline short` (one window for a whole short) |
 | `item.text` | A title's text | text | | Edit: Text |
 | `item.sub` | A title's second line | text | `""` | Edit: Second line |
 | `item.style` | A title's style | `"lower"` (a name title), `"title"` or `"text"` | `"title"` | Edit: Style |
