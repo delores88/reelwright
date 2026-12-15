@@ -46,7 +46,7 @@ const STEPS = [
   "Edit edit/timeline.json",
 ];
 const ASKED = "Cut the interview: keep sentences 1 and 3.";
-const REPLY = "1 join checked, all clean.";
+const REPLY = "1 join and each clip's start and end checked, all clean.";
 const EDIT = "Edit · Started the edit: 2 clips, 0:03 long";
 const OUTSIDE = "Timeline changed outside the chat · 1 clip removed, look or sound set on 1 clip (color.lut); length 0:03 → 0:01";
 

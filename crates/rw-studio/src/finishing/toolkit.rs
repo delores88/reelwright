@@ -55,6 +55,8 @@ pub fn toolkit(places: &Places, film: &Path) -> Toolkit {
     add("list_sentences", "rw", &["timeline", "sentences", ".", "--source", "<assets/raw/A001.mp4>"]);
     add("cut_interview", "rw", &["timeline", "cut", ".", "--source", "<assets/raw/A001.mp4>", "--keep", "s1-4", "--keep", "s9", "--replace"]);
     add("check_joins", "rw", &["timeline", "joins", "."]);
+    add("set_look", "rw", &["timeline", "look", ".", "--items", "all", "--lut", "<assets/Film.cube>", "--log", "slog3_cine"]);
+    add("make_short", "rw", &["timeline", "short", ".", "--name", "<one>", "--from", "<12.0>", "--to", "<58.5>", "--aspect", "4:5"]);
     add(
         "check_composition",
         "rw",
