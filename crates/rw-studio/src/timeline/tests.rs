@@ -2583,8 +2583,10 @@ fn a_short_of_a_short_stays_inside_the_first_window() {
     use short::{Plan, cut};
     let plan = |aspect: &str, across: f64| Plan { aspect: aspect.into(), across, down: 0.5, from: 0.0, to: Some(12.0) };
     let crops = |s: &Timeline| -> Vec<(f64, f64, f64, f64)> { s.tracks.iter().filter(|k| k.kind == TrackKind::Video).flat_map(|k| k.items.iter()).filter_map(|i| if let Item::Clip(c) = i { c.crop() } else { None }).collect() };
+    // Right, to a millionth: 0.55 to 1 of the source picture.
+    let right = |s: &Timeline| !crops(s).is_empty() && crops(s).iter().all(|c| (c.0 - 0.55).abs() < 2e-6 && c.1 == 0.0 && (c.2 - 0.45).abs() < 2e-6 && c.3 == 1.0);
     let first = cut(&sample(30.0), &plan("4:5", 1.0)).unwrap();
-    assert!(crops(&first).iter().all(|c| *c == (0.55, 0.0, 0.45, 1.0)), "{:?}", crops(&first));
+    assert!(right(&first), "{:?}", crops(&first));
     for (across, x) in [(0.0, 0.55), (0.5, 0.616797), (1.0, 0.683594)] {
         let second = cut(&first, &plan("9:16", across)).unwrap();
         validate(&second).unwrap();
@@ -2601,7 +2603,7 @@ fn a_short_of_a_short_stays_inside_the_first_window() {
     }
     // The same shape again, whole: the window is unchanged.
     let again = cut(&first, &plan("4:5", 0.5)).unwrap();
-    assert!(crops(&again).iter().all(|c| *c == (0.55, 0.0, 0.45, 1.0)), "{:?}", crops(&again));
+    assert!(right(&again), "{:?}", crops(&again));
 }
 
 /// The picture is cut into windows, each its own ffmpeg: what a window holds doesn't grow with
