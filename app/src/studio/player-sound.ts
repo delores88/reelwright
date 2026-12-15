@@ -5,11 +5,18 @@
 // from its own elements, through WebAudio, at the level the Mixer's settings give right now:
 // - On the Edit's preview: the preview's stems (rw_studio::timeline::render::sound_with_stems), each
 //   audio clip's sound before its level, by track. Each stem plays at its clip's level at the
-//   playhead: its gain (cut or boost), its fades and the dissolves', its loudness target (the
-//   target minus the clip's measured loudness), muted or not, its track muted or not; music under
-//   a clip is its own stem. The voice tools are in the stems as rendered: a change to them is heard
-//   once the edit is rendered (the Mixer says so).
-// - In Finish (a clip of the chat's): the clip's own sound, at its level, fades and loudness target.
+//   playhead: its gain (cut or boost), its fades and the dissolves', muted or not, its track muted
+//   or not; music under a clip is its own stem. The voice tools are in the stems as rendered: a
+//   change to them is heard once the edit is rendered (the Mixer says so).
+//   A loudness target is the one level that isn't a level: ffmpeg's leveller follows the sound as
+//   it goes. A clip rendered with one has its sound as rendered in its stem (StemClip.leveled) and
+//   plays exactly so while its target and fades stand; a new target moves it by the difference. A
+//   target set since the render plays at one level (the target minus the clip's measured
+//   loudness), which is close to the leveller's, not the same (measured against real renders:
+//   within 1.6 dB, and up to 6 dB quieter inside a 3 s fade, which the leveller turns back up),
+//   and the Mixer says so.
+// - In Finish (a clip of the chat's): the clip's own sound, at its level, fades and loudness target
+//   (at one level, as above, and the Mixer says so).
 // The preview's own sound plays as made until something differs from it (so what was rendered is
 // heard exactly as made); then the video is silent and the stems play, kept on the picture's time.
 // Media must name the app's page back (rwmedia does): a stem that doesn't load leaves the player as
@@ -116,7 +123,7 @@ function nowOf(c: StemClip) {
   if (!hit || hit.item.kind !== "clip") return null;
   const clip = hit.item as TlClip;
   const t = target();
-  const e = onEdit() && t.snd?.id === c.id && !t.sndWhy ? fin.edits : editsOf(null, clip);
+  const e = playsEdit() && t.snd?.id === c.id && !t.sndWhy ? fin.edits : editsOf(null, clip);
   return { mute: e.mute || hit.track.muted, gain_db: e.gain_db, fade_in: e.fade_in, fade_out: e.fade_out, loudness: e.loudness, volume_db: clip.volume_db ?? 0, audio: canon(e.audio) };
 }
 /** The clip's settings as the preview was made with them. */
@@ -134,6 +141,8 @@ function levelChanged(c: StemClip): boolean {
 }
 
 const dbOf = (db: number) => Math.pow(10, Math.min(24, Math.max(-60, db)) / 20);
+/** A loudness target as the render takes it (rw_studio::finish::level_filter). */
+const targetOf = (lufs: number) => Math.min(-5, Math.max(-30, lufs));
 /** Linear fades (as ffmpeg's afade) over `d` seconds, `from` seconds into or before the end. */
 function faded(k: number, fades: [number, number][]) {
   for (const [d, from] of fades) if (d > 0 && from < d) k *= Math.max(0, from / d);
@@ -143,29 +152,49 @@ function faded(k: number, fades: [number, number][]) {
 function stemLevel(c: StemClip, u: number): number {
   const n = nowOf(c);
   if (!n || n.mute) return 0;
-  const k = n.loudness !== null && c.lufs !== null ? dbOf(Math.min(-5, Math.max(-30, n.loudness)) - c.lufs) : dbOf(n.volume_db - c.volume_db + n.gain_db);
-  return faded(k, [
-    [Math.min(n.fade_in, c.len), u],
-    [Math.min(n.fade_out, c.len), c.len - u],
+  const cross: [number, number][] = [
     [c.xfade_in, u],
     [c.xfade_out, c.len - u],
-  ]);
+  ];
+  if (c.leveled) {
+    // Its stem is its sound as rendered, its level, fades and loudness target in it: as it is, or
+    // moved by a new target's difference. Its other changes wait for a render (stemsWhy).
+    const was = madeOf(c).loudness;
+    return faded(n.loudness !== null && was !== null ? dbOf(targetOf(n.loudness) - targetOf(was)) : 1, cross);
+  }
+  const k = n.loudness !== null && c.lufs !== null ? dbOf(targetOf(n.loudness) - c.lufs) : dbOf(n.volume_db - c.volume_db + n.gain_db);
+  return faded(k, [[Math.min(n.fade_in, c.len), u], [Math.min(n.fade_out, c.len), c.len - u], ...cross]);
 }
 
+/**
+ * The clip the player shows: the open film's. After a film switch the last film's clip is still
+ * what sessionClip holds, and the player doesn't play it (player-state.ts sourceAt): its stems
+ * must not either, over the open film's picture.
+ */
+const shown = () => {
+  const c = sessionClip();
+  return c && c.film === film.path ? c : null;
+};
+/**
+ * The player plays the open film's edit preview: state/clipfx.ts showsEdit(), for the open film only.
+ * Not clipfx onEdit(): that one is about what the Look and Mixer act on (the edit's clip also while
+ * the player shows a file of a chat-made film), which need not be what the player plays.
+ */
+const playsEdit = () => showsEdit() && !!shown();
 /** The Edit preview in the player has stems, and they're loaded. */
 const editStems = () => {
   const s = stems();
-  return showsEdit() && !!s && s.key === previewKey() && s.doc.stems.length > 0 ? s.doc : null;
+  return playsEdit() && !!s && s.key === previewKey() && s.doc.stems.length > 0 ? s.doc : null;
 };
 const previewKey = () => {
-  const c = sessionClip();
+  const c = shown();
   return c?.edit ? `${c.film}|${c.path}|${c.url}` : "";
 };
 /** Finish's clip has a level to play: anything but the voice tools. (Not while the tools act on a clip in the edit:
  *  fin.edits is then that clip's, not the file's in the player.) */
 const finishWants = () => {
   const e = fin.edits;
-  return !!sessionClip() && !onEdit() && (e.mute || Math.abs(e.gain_db) > 1e-6 || e.fade_in > 0 || e.fade_out > 0 || e.loudness !== null);
+  return !!shown() && !playsEdit() && !onEdit() && (e.mute || Math.abs(e.gain_db) > 1e-6 || e.fade_in > 0 || e.fade_out > 0 || e.loudness !== null);
 };
 const lanesOk = () => laneState().length > 0 && laneState().every((s) => s === "ok");
 
@@ -180,13 +209,13 @@ const root = createRoot(() => {
   createEffect(() => {
     const d = editStems();
     if (d) return useLanes(d.stems.map((s) => mediaUrl(s.media)));
-    const c = sessionClip();
+    const c = shown();
     useLanes(c && !c.edit && finishWants() ? [c.url] : []);
   });
   // The Edit preview's stems, read when a preview comes into the player.
   createEffect(
     on(previewKey, (key) => {
-      const c = sessionClip();
+      const c = shown();
       if (!key || !c) return setStems(null);
       void api.previewSound(c.film, c.path).then(
         (doc) => previewKey() === key && setStems(doc ? { key, doc } : null),
@@ -196,7 +225,7 @@ const root = createRoot(() => {
   );
   // Finish's loudness target needs the clip's loudness, measured once.
   createEffect(() => {
-    const c = sessionClip();
+    const c = shown();
     if (!c || c.edit || fin.edits.loudness === null || c.path in clipLufs()) return;
     const path = c.path;
     setClipLufs((was) => ({ ...was, [path]: null }));
@@ -227,8 +256,8 @@ function levelsAt(t: number): number[] {
   if (!finishWants() || !video) return lanes.map(() => 0);
   const e = fin.edits;
   if (e.mute) return [0];
-  const lufs = clipLufs()[sessionClip()?.path ?? ""];
-  const k = e.loudness !== null && typeof lufs === "number" ? dbOf(Math.min(-5, Math.max(-30, e.loudness)) - lufs) : dbOf(e.gain_db);
+  const lufs = clipLufs()[shown()?.path ?? ""];
+  const k = e.loudness !== null && typeof lufs === "number" ? dbOf(targetOf(e.loudness) - lufs) : dbOf(e.gain_db);
   const from = e.start ?? 0;
   const len = (e.end ?? (Number.isFinite(video.duration) ? video.duration : film.total)) - from;
   const u = t - from;
@@ -285,8 +314,17 @@ export function bindSound(el: HTMLVideoElement) {
 
 /* ------------------------------------------------------------ what the Mixer says */
 
-/** Why the selected clip's change isn't heard in the player while the stems play it: the voice tools, or a clip the preview doesn't have; null when it is. Undefined without stems (state/clipfx.ts liveSound says then). */
-export function stemsWhy(): "voice" | "unmade" | null | undefined {
+/**
+ * Why the selected clip's change isn't heard in the player, or not exactly, while the stems play
+ * it; null when it is. Undefined without stems (state/clipfx.ts liveSound says then).
+ * - "voice": the voice tools, which are in the stems as rendered.
+ * - "unmade": a clip the preview doesn't have.
+ * - "leveled": a clip rendered with a loudness target (its stem is its sound as rendered) whose
+ *   target was taken off or whose fades changed: heard once the edit is rendered.
+ * - "target": a loudness target set or changed since the render: heard at one level, close to
+ *   what the render's leveller makes, not the same.
+ */
+export function stemsWhy(): "voice" | "unmade" | "leveled" | "target" | null | undefined {
   const d = editStems();
   if (!d || laneState().some((s) => s === "failed")) return undefined;
   const t = target();
@@ -294,10 +332,18 @@ export function stemsWhy(): "voice" | "unmade" | null | undefined {
   if (!id || t.sndWhy) return null;
   const c = d.clips.find((x) => x.id === id);
   if (!c) return "unmade";
-  return canon(fin.edits.audio) !== madeOf(c).audio ? "voice" : null;
+  const m = madeOf(c);
+  if (canon(fin.edits.audio) !== m.audio) return "voice";
+  const n = nowOf(c);
+  if (!n || n.mute) return null;
+  if (!c.leveled) return n.loudness !== null ? "target" : null;
+  if (n.loudness === null || differs(n.fade_in, m.fade_in) || differs(n.fade_out, m.fade_out)) return "leveled";
+  return differs(n.loudness, m.loudness) ? "target" : null;
 }
 /** Finish's clip plays its level live (else a boost is heard once saved, as before). */
-export const finishLive = () => !onEdit() && !laneState().some((s) => s === "failed") && typeof AudioContext !== "undefined";
+export const finishLive = () => !playsEdit() && !onEdit() && !laneState().some((s) => s === "failed") && typeof AudioContext !== "undefined";
+/** Finish's clip plays a loudness target at one level: close to what saving makes of it, not the same. */
+export const finishTarget = () => finishLive() && fin.edits.loudness !== null;
 
 // Preview only: what the player plays, for the tests (its lanes' levels and what they sound like).
 if (isPreview())
@@ -309,7 +355,11 @@ if (isPreview())
       ctx: ctx ? { state: ctx.state, t: ctx.currentTime } : null,
       lanes: lanes.map((l, i) => ({ url: l.el.getAttribute("src"), state: laneState()[i], gain: l.gain.gain.value, t: l.el.currentTime, paused: l.el.paused })),
       video: video ? { volume: video.volume, t: video.currentTime, paused: video.paused } : null,
+      // The video's own sound and a stem both up: the same sound twice. (The browser preview's
+      // video is muted, the app's isn't: its volume is what the app would play.)
+      twice: !!video && video.volume > 0 && lanes.some((l) => l.gain.gain.value > 0.01),
       stems: editStems()?.stems.map((s) => s.track) ?? null,
+      clips: editStems()?.clips.map((c) => ({ id: c.id, lane: c.lane, lufs: c.lufs, leveled: !!c.leveled })) ?? null,
       preview: ed.preview,
     }),
     /** The level each lane plays at, measured: what comes out over what goes in, over about `ms`. */

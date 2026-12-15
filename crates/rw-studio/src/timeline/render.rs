@@ -708,6 +708,12 @@ impl Builder<'_> {
     /// and leveller (the voice tools and its timeline volume applied), for the player to play
     /// those live; and, when it is heard in the mix, the sound `audio_clip` makes, from the same
     /// decode. Both whole, from 0, in 32-bit float stereo at the edit's rate.
+    ///
+    /// A clip in the mix with a loudness target is the exception (`leveled`): ffmpeg's leveller
+    /// follows the sound as it goes, which no one level in the player matches (measured against
+    /// an export: up to 1.6 dB apart, 5 dB inside a fade). Its stem is its sound after its level,
+    /// fades and leveller, as the mix has it, so the player plays it exactly as rendered while its
+    /// target stands.
     fn audio_clip_stem(&mut self, p: &Part) -> Result<(String, Option<String>), StudioError> {
         let (c, frames) = (p.clip, p.frames);
         let len = self.rate.seconds(frames);
@@ -732,11 +738,17 @@ impl Builder<'_> {
             return Ok((stem, None));
         }
         let (pre, rest) = (self.label("p"), self.label("q"));
+        let leveled = e.loudness.is_some();
+        if leveled {
+            f.extend(finish::level_filter(&e, len));
+        }
         f.push("asplit=2".to_owned());
         self.chains.push(format!("{}[{pre}][{rest}]", f.join(",")));
         self.chains.push(format!("[{pre}]{}[{stem}]", stem_end.join(",")));
         let mut g = vec![format!("[{rest}]anull")];
-        g.extend(finish::level_filter(&e, len));
+        if !leveled {
+            g.extend(finish::level_filter(&e, len));
+        }
         let mix = self.audio_end(g, p, false)?;
         Ok((stem, Some(mix)))
     }
@@ -1111,6 +1123,10 @@ pub struct StemClip {
     pub volume_db: f64,
     /// It is in the preview's mix (not muted, nor on a muted track).
     pub in_mix: bool,
+    /// Its stem is its sound after its level, fades and loudness target, as the mix has it (a
+    /// clip in the mix with a loudness target); else before them.
+    #[serde(default)]
+    pub leveled: bool,
     /// Its effects as rendered.
     pub effects: Map<String, Value>,
     /// The integrated loudness of its stem (LUFS), for a loudness target; none for silence.
@@ -1154,6 +1170,7 @@ fn sound_pass(film: &Path, t: &Timeline, media: &HashMap<String, Media>, scratch
                 xfade_out: p.fade_out,
                 volume_db: p.clip.volume_db.clamp(-60.0, 24.0),
                 in_mix: p.in_mix,
+                leveled: p.in_mix && edits(&p.clip.id, &p.clip.effects).is_ok_and(|e| e.loudness.is_some()),
                 effects: p.clip.effects.clone(),
                 lufs: None,
             })
@@ -1583,13 +1600,32 @@ pub(crate) fn render_cut(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timelin
     render_windows(scratch, ffmpeg, film, t, quality, format, false, cuts, progress)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests only: this thread's preview renders leave the stems out, as 0.9.1 made a preview,
+    /// to time what the stems cost.
+    pub(crate) static NO_STEMS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A preview render makes the stems (always, outside the tests).
+fn stems_wanted() -> bool {
+    #[cfg(test)]
+    {
+        if NO_STEMS.with(|c| c.get()) {
+            return false;
+        }
+    }
+    true
+}
+
 /// `render_in` (`gpu` as in `render_on`), cut at `cuts` when given (`render_cut`).
 #[allow(clippy::too_many_arguments)]
 fn render_windows(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline, quality: Quality, format: Format, gpu: bool, cuts: Option<&[i64]>, mut progress: impl FnMut(u8)) -> Result<String, StudioError> {
     validate(t)?;
     let rel = output_for(film, t, quality, format)?;
     let output = film.join(&rel);
-    let preview = quality == Quality::Preview;
+    // With the stems (0.9.2), which every preview has.
+    let preview = quality == Quality::Preview && stems_wanted();
     // A preview made before 0.9.2 has no stems: it is made again, once.
     if preview && output.is_file() && film.join(sound_for(&rel)).is_file() {
         progress(100);
@@ -1688,13 +1724,21 @@ fn render_windows(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline, qual
     let ffmpeg = ffmpeg.to_path_buf();
     let mut report = |pct: u8| progress((base + pct as u32 * (100 - base) / 100) as u8);
     let mut lufs = Vec::new();
+    let stems = if preview { stem_files(t, &rel, &sound) } else { Vec::new() };
+    let mut stems_job: Option<StemsJob> = None;
     let mut run = |card: bool| -> anyhow::Result<()> {
         let args = arguments_on(&pictures[0], quality, format, t.sample_rate, &sound_file, &part, card);
         let window_args = window_args.clone();
         // The first window starts with the sound, so its clips are open and decoding by the
         // time the encoder wants frames.
         let first = Window::start(&ffmpeg, &window_args[0])?;
+        // A second go: the first one's stems stop before the sound pass writes theirs again.
+        drop(stems_job.take());
         lufs = mix_sound(&ffmpeg, &sound, &sound_scripts, scratch, &sound_file)?;
+        if preview {
+            // The stems are encoded from here on, beside the picture, not after it.
+            stems_job = Some(StemsJob::start(&ffmpeg, film, t.sample_rate, &stems, scratch));
+        }
         // Then the encoder, and each window's frames into it, one window after another.
         let (frames, mut sink) = frame_pipe().context("making a pipe for the encoder")?;
         // As for a window: once the encoder has the read end, only it holds one, so a stopped
@@ -1763,6 +1807,8 @@ fn render_windows(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline, qual
     }
     if let Err(e) = done {
         let _ = std::fs::remove_file(&part);
+        // Its stems go with it (`StemsJob`'s drop).
+        drop(stems_job);
         return Err(failed(e.to_string()));
     }
     std::fs::rename(&part, &output).map_err(|e| StudioError::io("Saving the render", &e))?;
@@ -1771,7 +1817,7 @@ fn render_windows(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline, qual
         for (c, l) in clips.iter_mut().zip(lufs) {
             c.lufs = l;
         }
-        save_stems(&ffmpeg, film, t, &rel, scratch, &sound, clips);
+        save_stems(film, t.sample_rate, &rel, scratch, stems, clips, stems_job);
     }
     progress(100);
     Ok(rel)
@@ -1812,32 +1858,74 @@ pub fn preview_sound(film: &Path, preview: &str) -> Option<PreviewSound> {
     Some(if fine { doc } else { PreviewSound { stems: Vec::new(), clips: Vec::new(), ..doc } })
 }
 
-/// The preview's stems, encoded from the sound pass's (`lane_file`) beside it, and its sound
-/// file. A stem that can't be made leaves the preview as it was: its sound file then lists none.
-fn save_stems(ffmpeg: &Path, film: &Path, t: &Timeline, rel: &str, scratch: &Path, sound: &Sound, clips: Vec<StemClip>) {
+/// The preview's stems: each one's track and its file beside the preview, film-relative.
+fn stem_files(t: &Timeline, rel: &str, sound: &Sound) -> Vec<Stem> {
     let base = rel.strip_suffix(".mp4").unwrap_or(rel);
-    let stems: Vec<Stem> = sound.lanes.iter().enumerate().map(|(k, tr)| Stem { track: t.tracks[*tr].id.clone(), file: format!("{base}-s{k}.m4a") }).collect();
-    let made = stems.is_empty() || {
-        let mut a: Vec<String> = ["-hide_banner", "-y", "-nostats", "-loglevel", "error"].map(String::from).to_vec();
-        for k in 0..stems.len() {
-            a.extend(["-f".into(), "f32le".into(), "-sample_rate".into(), t.sample_rate.to_string(), "-ch_layout".into(), "stereo".into(), "-i".into(), lane_file(scratch, k).to_string_lossy().into_owned()]);
+    sound.lanes.iter().enumerate().map(|(k, tr)| Stem { track: t.tracks[*tr].id.clone(), file: format!("{base}-s{k}.m4a") }).collect()
+}
+
+/// The preview's stems being encoded from the sound pass's (`lane_file`) beside the preview, one
+/// ffmpeg a stem, while the picture is made: encoded after it, one after another, they made a
+/// preview take almost twice as long (measured: 150 s of five clips over music, 5.3 s to 9.9 s).
+/// Dropped before `finish` says they were made (a render that failed, or is made again), its
+/// ffmpegs are stopped and what they wrote is removed.
+struct StemsJob {
+    jobs: Vec<std::process::Child>,
+    files: Vec<PathBuf>,
+    made: bool,
+}
+
+impl StemsJob {
+    fn start(ffmpeg: &Path, film: &Path, sample_rate: u32, stems: &[Stem], scratch: &Path) -> StemsJob {
+        let mut job = StemsJob { jobs: Vec::new(), files: stems.iter().map(|s| film.join(&s.file)).collect(), made: false };
+        for (k, file) in job.files.iter().enumerate() {
+            let mut c = finish::command(ffmpeg);
+            c.args(["-hide_banner", "-y", "-nostats", "-loglevel", "error", "-f", "f32le", "-sample_rate"]).arg(sample_rate.to_string()).args(["-ch_layout", "stereo", "-i"]).arg(lane_file(scratch, k));
+            c.args(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"]).arg(file);
+            match c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+                Ok(child) => job.jobs.push(child),
+                // One that can't start: none of them counts (`finish`).
+                Err(_) => break,
+            }
         }
-        for (k, s) in stems.iter().enumerate() {
-            a.extend(["-map".into(), format!("{k}:a"), "-c:a".into(), "aac".into(), "-b:a".into(), "160k".into(), "-movflags".into(), "+faststart".into(), film.join(&s.file).to_string_lossy().into_owned()]);
+        job
+    }
+
+    /// Waits for every stem: true when all of them were made.
+    fn finish(mut self) -> bool {
+        let mut made = self.jobs.len() == self.files.len();
+        for c in &mut self.jobs {
+            made &= c.wait().is_ok_and(|s| s.success());
         }
-        finish::command(ffmpeg).args(&a).stdin(Stdio::null()).output().is_ok_and(|o| o.status.success())
-    };
-    for k in 0..sound.lanes.len() {
+        self.made = made;
+        made
+    }
+}
+
+impl Drop for StemsJob {
+    fn drop(&mut self) {
+        for c in &mut self.jobs {
+            if matches!(c.try_wait(), Ok(None)) {
+                let _ = c.kill();
+            }
+            let _ = c.wait();
+        }
+        if !self.made {
+            for f in &self.files {
+                let _ = std::fs::remove_file(f);
+            }
+        }
+    }
+}
+
+/// The preview's sound file, once its stems (`StemsJob`) are made. A stem that can't be made
+/// leaves the preview as it was: its sound file then lists none.
+fn save_stems(film: &Path, sample_rate: u32, rel: &str, scratch: &Path, stems: Vec<Stem>, clips: Vec<StemClip>, job: Option<StemsJob>) {
+    let made = job.is_some_and(StemsJob::finish);
+    for k in 0..stems.len() {
         let _ = std::fs::remove_file(lane_file(scratch, k));
     }
-    let doc = if made {
-        PreviewSound { sample_rate: t.sample_rate, stems, clips }
-    } else {
-        for s in &stems {
-            let _ = std::fs::remove_file(film.join(&s.file));
-        }
-        PreviewSound { sample_rate: t.sample_rate, stems: Vec::new(), clips: Vec::new() }
-    };
+    let doc = if made { PreviewSound { sample_rate, stems, clips } } else { PreviewSound { sample_rate, stems: Vec::new(), clips: Vec::new() } };
     if let Ok(text) = serde_json::to_string(&doc) {
         let _ = std::fs::write(film.join(sound_for(rel)), text);
     }
