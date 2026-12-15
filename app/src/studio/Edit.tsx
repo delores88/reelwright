@@ -59,10 +59,34 @@ import { dpr, frameAt, levelsOf, paint, quant, waveLines } from "./edit/media";
 /* ------------------------------------------------------------ layout and local state */
 
 const HEAD = 128;
-const RULER = 36;
 const VH = 56;
 const AH = 44;
-const hOf = (t: TlTrack) => (t.kind === "video" ? VH : AH);
+/**
+ * A short band (0.9.2): at its least height the band had room for one video track and a bit, so an edit's audio
+ * tracks were out of sight (a newcomer: "audio tracks are hidden"). When the band is under SHORT_BAND and, at
+ * their full heights, its video tracks, the first audio track and the top of the next one (SOUND_TOP) don't
+ * fit, the timeline gets compact instead of taking room from the picture: a lower toolbar (three tools fold
+ * into More tools), ruler, tracks and selection line (edit.css .ed.compact). A band with room for them, and
+ * any band SHORT_BAND tall or more (the band's default height, 380, less its header), is drawn as before.
+ */
+const SHORT_BAND = 340;
+const SOUND_TOP = 12;
+/** What a full-size band has around its tracks: the toolbar (36), the ruler (36), the scrollbar (12), the selection's line (40) and the foot (4). */
+const FULL_AROUND = 128;
+const [compact, setCompact] = createSignal(false);
+/** `h`: the height of the timeline's own area (.ed, the band under its header); 0 when there is none. */
+function sizeFor(h: number) {
+  const list = tracks();
+  const a = list.findIndex((t) => t.kind === "audio");
+  // Through the first audio track and the top of what is under it; every track when there is no audio.
+  const shown = a < 0 ? list : list.slice(0, a + 1);
+  const need = shown.reduce((sum, t) => sum + (t.kind === "video" ? VH : AH), 0) + (shown.length < list.length ? SOUND_TOP : 0);
+  setCompact(h > 0 && h < SHORT_BAND && need > h - FULL_AROUND);
+}
+const RULER = () => (compact() ? 22 : 36);
+/** The "add a track" line under the tracks. */
+const ADD = () => (compact() ? 30 : 36);
+const hOf = (t: TlTrack) => (t.kind === "video" ? (compact() ? 32 : VH) : compact() ? 26 : AH);
 
 type Tool = "select" | "ripple" | "roll" | "slip" | "blade" | "title";
 const TOOLS: { id: Tool; key: string; icon: string; name: string; tip: string }[] = [
@@ -93,7 +117,7 @@ const spanT = () => (view.tl ? view.tl.markers.reduce((a, m) => Math.max(a, m.at
     the view, so scrolling to the end of a long edit still shows its last shots. */
 const contentW = () => Math.max(viewW() - HEAD, spanT() * pps() + Math.min((viewW() - HEAD) / 2, Math.max(10, spanT() * 0.25) * pps()));
 const tracksH = () => tracks().reduce((a, t) => a + hOf(t), 0);
-const contentH = () => RULER + tracksH() + 36;
+const contentH = () => RULER() + tracksH() + ADD();
 /** The time range on screen, with a little margin. */
 const range = () => [Math.max(0, scrollX() / pps() - 0.5), (scrollX() + viewW() - HEAD) / pps() + 0.5] as const;
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
@@ -348,7 +372,7 @@ function at(e: { clientX: number; clientY: number }) {
 }
 /** The drawn row under a content y (an index into tracks()), clamped. */
 function rowAt(cy: number): number {
-  let y = RULER;
+  let y = RULER();
   const list = tracks();
   for (let i = 0; i < list.length; i++) {
     y += hOf(list[i]);
@@ -357,7 +381,7 @@ function rowAt(cy: number): number {
   return list.length - 1;
 }
 function rowTop(i: number): number {
-  return RULER + tracks().slice(0, i).reduce((a, t) => a + hOf(t), 0);
+  return RULER() + tracks().slice(0, i).reduce((a, t) => a + hOf(t), 0);
 }
 const tol = () => 8 / pps();
 function snapTime(t: number, exclude: Set<string> = new Set()): number {
@@ -1432,9 +1456,32 @@ function Toolbar() {
       <span class="edsep" />
       <TB n="split" title="Split at the playhead (S): the selected clips, or everything under the playhead" disabled={!has()} onClick={splitHere} />
       <TB n="trash" title="Delete the selection (Delete)" disabled={!has() || !sel().length} onClick={() => deleteSel(false)} />
-      <TB n="rdel" title="Ripple delete (Shift+Delete): delete and close the gap" disabled={!has() || !sel().length} onClick={() => deleteSel(true)} />
-      <TB n="dissolve" title="Add a dissolve at the cut nearest the playhead (Ctrl+D)" disabled={!has()} onClick={dissolveHere} />
-      <TB n="marker" title="Add a marker at the playhead (M)" disabled={!has()} onClick={markerHere} />
+      <Show
+        when={!compact()}
+        fallback={
+          <button
+            type="button"
+            class="edtb edtmore"
+            title="More tools: ripple delete, add a dissolve, add a marker"
+            aria-label="More tools: ripple delete, add a dissolve, add a marker"
+            aria-haspopup="menu"
+            disabled={!has()}
+            onClick={(e) =>
+              menuAt(e.currentTarget, (): MenuItem[] => [
+                { label: "Ripple delete: delete and close the gap", accel: "Shift+Delete", disabled: !sel().length, run: () => deleteSel(true) },
+                { label: "Add a dissolve at the nearest cut", accel: "Ctrl+D", run: dissolveHere },
+                { label: "Add a marker at the playhead", accel: "M", run: markerHere },
+              ], { width: 360 })
+            }
+          >
+            <I n="more" s="s" />
+          </button>
+        }
+      >
+        <TB n="rdel" title="Ripple delete (Shift+Delete): delete and close the gap" disabled={!has() || !sel().length} onClick={() => deleteSel(true)} />
+        <TB n="dissolve" title="Add a dissolve at the cut nearest the playhead (Ctrl+D)" disabled={!has()} onClick={dissolveHere} />
+        <TB n="marker" title="Add a marker at the playhead (M)" disabled={!has()} onClick={markerHere} />
+      </Show>
       <span class="edsep" />
       <TB n="undo" title="Undo (Ctrl+Z): the newest change to the edit, yours or the chat's" disabled={!has() || !ed.canUndo} onClick={undoSaying} />
       <TB n="redo" title="Redo (Ctrl+Y)" disabled={!has() || !canRedo()} onClick={redoSaying} />
@@ -1503,6 +1550,33 @@ function HeadButtons() {
 function Body() {
   let root: HTMLDivElement | undefined;
   let fitted: string | null = null;
+  // A newly loaded edit in a short band opens with the line between its video and its audio tracks in view
+  // (0.9.2): when the tracks don't all fit, the first audio track is whole and the top of the next one shows,
+  // rather than video tracks alone. Once for each edit, when its tracks have their heights; the user's own
+  // scrolling after that is left alone, and a band with room for every track doesn't scroll at all.
+  let opened = true;
+  let openFrame = 0;
+  let waited = false;
+  const openAtSound = () => {
+    cancelAnimationFrame(openFrame);
+    openFrame = requestAnimationFrame(() => {
+      if (!opened && !waited) {
+        // One more frame: the band has its height (Studio.tsx measures it after the edit arrives) and the tracks theirs.
+        waited = true;
+        return openAtSound();
+      }
+      waited = false;
+      if (opened || !scroller || !scroller.clientHeight) return;
+      opened = true;
+      const list = tracks();
+      const a = list.findIndex((t) => t.kind === "audio");
+      if (a < 1 || !compact() || scroller.scrollHeight <= scroller.clientHeight + 1) return;
+      // The first audio track whole, and the top of what is under it; the first video track stays when it all fits.
+      const want = rowTop(a) + hOf(list[a]) + (a + 1 < list.length ? SOUND_TOP : 0);
+      scroller.scrollTop = Math.max(0, Math.min(rowTop(a) - RULER(), want - scroller.clientHeight));
+    });
+  };
+  onCleanup(() => cancelAnimationFrame(openFrame));
   // New tracks start scrolled to the start, whatever the last ones showed.
   setScrollX(0);
   onMount(() => {
@@ -1538,6 +1612,8 @@ function Body() {
           const back = editPlace.waiting.get(path);
           editPlace.waiting.delete(path);
           queueMicrotask(back ? () => putBack(back) : fit);
+          opened = false;
+          openAtSound();
         }
       },
     ),
@@ -1634,6 +1710,18 @@ function seekEditQuiet(t: number) {
 }
 
 export function EditDock() {
+  // The timeline's own height decides whether it is drawn compact (sizeFor); read again when its tracks change.
+  let edEl: HTMLDivElement | undefined;
+  const size = new ResizeObserver(() => sizeFor(edEl?.clientHeight ?? 0));
+  const watchSize = (el: HTMLDivElement) => {
+    edEl = el;
+    size.observe(el);
+  };
+  createEffect(() => {
+    tracks();
+    sizeFor(edEl?.clientHeight ?? 0);
+  });
+  onCleanup(() => size.disconnect());
   const clips = () => (view.tl ? view.tl.tracks.reduce((a, t) => a + t.items.length, 0) : 0);
   const sub = () => {
     if (!view.tl) return film.path ? film.name : "";
@@ -1644,7 +1732,7 @@ export function EditDock() {
   return (
     <div class="editband" classList={{ folded: isCollapsed("edit") }}>
       <DockFrame id="edit" sub={sub()} head={<HeadButtons />}>
-        <div class="ed" onKeyDown={onKey}>
+        <div class="ed" classList={{ compact: compact() }} ref={watchSize} onKeyDown={onKey}>
           <Toolbar />
           <Show when={ed.note || ed.rendering}>
             <div class="ednote" role="status">

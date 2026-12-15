@@ -160,3 +160,28 @@
 .edname label { font-size: var(--fs-caption); color: var(--muted); }
 .edname small { font-size: var(--fs-caption); color: var(--muted); line-height: 1.4; }
 .edname input { height: var(--ctl-h); padding: 0 var(--sp-2); border-radius: var(--r-ctl); border: 1px solid var(--stroke-ctl); background: var(--raise); color: var(--text); font: inherit; }
+
+/* A short band (0.9.2, Edit.tsx sizeFor): when the band is under its default height and its tracks don't fit
+   at their full heights, the timeline is drawn compact so the audio tracks show under the video ones, instead
+   of taking room from the picture: toolbar 36 to 28, ruler 36 to 22, selection line 40 to 28, video tracks 56
+   to 32 and audio tracks 44 to 26 (the tracks' heights are Edit.tsx's). Every button keeps 24 px or more. */
+.ed.compact .edbar { height: 28px; padding-bottom: 2px; }
+.ed.compact .edtb { height: 24px; }
+.ed.compact .edseg { padding: 1px; }
+.ed.compact .edseg .edtb { height: 24px; }
+.ed.compact .edtl { min-height: 90px; }
+.ed.compact .edscroll { scroll-padding-top: 22px; }
+.ed.compact .edrrow { height: 22px; }
+.ed.compact .edtick b { bottom: 3px; }
+.ed.compact .edtick.mj { height: 6px; }
+.ed.compact .edmk { top: 0; margin-left: -5px; }
+.ed.compact .edmk i { width: 10px; height: 10px; }
+.ed.compact .edmk em { line-height: 12px; }
+.ed.compact .edphh { height: 8px; }
+.ed.compact .edph, .ed.compact .edsnap { top: 22px; }
+.ed.compact .edit, .ed.compact .edtrans { top: 2px; bottom: 2px; }
+.ed.compact .edlbl { height: 14px; }
+.ed.compact .edstrip { top: 14px; }
+.ed.compact .edtg { width: 24px; height: 24px; }
+.ed.compact .edadd { height: 30px; }
+.ed.compact .edins { min-height: 28px; padding-top: 1px; padding-bottom: 1px; }
