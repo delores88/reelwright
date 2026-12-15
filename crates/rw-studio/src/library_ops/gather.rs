@@ -636,4 +636,36 @@ mod tests {
         ensure!(again.moved.is_empty() && again.kept.is_empty());
         Ok(())
     }
+
+    /// Duplicate, Make a Short and Add existing folder with no project named (a film kept elsewhere
+    /// and registered, which is in none) each land in a project named after the new film, never at
+    /// the top of the Library; the Short knows the film it was made from.
+    #[test]
+    fn copies_with_no_project_land_in_a_project() -> Result<()> {
+        if isolated("library_ops::gather::tests::copies_with_no_project_land_in_a_project")? {
+            return Ok(());
+        }
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path().join("Library");
+        fs::create_dir_all(&root)?;
+        let elsewhere = scratch.path().join("Kept elsewhere");
+        film(&elsewhere, "Registered from elsewhere.")?;
+        let id = win::folder_id(&elsewhere)?;
+        library::index_for(&root)?.add_folder(&elsewhere)?;
+        let copy = super::super::library_duplicate(&root, &id, None, "Kept copy")?.film.unwrap();
+        assert_eq!(fs::canonicalize(&copy.path)?, fs::canonicalize(root.join("Kept copy").join("Kept copy"))?);
+        let short = super::super::library_make_short(&root, &id, None, "Kept Short")?.film.unwrap();
+        assert_eq!(fs::canonicalize(&short.path)?, fs::canonicalize(root.join("Kept Short").join("Kept Short"))?);
+        let meta = studio_library::read_metadata(&short.path.join("film.json"))?;
+        assert_eq!(meta["short"]["source_film_id"].as_str(), Some(id.as_str()));
+        let added = crate::intake::add_folder(&root, &elsewhere, None)?;
+        assert_eq!(fs::canonicalize(&added.path)?, fs::canonicalize(root.join("Kept elsewhere").join("Kept elsewhere"))?);
+        ensure!(root.join("Kept elsewhere").join("project.json").is_file());
+        let lib = library::scan(&root)?;
+        let loose: Vec<_> = lib.films.iter().filter(|f| f.project.is_none()).map(|f| f.name.clone()).collect();
+        assert_eq!(loose, vec!["Kept elsewhere".to_owned()], "only the registered original is outside a project");
+        let again = library_gather(&root)?;
+        ensure!(again.moved.is_empty() && again.kept.is_empty(), "{again:?}");
+        Ok(())
+    }
 }
