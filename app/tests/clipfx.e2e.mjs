@@ -92,14 +92,15 @@ await check("the edit's preview in the player turns Look and Mixer to the timeli
   await page.locator(".edhb button", { hasText: "Preview" }).click();
   await page.waitForFunction(() => [...document.querySelectorAll("video")].some((v) => v.src.includes("preview-clip.mp4")), null, { timeout: 8000 });
   await page.waitForSelector("[data-session-look] [data-edit-target]", { timeout: 5000 });
+  // 0.9.2: with nothing selected, the tools are on the clip under the playhead (clip-1 at 0:00), and say so.
   const head = await look.locator("[data-edit-target]").innerText();
-  assert(head.includes("Select a clip on the Edit timeline"), `the Look dock says "${head}" with nothing selected`);
-  assert(await look.locator("fieldset.pp-fs").evaluate((f) => f.disabled), "the Look tools are not disabled with nothing selected");
-  assert(await mixer.locator("fieldset.pp-fs").first().evaluate((f) => f.disabled), "the Mixer tools are not disabled with nothing selected");
+  assert(head.includes("01-doors-open.mp4") && head.includes("under the playhead"), `the Look dock says "${head}" with nothing selected`);
+  const mhead = await mixer.locator("[data-edit-target]").innerText();
+  assert(mhead.includes("01-doors-open.mp4") && mhead.includes("under the playhead"), `the Mixer says "${mhead}" with nothing selected`);
   assert((await look.locator(".fsave").count()) === 0 && (await mixer.locator(".fsave").count()) === 0, "Save is still shown");
   assert(await look.locator("[data-edit-note]").count(), "no note in place of Save");
   assert((await look.locator('[aria-label="Speed"]').count()) === 0, "Fix still offers Speed for a timeline clip");
-  return `"${head.trim()}", tools disabled, Save hidden`;
+  return `"${head.replace(/\s+/g, " ").trim()}", Save hidden`;
 });
 
 let wheelTl;
