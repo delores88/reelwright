@@ -17,7 +17,7 @@ import type { MusicAsset, SoundKind } from "../engine/sound";
 import { commit, committed, ed, edVersion, knowLength, ph, setSel } from "./edit";
 import * as ops from "./editops";
 import { film } from "./film";
-import { creditOnly, setPickerOpen, snd } from "./sound";
+import { busyFilm, creditOnly, setPickerOpen, snd } from "./sound";
 
 /** Where the picker's next sound goes on the edit: the film it was opened for, an audio track (or the first free one) and a time. */
 export interface MusicPlace {
@@ -119,7 +119,7 @@ export function takeOffTimeline(a: MusicAsset): number {
 
 /** One pass of "the credit follows the timeline", on the film's sound and edit as they are now. */
 async function follow(path: string) {
-  if (film.path !== path || snd.path !== path || !snd.loaded || !editFilm()) return;
+  if (film.path !== path || snd.path !== path || !snd.loaded || !editFilm() || busyFilm()) return;
   const mine = placedOfFilm(path);
   const mix = new Map(snd.settings.tracks.map((t) => [t.asset_id, t]));
   const add: { asset: MusicAsset; kind: SoundKind }[] = [];
@@ -141,7 +141,8 @@ let following: Promise<void> = Promise.resolve();
 createRoot(() =>
   createEffect(() => {
     const path = film.path;
-    if (!path || snd.path !== path || !snd.loaded || !editFilm()) return;
+    // A film being made keeps its mix until the make ends (the engine refuses a change then); this runs again after.
+    if (!path || snd.path !== path || !snd.loaded || !editFilm() || busyFilm()) return;
     // Run again when the film's sounds or its mix change, as well as its edit (editFilm reads the edit's version).
     void snd.assets.length;
     void snd.settings.tracks.map((t) => `${t.asset_id}${t.mute}`).join();
