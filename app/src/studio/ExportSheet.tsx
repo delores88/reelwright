@@ -57,6 +57,12 @@ export function exportBlocked(): string | null {
   if (what === "film" && jobFor(film.path)) return "The film is being made now.";
   return null;
 }
+/** What Start does, by what is exported: the Edit timeline renders in place, a film from its script is made as a job. */
+export function startTip() {
+  return exportWhat() === "edit"
+    ? "Write the video file from the Edit timeline with these settings: its progress shows on the Edit timeline's Export video button"
+    : "Make the film from its script and write the video file: it shows in Jobs while it is made";
+}
 /** Start the export with the choices shown. */
 export function startExport() {
   if (exportBlocked()) return;
@@ -93,7 +99,7 @@ export function ExportForm() {
             <span>
               <b>Nothing to export yet.</b> Add your footage, or make the film from its script first.{" "}
               <Show when={film.path}>
-                <button type="button" class="lnk" onClick={() => (setExportOpen(false), void addMedia())}>
+                <button type="button" class="lnk" title="Close this and pick video, picture or sound files to add to this film" onClick={() => (setExportOpen(false), void addMedia())}>
                   Add media… (Ctrl+I)
                 </button>
               </Show>
@@ -191,7 +197,7 @@ export function ExportSheet() {
           <button type="button" class="tbn big pl" title="Close this without exporting (Esc)" onClick={() => setExportOpen(false)}>
             Cancel
           </button>
-          <button type="button" class="pbn big" data-export-start disabled={!!exportBlocked()} title={exportBlocked() ?? "Write the video file with these settings: it shows in Jobs while it is made"} onClick={startExport}>
+          <button type="button" class="pbn big" data-export-start disabled={!!exportBlocked()} title={exportBlocked() ?? startTip()} onClick={startExport}>
             <I n="playc" s="s" />
             Start
           </button>

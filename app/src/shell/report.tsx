@@ -89,16 +89,16 @@ function ReportDialog() {
           when={!saved()}
           fallback={
             <>
-              <button type="button" class="tbn" data-action="report-show-file" onClick={() => void act("file")}>
+              <button type="button" class="tbn" data-action="report-show-file" title="Show the saved report file in Explorer" onClick={() => void act("file")}>
                 <I n="folder" s="s" />
                 Show in Explorer
               </button>
-              <button type="button" class="tbn" data-action="report-open-page" onClick={() => void act("page")}>
+              <button type="button" class="tbn" data-action="report-open-page" title="Open the Marketplace page where you send the saved report" onClick={() => void act("page")}>
                 <I n="globe" s="s" />
                 Open the report page
               </button>
               <span class="grow" />
-              <button type="button" class="pbn big" onClick={() => setReportOpen(false)}>
+              <button type="button" class="pbn big" title="Close this; the report stays saved" onClick={() => setReportOpen(false)}>
                 Done
               </button>
             </>

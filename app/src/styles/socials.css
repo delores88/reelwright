@@ -4,7 +4,8 @@
 .socials { flex: 1 1 0; display: flex; gap: var(--sp-2); min-width: 0; min-height: 0; padding-bottom: var(--sp-2); }
 .socials .dock { min-height: 0; overflow: hidden; }
 .socleft { width: 340px; }
-.socright { min-width: 0; }
+/* It takes the room left of the platform list, never its content's width: .dock alone is flex: none. */
+.socials .socright { flex: 1 1 0; min-width: 0; }
 .socright .dh .t { background: none; }
 
 .socl { display: flex; flex-direction: column; gap: 2px; padding: 0 var(--sp-2) var(--sp-2); flex: none; }

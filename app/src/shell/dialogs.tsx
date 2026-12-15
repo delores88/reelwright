@@ -222,6 +222,12 @@ const PRESETS: { name: string; d: string; set: Choices }[] = [
   { name: "Script and final cut only", d: "The default: stop twice", set: { script: "stop", storyboard: "skip", voice: "skip", music: "skip", cut: "stop" } },
   { name: "Just make it", d: "No stops, tell me at the end", set: { script: "skip", storyboard: "skip", voice: "skip", music: "skip", cut: "notify" } },
 ];
+/** What picking each choice does, for its tooltip. */
+const CHOICE_TIP: Record<Review, (step: string) => string> = {
+  stop: (s) => `The film waits at the ${s} step until you look at it and say go on`,
+  notify: (s) => `You hear when the ${s} step is ready; the film goes on without waiting`,
+  skip: (s) => `The ${s} step goes on by itself, with no stop and no note`,
+};
 
 function ReviewSettings() {
   const [choices, setChoices] = createStore<Choices>({ script: ui.reviewScript, ...ui.reviews });
@@ -260,7 +266,7 @@ function ReviewSettings() {
       <div class="seg3 lg" role="radiogroup" aria-label="Presets">
         <For each={PRESETS}>
           {(p, i) => (
-            <span classList={{ on: preset() === i() }} role="radio" aria-checked={preset() === i()} onClick={() => setChoices({ ...p.set })}>
+            <span classList={{ on: preset() === i() }} role="radio" aria-checked={preset() === i()} title={`Sets every step below at once: ${p.d.toLowerCase()}`} onClick={() => setChoices({ ...p.set })}>
               {p.name}
               <small>{p.d}</small>
             </span>
@@ -282,7 +288,7 @@ function ReviewSettings() {
             <div class="seg3" role="radiogroup" aria-label={`${st.name}: when it is ready`}>
               <For each={CHOICES}>
                 {([id, label]) => (
-                  <span role="radio" data-choice={id} aria-checked={choices[st.id] === id} classList={{ on: choices[st.id] === id }} onClick={() => setChoices(st.id, id)}>
+                  <span role="radio" data-choice={id} aria-checked={choices[st.id] === id} classList={{ on: choices[st.id] === id }} title={CHOICE_TIP[id](st.name.toLowerCase())} onClick={() => setChoices(st.id, id)}>
                     {label}
                   </span>
                 )}
@@ -307,7 +313,7 @@ function ReviewSettings() {
                 }
               >
                 <label class="chk live" data-second-opinion={second() ? "on" : "off"}>
-                  <span class="swt" classList={{ on: second() }} role="switch" aria-checked={second()} aria-label={`Second opinion from ${nameOf(other())}`} tabIndex={0} onClick={() => setSecond((v) => !v)} onKeyDown={(e) => (e.key === " " || e.key === "Enter") && (e.preventDefault(), setSecond((v) => !v))} />
+                  <span class="swt" classList={{ on: second() }} role="switch" aria-checked={second()} aria-label={`Second opinion from ${nameOf(other())}`} title={`Turn on or off: ${nameOf(other())} also checks each script, on your ${nameOf(other())} usage`} tabIndex={0} onClick={() => setSecond((v) => !v)} onKeyDown={(e) => (e.key === " " || e.key === "Enter") && (e.preventDefault(), setSecond((v) => !v))} />
                   <span>
                     Second opinion from {nameOf(other())}
                     <small>Uses your {nameOf(other())} subscription's usage on each script</small>
@@ -355,10 +361,10 @@ function NameDialog() {
       foot={
         <>
           <span class="grow" />
-          <button type="button" class="tbn big pl" onClick={() => setPrompt(null)}>
+          <button type="button" class="tbn big pl" title="Close this and change nothing (Esc)" onClick={() => setPrompt(null)}>
             Cancel
           </button>
-          <button type="button" class="pbn big" disabled={busy() || !value().trim()} onClick={() => void go()}>
+          <button type="button" class="pbn big" disabled={busy() || !value().trim()} title="Go ahead with what is typed above (Enter)" onClick={() => void go()}>
             {p.ok}
           </button>
         </>
@@ -434,12 +440,12 @@ function ConfirmDialog() {
             class="tbn big pl"
             data-confirm-keep
             disabled={busy() && (!c.stop || stopping())}
-            title={stoppable() ? c.stop!.note : undefined}
+            title={stoppable() ? c.stop!.note : "Close this and change nothing (Esc)"}
             onClick={() => (busy() ? stop() : keep())}
           >
             {stopping() ? "Stopping…" : stoppable() ? c.stop!.label : "Keep it"}
           </button>
-          <button type="button" class="pbn big" disabled={busy()} onClick={() => void go()}>
+          <button type="button" class="pbn big" disabled={busy()} title="Go ahead with what the words above describe" onClick={() => void go()}>
             <I n="trash" s="s" />
             {busy() ? (c.working ?? "Working…") : c.ok}
           </button>
@@ -512,7 +518,7 @@ function UpdatesSection() {
             <Show when={g().can_continue}>
               <div class="row">
                 <span class="grow" />
-                <button type="button" class="tbn" disabled={update.busy} onClick={() => void act("continue")}>
+                <button type="button" class="tbn" disabled={update.busy} title="Go on with the update even so" onClick={() => void act("continue")}>
                   Continue anyway
                 </button>
               </div>
@@ -528,7 +534,7 @@ function UpdatesSection() {
           </div>
           <span class="grow" />
           <Show when={expires()}>{(t) => <span class="faint">Expires at {t()}</span>}</Show>
-          <button type="button" class="tbn ol" onClick={() => void act("open")}>
+          <button type="button" class="tbn ol" title="Open the approval page in your browser, where you compare this code" onClick={() => void act("open")}>
             Open browser
           </button>
         </div>
@@ -555,12 +561,13 @@ function UpdatesSection() {
           </p>
           <div class="row">
             <span class="grow" />
-            <button type="button" class="tbn" onClick={() => setConfirming(false)}>
+            <button type="button" class="tbn" title="Keep using this version; you can install the update later" onClick={() => setConfirming(false)}>
               Not now
             </button>
             <button
               type="button"
               class="pbn"
+              title="Close Reelwright and run Windows setup for the new version"
               onClick={() => {
                 setConfirming(false);
                 void act("install");

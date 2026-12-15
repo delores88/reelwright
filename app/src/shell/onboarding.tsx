@@ -66,7 +66,7 @@ const PROGRAM = { claude: "Claude Code", codex: "Codex" } as const;
 /** "Sign in to Claude" (or Codex): runs the program's own sign-in, which opens the browser. */
 export function SignInButton(props: { id: "claude" | "codex"; class?: string; inChat?: boolean }) {
   return (
-    <button type="button" class={props.class ?? "tbn ol"} data-action={`signin-${props.id}`} disabled={signingIn(props.id)} onClick={() => void signIn(props.id, props.inChat)}>
+    <button type="button" class={props.class ?? "tbn ol"} data-action={`signin-${props.id}`} disabled={signingIn(props.id)} title={`Start ${PROGRAM[props.id]}'s own sign-in; your browser opens to finish it`} onClick={() => void signIn(props.id, props.inChat)}>
       <I n="user" s="s" />
       Sign in to {NAME[props.id]}
     </button>
@@ -130,7 +130,7 @@ export function SignInFlow(props: { id: "claude" | "codex" }) {
               <I n="spin" s="s" />
               <b>Starting {PROGRAM[props.id]}'s sign-in…</b>
               <span class="grow" />
-              <button type="button" class="tbn pl" data-action="signin-cancel" onClick={() => void cancelSignIn()}>
+              <button type="button" class="tbn pl" data-action="signin-cancel" title="Stop this sign-in; you can start it again" onClick={() => void cancelSignIn()}>
                 Cancel
               </button>
             </div>
@@ -152,7 +152,7 @@ export function SignInFlow(props: { id: "claude" | "codex" }) {
                   Open the page again
                 </button>
               </Show>
-              <button type="button" class="tbn pl" data-action="signin-cancel" onClick={() => void cancelSignIn()}>
+              <button type="button" class="tbn pl" data-action="signin-cancel" title="Stop this sign-in; you can start it again" onClick={() => void cancelSignIn()}>
                 Cancel
               </button>
             </div>
@@ -176,7 +176,7 @@ export function SignInFlow(props: { id: "claude" | "codex" }) {
                   disabled={v()?.phase === "checking"}
                   onInput={(e) => setCode(e.currentTarget.value)}
                 />
-                <button type="submit" class="tbn ol" data-action="signin-code" disabled={!code().trim() || v()?.phase === "checking"}>
+                <button type="submit" class="tbn ol" data-action="signin-code" title="Send the code you pasted to finish signing in" disabled={!code().trim() || v()?.phase === "checking"}>
                   {v()?.phase === "checking" ? "Checking…" : "Use code"}
                 </button>
               </form>
@@ -265,7 +265,7 @@ function Row(props: { id: "claude" | "codex"; lead?: boolean }) {
         </Show>
       </div>
       <Show when={install()}>
-        <button type="button" class={props.lead ? "pbn" : "tbn ol"} data-action={`install-${props.id}`} onClick={() => void open()}>
+        <button type="button" class={props.lead ? "pbn" : "tbn ol"} data-action={`install-${props.id}`} title={props.id === "claude" ? "Open the page to get Claude Code in your browser" : "Open Codex's page in your browser"} onClick={() => void open()}>
           <I n="globe" s="s" />
           {props.id === "claude" ? "Get Claude Code" : "Codex page"}
         </button>
