@@ -741,12 +741,12 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path().join("Library");
-        let mut problems: Vec<String> = Vec::new();
-        let mut refused = |what: &str, r: Result<()>, still: &Path| {
+        let problems: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
+        let refused = |what: &str, r: Result<()>, still: &Path| {
             if r.is_ok() {
-                problems.push(format!("DELETED: {what}"));
+                problems.borrow_mut().push(format!("DELETED: {what}"));
             } else if !still.exists() {
-                problems.push(format!("REFUSED BUT GONE: {what}"));
+                problems.borrow_mut().push(format!("REFUSED BUT GONE: {what}"));
             }
         };
         // A hidden file, a hidden+system file, an empty folder, a folder called project.json holding a
@@ -794,11 +794,11 @@ mod tests {
         if let Ok(link_id) = studio_library::windows_ops::folder_id(&link) {
             refused("a junction in the Library to an empty project outside it (the junction's identity)", library_recycle_empty_project(&root, "Linked", &link_id), &outside.join("project.json"));
             if !link.exists() {
-                problems.push("the junction itself was removed".into());
+                problems.borrow_mut().push("the junction itself was removed".into());
             }
         }
         if rename_project(&root, "Linked", &out_id, "Renamed through a link").is_ok() || fs::read_to_string(outside.join("project.json")).unwrap().contains("Renamed") {
-            problems.push("RENAME wrote project.json through a junction, outside the Library".into());
+            problems.borrow_mut().push("RENAME wrote project.json through a junction, outside the Library".into());
         }
         // A hidden project folder (.name) is not listed, so it is not deleted.
         fs::create_dir_all(root.join(".kept")).unwrap();
@@ -811,45 +811,46 @@ mod tests {
         fs::write(root.join("Alpha").join("project.json"), r#"{"name":"Alpha","color":"c4","archived":false,"client":"kept by hand"}"#).unwrap();
         for bad in ["", "   ", ".", "..", "Name.", "a\\b", "a/b", "a:b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "CON", "nul", "NUL.txt", "COM1", "LPT9", "tab\there", "line\nbreak"] {
             if let Ok(got) = rename_project(&root, &a.id, &a.selection_id, bad) {
-                problems.push(format!("RENAME accepted {bad:?} as {got:?}"));
+                problems.borrow_mut().push(format!("RENAME accepted {bad:?} as {got:?}"));
             }
         }
         let long = "n".repeat(200);
         if rename_project(&root, &a.id, &a.selection_id, &long).is_ok() {
-            problems.push("RENAME accepted a 200-character name".into());
+            problems.borrow_mut().push("RENAME accepted a 200-character name".into());
         }
         match rename_project(&root, &a.id, &a.selection_id, "Trailing spaces   ") {
             Ok(got) if got == "Trailing spaces" => {}
-            other => problems.push(format!("RENAME with trailing spaces: {other:?}")),
+            other => problems.borrow_mut().push(format!("RENAME with trailing spaces: {other:?}")),
         }
         let kept: Value = serde_json::from_slice(&fs::read(root.join("Alpha").join("project.json")).unwrap()).unwrap();
         if kept["color"] != "c4" || kept["client"] != "kept by hand" || kept["archived"] != false {
-            problems.push(format!("RENAME dropped what project.json held: {kept}"));
+            problems.borrow_mut().push(format!("RENAME dropped what project.json held: {kept}"));
         }
         // To a name another project shows, and to another project's folder name.
         if rename_project(&root, &a.id, &a.selection_id, "Beta").is_ok() {
             let shown = scan(&root).unwrap();
             let same = shown.projects.iter().filter(|p| p.name == "Beta").count();
-            problems.push(format!("RENAME to another project's name was accepted: {same} projects now show \"Beta\""));
+            problems.borrow_mut().push(format!("RENAME to another project's name was accepted: {same} projects now show \"Beta\""));
         }
         if rename_project(&root, &b.id, &b.selection_id, "beta ").is_ok() && scan(&root).unwrap().projects.iter().filter(|p| p.name.eq_ignore_ascii_case("beta")).count() > 1 {
-            problems.push("RENAME to another project's name in another case was accepted".into());
+            problems.borrow_mut().push("RENAME to another project's name in another case was accepted".into());
         }
         // A project.json the user is half-way through editing by hand.
         fs::write(root.join("Beta").join("project.json"), r#"{"name":"Beta","color":"c5", "#).unwrap();
         if rename_project(&root, &b.id, &b.selection_id, "Gamma").is_ok() {
             let now: Value = serde_json::from_slice(&fs::read(root.join("Beta").join("project.json")).unwrap()).unwrap();
             if now["color"] != "c5" {
-                problems.push(format!("RENAME over a project.json that does not parse replaced it whole: {now}"));
+                problems.borrow_mut().push(format!("RENAME over a project.json that does not parse replaced it whole: {now}"));
             }
         }
         // Folders the app holds nothing for must still be there.
         for keep in ["Holds a hidden file", "Holds a system file", "Holds an empty folder", "Json is a folder", "Anchor is a folder", "A film is being made", "Top film", "Linked", ".kept", "Alpha", "Beta"] {
             if !root.join(keep).exists() {
-                problems.push(format!("GONE: {keep}"));
+                problems.borrow_mut().push(format!("GONE: {keep}"));
             }
         }
         assert!(outside.join("project.json").is_file(), "the folder outside the Library was touched");
+        let problems = problems.into_inner();
         assert!(problems.is_empty(), "\nREVIEW PROBLEMS:\n  {}\n", problems.join("\n  "));
     }
 
