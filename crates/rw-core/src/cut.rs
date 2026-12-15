@@ -17,7 +17,7 @@
 //! The file is read and written as JSON (`serde_json::Value`), so keys this module doesn't know
 //! stay as they are. The Studio notices the write, keeps the edit before it for Undo, and the
 //! film's chat history records what changed.
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
