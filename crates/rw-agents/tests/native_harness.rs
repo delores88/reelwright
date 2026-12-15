@@ -126,7 +126,13 @@ fn codex() -> Result<()> {
     let list = next(&mut input)?;
     expect(&list, "model/list")?;
     emit(json!({"id":list["id"],"result":{"data":[{"id":"gpt-6.2-sol","model":"gpt-6.2-sol","displayName":"GPT-6.2-Sol","hidden":false,"isDefault":true}],"nextCursor":null}}))?;
-    let start = next(&mut input)?;
+    let mut start = next(&mut input)?;
+    // A new conversation with no model chosen: the chat first asks which model the user's own Codex
+    // settings name (0.9.2), so one the account can't use is said before a conversation is opened.
+    if start["method"] == "config/read" {
+        emit(json!({"id":start["id"],"result":{"config":{"model":"gpt-6.2-sol"},"origins":{}}}))?;
+        start = next(&mut input)?;
+    }
     let cwd = env::current_dir()?;
     if start["method"] == "thread/resume" {
         ensure!(start["params"]["threadId"] == ID);
