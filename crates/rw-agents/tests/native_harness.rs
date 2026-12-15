@@ -122,6 +122,10 @@ fn codex() -> Result<()> {
     expect(&account, "account/read")?;
     ensure!(account["params"]["refreshToken"] == false);
     emit(json!({"id":account["id"],"result":{"account":{"type":"chatgpt"}}}))?;
+    // The account's models (0.9.2: the chat checks the chosen one is among them).
+    let list = next(&mut input)?;
+    expect(&list, "model/list")?;
+    emit(json!({"id":list["id"],"result":{"data":[{"id":"gpt-6.2-sol","model":"gpt-6.2-sol","displayName":"GPT-6.2-Sol","hidden":false,"isDefault":true}],"nextCursor":null}}))?;
     let start = next(&mut input)?;
     let cwd = env::current_dir()?;
     if start["method"] == "thread/resume" {

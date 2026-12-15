@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
-    io::{self, BufRead, Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver},
     time::{Duration, Instant},
@@ -90,51 +90,98 @@ enum Input {
     Stop,
 }
 
+/// The most one message from the app may hold.
+const MOST_INPUT: usize = 128 * 1024;
+
+/// Messages from the app, one JSON object each. Each normally ends with a newline; one that is
+/// whole but has no newline after it yet (a caller that leaves the line open, as a script did on
+/// Dec 12) is taken as it is, rather than waited on for ever.
 fn input() -> Receiver<Result<Input>> {
     let (tx, rx) = mpsc::sync_channel(1);
-    std::thread::spawn(move || {
-        let mut stdin = io::stdin().lock();
-        loop {
-            let mut bytes = Vec::new();
-            let frame = (|| -> Result<Option<Input>> {
-                let size = (&mut stdin)
-                    .take(128 * 1024 + 1)
-                    .read_until(b'\n', &mut bytes)?;
-                if size == 0 {
-                    return Ok(None);
-                }
-                ensure!(size <= 128 * 1024, "The Director input exceeded 128 KiB.");
-                Ok(Some(
-                    serde_json::from_slice(&bytes).context("Invalid Director input.")?,
-                ))
-            })();
-            match frame {
-                Ok(None) => break,
-                Ok(Some(f)) => {
-                    if tx.send(Ok(f)).is_err() {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    let _ = tx.send(Err(e));
-                    break;
-                }
-            }
-        }
-    });
+    std::thread::spawn(move || frames(io::stdin().lock(), |f| tx.send(f).is_ok()));
     rx
 }
 
+fn frames(mut from: impl Read, mut deliver: impl FnMut(Result<Input>) -> bool) {
+    let parse = |bytes: &[u8]| -> Result<Input> { serde_json::from_slice(bytes).context("Invalid Director input.") };
+    let mut pending: Vec<u8> = Vec::new();
+    let mut block = [0u8; 16 * 1024];
+    loop {
+        while let Some(end) = pending.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = pending.drain(..=end).collect();
+            if line.len() > MOST_INPUT {
+                deliver(Err(anyhow::anyhow!("The Director input exceeded 128 KiB.")));
+                return;
+            }
+            if line.trim_ascii().is_empty() {
+                continue;
+            }
+            let frame = parse(&line);
+            let failed = frame.is_err();
+            if !deliver(frame) || failed {
+                return;
+            }
+        }
+        if !pending.trim_ascii().is_empty()
+            && let Ok(frame) = parse(&pending)
+        {
+            pending.clear();
+            if !deliver(Ok(frame)) {
+                return;
+            }
+            continue;
+        }
+        if pending.len() > MOST_INPUT {
+            deliver(Err(anyhow::anyhow!("The Director input exceeded 128 KiB.")));
+            return;
+        }
+        match from.read(&mut block) {
+            Ok(0) => {
+                if !pending.trim_ascii().is_empty() {
+                    deliver(parse(&pending));
+                }
+                return;
+            }
+            Ok(n) => pending.extend_from_slice(&block[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => (),
+            Err(e) => {
+                deliver(Err(e.into()));
+                return;
+            }
+        }
+    }
+}
+
+/// How long a chat waits for its message, and then for Codex to start, before saying so.
+/// RW_HARNESS_START_SECS shortens it for tests.
+fn start_limit(normal: u64) -> Duration {
+    let secs = std::env::var("RW_HARNESS_START_SECS").ok().and_then(|v| v.parse().ok()).filter(|s| *s > 0).unwrap_or(normal);
+    Duration::from_secs(secs)
+}
+/// Plain words for a wait: "30 seconds", "2 minutes".
+fn spoken(d: Duration) -> String {
+    match d.as_secs() {
+        1 => "1 second".into(),
+        s if s % 60 == 0 => format!("{} minute{}", s / 60, if s == 60 { "" } else { "s" }),
+        s => format!("{s} seconds"),
+    }
+}
+
 #[derive(Debug)]
-struct Refusal(&'static str, &'static str);
+struct Refusal(&'static str, std::borrow::Cow<'static, str>);
+impl Refusal {
+    fn says(code: &'static str, message: impl Into<std::borrow::Cow<'static, str>>) -> anyhow::Error {
+        Self(code, message.into()).into()
+    }
+}
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.1)
+        f.write_str(&self.1)
     }
 }
 impl std::error::Error for Refusal {}
 fn stopped() -> anyhow::Error {
-    Refusal("stopped", "The film session was stopped.").into()
+    Refusal::says("stopped", "The film session was stopped.")
 }
 
 pub fn failure(provider: Option<&str>, error: &anyhow::Error) -> Value {
@@ -142,7 +189,7 @@ pub fn failure(provider: Option<&str>, error: &anyhow::Error) -> Value {
         return limit.receipt(false);
     }
     let (code, message) = if let Some(r) = error.downcast_ref::<Refusal>() {
-        (r.0, r.1.to_owned())
+        (r.0, r.1.to_string())
     } else if error.is::<NeedsSignIn>() {
         (
             "needs_sign_in",
@@ -280,7 +327,7 @@ impl Turn {
             .line_checked(&mut || {
                 self.check()?;
                 if waited.elapsed() >= limit {
-                    return Err(Refusal("session_unresponsive", "The session stopped responding: nothing came back from the AI for a long time. Send your message again to carry on; finished files are kept.").into());
+                    return Err(Refusal::says("session_unresponsive", "The session stopped responding: nothing came back from the AI for a long time. Send your message again to carry on; finished files are kept."));
                 }
                 Ok(())
             })?
@@ -335,7 +382,7 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         _ => bail!("Choose Auto, Manual or Bypass."),
     };
     if manual && provider == "codex" {
-        return Err(Refusal("manual_approval_unavailable", "This Codex protocol can run trusted commands without an approval card. Choose Claude for Manual, or select Codex Auto.").into());
+        return Err(Refusal::says("manual_approval_unavailable", "This Codex protocol can run trusted commands without an approval card. Choose Claude for Manual, or select Codex Auto."));
     }
     let root = crate::disk::ProjectDir::root(
         Path::new(flags.get("--film").context("Choose a film folder.")?),
@@ -358,7 +405,7 @@ pub fn cli(args: &[OsString]) -> Result<()> {
     }
     // A setup chat drives the user's signed-in browser and stores keys: it always asks.
     if setup && bypass {
-        return Err(Refusal("bypass_unavailable", "Setup chats never run in Bypass: choose Auto, and the AI asks before commands.").into());
+        return Err(Refusal::says("bypass_unavailable", "Setup chats never run in Bypass: choose Auto, and the AI asks before commands."));
     }
     let channel = match flags.get("--setup-channel") {
         None => None,
@@ -383,7 +430,18 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         host: input(),
         sequence: 0,
     };
-    let prompt = match turn.host.recv().context("Send a film prompt.")?? {
+    // The app sends the message as soon as it starts this; a caller that never does is told so,
+    // rather than left waiting with nothing started (Dec 12).
+    let wait = start_limit(30);
+    let message = match turn.host.recv_timeout(wait) {
+        Ok(m) => m,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            let ai = if provider == "codex" { "Codex" } else { "Claude" };
+            return Err(Refusal::says("no_prompt", format!("No message to send arrived within {}, so {ai} wasn't started. Send your message again. (A message is one line of JSON, ending with a newline.)", spoken(wait))));
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => bail!("Send a film prompt."),
+    };
+    let prompt = match message? {
         Input::Prompt { text } if !text.trim().is_empty() => text,
         Input::Stop => return Err(stopped()),
         _ => bail!("Begin the film session with a written prompt."),

@@ -258,6 +258,20 @@ impl Session {
         params: Value,
         check: &mut dyn FnMut() -> Result<()>,
     ) -> Result<Value> {
+        match self.rpc_reply_checked(id, method, params, check)? {
+            Ok(result) => Ok(result),
+            Err(_) => anyhow::bail!("app-server rejected {method}"),
+        }
+    }
+    /// As `rpc_checked`, but a refusal from Codex (other than a limit or a sign-in) comes back as
+    /// its error object, for the caller to put in words.
+    fn rpc_reply_checked(
+        &self,
+        id: u32,
+        method: &str,
+        params: Value,
+        check: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<std::result::Result<Value, Value>> {
         self.message_checked(json!({"id":id,"method":method,"params":params}), check)?;
         loop {
             let event: Value = serde_json::from_slice(
@@ -273,12 +287,13 @@ impl Session {
             if event["id"] == id {
                 if let Some(error) = event.get("error") {
                     codex_error(error)?;
-                    anyhow::bail!("app-server rejected {method}");
+                    return Ok(Err(error.clone()));
                 }
                 return event
                     .get("result")
                     .cloned()
-                    .context("missing app-server response");
+                    .context("missing app-server response")
+                    .map(Ok);
             }
         }
     }
