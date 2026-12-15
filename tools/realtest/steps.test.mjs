@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
-import { aiSetsEachClipOff, readFilmJson, skips } from "./steps.mjs";
+import { aiSetsEachClipOff, EXPORT_ENDED, exportedVideo, readFilmJson, skips } from "./steps.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 /** A run's step names in order, as its source gives them (a template keeps its ${...} as written). */
@@ -115,4 +115,28 @@ test('turning "AI sets each clip" off waits for film.json: a reader that throws 
   const said = await aiSetsEachClipOff(fakePage(), async () => {}, reader);
   assert.match(said, /ai_sets_new_clips false/);
   assert.equal(reads, 3);
+});
+
+// 0.9.2 changed the Edit dock's note from "Rendered to out/x.mp4." to "Exported to out/x.mp4." with
+// Play and Show in folder beside it, and realtest070 and realtest080 kept waiting for the old word
+// (half an hour, then "the render did not finish"). The wording is in steps.mjs alone now;
+// app/tests/exports.e2e.mjs reads the note the app really shows with it.
+test("Export video's note is read from steps.mjs alone: with the buttons' words after it, a failure ends the wait, no run keeps a wording of its own", () => {
+  const ended = new RegExp(EXPORT_ENDED, "i");
+  // As the runs read it: the whole note's text, the buttons' words run on after the sentence.
+  const said = "Exported to out/timeline-1.mp4.PlayShow in folder";
+  assert.ok(ended.test(said));
+  assert.equal(exportedVideo(said), "out/timeline-1.mp4");
+  assert.equal(exportedVideo("Exported to out/realtest-080 edit.mp4."), "out/realtest-080 edit.mp4");
+  // A render that failed ends the wait too, and names no file.
+  assert.ok(ended.test("The edit could not be rendered."));
+  assert.equal(exportedVideo("The edit could not be rendered."), null);
+  // Still rendering: the wait goes on.
+  assert.ok(!ended.test("Rendering the edit · 40%"));
+  for (const file of ["realtest070.mjs", "realtest080.mjs"]) {
+    const src = fs.readFileSync(path.join(here, file), "utf8");
+    assert.ok(!/Rendered to/.test(src), `${file} still waits for "Rendered to", which the app no longer says`);
+    assert.ok(/EXPORT_ENDED/.test(src) && /exportedVideo\(/.test(src), `${file} doesn't read Export video's note with steps.mjs`);
+    assert.ok(!/to \(\.\+\?\\.mp4\)/.test(src), `${file} has its own pattern for the exported video's path`);
+  }
 });

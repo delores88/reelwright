@@ -58,7 +58,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkClipStartsAt, checkExportLinks, checkFrameCount, checkPeakMemory, checkUprightPortrait, gb, makePhoneClip, videoFps, watchMemory } from "./checks.mjs";
-import { aiSetsEachClipOff, readFilmJson, skips } from "./steps.mjs";
+import { aiSetsEachClipOff, EXPORT_ENDED, exportedVideo, readFilmJson, skips } from "./steps.mjs";
 
 /* ------------------------------------------------------------ arguments */
 
@@ -904,13 +904,13 @@ await step(`a ${LONG.clips}-clip edit written by the chat renders at 1080p with 
     await page.locator(".dlg [data-export-form]").waitFor({ timeout: 10000 });
     await page.locator('.dlg [data-format="h264"]').click();
     await page.locator(".dlg [data-export-start]").click();
-    await page.waitForFunction(() => /Rendered to .+\.|could not/i.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: 1800000, polling: 500 });
+    await page.waitForFunction((ended) => new RegExp(ended, "i").test(document.querySelector(".ednote")?.textContent ?? ""), EXPORT_ENDED, { timeout: 1800000, polling: 500 });
     seconds = (Date.now() - r0) / 1000;
     said = await note();
   } finally {
     mem = await watch.stop();
   }
-  const rel = said.match(/Rendered to (.+?\.mp4)\./)?.[1];
+  const rel = exportedVideo(said);
   assert(rel, `the render did not finish: ${said}`);
   const out = path.join(filmPath, rel);
   const top = Object.entries(mem.by).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([pid, b]) => `${pid} ${gb(b)}`).join(", ");
