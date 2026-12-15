@@ -14,18 +14,14 @@ fn catalog(provider: &str, source: &str, stale: bool, models: Vec<Value>) -> Val
 }
 
 fn fallback(provider: &str) -> Value {
-    let (id, name) = match provider {
-        "claude" => ("default", "Claude Code default"),
-        _ => ("gpt-6.2-sol", "GPT-6.2-Sol"),
+    // Older signed-in CLIs can lack a picker endpoint. Never invent level support, and never name a
+    // model the CLI didn't: Claude Code's own "default" alias, and no Codex model (Auto leaves the
+    // choice to Codex's own default).
+    let models = match provider {
+        "claude" => vec![json!({"id":"default","display_name":"Claude Code default","effort_levels":[],"effort_levels_known":false})],
+        _ => vec![],
     };
-    // Older signed-in CLIs can lack a picker endpoint. Never invent level support.
-    catalog(
-        provider,
-        "fallback",
-        true,
-        vec![json!({"id":id,"display_name":name,
-        "effort_levels":[],"effort_levels_known":false})],
-    )
+    catalog(provider, "fallback", true, models)
 }
 
 fn model(provider: &str, row: &Value) -> Result<Value> {
@@ -164,8 +160,18 @@ pub fn list_models(provider: &str, executable: &Path) -> Result<Value> {
                 r#"web_search="disabled""#,
             ]
             .map(OsString::from);
-            let session = Session::spawn(executable, &args, dir.path(), end)?;
-            session.rpc(1,"initialize",json!({"clientInfo":{"name":"reelwright","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}}))?;
+            let init = json!({"clientInfo":{"name":"reelwright","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}});
+            let mut session = Session::spawn(executable, &args, dir.path(), end)?;
+            if let Err(e) = session.rpc(1, "initialize", init.clone()) {
+                // Codex 0.153 has no `--no-daemon` (its app-server never uses the shared daemon unless
+                // asked): it refuses the option (exit code 2), and the model menu had no Codex models.
+                // Started again without it.
+                if session.exited() != Some(2) {
+                    return Err(e);
+                }
+                session = Session::spawn(executable, &args[1..], dir.path(), end)?;
+                session.rpc(1, "initialize", init)?;
+            }
             session.message(json!({"method":"initialized"}))?;
             check_codex(&session)?;
             let mut cursor = Value::Null;

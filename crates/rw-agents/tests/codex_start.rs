@@ -75,6 +75,8 @@ fn codex() -> Result<()> {
                         model("gpt-6.2-astra", "GPT-6.2-Astra", false),
                         model("gpt-6.2-sol", "GPT-6.2-Sol", true),
                         model("gpt-6-astra", "GPT-6-Astra", false),
+                        // A model no Reelwright has heard of: the model menu shows it all the same.
+                        model("gpt-7-nova", "GPT-7-Nova", false),
                     ]
                 };
                 emit(json!({"id":id,"result":{"data":data,"nextCursor":null}}))?
@@ -192,8 +194,14 @@ fn prompt(text: &str) -> Vec<u8> {
 }
 
 fn main() -> Result<()> {
-    if env::args().nth(1).as_deref() == Some("app-server") {
-        return codex();
+    match env::args().nth(1).as_deref() {
+        Some("app-server") => return codex(),
+        // As Codex 0.153 does: it has no --no-daemon option.
+        Some("--no-daemon") => {
+            eprintln!("error: unexpected argument '--no-daemon' found");
+            std::process::exit(2);
+        }
+        _ => (),
     }
     let tmp = tempfile::tempdir()?;
     let film = tmp.path();
@@ -311,6 +319,23 @@ fn main() -> Result<()> {
         "input that isn't a message is refused, not waited on",
         &run,
         !run.hung && run.last()["event"] == "error" && run.codex.is_empty(),
+    );
+
+    // The model menu's list (`rw-agents models`, what the app reads): Codex's own list, read live, with a
+    // model no Reelwright knows, its name and its effort levels, from a Codex with no --no-daemon (0.153).
+    let out = Command::new(env!("CARGO_BIN_EXE_rw-agents"))
+        .args(["models", "--provider", "codex"])
+        .env("RW_CODEX_EXE", env::current_exe()?)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    let list: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+    let nova = list["models"].as_array().into_iter().flatten().find(|m| m["id"] == "gpt-7-nova");
+    let run = Run { events: vec![list.clone()], hung: false, took: Duration::ZERO, codex: vec![] };
+    check(
+        "the model menu lists Codex's models live, a new one included, from a Codex with no --no-daemon",
+        &run,
+        list["source"] == "codex.app-server.model/list" && nova.is_some_and(|m| m["display_name"] == "GPT-7-Nova" && m["effort_levels"] == json!(["low"])),
     );
 
     println!("{} failed", failed.len());

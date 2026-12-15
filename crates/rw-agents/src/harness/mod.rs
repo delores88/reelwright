@@ -223,6 +223,24 @@ struct Turn {
     sequence: u32,
 }
 
+/// Claude refusing the model itself, in plain words (`model_unavailable`, `model_at_capacity`), from
+/// what Claude Code says ("There's an issue with the selected model (x). It may not exist or you may
+/// not have access to it.", "API Error: 529 ... Overloaded"). None for anything else. `model` is the
+/// model chosen for the chat (None: Claude Code's own default). The film chat marks the model
+/// unavailable for the session; Auto, Claude Code's own default, is offered.
+pub fn claude_model_refusal(said: &str, model: Option<&str>) -> Option<(&'static str, String)> {
+    let low = said.to_lowercase();
+    let name = model.map_or_else(|| "its default model".to_owned(), str::to_owned);
+    if low.contains("overloaded") || low.contains("at capacity") || low.contains(" 529") {
+        return Some(("model_at_capacity", format!("Claude says {name} is overloaded right now, so this reply stopped. Choose another model in the model menu, or Auto (Claude Code's own default), and send your message again; files it already finished are kept.")));
+    }
+    let refused = ["issue with the selected model", "may not exist", "not have access", "not available", "not supported", "not found", "invalid model"];
+    if low.contains("model") && refused.iter().any(|r| low.contains(r)) {
+        return Some(("model_unavailable", format!("Claude Code can't use {name} on your account right now, so this reply stopped. Choose another model in the model menu, or Auto (Claude Code's own default), and send your message again.")));
+    }
+    None
+}
+
 /// The setup tools a setup chat's MCP server offers (rw-agent-mcp --setup-channel).
 pub const SETUP_TOOLS: [&str; 10] = [
     "kb_index",
@@ -458,6 +476,19 @@ pub fn cli(args: &[OsString]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Claude Code's own words when it refuses the model, put plainly; anything else is left alone.
+    #[test]
+    fn claude_refusing_its_model_is_said_plainly() {
+        let gone = claude_model_refusal("There's an issue with the selected model (claude-zephyr-6). It may not exist or you may not have access to it. Run /model to pick a different model.", Some("claude-zephyr-6")).unwrap();
+        assert_eq!(gone.0, "model_unavailable");
+        assert!(gone.1.contains("claude-zephyr-6") && gone.1.contains("Auto"), "{}", gone.1);
+        let busy = claude_model_refusal("API Error: Repeated 529 Overloaded errors", None).unwrap();
+        assert_eq!(busy.0, "model_at_capacity");
+        assert!(busy.1.contains("its default model"), "{}", busy.1);
+        assert!(claude_model_refusal("API Error: 500 internal server error", Some("opus")).is_none());
+        assert!(claude_model_refusal("The file was not found.", Some("opus")).is_none());
+    }
 
     /// A film chat finds this version's reference in the film, and the GUIDE sends it there, not
     /// to a web page; a reference from another version is written over, the same one is left.

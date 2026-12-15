@@ -297,6 +297,17 @@ impl Session {
             }
         }
     }
+    /// The provider's exit code once it has exited (waiting up to 2 seconds for it), else None.
+    pub(crate) fn exited(&mut self) -> Option<i32> {
+        let until = Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(code)) => return Some(code),
+                Ok(None) if Instant::now() < until => thread::sleep(std::time::Duration::from_millis(50)),
+                _ => return None,
+            }
+        }
+    }
     pub(crate) fn rpc(&self, id: u32, method: &str, params: Value) -> Result<Value> {
         self.rpc_checked(id, method, params, &mut || Ok(()))
     }

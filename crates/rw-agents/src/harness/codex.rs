@@ -359,23 +359,19 @@ fn start_failure(s: &mut Session, e: anyhow::Error) -> anyhow::Error {
     if e.downcast_ref::<Refusal>().is_some() || e.is::<NeedsSignIn>() || e.is::<ProviderLimit>() {
         return e;
     }
-    let until = Instant::now() + Duration::from_secs(2);
-    loop {
-        match s.child.try_wait() {
-            Ok(Some(code)) => {
-                if let Some(state) = s.stderr_auth.lock().ok().and_then(|v| *v) {
-                    return NeedsSignIn { provider: "codex".into(), state }.into();
-                }
-                let hint = if code == 2 {
-                    "This Codex didn't accept how Reelwright starts it: it may be older or newer than this Reelwright works with."
-                } else {
-                    "Send your message again; if this happens again, check that Codex opens and is signed in on this computer."
-                };
-                return Refusal::says("codex_exited", format!("Codex closed as it started (exit code {code}), so nothing was sent. {hint}"));
+    match s.exited() {
+        Some(code) => {
+            if let Some(state) = s.stderr_auth.lock().ok().and_then(|v| *v) {
+                return NeedsSignIn { provider: "codex".into(), state }.into();
             }
-            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
-            _ => return e,
+            let hint = if code == 2 {
+                "This Codex didn't accept how Reelwright starts it: it may be older or newer than this Reelwright works with."
+            } else {
+                "Send your message again; if this happens again, check that Codex opens and is signed in on this computer."
+            };
+            Refusal::says("codex_exited", format!("Codex closed as it started (exit code {code}), so nothing was sent. {hint}"))
         }
+        None => e,
     }
 }
 

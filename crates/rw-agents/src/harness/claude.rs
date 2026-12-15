@@ -164,6 +164,10 @@ pub(super) fn run(turn: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
                     if let Some(limit) = limit {
                         return Err(limit.into());
                     }
+                    let said = [e["result"].as_str().unwrap_or(""), last_text.as_deref().unwrap_or("")].join(" ");
+                    if let Some((code, words)) = claude_model_refusal(&said, turn.model.as_deref()) {
+                        return Err(Refusal::says(code, words));
+                    }
                     bail!("Claude ended this reply before finishing it. Send your message again to carry on; files it already finished are kept.");
                 }
                 let id = id.context(UNREADABLE)?;

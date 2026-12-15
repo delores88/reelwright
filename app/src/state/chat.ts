@@ -148,13 +148,66 @@ const chip = (f: { name: string; bytes: number; kind?: Attachment["kind"]; lengt
   return { icon: KIND_ICON[kind], name: f.name, meta: `${KIND_WORD[kind]} · ${f.length ? f.length + " · " : ""}${sizeText(f.bytes)}` };
 };
 
-export async function loadProviders() {
-  try {
-    const list = await studio.providers();
-    setProviders(list);
-  } catch {
-    setProviders([]);
-  }
+/** When the providers' model lists were last read (each provider's own list: Codex's model/list, Claude Code's). */
+let providersAt = 0;
+let reading: Promise<void> | null = null;
+/**
+ * How long a read of the model lists stays fresh. The model menu reads them again when it opens after
+ * this, so a model the provider adds (a new Codex model) shows up without a new Reelwright. The preview
+ * takes ?modelsttl= (milliseconds) for its checks.
+ */
+const MODELS_TTL_MS = (() => {
+  const t = isPreview() ? new URLSearchParams(location.search).get("modelsttl") : null;
+  return t != null && Number.isFinite(Number(t)) ? Number(t) : 2 * 60_000;
+})();
+export function loadProviders(): Promise<void> {
+  reading ??= (async () => {
+    try {
+      const list = await studio.providers();
+      setProviders(list);
+      providersAt = Date.now();
+    } catch {
+      // A failed read keeps the lists already shown (none before the first read).
+      if (!providersAt) setProviders([]);
+    } finally {
+      reading = null;
+    }
+  })();
+  return reading;
+}
+/** Read the model lists again when the last read is older than MODELS_TTL_MS (the model menu opening). */
+export function refreshProviders(): Promise<void> {
+  if (reading || Date.now() - providersAt < MODELS_TTL_MS) return reading ?? Promise.resolve();
+  return loadProviders();
+}
+
+/**
+ * Models the provider refused this session ("model_at_capacity", "model_unavailable" from the film
+ * chat): they stay in the menu, marked unavailable right now, and Auto passes them over. A model at
+ * capacity is marked for 30 minutes; one the account can't use, until Reelwright closes. A reply that
+ * the model finishes clears its mark.
+ */
+const [refusals, setRefusals] = createSignal<Record<string, { code: string; at: number }>>({});
+const CAPACITY_MS = 30 * 60_000;
+export function refusedNow(provider: string, model: string): boolean {
+  const r = refusals()[`${provider}:${model}`];
+  return !!r && (r.code !== "model_at_capacity" || Date.now() - r.at < CAPACITY_MS);
+}
+export function noteModelOutcome(provider: string, model: string | null, status: string | undefined) {
+  if (!model) return;
+  const key = `${provider}:${model}`;
+  if (status === "model_at_capacity" || status === "model_unavailable") setRefusals((r) => ({ ...r, [key]: { code: status, at: Date.now() } }));
+  else if ((status === "done" || status === "completed") && refusals()[key]) setRefusals(({ [key]: _gone, ...rest }) => rest);
+}
+/**
+ * Auto's model for a film chat: for Codex, the newest model the account lists (Codex lists its models
+ * newest first) that it hasn't refused this session; null leaves the choice to the provider's own
+ * default (Claude Code's, which it keeps current itself). Never used over a model the user chose.
+ */
+export function autoModel(provider: "codex" | "claude"): Model | null {
+  if (provider !== "codex") return null;
+  const models = providers().find((p) => p.id === provider && p.signed_in)?.models ?? [];
+  return models.find((m) => !refusedNow(provider, m.id)) ?? null;
 }
 
 /** The chosen model, or null for Auto. */
@@ -165,13 +218,15 @@ export function chosenModel(): { provider: Provider; model: Model } | null {
   const lock = chatProvider(film.path ?? "none");
   if (lock && pid !== lock) return null;
   const provider = providers().find((p) => p.id === pid);
-  const model = provider?.models.find((m) => m.id === mid);
+  // A chosen model the provider's list no longer names (read again since) stays the choice, by its id:
+  // never swapped for Auto's without a word. The provider says plainly if it can't use it.
+  const model = provider?.models.find((m) => m.id === mid) ?? (provider?.signed_in && mid ? { id: mid, label: mid, description: null, efforts: [], default_effort: null } : undefined);
   return provider && model ? { provider, model } : null;
 }
 export function chooseModel(key: string) {
   setChat("model", key);
   const chosen = chosenModel();
-  if (chosen) {
+  if (chosen?.model.efforts.length) {
     const levels = chosen.model.efforts.map((e) => e.id);
     if (!levels.includes(chat.effort)) setChat("effort", chosen.model.default_effort && levels.includes(chosen.model.default_effort) ? chosen.model.default_effort : levels[Math.min(2, levels.length - 1)]);
   }
@@ -1010,6 +1065,11 @@ if (inTauri() || isPreview())
  * The turn it returns, or null when the engine refused it (nothing ran). Stop and Auto or Manual follow
  * this turn while it runs; when it ends, only its own hold on them is let go.
  */
+/** The running line's words for a film chat's message sent with Auto: the model Auto picked. */
+function autoLabel(key: string, m: SentMessage, via: "claude" | "codex"): string {
+  const auto = !m.model && isHarness(key) && !m.draft ? autoModel(via) : null;
+  return auto ? ` · ${auto.label} (Auto)` : "";
+}
 async function runTurn(key: string, m: SentMessage, via: "claude" | "codex", label: string, onAdmitted?: () => void): Promise<DirectorTurn | null> {
   const rid = newId();
   if (onAdmitted) admitted.set(rid, onAdmitted);
@@ -1018,7 +1078,7 @@ async function runTurn(key: string, m: SentMessage, via: "claude" | "codex", lab
       c.threads[key] = [
         ...(c.threads[key] ?? []),
         { kind: "user", text: stripPreamble(m.text), rid, files: m.files },
-        { kind: "acts", acts: [{ text: `**${via === "codex" ? "Codex" : "Claude"} is answering**${label}`, run: true }], rid },
+        { kind: "acts", acts: [{ text: `**${via === "codex" ? "Codex" : "Claude"} is answering**${label || autoLabel(key, m, via)}`, run: true }], rid },
       ];
       c.working = true;
       c.request = { film: key, rid, mode: ui.mode };
@@ -1031,7 +1091,11 @@ async function runTurn(key: string, m: SentMessage, via: "claude" | "codex", lab
       // Every film chat bypasses permissions (the owner, 0.4.3: "All chats should be set to bypass permissions"),
       // as Claude Code and Codex allow: the session never stops to ask before a command.
       const cid = currentChat(key);
-      const h = await studio.harnessSend(key, rid, cid, via, m.text, m.model, m.model ? m.effort : null, m.behavior, m.attach, "bypass");
+      // Auto (no model chosen): the newest model the account can use, named on the running line; a model
+      // the user chose is sent as chosen.
+      const model = m.model ?? autoModel(via)?.id ?? null;
+      const h = await studio.harnessSend(key, rid, cid, via, m.text, model, m.model ? m.effort : null, m.behavior, m.attach, "bypass");
+      noteModelOutcome(via, model, h.status);
       try {
         localStorage.setItem(`rw.harness.${key}`, "1");
       } catch {
