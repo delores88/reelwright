@@ -269,3 +269,241 @@ fn without_punctuation_the_sound_says_where_sentences_end() {
     let punctuated = words_from_json(&whisper_words());
     assert_eq!(sentences_heard(&punctuated, Some(&e)).len(), 3);
 }
+
+/* ------------------------------------------------------------ r1: the review's hard cases */
+
+/// A recording for the hard cases: voiced words (loud), breaths (noise well over the room, as
+/// loud as soft speech) and room tone, each where the case puts it.
+fn talk(words: &[(&str, f64, f64)], breaths: &[(f64, f64)]) -> Vec<f32> {
+    let n = (8.0 * RATE as f64) as usize;
+    let mut seed: u32 = 777;
+    (0..n)
+        .map(|i| {
+            let t = i as f64 / RATE as f64;
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let r = (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5;
+            let mut v = r * 0.002;
+            if words.iter().any(|(_, s, e)| t >= *s && t < *e) {
+                let w = std::f64::consts::TAU * 180.0 * t;
+                v += (0.3 * (w.sin() + 0.5 * (2.0 * w).sin() + 0.25 * (3.0 * w).sin())) as f32;
+            }
+            if breaths.iter().any(|(s, e)| t >= *s && t < *e) {
+                v += r * 0.02;
+            }
+            v
+        })
+        .collect()
+}
+
+/// "Alpha beta gamma." then `gap` seconds, "So then delta." (a 100 ms pause after the short
+/// first word), then "Echo foxtrot.".
+fn three(gap: f64) -> Vec<(&'static str, f64, f64)> {
+    let b = 2.50 + gap;
+    vec![
+        ("Alpha", 1.00, 1.45),
+        ("beta", 1.49, 1.95),
+        ("gamma.", 2.05, 2.50),
+        ("So", b, b + 0.15),
+        ("then", b + 0.25, b + 0.60),
+        ("delta.", b + 0.64, b + 1.20),
+        ("Echo", b + 2.00, b + 2.50),
+        ("foxtrot.", b + 2.54, b + 3.20),
+    ]
+}
+
+/// A film with that recording, a transcript whose every time is `late` seconds late, and an
+/// empty edit at `fps`.
+fn film_of(words: &[(&str, f64, f64)], breaths: &[(f64, f64)], late: f64, fps: f64) -> (tempfile::TempDir, Film) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("assets")).unwrap();
+    std::fs::create_dir_all(dir.path().join("edit")).unwrap();
+    let spec = hound::WavSpec { channels: 1, sample_rate: RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let mut w = hound::WavWriter::create(dir.path().join("assets/talk.wav"), spec).unwrap();
+    for s in talk(words, breaths) {
+        w.write_sample((s.clamp(-1.0, 1.0) * 32767.0) as i16).unwrap();
+    }
+    w.finalize().unwrap();
+    let list: Vec<Value> = words.iter().map(|(w, s, e)| json!({"word": w, "start": s + late, "end": e + late})).collect();
+    std::fs::write(dir.path().join("words.json"), Value::Array(list).to_string()).unwrap();
+    std::fs::write(dir.path().join("edit/timeline.json"), json!({"version": 1, "fps": fps, "width": 1920, "height": 1080, "sample_rate": 48000, "tracks": [], "markers": []}).to_string()).unwrap();
+    let f = Film::open(dir.path(), None).unwrap();
+    (dir, f)
+}
+
+fn cut_of(f: &mut Film, keep: &[&str], replace: bool) -> Result<Value> {
+    let keep: Vec<String> = keep.iter().map(|s| s.to_string()).collect();
+    cut(f, &CutPlan { source: "assets/talk.wav", keep: &keep, words: Some(Path::new("words.json")), video_track: "V1", audio_track: "A1", crossfade_frames: 3, replace, dry_run: false })
+}
+
+/// Each picture clip's (in, out) in the source.
+fn kept(f: &Film) -> Vec<(f64, f64)> {
+    let e = f.edit().unwrap().unwrap();
+    e["tracks"].as_array().unwrap().iter().find(|t| t["id"] == "V1").unwrap()["items"].as_array().unwrap().iter().map(|c| (c["in"].as_f64().unwrap(), c["out"].as_f64().unwrap())).collect()
+}
+
+fn texts(v: &Value) -> String {
+    v.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(" | ")
+}
+
+/// The review's first blocker: a breath in the pause before "So" (2.80-3.05, the word at 3.10),
+/// the transcript's times exact. The nearest pause is the one after "So"; the passage must
+/// still start before "So", and the answer's text must be what the clip holds.
+#[test]
+fn a_breath_before_a_passage_does_not_cost_its_first_word() {
+    let words = three(0.60);
+    let (_d, mut f) = film_of(&words, &[(2.80, 3.05)], 0.0, 24.0);
+    let r = cut_of(&mut f, &["s1", "s2", "s3"], true).unwrap();
+    let clips = kept(&f);
+    let (so, delta) = (words[3], words[5]);
+    assert!(clips[1].0 <= so.1 && clips[1].0 > words[2].2, "\"So then delta.\" starts at {} s: \"So\" is at {}-{} s\n{r:#}", clips[1].0, so.1, so.2);
+    assert!(clips[1].1 >= delta.2 && clips[1].1 < words[6].1, "\"So then delta.\" ends at {} s", clips[1].1);
+    assert_eq!(r["clean"], true, "{r:#}");
+    assert_eq!(joins(&mut f).unwrap()["clean"], true);
+}
+
+/// The same loss with no breath: a transcript 200 or 300 ms late puts the asked start in or
+/// past the short first word, nearer the pause after it than the pause before it.
+#[test]
+fn a_late_transcript_does_not_cost_a_passage_its_first_word() {
+    let words = three(0.60);
+    for late in [0.0, 0.2, 0.3, -0.2, -0.3] {
+        let (_d, mut f) = film_of(&words, &[], late, 24.0);
+        let r = cut_of(&mut f, &["s2", "s3"], true).unwrap();
+        let clips = kept(&f);
+        assert!(clips[0].0 <= words[3].1 && clips[0].0 > words[2].2, "transcript {late} s late: \"So then delta.\" starts at {} s, \"So\" is at {} s\n{r:#}", clips[0].0, words[3].1);
+        assert!(clips[0].1 >= words[5].2 && clips[0].1 < words[6].1, "transcript {late} s late: it ends at {} s", clips[0].1);
+        assert!(clips[1].0 <= words[6].1 && clips[1].0 > words[5].2 && clips[1].1 >= words[7].2, "transcript {late} s late: \"Echo foxtrot.\" is {:?}", clips[1]);
+        assert_eq!(r["clean"], true, "transcript {late} s late: {r:#}");
+    }
+}
+
+/// A pause of 70-100 ms between sentences is shorter than the room a cut likes (120 ms) and
+/// near a frame's length: the cut stays inside the pause, in neither word.
+#[test]
+fn a_short_pause_holds_the_cut_between_the_two_words() {
+    for gap in [0.07, 0.10, 0.14] {
+        for fps in [24.0, 30.0] {
+            let words = three(gap);
+            let (gamma_end, so_start) = (words[2].2, words[3].1);
+            let (_d, mut f) = film_of(&words, &[], 0.0, fps);
+            let r = cut_of(&mut f, &["s1", "s3"], true).unwrap();
+            let out = kept(&f)[0].1;
+            assert!(out >= gamma_end - 1e-6 && out <= so_start + 1e-6, "pause of {gap} s at {fps} fps: \"gamma.\" ends at {gamma_end}, the clip at {out}, \"So\" starts at {so_start}\n{r:#}");
+            assert_eq!(r["clean"], true, "pause of {gap} s at {fps} fps: {r:#}");
+            let (_d, mut f) = film_of(&words, &[], 0.0, fps);
+            let r = cut_of(&mut f, &["s2"], true).unwrap();
+            let start = kept(&f)[0].0;
+            assert!(start >= gamma_end - 1e-6 && start <= so_start + 1e-6, "pause of {gap} s at {fps} fps: the clip starts at {start}\n{r:#}");
+            assert_eq!(r["clean"], true, "pause of {gap} s at {fps} fps: {r:#}");
+        }
+    }
+}
+
+/// No pause at all between two sentences, only a 40 ms dip: the passage must not carry the next
+/// sentence's first word, and the answer says the cut is tight instead of "all clean" alone.
+#[test]
+fn a_dip_between_sentences_is_cut_in_the_dip_and_said() {
+    let words = three(0.04);
+    let (_d, mut f) = film_of(&words, &[], 0.0, 24.0);
+    let r = cut_of(&mut f, &["s1", "s3"], true).unwrap();
+    let out = kept(&f)[0].1;
+    assert!(out >= words[2].2 - 0.021 && out <= words[3].1 + 0.021, "the clip ends at {out}: \"gamma.\" ends at {}, \"So\" runs {}-{}\n{r:#}", words[2].2, words[3].1, words[3].2);
+    assert!(texts(&r["warnings"]).contains("only a dip"), "{r:#}");
+    assert!(r["summary"].as_str().unwrap().contains("warning"), "{r:#}");
+}
+
+/// A clip's own start and end are checked where no other clip meets them: one clip alone that
+/// ends inside a word is not "No joins ... clean". Music (no picture linked) is not speech.
+#[test]
+fn a_clip_alone_that_ends_inside_a_word_is_caught() {
+    let words = three(0.60);
+    let (dir, mut f) = film_of(&words, &[], 0.0, 24.0);
+    // 3.0-3.5 s: starts in the pause, ends inside "then" (3.35-3.70).
+    let clip = |id: &str, link: Value, a: f64, b: f64, at: f64| json!({"id": id, "kind": "clip", "source": "assets/talk.wav", "in": a, "out": b, "at": at, "link": link, "effects": {}});
+    let edit = |items: Vec<Value>| json!({"version": 1, "fps": 24, "tracks": [{"id": "A1", "kind": "audio", "items": items}]});
+    std::fs::write(dir.path().join("edit/timeline.json"), edit(vec![clip("a1", json!("v1"), 3.0, 3.5, 0.0)]).to_string()).unwrap();
+    let j = joins(&mut f).unwrap();
+    assert_eq!(j["clean"], false, "{j:#}");
+    assert_eq!(j["ends"][0]["clip"], "a1");
+    assert_eq!(j["ends"][0]["end"], "end");
+    assert!(texts(&j["ends"][0]["problems"]).contains("ends inside a word"), "{j:#}");
+    assert!(!j["summary"].as_str().unwrap().contains("No joins"), "{j:#}");
+    // The first clip's start, and a clip before a gap.
+    std::fs::write(dir.path().join("edit/timeline.json"), edit(vec![clip("a1", json!("v1"), 1.2, 2.3, 0.0), clip("a2", json!("v2"), 5.0, 6.42, 5.0)]).to_string()).unwrap();
+    let j = joins(&mut f).unwrap();
+    let said: Vec<String> = j["ends"].as_array().unwrap().iter().map(|e| format!("{} {}", e["clip"].as_str().unwrap(), e["end"].as_str().unwrap())).collect();
+    assert_eq!(said, ["a1 start", "a1 end"], "{j:#}");
+    // The same sound with no picture linked (music, an effect) is not checked for words.
+    std::fs::write(dir.path().join("edit/timeline.json"), edit(vec![clip("m1", Value::Null, 3.0, 3.5, 0.0)]).to_string()).unwrap();
+    assert_eq!(joins(&mut f).unwrap()["clean"], true);
+    // And the cutter's own one-word passage ends in the 100 ms pause after the word, not in the next.
+    let (_d, mut f) = film_of(&words, &[], 0.0, 24.0);
+    cut_of(&mut f, &["text:So"], true).unwrap();
+    let (a, b) = kept(&f)[0];
+    assert!(a <= words[3].1 && b >= words[3].2 && b <= words[4].1 + 1e-6, "\"So\" ({}-{}) was kept as {a}-{b}; \"then\" starts at {}", words[3].1, words[3].2, words[4].1);
+    assert_eq!(joins(&mut f).unwrap()["clean"], true);
+}
+
+/// The recipe's rules the cutter can see: the speaker's own order, nothing twice, long takes.
+#[test]
+fn keeps_out_of_order_overlapping_or_short_are_said() {
+    let words = three(0.60);
+    let warned = |keep: &[&str]| {
+        let (_d, mut f) = film_of(&words, &[], 0.0, 24.0);
+        let r = cut_of(&mut f, keep, true).unwrap();
+        (texts(&r["warnings"]), r["summary"].as_str().unwrap().to_owned())
+    };
+    let (w, summary) = warned(&["s3", "s1", "s2"]);
+    assert!(w.contains("out of the speaker's own order"), "{w}");
+    assert!(summary.contains("warning"), "{summary}");
+    let (w, _) = warned(&["s1-2", "s2-3"]);
+    assert!(w.contains("play twice"), "{w}");
+    let (w, _) = warned(&["s2", "s2"]);
+    assert!(w.contains("play twice"), "{w}");
+    let (w, _) = warned(&["text:Alpha", "text:gamma", "text:then", "text:Echo"]);
+    assert_eq!(w.matches("jump cut").count(), 4, "{w}");
+    // The whole talk in order, one long take: nothing to say.
+    let (w, summary) = warned(&["s1-3"]);
+    assert_eq!(w, "", "{summary}");
+    assert!(!summary.contains("warning"), "{summary}");
+}
+
+/// `--replace` leaves a locked track alone (the whole cut stops, nothing is written) and names
+/// what it took off, with the values the user had set by hand.
+#[test]
+fn replace_refuses_a_locked_track_and_names_what_it_took_off() {
+    let words = three(0.60);
+    let (_d, mut f) = film_of(&words, &[], 0.0, 24.0);
+    cut_of(&mut f, &["s1-3"], true).unwrap();
+    let mut e = f.edit().unwrap().unwrap();
+    e["tracks"][0]["items"][0]["effects"] = json!({"exposure": 0.3, "set_by_hand": ["exposure"]});
+    e["tracks"][1]["locked"] = json!(true);
+    f.write_edit(&e).unwrap();
+    for replace in [true, false] {
+        let err = cut_of(&mut f, &["s2"], replace).expect_err("a locked track was cut");
+        assert!(format!("{err:#}").contains("locked"), "{err:#}");
+        assert_eq!(f.edit().unwrap().unwrap(), e, "the edit changed though A1 is locked");
+    }
+    e["tracks"][1]["locked"] = json!(false);
+    f.write_edit(&e).unwrap();
+    let r = cut_of(&mut f, &["s2-3"], true).unwrap();
+    assert_eq!(r["removed"], json!({"V1": ["cut1-v"], "A1": ["cut1-a"]}), "{r:#}");
+    assert!(r["summary"].as_str().unwrap().starts_with("Took 2 items off V1/A1 first."), "{r:#}");
+    assert!(texts(&r["warnings"]).contains("cut1-v (exposure)"), "{r:#}");
+}
+
+/// Words that start more than one passage don't say which is meant: the first match is not taken.
+#[test]
+fn words_that_start_two_passages_are_refused_with_their_places() {
+    let said = [("So", 1.0), ("the", 1.3), ("first", 1.6), ("thing.", 1.9), ("So", 40.0), ("the", 40.3), ("second", 40.6), ("thing.", 40.9), ("Done.", 60.0)];
+    let w: Vec<Word> = said.iter().map(|(w, s)| Word { w: w.to_string(), s: *s, e: s + 0.25 }).collect();
+    let err = keep_range("text:So the", &w).expect_err("\"So the\" starts two passages");
+    let err = format!("{err:#}");
+    assert!(err.contains("2 times") && err.contains("1.0 s") && err.contains("40.0 s"), "{err}");
+    let (a, b, text) = keep_range("text:So the second ... thing", &w).unwrap();
+    assert!(near(a, 40.0, 1e-9) && near(b, 41.15, 1e-9) && text == "So the second thing.", "{a} {b} {text}");
+    // The last words coming again later is said; the first place after the start is the end.
+    let k = keep_in("text:So the first ... thing", &w, &sentences(&w)).unwrap();
+    assert!(near(k.b, 2.15, 1e-9), "{}", k.b);
+    assert!(k.notes.iter().any(|n| n.contains("2 times")), "{:?}", k.notes);
+}
