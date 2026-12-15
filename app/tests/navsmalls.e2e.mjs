@@ -244,7 +244,9 @@ await check("the films list's toggle says what it is: the word Films when the li
   const word = (await show.textContent())?.trim() ?? "";
   const shown = await show.evaluate((b) => {
     const s = b.querySelector("span");
-    const r = s?.getBoundingClientRect();
+    // No word in the button at all (before 0.9.2: an icon alone).
+    if (!s) return { inside: false, ratio: 0 };
+    const r = s.getBoundingClientRect();
     const rail = b.closest(".nvrail").getBoundingClientRect();
     const rgb = (v) => v.match(/[\d.]+/g).map(Number);
     const lum = (c) => {
