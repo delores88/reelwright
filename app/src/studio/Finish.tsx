@@ -18,7 +18,7 @@ import { markHand } from "../state/pins";
 import type { Timeline, TlTitle } from "../engine/timeline";
 import { sessionClip } from "./player-state";
 import { bindSound, finishLive, liveOn, stemsWhy } from "./player-sound";
-import { finishKept, finishTrouble, type FinishPart } from "../state/finishfile";
+import { finishKept, finishRemoved, finishTrouble, leaveFinishRemoved, putBackFinish, type FinishPart } from "../state/finishfile";
 import { FirstPassFinish } from "./FirstPass";
 import { finishFileOf } from "../engine/finishfile";
 import { I } from "../ui/icons";
@@ -151,7 +151,7 @@ export function FinishBar() {
 function FinishFileNotes(props: { part: FinishPart }) {
   const mine = () => finishKept().filter((k) => k.part === props.part);
   return (
-    <Show when={!onEdit() && (mine().length || finishTrouble())}>
+    <Show when={!onEdit() && (mine().length || finishTrouble() || finishRemoved())}>
       <div class="kepts" data-finish-kept={props.part}>
         <For each={mine()}>
           {(t) => (
@@ -161,6 +161,24 @@ function FinishFileNotes(props: { part: FinishPart }) {
             </div>
           )}
         </For>
+        <Show when={finishRemoved()}>
+          <div class="faint kept" role="status" data-finish-removed={props.part}>
+            <I n="file" s="xs" />
+            <div class="kept-ask">
+              <span title={`The chat removed this clip's settings file (${finishFileOf(sessionClip()?.path ?? "")}). Reelwright kept the look, sound, fixes, trim and layers it held.`}>
+                The chat removed this clip's finish. Put it back?
+              </span>
+              <div class="kept-acts">
+                <button type="button" class="tbn sm" data-finish-put-back title="Put this clip's look, sound, fixes, trim and layers back as they were before the chat removed them. Anything you changed since then stays." onClick={() => void putBackFinish()}>
+                  Put back
+                </button>
+                <button type="button" class="tbn sm" data-finish-leave title="Keep the clip as it is now. Reelwright forgets the removed settings and won't ask again." onClick={leaveFinishRemoved}>
+                  Leave removed
+                </button>
+              </div>
+            </div>
+          </div>
+        </Show>
         <Show when={finishTrouble()}>
           {(t) => (
             <div class="faint kept" role="status" data-finish-unreadable={t().kind}>

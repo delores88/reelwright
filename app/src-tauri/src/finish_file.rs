@@ -60,6 +60,20 @@ pub async fn finish_settings_set(app: tauri::AppHandle, path: String, clip: Stri
     blocking(move || finish_file::set(&film, &clip, &changes, &add, &drop, whole.unwrap_or(false))).await
 }
 
+/// The chat removed the clip's settings file: write the last good settings the app saw back as it.
+#[tauri::command]
+pub async fn finish_settings_put_back(app: tauri::AppHandle, path: String, clip: String) -> Result<finish_file::State, StudioError> {
+    let film = intake::film_dir(&library_root(&app)?, &path)?;
+    blocking(move || finish_file::put_back(&film, &clip)).await
+}
+
+/// The user leaves the clip's settings removed: they aren't offered back again.
+#[tauri::command]
+pub async fn finish_settings_let_go(app: tauri::AppHandle, path: String, clip: String) -> Result<(), StudioError> {
+    let film = intake::film_dir(&library_root(&app)?, &path)?;
+    blocking(move || finish_file::let_go(&film, &clip)).await
+}
+
 /// The player left the clip: its file isn't watched any more.
 #[tauri::command]
 pub fn finish_settings_close(app: tauri::AppHandle) {

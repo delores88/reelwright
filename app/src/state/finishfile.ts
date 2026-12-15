@@ -77,6 +77,14 @@ export type FileTrouble = { kind: "unreadable" | "gone"; why: string };
 const [trouble, setTrouble] = createSignal<FileTrouble | null>(null);
 /** What the app kept of the user's values when the chat wrote the clip's settings: a quiet line each. */
 export const finishKept = kept;
+/**
+ * The clip opened with no settings file, but the app kept the last good settings it saw in one (the
+ * chat removed it, maybe while the clip wasn't open): the docks offer them back (0.9.2; 0.9.1
+ * opened on the clip as made and said nothing). The question stays until the user answers it: a
+ * value the app or the user sets meanwhile doesn't take it away (the engine keeps what was removed).
+ */
+const [removed, setRemoved] = createSignal<{ key: string } | null>(null);
+export const finishRemoved = removed;
 /** The chat's settings file for the clip can't be read, or was removed: which, and why. */
 export const finishTrouble = trouble;
 
@@ -238,6 +246,7 @@ createRoot(() => {
         synced = null;
         setKept([]);
         setTrouble(null);
+        setRemoved(null);
         setFin("file", key ? "loading" : "none");
         if (!key) return void finishFile.close().catch(() => {});
         const c = sessionClip()!;
@@ -250,6 +259,7 @@ createRoot(() => {
             const mine = [...fin.edits.set_by_hand];
             if (settings) apply(settings, new Set(mine), { add: mine, drop: [] });
             if (st.unreadable) setTrouble({ kind: "unreadable", why: st.unreadable });
+            if (st.removed) setRemoved({ key });
             synced = { key, snap: structuredClone(settings ?? ORIGINAL), hand: [...((settings?.set_by_hand as string[] | undefined) ?? [])] };
             setFin("file", settings ? "loaded" : "absent");
             said(st.by_hand);
@@ -301,6 +311,41 @@ createRoot(() => {
     changedOutside(e.state);
   });
 });
+
+/**
+ * "Put back": the settings the chat removed, written back as the clip's file and shown in the docks,
+ * with what the clip was given since (by the user, the app or the chat) on top of them.
+ */
+export async function putBackFinish() {
+  const c = sessionClip();
+  const key = clipKey();
+  if (!c || !key || removed()?.key !== key) return;
+  try {
+    // What the user changed and isn't written yet goes first, so it counts as given since.
+    await save();
+    if (clipKey() !== key) return;
+    const st = await finishFile.putBack(c.film, c.path);
+    if (clipKey() !== key || !st.settings) return;
+    setRemoved(null);
+    // Shown as a write from outside is: a change the user made meanwhile stays theirs, and goes next.
+    changedOutside(st);
+    setFin("file", "loaded");
+  } catch (e) {
+    const err = e as { kind?: string; title?: string; detail?: string; fix?: string };
+    // Another program has the file open: the question stays, to be answered again.
+    if (err.kind !== "held") setRemoved(null);
+    setFin("note", `${err.title ?? "The clip's settings could not be put back"}. ${err.detail ?? ""} ${err.fix ?? ""}`.trim());
+  }
+}
+
+/** "Leave removed": the clip stays as it is now, and its removed settings aren't offered again. */
+export function leaveFinishRemoved() {
+  const c = sessionClip();
+  const key = clipKey();
+  if (!c || !key || removed()?.key !== key) return;
+  setRemoved(null);
+  void finishFile.letGo(c.film, c.path).catch(() => {});
+}
 
 /** For the preview's checks: write now what is waiting. */
 export const flushFinish = () => save();
