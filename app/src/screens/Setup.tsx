@@ -1,4 +1,4 @@
-// "Get the film engine": the first-launch step (docs/LISTING.md gate G2).
+// "Download voice and video tools" (till 0.9.1 "Get the film engine"): the first-launch step (docs/LISTING.md gate G2).
 // The installer carries the engine programs; the narrator's voice model and
 // FFmpeg download once. This screen says what is needed (names, sizes, where
 // each comes from, its license), downloads with progress, Cancel and Resume,
@@ -47,17 +47,17 @@ export default function Setup() {
             <I n="download" />
           </span>
           <div>
-            <h2>Get the film engine</h2>
+            <h2>Download voice and video tools</h2>
             <p class="muted">
               <Show
                 when={s()?.ready}
                 fallback={
-                  <Show when={missing().length} fallback={<>The film engine's downloads are here, but this copy of Reelwright is missing a program it installs.</>}>
+                  <Show when={missing().length} fallback={<>The downloads are here, but this copy of Reelwright is missing one of its own programs.</>}>
                     Reelwright needs {missing().length === 1 ? "one more part" : `${missing().length} more parts`} before it can make a film. They download once, {bytesText(total())} in all, and stay on this computer.
                   </Show>
                 }
               >
-                Everything the film engine needs is on this computer.
+                Everything Reelwright needs to make films is on this computer.
               </Show>
             </p>
           </div>
@@ -89,7 +89,7 @@ export default function Setup() {
                       <Show when={n.present && n.found_by}>
                         {" · "}
                         <span data-found>
-                          found {n.found_by === "PATH" ? "on PATH" : `as ${n.found_by}`}
+                          found {n.found_by === "PATH" ? "already installed on this computer" : `as ${n.found_by}`}
                           {n.found_version ? `, version ${n.found_version}` : ""}
                         </span>
                       </Show>

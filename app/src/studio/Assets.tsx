@@ -17,11 +17,15 @@ import { I, IB } from "../ui/icons";
 import { DockFrame } from "./Docks";
 import { previewFile } from "./Preview";
 
+/** A made file's kind in plain words (the host says "markdown", "file"). */
+const MADE_WORD: Record<string, string> = { video: "Video", image: "Picture", audio: "Sound", markdown: "Notes", text: "Text", document: "Document", file: "File" };
+
 export function AssetsDock(props: { width: number }) {
   const [over, setOver] = createSignal(false);
   createEffect(on(() => film.path, (p) => (void loadAssets(p), void loadMade(p))));
-  // The app's own bookkeeping files are not things the session made for the user.
-  const OWN = new Set(["asset-index.json", "film.json", "state.json", "script.json", "timeline.json", "brief.md"]);
+  // Reelwright's own record files are not things the film's chat made for the user: loadMade leaves them
+  // out (state/assets.ts ownFile); the film's brief is its own too.
+  const OWN = new Set(["brief.md"]);
   const open = (a: HarnessArtifact) => void previewFile(a.path, a.title || a.path, a.kind === "video" || a.kind === "image" || a.kind === "audio" ? a.kind : "text");
   const bin = () => (film.path ? bins[film.path] : undefined);
   const list = () => bin()?.index?.assets ?? [];
@@ -190,7 +194,7 @@ export function AssetsDock(props: { width: number }) {
                   </span>
                   <span class="atext">
                     <b class="ell">{a.title || a.path.split("/").pop()}</b>
-                    <small>{[a.kind, sizeText(a.bytes), a.final_artifact ? "final" : ""].filter(Boolean).join(" · ")}</small>
+                    <small>{[MADE_WORD[a.kind] ?? "File", sizeText(a.bytes), a.final_artifact ? "Finished" : ""].filter(Boolean).join(" · ")}</small>
                   </span>
                 </div>
               )}

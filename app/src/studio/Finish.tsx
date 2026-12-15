@@ -191,9 +191,9 @@ export function SessionLook() {
         </Show>
         <FinishFileNotes part="pic" />
         <fieldset class="pp-fs" disabled={onEdit() && !!target().picWhy}>
-          <label class="flog" title="Log footage looks flat and grey until it's converted to normal color. Reelwright recognises Sony S-Log3 from the camera's XML file beside the clip; pick it here if the XML wasn't copied. The player already shows recognised log clips in normal color; the conversion is applied when you save.">
-            <span>Log footage</span>
-            <select value={fin.edits.log ?? ""} onChange={(e) => setFin("edits", "log", (e.currentTarget.value || null) as LogProfile | null)} aria-label="Log footage">
+          <label class="flog" title="Some cameras record a flat, grey-looking picture (called log) that keeps more detail. It looks right once it's converted to normal color. Reelwright recognises Sony S-Log3 from the camera's own file beside the clip; pick it here if that file wasn't copied. The player already shows recognised clips in normal color; the conversion is applied when you save.">
+            <span>Flat (log) footage</span>
+            <select value={fin.edits.log ?? ""} onChange={(e) => setFin("edits", "log", (e.currentTarget.value || null) as LogProfile | null)} aria-label="Flat (log) footage">
               <For each={LOGS}>{(l) => <option value={l.id ?? ""}>{l.label}</option>}</For>
             </select>
             <DockPin path="log" />

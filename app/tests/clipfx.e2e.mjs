@@ -291,7 +291,7 @@ await check("the narrow Look dock (960 px, beside the Director): Log footage on 
     const D = dock.getBoundingClientRect();
     return { dock: Math.round(D.width), labelH: L.height, lineH: parseFloat(getComputedStyle(lab).lineHeight) || 16, picker: Math.round(S.width), inside: S.left >= D.left - 0.5 && S.right <= D.right + 0.5, room: Math.round(room), widest: Math.round(widest) };
   });
-  assert(m.labelH < m.lineH * 1.5, `"Log footage" takes ${Math.round(m.labelH / m.lineH)} lines in the ${m.dock} px dock`);
+  assert(m.labelH < m.lineH * 1.5, `"Flat (log) footage" takes ${Math.round(m.labelH / m.lineH)} lines in the ${m.dock} px dock`);
   assert(m.inside, `the picker reaches past the ${m.dock} px Look dock`);
   assert(m.widest <= m.room, `the picker has ${m.room} px for its widest choice, which needs ${m.widest}`);
   // A choice by the picker itself: the conversion is applied on Save, so Save as a new version comes on.

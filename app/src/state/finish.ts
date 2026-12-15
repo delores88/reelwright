@@ -108,7 +108,7 @@ export function appSet(change: () => void) {
 /** The change being made now is the app's own (see appSet). */
 export const appSetting = () => byApp;
 export const LOGS: { id: LogProfile | null; label: string }[] = [
-  { id: null, label: "Not log (normal color)" },
+  { id: null, label: "Normal color" },
   { id: "slog3_cine", label: "S-Log3 / S-Gamut3.Cine" },
   { id: "slog3", label: "S-Log3 / S-Gamut3" },
 ];

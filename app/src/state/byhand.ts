@@ -55,7 +55,7 @@ export const SPOTS: Spot[] = [
   at("contrast", "Contrast", "pic", signed),
   at("saturation", "Saturation", "pic", signed),
   at("warmth", "Warmth", "pic", signed),
-  at("log", "Log footage", "pic", (v) => LOGS.find((l) => l.id === (v ?? null))?.label ?? String(v)),
+  at("log", "Flat (log) footage", "pic", (v) => LOGS.find((l) => l.id === (v ?? null))?.label ?? String(v)),
   at("color.lift", "Shadows wheel", "pic", none),
   at("color.gamma", "Midtones wheel", "pic", none),
   at("color.gain", "Highlights wheel", "pic", none),

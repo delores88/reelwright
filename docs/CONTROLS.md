@@ -23,7 +23,7 @@ The same controls set a clip in the edit (its `effects` in `edit/timeline.json`)
 | Contrast | `app/src/state/byhand.ts` "Contrast" | `edit/timeline.json` `contrast`; `edit/finish/<clip>.json` `contrast` | `contrast` |
 | Saturation | `app/src/state/byhand.ts` "Saturation" | `edit/timeline.json` `saturation`; `edit/finish/<clip>.json` `saturation` | `saturation` |
 | Warmth | `app/src/state/byhand.ts` "Warmth" | `edit/timeline.json` `warmth`; `edit/finish/<clip>.json` `warmth` | `warmth` |
-| Log footage | `app/src/state/byhand.ts` "Log footage" | `edit/timeline.json` `log`; `edit/finish/<clip>.json` `log` | `log` |
+| Flat (log) footage | `app/src/state/byhand.ts` "Flat (log) footage" | `edit/timeline.json` `log`; `edit/finish/<clip>.json` `log` | `log` |
 | Shadows wheel | `app/src/state/byhand.ts` "Shadows wheel" | `edit/timeline.json` `color.lift`; `edit/finish/<clip>.json` `color.lift` | `color.lift` |
 | Midtones wheel | `app/src/state/byhand.ts` "Midtones wheel" | `edit/timeline.json` `color.gamma`; `edit/finish/<clip>.json` `color.gamma` | `color.gamma` |
 | Highlights wheel | `app/src/state/byhand.ts` "Highlights wheel" | `edit/timeline.json` `color.gain`; `edit/finish/<clip>.json` `color.gain` | `color.gain` |

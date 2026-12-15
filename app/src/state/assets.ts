@@ -127,11 +127,21 @@ const clashed: Record<string, Set<string>> = {};
 
 /** What the film session (0.4) made in the film's folder, by film: storyboards, stills, renders, music, notes. */
 export const [made, setMade] = createStore<Record<string, HarnessArtifact[]>>({});
+/**
+ * Reelwright's own record files in a film's folder (0.9.2): what it read from each asset
+ * (asset-cache/, with a poster picture per file), the edit and its settings as it saves them
+ * (.json), and the marks that keep two programs from writing at once (.lock). They are not
+ * something the film's chat made for the user, so no panel lists them.
+ */
+export const ownFile = (file: string) => {
+  const f = file.split("\\").join("/");
+  return /(^|\/)asset-cache\//i.test(f) || /\.(json|jsonl|lock|tmp|part)$/i.test(f) || /(^|\/)\./.test(f);
+};
 export async function loadMade(path: string | null) {
   // The browser preview answers harness_artifacts too (preview/tray.ts).
   if (!path || !(inTauri() || isPreview())) return;
   try {
-    setMade(path, await studio.harnessArtifacts(path));
+    setMade(path, (await studio.harnessArtifacts(path)).filter((a) => !ownFile(a.path)));
   } catch {
     // The list stays as it was.
   }
@@ -327,10 +337,16 @@ export async function letGo(path: string, file: string) {
 
 export const nameOf = (a: Asset) => a.file.split("/").pop() ?? a.file;
 export const lengthOf = (ms: number | null) => (ms == null ? "" : `${Math.floor(ms / 60000)}:${String(Math.round((ms % 60000) / 1000)).padStart(2, "0")}`);
-/** The first words heard in a clip, when the transcript has any. */
+/**
+ * Fewer words than this is not shown as speech (0.9.2): on a tone, music or room noise the listening
+ * step now and then writes a word or two that nobody said ("and", "aah"), and a clip where someone
+ * speaks has more.
+ */
+export const SPEECH_WORDS = 3;
+/** The first words heard in a clip, when speech was found in it. */
 export const heard = (a: Asset, words = 14) => {
-  const w = a.transcript?.words ?? [];
-  return w.length ? `“${w.slice(0, words).map((x) => x.text).join(" ")}${w.length > words ? "…" : ""}”` : "";
+  const w = a.transcript?.status === "ready" ? (a.transcript.words ?? []) : [];
+  return w.length >= SPEECH_WORDS ? `“${w.slice(0, words).map((x) => x.text).join(" ")}${w.length > words ? "…" : ""}”` : "";
 };
 export const metaOf = (a: Asset) => [ASSET_WORD[a.kind], lengthOf(a.duration_ms), sizeText(a.size)].filter(Boolean).join(" · ");
 
