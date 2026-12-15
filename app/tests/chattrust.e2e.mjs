@@ -10,6 +10,8 @@
 //   2. Not now sends neither a yes nor a choice, and the message ends with one plain line;
 //   3. any other question shows as the terminal shows it (lines and runs of spaces kept), with its own
 //      choices and Cancel; a choice goes to Claude Code and the message carries on;
+//   3b. a choice of Claude Code's own that reads like the card's Cancel (?liveq=alike): each button sends
+//      its own answer (the card's Cancel leaves the question unanswered);
 //   4. when Claude Code's screen changed before the answer could be typed (?liveq=changed), the
 //      question it shows now is asked on a new card that says the earlier answer confirmed nothing.
 // This suite proves the chat's side only: the card, and what it sends. The preview stands in for the
@@ -131,6 +133,29 @@ await check(`${THEME}: 3. another question shows as the terminal shows it, with 
   const a = await answers(page);
   assert(a.length === 1 && a[0].choice === 1 && a[0].yes === false, JSON.stringify(a));
   assert(!(await card.locator(".livq-folder").count()), "a folder is named on a question that isn't the folder's trust");
+  await ctx.close();
+});
+
+await check(`${THEME}: 3b. a choice of Claude Code's that reads like the card's Cancel: each button sends its own answer`, async () => {
+  // The card's own Cancel leaves the question unanswered, even when one of Claude Code's choices has the same words.
+  let { page, ctx } = await sent("alike");
+  let card = page.locator('.qcard[data-live="other"]');
+  await card.waitFor({ timeout: 10000 });
+  const buttons = (await card.locator("button").allInnerTexts()).map((b) => b.trim());
+  assert(JSON.stringify(buttons) === JSON.stringify(["Yes, go ahead", "Cancel", "Cancel"]), JSON.stringify(buttons));
+  await card.locator('button[data-action="cancel"]').click();
+  await page.waitForFunction(() => document.body.innerText.includes("You didn't answer Claude Code's question"), null, { timeout: 10000 });
+  let a = await answers(page);
+  assert(a.length === 1 && a[0].choice === null && a[0].yes === false, `the card's Cancel sent ${JSON.stringify(a)} (it must leave the question unanswered)`);
+  await ctx.close();
+  // Claude Code's own Cancel is its choice 2 (counted from 0: 1).
+  ({ page, ctx } = await sent("alike"));
+  card = page.locator('.qcard[data-live="other"]');
+  await card.waitFor({ timeout: 10000 });
+  await card.locator('button[data-action="pick-1"]').click();
+  await replyShown(page);
+  a = await answers(page);
+  assert(a.length === 1 && a[0].choice === 1 && a[0].yes === false, JSON.stringify(a));
   await ctx.close();
 });
 

@@ -732,7 +732,7 @@ export const hooks = {
 };
 
 /** Answer a question card: the writer's (rw-agents answer) or the Director's (director_answer). */
-export async function answerQuestion(key: string, part: ChatPart, text: string, typed = false) {
+export async function answerQuestion(key: string, part: ChatPart, text: string, typed = false, index?: number) {
   const answer = text.trim();
   if (!answer || !part.qid || part.answered != null) return;
   if (answer === "Apply this edit" && part.confirm?.target.command === "asset_remove" && !part.confirm.target.file) {
@@ -748,7 +748,8 @@ export async function answerQuestion(key: string, part: ChatPart, text: string, 
       // leaves it unanswered.
       const [, rid, question] = part.qid.split(":");
       const said = part.options ?? [];
-      const at = said.indexOf(answer);
+      // The card says which button it was; its words alone could match an earlier choice.
+      const at = index ?? said.indexOf(answer);
       const trust = part.live?.kind === "trust";
       const choice = !trust && at >= 0 && at < said.length - 1 ? at : null;
       await studio.harnessLiveAnswer(key, rid, question, choice, trust && answer === TRUST_YES);

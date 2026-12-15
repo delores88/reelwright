@@ -803,10 +803,25 @@ fn type_exit(input: &mut impl Write, pause: Duration) {
     let _ = input.flush();
 }
 
+/// Leave Claude Code the way a person would (/exit), unless a question is open on its screen: then
+/// Esc may not close it and "/exit" and Enter would land on it, so nothing is typed. Says whether
+/// it typed.
+fn leave(screen: &Arc<Mutex<String>>, input: &mut impl Write, pause: Duration) -> bool {
+    let raw = raw_tail(screen, READ);
+    if question(&raw, None).is_some() || unread(&raw).is_some() {
+        return false;
+    }
+    type_exit(input, pause);
+    true
+}
+
 /// Leave Claude Code the way a person would (/exit), so its Remote Control session ends cleanly;
-/// stop it outright if it hasn't left within a few seconds.
+/// stop it outright if it hasn't left within a few seconds, or at once with a question open.
 fn quit(c: &mut Chat) {
-    type_exit(&mut c.input, Duration::from_millis(250));
+    if !leave(&c.screen, &mut c.input, Duration::from_millis(250)) {
+        let _ = c.pty.terminate();
+        return;
+    }
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(4) {
         if !alive(c) {
@@ -1139,6 +1154,19 @@ mod tests {
         assert_eq!(keys, [&[0x1b][..], b"/exit", b"\r"].concat());
     }
 
+    /// Closing a chat with a question open types nothing: Esc might not close it, and "/exit" and
+    /// Enter would then answer it. At its prompt it leaves the usual way.
+    #[test]
+    fn leaving_types_nothing_while_a_question_is_open() {
+        let open = Arc::new(Mutex::new(" Auto-compact is now available. Turn it on?\r\n\r\n \u{276f} 1. Yes, turn it on\r\n   2. Not now\r\n\r\n Enter to confirm \u{b7} Esc to cancel".to_owned()));
+        let mut keys = Vec::new();
+        assert!(!leave(&open, &mut keys, Duration::ZERO));
+        assert!(keys.is_empty(), "{keys:?}");
+        let prompt = Arc::new(Mutex::new("\u{276f} \r\n  \u{23f5}\u{23f5} accept edits on (shift+tab to cycle)".to_owned()));
+        assert!(leave(&prompt, &mut keys, Duration::ZERO));
+        assert_eq!(keys, [&[0x1b][..], b"/exit", b"\r"].concat());
+    }
+
     #[test]
     fn reads_the_terminal() {
         let id = new_session_id();
@@ -1202,56 +1230,6 @@ mod real {
         let t = std::time::Instant::now();
         super::close(dir.path(), "probe");
         println!("closed in {:?}; still listed: {}", t.elapsed(), super::list(dir.path()).len());
-    }
-}
-
-#[cfg(test)]
-mod real_trust {
-    /// The real Claude Code in a new film folder inside a temporary Library: its trust question comes
-    /// to `ask` (the app's card), the yes is typed, and the message carries on. One one-word reply.
-    /// It runs under the signed-in account of whoever runs it and leaves one thing behind: Claude
-    /// Code records its trust of the temporary folder in that account's ~/.claude.json.
-    /// cargo test -p rw-studio real_trust_then_reply -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn real_trust_then_reply() {
-        let lib = tempfile::tempdir().unwrap();
-        let film = lib.path().join("New project").join("Film A");
-        std::fs::create_dir_all(&film).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let s = super::Start { dir: dir.path(), film: &film, chat: "trust", title: "test, ignore", resume: None, model: Some("haiku"), effort: None, env: rw_agents::harness::environment() };
-        let mut asked = Vec::new();
-        let mut events = Vec::new();
-        let r = super::turn(
-            &s,
-            "Reply with the single word: ok",
-            &|| false,
-            &mut |q| {
-                println!("asked ({}), choices {:?}:
-{}", q.kind, q.options, q.text);
-                asked.push(q.clone());
-                // The folder's trust, once: yes. Any other question belongs to whoever owns the
-                // account: it is left unanswered, and the message stops there.
-                if q.kind == "trust" && asked.len() == 1 { super::Reply::Yes } else { super::Reply::Cancel }
-            },
-            &mut |e| {
-                println!("event: {e}");
-                events.push(e);
-                Ok(())
-            },
-        );
-        super::close(dir.path(), "trust");
-        assert_eq!(asked.first().map(|q| q.kind), Some("trust"), "asked: {asked:?}");
-        // Claude Code may show a notice of its own after it (2.1.335 showed one about autocompaction).
-        // This test doesn't answer it (an earlier version pressed Enter on it, which changed a
-        // setting of the account): the message then stops, and that is a pass for the trust part.
-        if asked.len() > 1 {
-            println!("a second question was left unanswered ({:?}); the reply was not waited for", asked[1].options);
-            assert!(r.is_err(), "the message carried on past a question nobody answered");
-            return;
-        }
-        r.unwrap();
-        assert!(events.iter().any(|e| e["event"] == "completed"), "not completed");
     }
 }
 

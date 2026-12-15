@@ -59,6 +59,8 @@ let liveWait: { kind: string; done: (how: "answered" | "left" | "refused") => vo
 const LIVEQ = {
   trust: { kind: "trust", options: ["No, exit", "Yes, I trust this folder"], text: ["Accessing workspace:", "", "D:/Library/New project/Film A", "", "Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first.", "", "> No, exit", "  Yes, I trust this folder", "", "Enter to confirm · Esc to cancel"].join("\n") },
   other: { kind: "other", options: ["Yes, continue", "No, stop"], text: ["A new setting needs your answer:", "", "  Keep going with the     change?", "", "❯ 1. Yes, continue", "  2. No, stop", "", "Enter to confirm · Esc to cancel"].join("\n") },
+  // One of Claude Code's own choices reads like the card's own Cancel.
+  alike: { kind: "other", options: ["Yes, go ahead", "Cancel"], text: ["Run the next step?", "", "❯ 1. Yes, go ahead", "  2. Cancel", "", "Enter to confirm · Esc to cancel"].join("\n") },
 } as const;
 /** The film last opened (film_open), for the checks. */
 let filmOpened = "";

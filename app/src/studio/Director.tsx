@@ -284,7 +284,8 @@ function LiveQuestionCard(props: { p: ChatPart; thread: string }) {
   const ended = () => !!props.p.answered?.startsWith("Not answered");
   const trust = () => props.p.live?.kind === "trust";
   const opts = () => props.p.options ?? [];
-  const go = (text: string) => void answerQuestion(props.thread, props.p, text);
+  // The button's place goes with its words: two of Claude Code's choices may read alike.
+  const go = (text: string, at: number) => void answerQuestion(props.thread, props.p, text, false, at);
   return (
     <div class="qcard livq" classList={{ answered: done() }} data-origin="director" data-qid={props.p.qid} data-live={props.p.live?.kind}>
       <div class="qh">
@@ -327,13 +328,13 @@ function LiveQuestionCard(props: { p: ChatPart; thread: string }) {
           {/* Claude Code's own choices all look alike: the card doesn't favour one of them. */}
           <For each={opts().slice(0, -1)}>
             {(o, i) => (
-              <button type="button" class={trust() && i() === 0 ? "pbn" : "opt"} data-action={trust() ? "trust" : `pick-${i()}`} onClick={() => go(o)}>
+              <button type="button" class={trust() && i() === 0 ? "pbn" : "opt"} data-action={trust() ? "trust" : `pick-${i()}`} onClick={() => go(o, i())}>
                 {o}
               </button>
             )}
           </For>
           <span class="grow" />
-          <button type="button" class="tbn pl" data-action={trust() ? "not-now" : "cancel"} onClick={() => go(opts()[opts().length - 1])}>
+          <button type="button" class="tbn pl" data-action={trust() ? "not-now" : "cancel"} onClick={() => go(opts()[opts().length - 1], opts().length - 1)}>
             {opts()[opts().length - 1]}
           </button>
         </div>
