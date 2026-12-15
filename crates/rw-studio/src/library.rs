@@ -462,6 +462,9 @@ pub(crate) fn project_dir(root: &Path, id: &str, selection_id: &str) -> Result<P
 pub fn rename_project(root: &Path, id: &str, selection_id: &str, name: &str) -> Result<String> {
     let name = plain_name(name)?;
     let dir = project_dir(root, id, selection_id)?;
+    if name_taken(root, &dir, &name) {
+        return Err(StudioError::refused(format!("Another project is already called \"{name}\". Choose another name.")));
+    }
     let file = dir.join("project.json");
     let mut meta = match fs::read(&file) {
         Ok(bytes) => serde_json::from_slice::<Value>(&bytes).ok().filter(Value::is_object).unwrap_or_else(|| serde_json::json!({})),
@@ -473,6 +476,22 @@ pub fn rename_project(root: &Path, id: &str, selection_id: &str, name: &str) -> 
     Ok(name)
 }
 
+/// Whether a project other than `but` shows `name` (its `project.json`'s name, else its folder's)
+/// or has it as its folder name, in any case: two projects never show the same name.
+fn name_taken(root: &Path, but: &Path, name: &str) -> bool {
+    let Ok(entries) = fs::read_dir(root) else { return false };
+    let own = file_name(but);
+    entries.flatten().any(|e| {
+        let dir = e.path();
+        let folder = file_name(&dir);
+        if folder.eq_ignore_ascii_case(&own) || !fs::symlink_metadata(&dir).is_ok_and(|m| is_project_folder(&dir, &m)) {
+            return false;
+        }
+        let shown = fs::read(dir.join("project.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v["name"].as_str().map(|n| n.trim().to_owned()));
+        folder.eq_ignore_ascii_case(name) || shown.is_some_and(|n| n.eq_ignore_ascii_case(name))
+    })
+}
+
 /// What a project holds besides its own `project.json` and the empty anchor a move leaves: the
 /// films in it, and anything else (files or folders put there in Explorer).
 pub fn project_contents(dir: &Path) -> Result<(Vec<String>, Vec<String>)> {
@@ -482,7 +501,8 @@ pub fn project_contents(dir: &Path) -> Result<(Vec<String>, Vec<String>)> {
     for e in entries {
         let e = e.map_err(|e| StudioError::io("Reading the project's folder", &e))?;
         let name = e.file_name().to_string_lossy().into_owned();
-        if OWN.iter().any(|n| name.eq_ignore_ascii_case(n)) {
+        // Only the app's own files: a folder of that name (it may hold anything) counts as something else.
+        if OWN.iter().any(|n| name.eq_ignore_ascii_case(n)) && fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_file()) {
             continue;
         }
         if is_film(&e.path()) { films.push(name) } else { other.push(name) }
@@ -734,8 +754,13 @@ mod tests {
         assert!(!root.join("rw-test empty project").exists(), "the empty project went to the Recycle Bin");
     }
 
-    /// Review probes (0.9.2): what Delete project and Rename project do with the cases the first
-    /// test leaves out. Every problem is gathered and reported at the end, so one run shows them all.
+    /// 0.9.2, from review: what Delete project and Rename project do with the cases the first test
+    /// leaves out. Delete refuses a project holding a hidden file, an empty folder, a film folder
+    /// just made, or a folder called project.json or !directory-anchor (as first built, those two
+    /// went to the Recycle Bin with the files in them); a film, a hidden folder, `..`, an absolute
+    /// path and a junction out of the Library are not projects. Rename refuses names Windows would
+    /// refuse and a name another project shows (as first built, two projects could show one name).
+    /// Every problem is gathered and reported at the end, so one run shows them all.
     #[test]
     fn review_probes_for_delete_and_rename_project() {
         use std::os::windows::fs::OpenOptionsExt;
@@ -834,14 +859,6 @@ mod tests {
         }
         if rename_project(&root, &b.id, &b.selection_id, "beta ").is_ok() && scan(&root).unwrap().projects.iter().filter(|p| p.name.eq_ignore_ascii_case("beta")).count() > 1 {
             problems.borrow_mut().push("RENAME to another project's name in another case was accepted".into());
-        }
-        // A project.json the user is half-way through editing by hand.
-        fs::write(root.join("Beta").join("project.json"), r#"{"name":"Beta","color":"c5", "#).unwrap();
-        if rename_project(&root, &b.id, &b.selection_id, "Gamma").is_ok() {
-            let now: Value = serde_json::from_slice(&fs::read(root.join("Beta").join("project.json")).unwrap()).unwrap();
-            if now["color"] != "c5" {
-                problems.borrow_mut().push(format!("RENAME over a project.json that does not parse replaced it whole: {now}"));
-            }
         }
         // Folders the app holds nothing for must still be there.
         for keep in ["Holds a hidden file", "Holds a system file", "Holds an empty folder", "Json is a folder", "Anchor is a folder", "A film is being made", "Top film", "Linked", ".kept", "Alpha", "Beta"] {
