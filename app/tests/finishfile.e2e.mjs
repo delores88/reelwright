@@ -250,7 +250,7 @@ await check("14. log footage the app converted from its camera file has no AI ma
   p2.on("pageerror", (e) => errors.push(String(e)));
   await p2.goto(URL0 + "?clip=1&chats=1&camlog=1");
   await p2.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
-  await p2.waitForFunction(() => document.querySelector('select[aria-label="Log footage"]')?.value === "slog3_cine", null, { timeout: 8000 });
+  await p2.waitForFunction(() => document.querySelector('select[aria-label="Flat (log) footage"]')?.value === "slog3_cine", null, { timeout: 8000 });
   await p2.waitForTimeout(500);
   const marks = await p2.locator('[data-byai="log"]').count();
   assert(marks === 0, `Log footage shows ${marks} AI mark(s)`);

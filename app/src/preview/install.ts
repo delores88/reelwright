@@ -1564,6 +1564,9 @@ export function installPreview() {
             unconfirmed: { status: "installer_unconfirmed", setup: "unconfirmed", setup_end: "unconfirmed", relaunch: "deferred", message: "Windows setup was started, but Reelwright could not confirm that it has ended. Reelwright was not reopened, and starts no new work until it can tell.", from_version: "0.1.0", to_version: "0.1.1", visible_readiness: "unverified" },
             not_recorded: { status: "installer_result_unknown", setup: "unknown", setup_end: "not_recorded", message: "Reelwright could not record what became of Windows setup for this update.", from_version: "0.1.0", to_version: "0.1.1", visible_readiness: "unverified" },
           };
+          // ?receipt=old|same (0.9.2): a record left by an update to a version older than this copy (0.1.0), and one to this copy's own.
+          receipts.old = { status: "installing", from_version: "0.0.8", to_version: "0.0.9", visible_readiness: "unverified" };
+          receipts.same = { status: "installing", from_version: "0.0.9", to_version: "0.1.0", visible_readiness: "unverified" };
           const receipt = receipts[new URLSearchParams(location.search).get("receipt") ?? ""] ?? null;
           // The preview's Continue anyway: the guard is gone afterwards (as the native side removes it).
           const w = window as unknown as { __guardContinued?: boolean };
@@ -1607,6 +1610,17 @@ export function installPreview() {
         }
         case "update_auto_check":
           return args.enabled ?? true;
+        case "socials_guide": {
+          // ?socialguide=1 (0.9.2): a platform's checklist as the host reads it from its guide, with the guide's own bold and code marks.
+          if (q.get("socialguide") !== "1") return null;
+          const steps = [
+            { id: "s1", text: "Ask which Google account and channel the user wants to post to.", who: "agent" },
+            { id: "s2", text: "If Google shows \"Google hasn't verified this app\", decide whether to continue: **Advanced** > **Go to ... (unsafe)**.", who: "you" },
+            { id: "s3", text: "Click **Allow** (or **Continue**).", who: "you" },
+            { id: "s4", text: "Stores the sign-in in `Windows Credential Manager`.", who: "app" },
+          ];
+          return { platform: args.platform, kb: null, playbook: "1. **[agent]** Ask.", manual: null, explainer: null, steps, checks: {}, verified_at: "2026-11-02", stale: false };
+        }
         default:
           // Window buttons, events and the commands that are stubs: nothing to answer.
           return null;

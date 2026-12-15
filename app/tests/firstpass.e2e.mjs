@@ -80,6 +80,9 @@ async function newEdit(page, label) {
     await page.locator(".pop .pr", { hasText: "New edit…" }).first().click();
   }
   await page.locator(".pop .pr", { hasText: label }).first().click();
+  // 0.9.2: with an edit already there, Reelwright asks before it replaces it.
+  const replaceOk = page.locator(".dlg button", { hasText: "Replace the edit" });
+  if (await replaceOk.waitFor({ timeout: 700 }).then(() => true, () => false)) await replaceOk.click();
 }
 const NOTE = `"AI sets the look and sound of new clips" is on`;
 
@@ -127,7 +130,7 @@ await check("4. while a message runs the request waits, then goes", async () => 
   await newEdit(page, "From the film's assets");
   await page.waitForSelector(".fpass-st", { timeout: 4000 });
   const st = (await page.locator(".fpass-st").first().innerText()).trim();
-  assert(/^\d+ new clips? waits? for the chat$/.test(st), st);
+  assert(/^AI sets \d+ new clips? next$/.test(st), st);
   assert((await sends(page)).length === 1, "sent while a message was running");
   await page.locator("[data-firstpass]").screenshot({ path: join(SHOTS, `firstpass-waiting-${THEME}.png`) });
   const s = await sendsWhen(page, 2, 8000, "the waiting request didn't go when the message ended");

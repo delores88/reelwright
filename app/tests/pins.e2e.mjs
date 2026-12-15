@@ -448,12 +448,12 @@ await fp.evaluate(() => {
         ? (window.__sent.push(args), Promise.reject({ title: "Not saved in this check" }))
         : inv(cmd, args, o);
 });
-const logSel = flook.locator('select[aria-label="Log footage"]');
+const logSel = flook.locator('select[aria-label="Flat (log) footage"]');
 await check("9. in Finish, log footage the app recognised from the camera file is not set by hand; picking it by hand is", async () => {
   // 0.9.2: the film has an edit, so the panels wait on the edit's clip until the user picks; Finish is "Change only <file>".
   await fp.locator("[data-session-look] [data-file-only]").click({ timeout: 30000 });
   await fp.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
-  await fp.waitForFunction(() => document.querySelector('[data-session-look] select[aria-label="Log footage"]')?.value === "slog3", null, { timeout: 5000 });
+  await fp.waitForFunction(() => document.querySelector('[data-session-look] select[aria-label="Flat (log) footage"]')?.value === "slog3", null, { timeout: 5000 });
   const before = await fp.evaluate(() => [...document.querySelectorAll("[data-byhand]")].map((e) => e.getAttribute("data-byhand")));
   assert(!before.length, `pins on a clip just opened: ${JSON.stringify(before)}`);
   await logSel.selectOption("slog3_cine");

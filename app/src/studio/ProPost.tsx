@@ -394,7 +394,7 @@ export function LookTools() {
           </select>
           <DockPin path="color.lut" />
         </label>
-        <OnSave>{filmLuts().length ? `A .cube LUT from the film, applied after Log footage and the sliders ${whenMade()}.` : `Drop a .cube LUT on the chat to add it to the film, then pick it here. It's applied ${whenMade()}.`}</OnSave>
+        <OnSave>{filmLuts().length ? `A .cube LUT from the film, applied after Flat (log) footage and the sliders ${whenMade()}.` : `Drop a .cube LUT on the chat to add it to the film, then pick it here. It's applied ${whenMade()}.`}</OnSave>
       </Group>
       <Show when={!isOpen("scopes") || isCollapsed("scopes")}>
         <div class="pp-scopes-link">

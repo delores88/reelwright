@@ -27,7 +27,7 @@ An item's `effects`, and a Finish file, may hold `"set_by_hand": ["audio.cleanup
 | `contrast` | More or less contrast | -1..1 | 0 | Look: Contrast |
 | `saturation` | More or less color | -1..1 (-1 is black and white) | 0 | Look: Saturation |
 | `warmth` | Warmer (orange) or cooler (blue), quick | -1..1 | 0 | Look: Warmth |
-| `log` | Converts log footage to normal color first | `null`, `"slog3_cine"` (Sony S-Log3 / S-Gamut3.Cine) or `"slog3"` (S-Log3 / S-Gamut3) | `null` | Look: Log footage |
+| `log` | Converts log footage to normal color first | `null`, `"slog3_cine"` (Sony S-Log3 / S-Gamut3.Cine) or `"slog3"` (S-Log3 / S-Gamut3) | `null` | Look: Flat (log) footage |
 | `color.lift` | Shadows wheel: pushes the shadows towards a color, and their level | `{ "r", "g", "b", "y" }`, each -1..1; `r`, `g`, `b` balance around 0, `y` is the level | all 0 | Look: Shadows wheel |
 | `color.gamma` | Midtones wheel | as `color.lift` | all 0 | Look: Midtones wheel |
 | `color.gain` | Highlights wheel | as `color.lift` | all 0 | Look: Highlights wheel |

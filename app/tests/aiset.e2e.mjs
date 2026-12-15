@@ -93,6 +93,9 @@ async function newEditTurn(page) {
     await page.locator(".pop .pr", { hasText: "New edit…" }).first().click();
   }
   await page.locator(".pop .pr", { hasText: "From the film's clips" }).first().click();
+  // 0.9.2: with an edit already there, Reelwright asks before it replaces it.
+  const replaceOk = page.locator(".dlg button", { hasText: "Replace the edit" });
+  if (await replaceOk.waitFor({ timeout: 700 }).then(() => true, () => false)) await replaceOk.click();
 }
 
 await check("2. the chat changes a listed film value during its turn, with the list or leaving it out: it goes back after the turn, said under the field or, when that is off screen, on the status line", async () => {

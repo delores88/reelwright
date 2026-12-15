@@ -4,7 +4,7 @@
 // and the connected accounts), so the two can never disagree.
 import { createStore } from "solid-js/store";
 import { asError, type BridgeError } from "../bridge";
-import { inTauri } from "../engine";
+import { inTauri, isPreview } from "../engine";
 import type { AccountView, PlatformRow } from "../engine/slice4";
 import { setupTools, socials, type Check, type Guide, type Handoff, type SecretAsk, type Social, type Stored } from "../engine/socials";
 import { loadAccounts, pub } from "../studio/Publish";
@@ -21,7 +21,8 @@ export const [guideState, setGuideState] = createStore<GuideState>({ guides: {},
 
 /** Read a platform's guides again (they are files on disk; a newer copy shows without a restart). */
 export async function loadGuide(p: Social) {
-  if (!inTauri()) return;
+  // The browser preview answers socials_guide with ?socialguide=1 (preview/install.ts); without it, nothing.
+  if (!inTauri() && !isPreview()) return;
   try {
     const g = await socials.guide(p);
     setGuideState("guides", p, g);

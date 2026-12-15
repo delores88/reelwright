@@ -416,6 +416,11 @@ await step("New edit from the film's assets", async () => {
   } else {
     await editAction("New", "New edit…");
     await page.locator(".pop >> text=From the film's assets").first().click();
+    {
+      // 0.9.2: with an edit already there, Reelwright asks before it replaces it.
+      const replaceOk = page.locator(".dlg button", { hasText: "Replace the edit" });
+      if (await replaceOk.waitFor({ timeout: 700 }).then(() => true, () => false)) await replaceOk.click();
+    }
   }
   const tl = await savedAfter(before, "new edit");
   const { a, b } = firstTwo(tl);
@@ -825,6 +830,11 @@ await step("a portrait phone clip (stored landscape, display rotation 90) previe
   const before = (await readEdit()).revision;
   await editAction("New", "New edit…");
   await page.locator(".pop >> text=From the film's assets").first().click();
+  {
+    // 0.9.2: with an edit already there, Reelwright asks before it replaces it.
+    const replaceOk = page.locator(".dlg button", { hasText: "Replace the edit" });
+    if (await replaceOk.waitFor({ timeout: 700 }).then(() => true, () => false)) await replaceOk.click();
+  }
   const tl = await savedAfter(before, "new edit with the phone clip");
   // The preview's mock makes its new edit from its own shots, so only the app's edit has the clip.
   if (!REAL) return (await previewRender(), realOnly());

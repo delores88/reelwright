@@ -609,7 +609,7 @@ function assetRecovery(edits: DirectorEdit[]): string {
     if (e.message) advice.add(e.message);
     else {
       if (e.receipt_saved === false) advice.add("Restore write access and review the film before another edit.");
-      if (e.index_updated === false) advice.add("Refresh the asset index.");
+      if (e.index_updated === false) advice.add("Refresh the Assets panel so it reads the film's files again.");
     }
     if (e.command === "asset_index" || (e.command === "asset_remove" && e.removed === false)) {
       advice.add("The Assets panel shows the refreshed list.");

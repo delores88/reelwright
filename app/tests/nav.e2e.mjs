@@ -270,8 +270,8 @@ await check("the keyboard shortcuts panel: a visible close, Escape closes it", a
   return "closed";
 });
 
-await check("Get the film engine: Escape is Not now, back on the edit view", async () => {
-  await menu(page, "Tools", "Get the film engine");
+await check("Download voice and video tools (till 0.9.1 Get the film engine): Escape is Not now, back on the edit view", async () => {
+  await menu(page, "Tools", "Download voice and video tools");
   await page.waitForSelector('[data-screen="setup"]');
   await page.keyboard.press("Escape");
   await onEdit(page);

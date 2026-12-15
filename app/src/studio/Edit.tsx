@@ -7,7 +7,7 @@
 // on screen is drawn, so long edits stay quick.
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { mediaUrl, studio } from "../engine";
-import { timeline as tlApi, type Made, type Timeline, type TlClip, type TlItem, type TlTrack } from "../engine/timeline";
+import { timeline as tlApi, type Made, type NewFrom, type Timeline, type TlClip, type TlItem, type TlTrack } from "../engine/timeline";
 import { film } from "../state/film";
 import { bins, loadAssets, loadMade, made } from "../state/assets";
 import { isCollapsed, isOpen } from "../state/ui";
@@ -50,7 +50,7 @@ import * as ops from "../state/editops";
 import { dur, endOf, EPS, tc } from "../state/editops";
 import { closeOverlay, contextMenu, menuAt, openOverlay, type MenuItem } from "../shell/overlay";
 import { chord } from "../shell/commands";
-import { revealFile, revealFilm, tell, wholePath } from "../shell/actions";
+import { revealFile, revealFilm, setConfirm, tell, wholePath } from "../shell/actions";
 import { playFileOf } from "./Preview";
 import { I } from "../ui/icons";
 import { DockFrame } from "./Docks";
@@ -746,21 +746,36 @@ function importMenu(el: HTMLElement) {
     { width: 380 },
   );
 }
+/** What a new edit is made from, in the words of the question asked before it replaces one. */
+const NEW_FROM: Record<NewFrom, string> = { clips: "the film's clips", assets: "the film's videos, pictures and sound", empty: "nothing: one empty video track and one empty audio track" };
+/** Start a new edit. With an edit already there it asks first (0.9.2): "New" used to replace it without a word. */
+function startNew(from: NewFrom) {
+  if (!committed()) return void createEdit(from);
+  setConfirm({
+    title: "Replace this edit?",
+    text: `The edit you have now goes, and a new one starts from ${NEW_FROM[from]}.`,
+    // The Edit panel's own Undo: the menu bar's Edit > Undo and a plain Ctrl+Z go to the film's script history.
+    detail: "The Undo arrow in the Edit panel's toolbar brings the old edit back.",
+    ok: "Replace the edit",
+    working: "Starting the new edit…",
+    run: () => createEdit(from),
+  });
+}
 function newMenu(el: HTMLElement) {
   const has = !!committed();
   menuAt(
     el,
     () => [
-      ...(has ? [{ head: "Replaces this edit (Undo brings it back)" }] : []),
-      { label: "From the film's clips", icon: "video", detail: "What the chat made, in order, with its sound", run: () => void createEdit("clips") },
-      { label: "From the film's assets", icon: "folder", detail: "Every video, picture and sound in assets/", run: () => void createEdit("assets") },
-      { label: "Empty edit", icon: "plus", detail: "One video and one audio track", run: () => void createEdit("empty") },
+      ...(has ? [{ head: "Replaces this edit, after asking" }] : []),
+      { label: "From the film's clips", icon: "video", detail: "What the chat made, in order, with its sound", run: () => startNew("clips") },
+      { label: "From the film's assets", icon: "folder", detail: "Every video, picture and sound you added to the film", run: () => startNew("assets") },
+      { label: "Empty edit", icon: "plus", detail: "One video and one audio track", run: () => startNew("empty") },
     ],
     { width: 320 },
   );
 }
 function exportMenu(el: HTMLElement) {
-  menuAt(el, () => [{ head: "Send to another editor (saved in out/)" }, ...EXPORTS.map((x) => ({ label: x.label, detail: x.note, run: () => void exportEdit(x.to) }))], { width: 360 });
+  menuAt(el, () => [{ head: "Send to another editor (saved in the film's out folder)" }, ...EXPORTS.map((x) => ({ label: x.label, detail: x.note, run: () => void exportEdit(x.to) }))], { width: 360 });
 }
 /** A narrow dock's header keeps one More button: each row opens what its own button opens (Preview runs). */
 function moreMenu(el: HTMLElement, withPreview: boolean) {
@@ -1496,8 +1511,8 @@ function HeadButtons() {
         <span>Open from another editor</span>
         <I n="cd" s="xs" />
       </button>
-      <button type="button" class="tbn ol edrb edfold2" disabled={!film.path} title="Start a new edit from the film's clips or assets" onClick={(e) => newMenu(e.currentTarget)}>
-        <span>New</span>
+      <button type="button" class="tbn ol edrb edfold2" disabled={!film.path} title="Start a new edit from the film's clips or assets, or an empty one. If the film has an edit already, Reelwright asks before replacing it." data-new-edit onClick={(e) => newMenu(e.currentTarget)}>
+        <span>New edit</span>
         <I n="cd" s="xs" />
       </button>
       <button

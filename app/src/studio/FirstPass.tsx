@@ -42,7 +42,7 @@ export function FirstPass() {
         )}
       </Show>
       <Show when={waiting() && !fp.failed}>
-        <Show when={!aiSetsNewClips()} fallback={<span class="faint fpass-st">{n(waiting())} {waiting() === 1 ? "waits" : "wait"} for the chat</span>}>
+        <Show when={!aiSetsNewClips()} fallback={<span class="faint fpass-st" data-firstpass-next title={`The film's chat is busy or waiting for your answer. When it's free, it sets the look and sound of ${waiting() === 1 ? "this clip" : "these clips"}.`}>AI sets {n(waiting())} next</span>}>
           <button type="button" class="tbn ol edrb fpass-ask" data-firstpass-ask aria-label={`Let the AI set ${n(waiting())}`} onClick={() => void askNow()}>
             <I n="finish" s="xs" />
             <span class="fpass-long">Let the AI set {n(waiting())}</span>

@@ -14,7 +14,7 @@ import { connect, disconnect, loadAccounts, pub } from "../studio/Publish";
 import { answerCard, cancelSecret, defaultTab, deleteStored, expiryText, guideState, loadGuide, loadStored, SOCIAL_NAMES, statusOf, submitSecret, tick, tools } from "../state/socials";
 import { Modal } from "../shell/dialogs";
 import { setSocialsNav, socialsNav, type SocialsTab } from "../state/socialsNav";
-import Markdown from "../ui/Markdown";
+import Markdown, { MarkdownLine } from "../ui/Markdown";
 import SetupChat from "./SetupChat";
 import { I } from "../ui/icons";
 
@@ -178,8 +178,8 @@ function Checklist(props: { p: Social }) {
                 <button type="button" class="sckb" title={state(s) === "done" ? "Mark as not done" : "Mark as done"} aria-pressed={state(s) === "done"} onClick={() => void tick(props.p, s.id, next(s))}>
                   <I n={state(s) === "done" ? "check" : state(s) === "blocked" ? "alert" : state(s) === "doing" ? "spin" : "minus"} s="xs" />
                 </button>
-                <span class="grow">
-                  {s.text}
+                <span class="grow" data-step-text>
+                  <MarkdownLine text={s.text} />
                   <Show when={g()?.checks[s.id]?.note}>
                     <small class="faint"> · {g()!.checks[s.id].note}</small>
                   </Show>

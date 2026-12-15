@@ -150,7 +150,7 @@ for (const theme of ["light", "dark"]) {
     await page.waitForSelector('[data-screen="setup"] [data-need="ffmpeg"]');
     const row = await ffmpegRow(page);
     assert(row.here === true && row.status === "On this computer", `FFmpeg: ${JSON.stringify(row)}`);
-    assert(row.found === "found on PATH, version 9.0.2", `the found line: ${row.found}`);
+    assert(row.found === "found already installed on this computer, version 9.0.2", `the found line: ${row.found}`);
     assert(row.tooOld === null, `a note: ${row.tooOld}`);
     const button = (await page.locator('[data-action="download"]').textContent()).trim();
     assert(button === "Download 3.00 GB", `the button: ${button}`);

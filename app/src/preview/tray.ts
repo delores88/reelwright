@@ -148,6 +148,10 @@ function listOf(path: string): Asset[] {
     indexes[path] = none || !path.endsWith("Shelf Reset Basics")
       ? []
       : [row("assets/shop/arrival.mp4", 1820000, "Ready when you are the counter opens at nine".split(" ")), row("assets/shop/counter.jpg", 412000)];
+    // ?tones=1 (0.9.2): clips with no speech on which the listening step wrote a word or two all the same (a test
+    // tone, a music bed), as the installed 0.9.1 showed them: "and", "aah", "women may".
+    if (new URLSearchParams(location.search).get("tones") === "1" && indexes[path].length)
+      indexes[path].push(row("assets/tone-1.mp4", 16_000_000, ["and"]), row("assets/tone-2.mp4", 16_000_001, ["aah"]), row("assets/music-bed.mp3", 235_000, ["women", "may"]));
   }
   return indexes[path];
 }
@@ -196,6 +200,17 @@ function artifacts(path: string): HarnessArtifact[] {
   const list = listOf(path);
   const out = [...(addedAt[path] ?? [])].map(([file, ms]) => artifact(file, list.find((a) => a.file === file)?.size ?? 0, ms));
   if (new URLSearchParams(location.search).get("clip") === "1") out.push({ ...artifact("assets/teal-and-orange.cube", 1_062_000, opened), changed: false });
+  // ?ownfiles=1 (0.9.2): what the host lists in a film after a first edit, Reelwright's own record files among it
+  // (0.9.1 showed them all under "Made in this film"), beside two things the chat did make.
+  if (new URLSearchParams(location.search).get("ownfiles") === "1")
+    for (const [file, bytes] of [
+      ["asset-cache/3f9a/analysis-video.json", 812], ["asset-cache/3f9a/poster.jpg", 19_300], ["asset-cache/77c1/analysis-audio.json", 640],
+      ["edit/timeline.json", 3_100], ["edit/finish/assets/clip3.mp4.json", 900], ["history.lock", 0], ["turn.lock", 0],
+      // What pressing Preview in the Edit panel leaves in the film's folder: a quick video named by a hash.
+      ["edit/previews/preview-3f9a1c2b4d5e6f70.mp4", 900_000],
+      ["out/timeline-1.mp4", 67_000_000], ["notes/shot-list.md", 2_400],
+    ] as [string, number][])
+      out.push({ ...artifact(file, bytes, opened - 1000), kind: /\.json$/.test(file) ? "json" : /\.md$/.test(file) ? "markdown" : artifact(file, bytes, opened).kind });
   return out.sort((a, b) => b.modified_ms - a.modified_ms);
 }
 

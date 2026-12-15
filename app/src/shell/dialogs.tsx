@@ -594,7 +594,7 @@ function UpdatesSection() {
         </div>
       </Show>
       <Show when={updateNote()}>{(n) => <p class="faint">{n()}</p>}</Show>
-      <Show when={receiptText(update.last_update)}>{(r) => <p class="faint">{r()}</p>}</Show>
+      <Show when={receiptText(update.last_update, update.current_version)}>{(r) => <p class="faint" data-last-update>{r()}</p>}</Show>
       <Show when={update.receipt_note}>{(n) => <p class="faint updnote">{n()}</p>}</Show>
       <label class="updauto">
         <span class="swt" classList={{ on: autoCheck() }} />

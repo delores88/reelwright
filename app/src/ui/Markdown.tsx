@@ -234,6 +234,12 @@ function onClick(e: MouseEvent) {
   }
 }
 
+/** One line from a guide (a checklist step, 0.9.2): its bold, code and links drawn, with no paragraph around it. */
+export function MarkdownLine(props: { text: string }) {
+  const html = createMemo(() => md.renderInline(props.text));
+  return <span class="md mdline" innerHTML={html()} onClick={onClick} />;
+}
+
 export default function Markdown(props: { text: string }) {
   const html = createMemo(() => renderMarkdown(props.text));
   const copyAll = (e: MouseEvent) => {

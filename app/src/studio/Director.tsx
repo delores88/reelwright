@@ -208,7 +208,7 @@ function LegacyReviewCard(props: { p: ChatPart; thread: string }) {
   return <div class="qcard legacy-review">
     <div class="qh"><I n="script" s="s" />Saved draft needs its original inputs</div>
     <Show when={!props.p.answered} fallback={<div class="qdone">{props.p.answered}</div>}>
-      <p>To keep reviewing this draft, restore the files and asset index it used, then choose Make again.</p>
+      <p>To keep reviewing this draft, restore the files it used, then choose Make again.</p>
       <p>If the changes were intentional, archive this review. The film keeps a copy of the review and its edits. You can then make a new draft from the current inputs.</p>
       <div class="arow"><button type="button" class="tbn" disabled={busy() || !!jobFor(props.thread)} onClick={() => void archive()}>Archive this review</button></div>
       <Show when={error()}><p role="status">{error()}</p></Show>

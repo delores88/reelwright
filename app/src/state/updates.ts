@@ -268,8 +268,23 @@ export function nextStep(): { action: UpdateAction; label: string } | null {
  * receipt shows: setup's own outcome first, then the reopen's when it failed.
  * "Did not install" only when setup never started.
  */
-export function receiptText(r: UpdateReceipt | null | undefined): string | null {
+/** Compare two version numbers (0.9.1, 0.10.0): below zero when `a` is the older; null when either isn't numbers and dots. */
+export function compareVersions(a: string, b: string): number | null {
+  const parts = (v: string) => (/^\d+(\.\d+)*$/.test(v.trim()) ? v.trim().split(".").map(Number) : null);
+  const x = parts(a);
+  const y = parts(b);
+  if (!x || !y) return null;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);
+  return 0;
+}
+export function receiptText(r: UpdateReceipt | null | undefined, current?: string | null): string | null {
   if (!r?.status) return null;
+  // What became of an update is told only while it's about this copy (0.9.2: 0.9.1's Settings still
+  // said "Last update to 0.5.2: setup was started."). A record of an update to a version older than
+  // the one running is history; one to the version running is settled by the fact that it runs.
+  const age = current && r.to_version ? compareVersions(r.to_version, current) : null;
+  if (age !== null && age < 0) return null;
+  if (age === 0 && r.status !== "relaunch_version_confirmed") return `Last update: ${r.from_version ? `${r.from_version} to ${r.to_version}` : `to ${r.to_version}`}, installed.`;
   const to = r.to_version ? ` to ${r.to_version}` : "";
   const code = typeof r.installer_exit_code === "number" ? ` (exit code ${r.installer_exit_code})` : "";
   const reopen = r.relaunch === "failed" ? ` Reelwright could not be reopened on its own. ${r.relaunch_message ?? "Open it from its Windows shortcut."}` : "";
@@ -289,7 +304,8 @@ export function receiptText(r: UpdateReceipt | null | undefined): string | null 
         : `Last update${to}: Windows setup was started, and Reelwright could not confirm that it has ended.`;
     case "installing":
     case "waiting_for_shutdown":
-      return `Last update${to}: setup was started.`;
+      // Reelwright is open, so setup is not running now; the copy that runs says how it ended.
+      return current && age !== null ? `Last update${to}: Windows setup was started, but this is still Reelwright ${current}.` : `Last update${to}: Windows setup was started.`;
     case "failed":
       // The helper writes "failed" only when setup never started.
       if (r.setup && r.setup !== "not_started") return `Last update${to}: ${r.message ?? "its result is not known."}`;

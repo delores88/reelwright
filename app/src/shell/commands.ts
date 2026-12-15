@@ -207,7 +207,7 @@ export const COMMANDS: Record<string, Command> = {
   "tools.dictate": { label: "Dictate into the composer", accel: "Ctrl+Shift+M", icon: "mic", run: () => void pending.dictate() },
   "tools.accounts": { label: "Socials and accounts", icon: "user", run: () => goView("socials") },
   "tools.engine": {
-    label: "Get the film engine...",
+    label: "Download voice and video tools...",
     icon: "download",
     run: () => {
       void closeAnimator();

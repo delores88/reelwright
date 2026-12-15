@@ -68,6 +68,10 @@ async function gone() {
 async function menu(button, item) {
   await page.locator(".edhb button", { hasText: button }).click();
   await page.locator(".pop >> text=" + item).first().click();
+  if (button !== "New") return;
+  // 0.9.2: with an edit already there, Reelwright asks before it replaces it.
+  const replaceOk = page.locator(".dlg button", { hasText: "Replace the edit" });
+  if (await replaceOk.waitFor({ timeout: 700 }).then(() => true, () => false)) await replaceOk.click();
 }
 
 /* ------------------------------------------------------------ checks */

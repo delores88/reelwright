@@ -117,7 +117,7 @@ const PENDING_WORDS: Record<string, string> = {
   unreadable_index: "a record Reelwright can't read or reach. It is kept.",
   inaccessible: "something recovery has to look at can't be examined: Windows denied access or answered with another error. Nothing is taken as missing; everything is kept.",
   earlier_kept: "an earlier set of results is kept beside the folder, because nothing proves the replacement that moved it aside finished.",
-  recovery_unavailable: "recovery couldn't run: Reelwright's results folder, its lock or its index can't be opened. Nothing was changed.",
+  recovery_unavailable: "recovery couldn't run: Reelwright's results folder or its own record files can't be opened. Nothing was changed.",
 };
 /** Kinds where the owner can keep the earlier results (rw_bridge keep_earlier_results): put back, or made visible beside the folder. */
 const KEEPABLE = new Set(["unreadable_journal", "earlier_kept"]);

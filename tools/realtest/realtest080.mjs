@@ -1706,6 +1706,11 @@ await step("a portrait phone clip (stored landscape, display rotation 90) previe
   else {
     await editAction("New", "New edit…");
     await page.locator(".pop >> text=From the film's assets").first().click();
+    {
+      // 0.9.2: with an edit already there, Reelwright asks before it replaces it.
+      const replaceOk = page.locator(".dlg button", { hasText: "Replace the edit" });
+      if (await replaceOk.waitFor({ timeout: 700 }).then(() => true, () => false)) await replaceOk.click();
+    }
   }
   const tl = await editWhere((_, rev) => rev !== before, "a new edit from the film's assets");
   if (!REAL) {

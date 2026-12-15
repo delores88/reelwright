@@ -92,7 +92,7 @@ function Header(props: { title: string; meta?: string }) {
 function Waiting(props: { what: string }) {
   return (
     <div class="docin">
-      <div class="tsub">{jobFor(film.path) ? `The film is being made; ${props.what} is presented when it gets there.` : (review.gateWhy[review.area === "cut" ? "cut" : "music"] ?? "Reading what the film engine presented…")}</div>
+      <div class="tsub">{jobFor(film.path) ? `The film is being made; ${props.what} shows here when it is ready.` : (review.gateWhy[review.area === "cut" ? "cut" : "music"] ?? "Reading what the film engine presented…")}</div>
     </div>
   );
 }
@@ -135,7 +135,7 @@ export function ReviewMusic() {
       <GateNote stage="music" />
       <div class="rvf">
         <div class="sum">
-          <span>{g() ? (none() ? "No music track" : `${s().tracks.length} track${s().tracks.length === 1 ? "" : "s"}`) : "Not presented"}</span>
+          <span>{g() ? (none() ? "No music track" : `${s().tracks.length} track${s().tracks.length === 1 ? "" : "s"}`) : "Nothing to review yet"}</span>
         </div>
         <span class="grow" />
         <GateActions stage="music" ask="the music" revision={gateRevision()} disabled={gateMixChanged()} />
@@ -210,7 +210,7 @@ export function ReviewCut() {
       <GateNote stage="cut" />
       <div class="rvf">
         <div class="sum">
-          <span>{g() ? `The finished film, ${mmss(duration())}` : "Not presented"}</span>
+          <span>{g() ? `The finished film, ${mmss(duration())}` : "Nothing to review yet"}</span>
         </div>
         <span class="grow" />
         <GateActions stage="cut" ask="the cut" />
