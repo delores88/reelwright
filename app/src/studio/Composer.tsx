@@ -7,7 +7,7 @@
 // picks (Claude whenever it is signed in, chat.ts autoProvider).
 import { createEffect, For, on, Show } from "solid-js";
 import { inTauri, pending, studio, type Model } from "../engine";
-import { attach, attachPicked, choiceOnly, pickHint, autoModel, autoProvider, chat, chatProvider, chooseModel, isHarness, chosenModel, chosenProvider, focusTick, KIND_ICON, KIND_WORD, openQuestion, refreshProviders, refusedNow, WRITE_MINUTES, providers, send, setChat, sizeText, stopDirector, unattach } from "../state/chat";
+import { attach, attachPicked, choiceOnly, pickHint, autoModel, autoProvider, chat, chatProvider, chooseModel, isHarness, chosenModel, chosenProvider, focusTick, KIND_ICON, KIND_WORD, listsKept, openQuestion, refreshProviders, refusedNow, WRITE_MINUTES, providers, send, setChat, sizeText, stopDirector, unattach } from "../state/chat";
 import { film } from "../state/film";
 import { bothSignedIn, nameOf, otherOf } from "../state/opinion";
 import { setUi, ui } from "../state/ui";
@@ -52,6 +52,8 @@ export function modelMenu(): MenuItem[] {
     items.push(...first.map(row));
     const rest = p.models.slice(first.length);
     if (rest.length) items.push({ label: `More ${p.name} models`, detail: undefined, hint: `${rest.length}`, sub: () => rest.map(row) });
+    // The last read of this provider's lists failed: the earlier list stays, and the menu says so.
+    if (listsKept(p.id)) items.push({ label: `${p.name}'s list couldn't be read`, detail: `${p.name} didn't answer just now. These are the models from the last read; your choice is kept`, icon: "clock", disabled: true });
   }
   if (lock) {
     const other = otherOf(lock);

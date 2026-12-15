@@ -59,6 +59,15 @@ const harnessSends: { path: string; text: string; at: number; provider: string; 
 const listed = new Map<string, Provider["models"]>();
 const refusing = new Map<string, { code: string; message: string }>();
 let modelReads = 0;
+/**
+ * How a provider's row comes back from the next reads of providers_list, as the checks set it with
+ * __rwPreview.providerRead(): "unreadable" is the row the engine gives when its read of that provider's
+ * lists failed or ran out of time (not signed in, no models, "Model catalog unavailable"), "signed-out"
+ * the one it gives after a sign-out ("Sign-in required").
+ */
+const reads = new Map<string, "unreadable" | "signed-out">();
+/** The turns of the preview's setup chats (?setupchats=1), by chat, as their record gives them back. */
+const setupTurns = new Map<string, Record<string, unknown>[]>();
 /** The film last opened (film_open), for the checks. */
 let filmOpened = "";
 /**
@@ -667,6 +676,8 @@ export function installPreview() {
     refuseModel: (id: string, refusal: { code: string; message: string } | null) => void (refusal ? refusing.set(id, refusal) : refusing.delete(id)),
     /** How many times the app has read the model lists (providers_list). */
     modelReads: () => modelReads,
+    /** The next reads of a provider's lists fail ("unreadable"), or find it signed out ("signed-out"); null: they work again. */
+    providerRead: (id: string, how: "unreadable" | "signed-out" | null) => void (how ? reads.set(id, how) : reads.delete(id)),
     /** The film last opened. */
     filmOpened: () => filmOpened,
     /** The chat sets the film mix's narration level (preview/sound.ts), as `rw film mix` would. */
@@ -966,6 +977,7 @@ export function installPreview() {
           const sample = PROVIDERS.map((p) => (listed.has(p.id) ? { ...p, models: structuredClone(listed.get(p.id)!) } : p));
           let list = claude && claude !== "ok" ? sample.map((p) => (p.id === "claude" ? out(p) : p)) : sample;
           if (q.get("providers") === "one" && !signedInNow.has("codex")) list = list.map((p) => (p.id === "codex" ? { ...p, signed_in: false, models: [], source: "Sign-in required" } : p));
+          if (reads.size) list = list.map((p) => (reads.has(p.id) ? { ...p, signed_in: false, models: [], source: reads.get(p.id) === "unreadable" ? "Model catalog unavailable" : "Sign-in required" } : p));
           return list;
         }
         case "ai_login_start": {
@@ -1136,6 +1148,30 @@ export function installPreview() {
           if (turn > Date.now() - began) await new Promise((go) => setTimeout(go, turn - (Date.now() - began)));
           if (q.get("hold") === "1") await new Promise<void>((done) => (releaseChat = done));
           return { request_id: rid, chat: String(args.chat ?? ""), provider: String(args.provider), text: String(args.text), reply: "The first clip is a little brighter now.", status: "completed", detail: "", started_ms: Date.now(), version: null, artifacts: [] };
+        }
+        // Setup chats (the Socials view). With ?setupchats=1 there are two, one for each AI; a message sent
+        // in one is kept with the film chats' (harnessSends, its path "setup:<chat>"), and a model set to
+        // refuse (refuseModel) refuses here as it does in a film chat.
+        case "socials_chats": {
+          const now = Date.now();
+          return q.get("setupchats") === "1"
+            ? [
+                { id: "setup-codex", platform: null, title: "Ask Codex about setup", provider: "codex", created_ms: now - 7200000, archived: false, turns: 0, last_ms: now - 3600000 },
+                { id: "setup-claude", platform: null, title: "Ask Claude about setup", provider: "claude", created_ms: now - 9000000, archived: false, turns: 0, last_ms: now - 5400000 },
+              ]
+            : [];
+        }
+        case "socials_chat_state":
+          return { turns: structuredClone(setupTurns.get(String(args.chat)) ?? []), active: null, chats: [] };
+        case "socials_chat_send": {
+          const rid = String(args.requestId);
+          const model = (args.model as string | null) ?? null;
+          harnessSends.push({ path: `setup:${String(args.chat)}`, text: String(args.text), at: Date.now(), provider: String(args.provider), model, effort: (args.effort as string | null) ?? null });
+          const refused = model ? refusing.get(model) : undefined;
+          const turn = { request_id: rid, chat: String(args.chat), provider: String(args.provider), text: String(args.text), started_ms: Date.now(), version: null, artifacts: [] };
+          const done = refused ? { ...turn, reply: "", status: refused.code, detail: refused.message } : { ...turn, reply: "Your accounts are listed in the checklist.", status: "completed", detail: "" };
+          setupTurns.set(String(args.chat), [...(setupTurns.get(String(args.chat)) ?? []), done]);
+          return done;
         }
         case "harness_state": {
           // Preview only (?chats=1): each sample film has a few chats, so the chat pages have something to show.

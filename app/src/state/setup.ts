@@ -4,9 +4,9 @@
 // never see a setup chat, and the Socials view never lists a film chat.
 import { batch } from "solid-js";
 import { createStore, produce } from "solid-js/store";
-import { inTauri, studio, type HarnessState, type HarnessTurn, type Staged } from "../engine";
+import { inTauri, isPreview, studio, type HarnessState, type HarnessTurn, type Staged } from "../engine";
 import { setupChats, type SetupChat, type SetupMode, type Social } from "../engine/socials";
-import { aiName, autoProvider, providers } from "./chat";
+import { aiName, autoModel, autoProvider, modelOf, noteModelOutcome } from "./chat";
 
 export interface SetupPart {
   kind: "user" | "reply" | "tool" | "tools" | "acts" | "approval";
@@ -61,15 +61,12 @@ export const currentChat = () => setup.chats.find((c) => c.id === setup.current)
 export const visibleChats = () => setup.chats.filter((c) => !c.archived);
 export const archivedChats = () => setup.chats.filter((c) => c.archived);
 
-/** The chosen model, or null for Auto (a chat keeps the AI it started with). */
+/**
+ * The chosen model, or null for Auto (a chat keeps the AI it started with). As in a film chat
+ * (chat.ts modelOf): the choice stays the choice whatever a later read of the model lists says.
+ */
 export function chosenModel() {
-  if (setup.model === "auto") return null;
-  const [pid, mid] = setup.model.split(":");
-  const lock = currentChat()?.provider;
-  if (lock && pid !== lock) return null;
-  const provider = providers().find((p) => p.id === pid);
-  const model = provider?.models.find((m) => m.id === mid);
-  return provider && model ? { provider, model } : null;
+  return modelOf(setup.model, currentChat()?.provider);
 }
 /** The AI that answers: the open chat's, else the composer's choice, else Auto's pick (Claude first). */
 export function chosenProvider(): "claude" | "codex" {
@@ -82,14 +79,15 @@ export function chosenProvider(): "claude" | "codex" {
 export function chooseModel(key: string) {
   setSetup("model", key);
   const chosen = chosenModel();
-  if (chosen) {
+  if (chosen?.model.efforts.length) {
     const levels = chosen.model.efforts.map((e) => e.id);
     if (!levels.includes(setup.effort)) setSetup("effort", chosen.model.default_effort && levels.includes(chosen.model.default_effort) ? chosen.model.default_effort : levels[Math.min(2, levels.length - 1)]);
   }
 }
 
 export async function loadChats() {
-  if (!inTauri()) return;
+  // The browser preview has sample setup chats too, so their model menu can be checked headless.
+  if (!inTauri() && !isPreview()) return;
   try {
     const list = await setupChats.list();
     batch(() => {
@@ -196,7 +194,11 @@ export async function send() {
   });
   let out: SetupPart[];
   try {
-    const t = await setupChats.send(id, rid, provider, text, setup.mode, chosen?.model.id ?? null, chosen ? setup.effort : null, files.map((f) => f.path));
+    // As in a film chat: a chosen model is sent as chosen; Auto sends the newest model the account
+    // lists that it hasn't refused this session (Codex), or leaves it to the provider (Claude Code).
+    const model = chosen?.model.id ?? autoModel(provider)?.id ?? null;
+    const t = await setupChats.send(id, rid, provider, text, setup.mode, model, chosen ? setup.effort : null, files.map((f) => f.path));
+    noteModelOutcome(provider, model, t.status);
     out = outcome(t);
   } catch (e) {
     out = [{ kind: "reply", text: `**${said(e, `${aiName(provider)} could not answer`)}.**`, rid }];

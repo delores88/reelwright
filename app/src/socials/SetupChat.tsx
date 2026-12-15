@@ -8,7 +8,7 @@ import type { Model } from "../engine";
 import type { Social } from "../engine/socials";
 import { setPrompt } from "../shell/actions";
 import { menuAt, type MenuItem } from "../shell/overlay";
-import { aiName, providers } from "../state/chat";
+import { aiName, autoModel, listsKept, providers, refreshProviders, refusedNow } from "../state/chat";
 import { setOnboardingOpen } from "../state/onboarding";
 import {
   answer,
@@ -81,14 +81,21 @@ export function startFor(platform: Social) {
 
 function modelMenu(): MenuItem[] {
   const lock = currentChat()?.provider;
-  const items: MenuItem[] = [{ label: `Auto · ${aiName(lock ?? chosenProvider())}`, detail: "Reelwright picks the model", icon: "finish", checked: setup.model === "auto", run: () => chooseModel("auto") }];
+  // As in a film chat: Auto sends the newest model the account can use (Codex lists them newest first), named here.
+  const picked = autoModel(lock ?? chosenProvider());
+  const items: MenuItem[] = [
+    { label: `Auto · ${aiName(lock ?? chosenProvider())}`, detail: `Reelwright picks the model${picked ? `; Auto uses ${picked.label} now, the newest your account can use` : ""}`, icon: "finish", checked: setup.model === "auto", run: () => chooseModel("auto") },
+  ];
   for (const p of providers().filter((x) => x.signed_in && (!lock || x.id === lock))) {
     items.push({ head: `${p.name} · signed in` });
-    const row = (m: Model): MenuItem => ({ label: m.label, checked: setup.model === `${p.id}:${m.id}`, run: () => chooseModel(`${p.id}:${m.id}`) });
+    // A model the provider refused this session stays selectable, marked (it may work again later).
+    const row = (m: Model): MenuItem => ({ label: m.label, detail: refusedNow(p.id, m.id) ? `Unavailable right now: ${p.name} refused it this session` : undefined, checked: setup.model === `${p.id}:${m.id}`, run: () => chooseModel(`${p.id}:${m.id}`) });
     items.push(...p.models.slice(0, 6).map(row));
+    // The last read of this provider's lists failed: the earlier list stays, and the menu says so.
+    if (listsKept(p.id)) items.push({ label: `${p.name}'s list couldn't be read`, detail: `${p.name} didn't answer just now. These are the models from the last read; your choice is kept`, icon: "clock", disabled: true });
   }
   const chosen = chosenModel();
-  if (chosen) items.push({ sep: true }, { head: `Effort · as ${chosen.provider.name} names it` }, ...chosen.model.efforts.map((e) => ({ label: e.id, checked: setup.effort === e.id, run: () => setSetup("effort", e.id) })));
+  if (chosen?.model.efforts.length) items.push({ sep: true }, { head: `Effort · as ${chosen.provider.name} names it` }, ...chosen.model.efforts.map((e) => ({ label: e.id, checked: setup.effort === e.id, run: () => setSetup("effort", e.id) })));
   if (lock) items.push({ sep: true }, { label: `This chat uses ${aiName(lock)}`, detail: "Start another setup chat for the other AI", icon: "lock", disabled: true });
   else items.push({ sep: true }, { label: "New chats use the AI chosen here", disabled: true });
   if (providers().some((p) => !p.signed_in)) items.push({ label: "Add a sign-in", icon: "plus", run: () => setOnboardingOpen(true) });
@@ -278,7 +285,11 @@ export default function SetupChat(props: { platform: Social }) {
             {MODES[setup.mode].label}
             <I n="cd" s="xs" />
           </button>
-          <button type="button" class="selb mdl" data-provider={chosenProvider()} title="Which AI runs this chat" onClick={(e) => menuAt(e.currentTarget, modelMenu, { up: true, right: true, width: 300, class: "mpop" })}>
+          <button type="button" class="selb mdl" data-picker="model" data-provider={chosenProvider()} title="Which AI runs this chat" onClick={(e) => {
+            // The providers' own model lists, read again when older than a few minutes, as a film chat's menu does.
+            void refreshProviders();
+            menuAt(e.currentTarget, modelMenu, { up: true, right: true, width: 300, class: "mpop" });
+          }}>
             <I n="finish" s="s" />
             <b>{chosenModel()?.model.label ?? `Auto · ${aiName(chosenProvider())}`}</b>
             <I n="cd" s="xs" />

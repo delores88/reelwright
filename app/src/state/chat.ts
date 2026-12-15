@@ -160,11 +160,36 @@ const MODELS_TTL_MS = (() => {
   const t = isPreview() ? new URLSearchParams(location.search).get("modelsttl") : null;
   return t != null && Number.isFinite(Number(t)) ? Number(t) : 2 * 60_000;
 })();
+/**
+ * A provider's row when its lists could not be read (its program did not answer in time, say): the
+ * engine gives it as not signed in, with no models and no sign-in reason. It is not a sign-out.
+ */
+const unreadable = (p: Provider) => !p.signed_in && !/sign-in|subscription/i.test(p.source);
+/** Providers whose last read failed while an earlier one worked: their earlier lists stay shown. */
+const [unread, setUnread] = createSignal<string[]>([]);
+/** The provider's lists shown now are from an earlier read: the last one could not read them. */
+export const listsKept = (provider: string): boolean => unread().includes(provider);
+/** Every model a read has listed this session, by "<provider>:<model id>": a chosen one keeps its name and effort levels if a later list drops it. */
+const listed = new Map<string, Model>();
 export function loadProviders(): Promise<void> {
   reading ??= (async () => {
     try {
       const list = await studio.providers();
-      setProviders(list);
+      // A read that fails for one provider keeps that provider's last good lists (0.9.2: the lists are
+      // read again as the model menu opens, so one slow start of Codex must not empty its menu or
+      // change the chosen model). A sign-out is not a failed read: its row is shown as it is.
+      const before = providers();
+      const kept: string[] = [];
+      const next = list.map((p) => {
+        const good = unreadable(p) ? before.find((b) => b.id === p.id && b.signed_in) : undefined;
+        if (good) kept.push(p.id);
+        return good ?? p;
+      });
+      for (const p of next) for (const m of p.models) listed.set(`${p.id}:${m.id}`, m);
+      batch(() => {
+        setProviders(next);
+        setUnread(kept);
+      });
       providersAt = Date.now();
     } catch {
       // A failed read keeps the lists already shown (none before the first read).
@@ -175,9 +200,12 @@ export function loadProviders(): Promise<void> {
   })();
   return reading;
 }
+/** After a read that failed for a provider, the next one may come this soon. */
+const RETRY_MS = 15_000;
 /** Read the model lists again when the last read is older than MODELS_TTL_MS (the model menu opening). */
 export function refreshProviders(): Promise<void> {
-  if (reading || Date.now() - providersAt < MODELS_TTL_MS) return reading ?? Promise.resolve();
+  const fresh = unread().length ? Math.min(MODELS_TTL_MS, RETRY_MS) : MODELS_TTL_MS;
+  if (reading || Date.now() - providersAt < fresh) return reading ?? Promise.resolve();
   return loadProviders();
 }
 
@@ -210,18 +238,27 @@ export function autoModel(provider: "codex" | "claude"): Model | null {
   return models.find((m) => !refusedNow(provider, m.id)) ?? null;
 }
 
+/**
+ * The model a "<provider>:<model id>" choice names, or null for Auto ("auto", or another AI's model in a
+ * chat locked to `lock`: a chat keeps the AI it started with). Film chats and setup chats both use it.
+ * A choice stays the choice, by its id, whatever a later read of the lists says: a list that no longer
+ * names it, or a provider whose lists could not be read or that is signed out. It is never swapped for
+ * Auto's without a word; the provider says plainly if it can't use it.
+ */
+export function modelOf(key: string, lock?: "codex" | "claude"): { provider: Provider; model: Model } | null {
+  if (key === "auto") return null;
+  const at = key.indexOf(":");
+  const pid = key.slice(0, at);
+  const mid = key.slice(at + 1);
+  if (at < 1 || !mid || (lock && pid !== lock)) return null;
+  const provider = providers().find((p) => p.id === pid);
+  if (!provider) return null;
+  const model = provider.models.find((m) => m.id === mid) ?? listed.get(key) ?? { id: mid, label: mid, description: null, efforts: [], default_effort: null };
+  return { provider, model };
+}
 /** The chosen model, or null for Auto. */
 export function chosenModel(): { provider: Provider; model: Model } | null {
-  if (chat.model === "auto") return null;
-  const [pid, mid] = chat.model.split(":");
-  // A chat keeps the AI it started with: another AI's model is not this chat's choice.
-  const lock = chatProvider(film.path ?? "none");
-  if (lock && pid !== lock) return null;
-  const provider = providers().find((p) => p.id === pid);
-  // A chosen model the provider's list no longer names (read again since) stays the choice, by its id:
-  // never swapped for Auto's without a word. The provider says plainly if it can't use it.
-  const model = provider?.models.find((m) => m.id === mid) ?? (provider?.signed_in && mid ? { id: mid, label: mid, description: null, efforts: [], default_effort: null } : undefined);
-  return provider && model ? { provider, model } : null;
+  return modelOf(chat.model, chatProvider(film.path ?? "none"));
 }
 export function chooseModel(key: string) {
   setChat("model", key);
