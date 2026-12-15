@@ -174,13 +174,18 @@ await check("6. the switch is the film's (film.json ai_sets_new_clips); turned o
   return `on sent ${s.text.length} characters; off written back`;
 });
 
-await check("7. a clip the chat made plays with nothing set: its request waits for the writer's answer, names its Finish file, once", async () => {
+await check("7. a clip the chat made plays with nothing set: in a film with an edit it isn't asked about until the user picks Change only <file>; then its request waits for the writer's answer, names its Finish file, once", async () => {
   const page = await open("?clip=1&chats=1", { answer: false });
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
   await page.waitForTimeout(2500);
   assert((await sends(page)).length === 0, "sent while the writer's question waited for its answer");
   await answerTheWriter(page);
-  const [s] = await sendsWhen(page, 1, 6000, "the clip in the player wasn't asked about once the question was answered");
+  // 0.9.2: the film has an edit, which is what its export is made from: the file in the player isn't
+  // what the export has, so the AI isn't asked to set it until the user says to change that file.
+  await page.waitForTimeout(2500);
+  assert((await sends(page)).length === 0, "the file in the player was asked about while the panels wait on the edit's clip");
+  await page.locator("[data-session-look] [data-file-only]").click({ timeout: 5000 });
+  const [s] = await sendsWhen(page, 1, 6000, "the clip in the player wasn't asked about once Change only <file> was picked");
   assert(s.text.includes("edit/finish/out/reelwright-launch-16x9.mp4.json") && s.text.includes("playing in the player"), s.text.slice(0, 300));
   const box = page.locator("label.fpass-check", { hasText: "AI sets the look and sound of new clips" }).first();
   assert(await box.locator("input").isChecked(), "Finish's switch isn't on");
@@ -188,6 +193,7 @@ await check("7. a clip the chat made plays with nothing set: its request waits f
   await page.reload();
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
   await answerTheWriter(page);
+  await page.locator("[data-session-look] [data-file-only]").click({ timeout: 5000 });
   await page.waitForTimeout(3000);
   assert((await sends(page)).length === 0, "asked again when it played again");
   await page.close();
