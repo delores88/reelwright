@@ -852,13 +852,15 @@ mod tests {
             problems.borrow_mut().push(format!("RENAME dropped what project.json held: {kept}"));
         }
         // To a name another project shows, and to another project's folder name.
-        if rename_project(&root, &a.id, &a.selection_id, "Beta").is_ok() {
-            let shown = scan(&root).unwrap();
-            let same = shown.projects.iter().filter(|p| p.name == "Beta").count();
-            problems.borrow_mut().push(format!("RENAME to another project's name was accepted: {same} projects now show \"Beta\""));
+        if rename_project(&root, &a.id, &a.selection_id, "Beta").is_ok() || rename_project(&root, &a.id, &a.selection_id, " bETA ").is_ok() {
+            problems.borrow_mut().push("RENAME to the name another project shows was accepted: two projects now show \"Beta\"".into());
         }
-        if rename_project(&root, &b.id, &b.selection_id, "beta ").is_ok() && scan(&root).unwrap().projects.iter().filter(|p| p.name.eq_ignore_ascii_case("beta")).count() > 1 {
-            problems.borrow_mut().push("RENAME to another project's name in another case was accepted".into());
+        // Its own name in another case is a rename like any other; a name another project took by Rename is taken too.
+        if rename_project(&root, &b.id, &b.selection_id, "beta ").ok().as_deref() != Some("beta") {
+            problems.borrow_mut().push("RENAME to its own name in another case was refused".into());
+        }
+        if rename_project(&root, &b.id, &b.selection_id, "trailing SPACES").is_ok() {
+            problems.borrow_mut().push("RENAME to a name another project was renamed to was accepted".into());
         }
         // Folders the app holds nothing for must still be there.
         for keep in ["Holds a hidden file", "Holds a system file", "Holds an empty folder", "Json is a folder", "Anchor is a folder", "A film is being made", "Top film", "Linked", ".kept", "Alpha", "Beta"] {
