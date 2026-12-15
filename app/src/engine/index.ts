@@ -66,6 +66,14 @@ export interface LibFilm {
   rendered_on?: string;
   /** Preview only: which sample poster drawing to use (TODO(engine): a real poster frame from rw-media). */
   poster?: number;
+  /** The film's shape, from its film.json (0.9.2). */
+  aspect_ratio?: string;
+  /** The film's review (0.9.2, film.json `approval`): approved, needs changes, or none. */
+  approval?: "approved" | "changes" | null;
+  /** What needs changing, with "changes" (film.json `approval_note`). */
+  approval_note?: string | null;
+  /** A Short made from another film: that film's selection_id (film.json `short.source_film_id`). */
+  short_of?: string | null;
 }
 /** What Add existing folder copied (rw_studio::intake::Added): anything left out is named. */
 export interface Added {

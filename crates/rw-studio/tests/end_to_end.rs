@@ -126,3 +126,37 @@ fn delete_starts_from_the_scanned_identity() {
     assert!(library::library_prepare_recycle(&root, &shelf.selection_id, std::path::Path::new(&shelf.path)).is_ok(), "the original again");
     let _ = fs::remove_dir_all(base);
 }
+
+/// 0.9.2 Review: a film's review is in its own film.json, so a new scan (a restart) reads it back
+/// into the Library, with the film's shape and, for a Short, the film it was made from (the
+/// source's selection_id, so "Review with its shorts" can find the source and its Shorts).
+#[test]
+fn a_review_is_read_back_by_the_next_scan() {
+    let base = scratch("review");
+    let root = base.join("Reelwright");
+    library::new_project(&root, "Interview", None).unwrap();
+    library::new_film_with_brief(&root, Some("Interview"), "Long cut", Some("The interview.")).unwrap();
+    library::new_film_with_brief(&root, Some("Interview"), "Extended cut", Some("All of it.")).unwrap();
+    let first = library::scan(&root).unwrap();
+    let long = first.films.iter().find(|f| f.name == "Long cut").unwrap().clone();
+    assert_eq!((long.aspect_ratio.as_str(), long.approval.as_deref(), long.short_of.as_deref()), ("16:9", None, None));
+    library::library_make_short(&root, &long.path, Some("Interview"), "Short one").unwrap();
+    let short_dir = root.join("Interview").join("Short one");
+    // A 4:5 Short: the shape is the film's own (rw film format writes it; here by hand).
+    let mut meta: serde_json::Value = serde_json::from_slice(&fs::read(short_dir.join("film.json")).unwrap()).unwrap();
+    meta["aspect_ratio"] = "4:5".into();
+    fs::write(short_dir.join("film.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
+
+    rw_studio::film02::set_approval(std::path::Path::new(&long.path), "approved", "").unwrap();
+    rw_studio::film02::set_approval(&short_dir, "changes", "Start on the laugh").unwrap();
+
+    let again = library::scan(&root).unwrap();
+    let find = |name: &str| again.films.iter().find(|f| f.name == name).unwrap().clone();
+    let (long, extended, short) = (find("Long cut"), find("Extended cut"), find("Short one"));
+    assert_eq!((long.approval.as_deref(), long.approval_note.as_deref()), (Some("approved"), None));
+    assert_eq!((extended.approval.as_deref(), extended.short_of.as_deref()), (None, None));
+    assert_eq!((short.approval.as_deref(), short.approval_note.as_deref()), (Some("changes"), Some("Start on the laugh")));
+    assert_eq!(short.aspect_ratio, "4:5");
+    assert_eq!(short.short_of.as_deref().map(str::to_ascii_lowercase), Some(long.selection_id.to_ascii_lowercase()), "a Short names its film");
+    let _ = fs::remove_dir_all(base);
+}

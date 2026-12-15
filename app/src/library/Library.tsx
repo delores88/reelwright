@@ -18,6 +18,8 @@ import { SideDirector, sideSplit } from "../studio/Studio";
 import { seedOf, thumb } from "../ui/art";
 import { I, IB } from "../ui/icons";
 import { aiName, chat, pickChat } from "../state/chat";
+import { rv, shortsOf, startReview, withShorts } from "../state/filmreview";
+import ReviewView, { ApprovalMark } from "./Review";
 
 const len = (f: LibFilm) => (f.seconds != null ? mmss(f.seconds) : "");
 const stClass = (f: LibFilm) => {
@@ -59,8 +61,12 @@ function filmMenu(): MenuItem[] {
   const one = n === 1;
   const projects = lib.data?.projects.filter((p) => !p.archived) ?? [];
   const archived = sel.length > 0 && sel.every((f) => f.archived || lib.data?.projects.find((p) => p.id === f.project)?.archived);
+  const shorts = one ? withShorts(sel[0]) : [];
   return [
-    { label: one ? "Open" : `Open ${n} films`, icon: "studio", accel: "Enter", run: () => void openFromLibrary() },
+    one
+      ? { label: "Open", icon: "studio", accel: "Enter", run: () => void openFromLibrary() }
+      : { label: `Review ${n} films`, icon: "play", run: () => startReview(sel) },
+    ...(shorts.length > 1 ? [{ label: sel[0].short_of ? "Review with its film and Shorts" : "Review with its shorts", icon: "play", run: () => startReview(shorts) }] : []),
     { label: one ? "Duplicate as a new film" : "Duplicate as new films", icon: "copy", accel: "Ctrl+D", run: () => duplicateFilms(sel, false) },
     { label: "Make a Short from this", icon: "video", hint: one ? undefined : "one film only", disabled: !one, run: () => duplicateFilms(sel, true) },
     { label: "Rename", icon: "edit", accel: "F2", disabled: !one, run: () => renameFilm(sel[0]) },
@@ -122,6 +128,11 @@ function ProjectsDock() {
       class="pj"
       classList={{ on: is(p.s) }}
       onClick={() => setLib("scope", p.s)}
+      onContextMenu={(e) => {
+        const films = visible(p.s);
+        if (p.s.kind !== "project") return;
+        contextMenu(e, () => [{ label: films.length ? `Review all films (${films.length})` : "Review all films", icon: "play", disabled: !films.length, hint: films.length ? undefined : "no films yet", run: () => startReview(films) }]);
+      }}
       onDragOver={(e) => {
         if (dropTo(p.s) === undefined || !e.dataTransfer?.types.includes("application/x-rw-films")) return;
         e.preventDefault();
@@ -240,6 +251,12 @@ function Head() {
         <I n="cd" s="xs" />
       </button>
       <span class="grow" />
+      <Show when={lib.scope.kind === "project" && visible().length > 0}>
+        <button type="button" class="tbn ol" data-review-project title="Watch this project's films one after another and approve each one" onClick={() => startReview(visible())}>
+          <I n="play" s="s" />
+          Review all films
+        </button>
+      </Show>
       <button type="button" class="chipf" onClick={(e) => sortMenu(e.currentTarget)}>
         Sort <b>{sortName[lib.sort]}</b>
         <I n="cd" s="xs" />
@@ -299,6 +316,7 @@ function Grid() {
               <Show when={f.needs_you}>
                 <span class="nd npm">?</span>
               </Show>
+              <ApprovalMark f={f} />
             </div>
             <div class="nm">{f.name}</div>
             <div class="ml">
@@ -366,7 +384,9 @@ function List() {
               <Show when={lib.posters[f.path]} fallback={<div class="th" innerHTML={poster} />}>
                 {(url) => <img class="th real" src={url()} alt="" draggable={false} />}
               </Show>
-              <span class="nm ell">{f.name}</span>
+              <span class="nm ell">
+                {f.name} <ApprovalMark f={f} />
+              </span>
               <span class="pj2">
                 <Show when={projectOf(f)} fallback={<span class="fa">No project</span>}>
                   <Tag f={f} />
@@ -593,6 +613,12 @@ function Details() {
                     <I n="folder" s="s" />
                     Open folder
                   </button>
+                  <Show when={shortsOf(f()) > 0}>
+                    <button type="button" class="tbn ol" data-review-shorts title={`Watch ${f().short_of ? "this Short with its film and the other Shorts" : "this film and its Shorts"} one after another and approve each one`} onClick={() => startReview(withShorts(f()))}>
+                      <I n="play" s="s" />
+                      {f().short_of ? "Review with its film" : "Review with its shorts"}
+                    </button>
+                  </Show>
                   <span class="grow" />
                   <IB n="more" title="More" onClick={(e) => menuAt(e.currentTarget as Element, filmMenu, { up: true, right: true, width: 292 })} />
                 </div>
@@ -620,9 +646,9 @@ function Details() {
               </div>
               <div class="sec">Drag them onto a project, or right-click</div>
               <div class="foot">
-                <button type="button" class="pbn" onClick={() => void openFromLibrary()}>
-                  <I n="studio" s="s" />
-                  Open {sel().length}
+                <button type="button" class="pbn" data-review-selected title="Watch the selected films one after another and approve each one" onClick={() => startReview(sel())}>
+                  <I n="play" s="s" />
+                  Review {sel().length} films
                 </button>
                 <button type="button" class="tbn ol" onClick={(e) => menuAt(e.currentTarget, () => filmMenu().find((m) => m.label === "Move to project")!.sub!(), { up: true, width: 218 })}>
                   <I n="folder" s="s" />
@@ -702,7 +728,9 @@ export default function LibraryView() {
     if (!lib.data) await scan();
     setReady(true);
   });
+  // The Review screen takes the whole window: the player as large as it can be.
   return (
+    <Show when={!rv.open} fallback={<ReviewView />}>
     <SideDirector>
       <Show when={isOpen("projects")}>
         <ProjectsDock />
@@ -739,5 +767,6 @@ export default function LibraryView() {
         <Details />
       </Show>
     </SideDirector>
+    </Show>
   );
 }

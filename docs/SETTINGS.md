@@ -164,7 +164,12 @@ Give only what you change: a value left out, or a pane left out, stays as it is;
 | `aspect_ratio` | The film's shape | `"16:9"`, `"9:16"`, `"1:1"` or `"4:5"`. Change it with `rw film format <film> --aspect-ratio 9:16`, which sizes the film to it; don't write it by hand | `"16:9"` | Export: Size |
 | `captions` | Captions the next make adds | `"off"`, `"export"` (SRT and VTT files), `"burn-in"` or `"both"` | `"off"` | Look: Captions |
 | `ai_sets_new_clips` | Reelwright asks the film's chat to set the look and sound of each clip the user adds (to the edit, or played in Finish with nothing set) | `true` / `false` | `true` | Edit and Finish: AI sets the look and sound of new clips |
+| `approval` | The film's review: approved, or needs changes | `"approved"` or `"changes"`; leave it out for not reviewed | not reviewed | Review: Approve, Needs changes |
+| `approval_note` | What needs changing, with `"changes"`: the user's own words, which were also sent to the film's chat | text | none | Review: the note under Needs changes |
+| `approval_log` | Every review the film had, oldest first: `{"approval", "note", "at_ms", "by"}` (`by` is `"you"` for the user's, `"chat"` for yours) | a list | `[]` | Review: Approve, Needs changes |
 | `set_by_hand` | The keys above that the user set by hand | a sorted list of them | `[]` | the pin on each control |
+
+A review is the user's call. The user's Approve or Needs changes is listed in `set_by_hand`, so leave it; when the user asks you to approve a film or mark it, write `approval` (and `approval_note` with `"changes"`) and add a line to `approval_log` with `"by": "chat"`. Don't approve your own changes unasked: after you make the changes a note asks for, say so and let the user review the new preview.
 
 `film.json`'s `set_by_hand` works as an item's does: keep it, and the values it lists, when you write `film.json`; leaving it out (or writing something that isn't a list) changes nothing in it. After your turn Reelwright reads `film.json` again and puts back a listed value you changed, and tells the user. Keep the rest of `film.json` as you read it. A film from before 0.9.0 has no list: there a shape or captions other than the default is the user's.
 

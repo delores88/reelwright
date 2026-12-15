@@ -1185,6 +1185,43 @@ export function sendPrepared(key: string, text: string): boolean {
   return true;
 }
 
+/**
+ * The user's note to a film's chat from the Review screen (0.9.2): sent as the user's own request to
+ * the film's chat (its chat open last, with the AI that chat keeps), whichever film is open here,
+ * and kept in the film's chat history like any message. `harness` says the film is a chat film (it
+ * has no Reelwright script), as opening it would. Nothing is sent (false) while another message is
+ * running or the film's chat waits on a question; the Review screen sends it when that ends.
+ */
+export async function sendToFilmChat(key: string, text: string, harness: boolean): Promise<boolean> {
+  if (chat.request || openQuestion(key)) return false;
+  if (harness)
+    try {
+      localStorage.setItem(`rw.harness.${key}`, "1");
+    } catch {
+      // the film is asked as a chat film this time
+    }
+  if (chat.current[key] === undefined)
+    try {
+      const saved = localStorage.getItem(`rw.chat.${key}`);
+      if (saved) setChat("current", key, saved);
+    } catch {
+      // its first chat
+    }
+  await refreshChats(key);
+  if (chat.request || openQuestion(key)) return false;
+  const lock = chatProvider(key);
+  const provider = lock ?? chosenProvider();
+  const picked = chosenModel();
+  const chosen = picked && picked.provider.id === provider ? picked : null;
+  void runTurn(
+    key,
+    { text: withPreamble(text), attach: [], draft: null, provider, model: chosen?.model.id ?? null, effort: chosen ? chat.effort : null, behavior: chat.behavior },
+    provider,
+    chosen ? ` · ${chosen.model.label}, ${chat.effort}` : "",
+  );
+  return true;
+}
+
 /** What became of a usage-limit card's Try again or other provider. */
 export type Resent = "sent" | "busy" | "draft" | "files" | "refused";
 /**

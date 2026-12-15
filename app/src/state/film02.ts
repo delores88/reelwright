@@ -9,13 +9,13 @@
 // and a listed value it changed goes back, said under the field.
 import { createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
-import { CAPTIONS, film02, FILM_KEYS, FORMATS, type AspectRatio, type CaptionsChoice, type FilmKey, type FilmLook } from "../engine/film02";
+import { CAPTIONS, film02, FILM_KEYS, FORMATS, type Approval, type AspectRatio, type CaptionsChoice, type FilmKey, type FilmLook } from "../engine/film02";
 import { film } from "./film";
 import { jobs } from "./jobs";
 import { setSettings } from "./settings";
 
 /** The open film's look as the host last said it (`path` names the film it is for). */
-export const [look, setLook] = createStore<FilmLook & { path: string | null }>({ path: null, aspect_ratio: "16:9", width: 1920, height: 1080, captions: "off", subtitles: [], set_by_hand: [], hand_listed: false, ai_sets_new_clips: true });
+export const [look, setLook] = createStore<FilmLook & { path: string | null }>({ path: null, aspect_ratio: "16:9", width: 1920, height: 1080, captions: "off", subtitles: [], set_by_hand: [], hand_listed: false, ai_sets_new_clips: true, approval: "", approval_note: "" });
 /** A change that could not be saved, or a value kept from the chat, in plain words (shown under the field; never red). */
 export const [lookNote, setLookNote] = createSignal<{ id: "size" | "captions" | "ai"; text: string } | null>(null);
 /** The docks' setting for each of film.json's own values. */
@@ -27,8 +27,8 @@ export const captionsName = (id: CaptionsChoice) => CAPTIONS.find((c) => c.id ==
 export const captionsByName = (name: string) => CAPTIONS.find((c) => c.name === name);
 
 /** The film's own values and its list, as the user left them. */
-type Was = Pick<FilmLook, FilmKey> & { hand: FilmKey[] };
-const wasOf = (l: FilmLook): Was => ({ aspect_ratio: l.aspect_ratio, captions: l.captions, ai_sets_new_clips: l.ai_sets_new_clips, hand: [...l.set_by_hand] as FilmKey[] });
+type Was = Pick<FilmLook, FilmKey | "approval_note"> & { hand: FilmKey[] };
+const wasOf = (l: FilmLook): Was => ({ aspect_ratio: l.aspect_ratio, captions: l.captions, ai_sets_new_clips: l.ai_sets_new_clips, approval: l.approval, approval_note: l.approval_note, hand: [...l.set_by_hand] as FilmKey[] });
 /**
  * Each film's values as they stood when the chat's turn on it began, with what the user set by
  * hand during the turn: what the turn's end compares film.json with, whichever film is open by
@@ -37,10 +37,10 @@ const wasOf = (l: FilmLook): Was => ({ aspect_ratio: l.aspect_ratio, captions: l
  */
 const beforeTurn = new Map<string, Was>();
 /** A value set (`listed`) or released by hand while a turn runs on the film: the turn's base follows. */
-function handDuringTurn(path: string, key: FilmKey, l: FilmLook, listed: boolean) {
+export function handDuringTurn(path: string, key: FilmKey, l: FilmLook, listed: boolean) {
   const b = beforeTurn.get(path);
   if (!b) return;
-  beforeTurn.set(path, { ...b, [key]: l[key], hand: listed ? [...new Set([...b.hand, key])] : b.hand.filter((k) => k !== key) });
+  beforeTurn.set(path, { ...b, [key]: l[key], ...(key === "approval" ? { approval_note: l.approval_note } : {}), hand: listed ? [...new Set([...b.hand, key])] : b.hand.filter((k) => k !== key) });
 }
 
 /** The chat's turn on the film begins: what the user has set is its base. */
@@ -120,7 +120,15 @@ export async function setAiSetsNewClips(on: boolean) {
   }
 }
 
-const NAMES: Record<FilmKey, string> = { aspect_ratio: "Size", captions: "Captions", ai_sets_new_clips: "AI sets the look and sound of new clips" };
+const NAMES: Record<FilmKey, string> = { aspect_ratio: "Size", captions: "Captions", ai_sets_new_clips: "AI sets the look and sound of new clips", approval: "review" };
+/** What a review is called on screen (the Review screen, the Library's badge). */
+export const APPROVAL_WORD: Record<Approval, string> = { approved: "Approved", changes: "Needs changes" };
+/**
+ * Told after the chat's turn on a film, once film.json was read again and anything set by hand put
+ * back (the Review screen keeps its films' reviews with it). `kept` names the review when the chat
+ * changed the user's and it went back.
+ */
+export const lookHooks = { after: (_path: string, _l: FilmLook, _keptReview: boolean) => {} };
 /**
  * After the film's chat had a turn: film.json again. A value set by hand that the chat changed
  * without taking it off the list goes back (as the edit's do), whichever film is open now, and is
@@ -136,30 +144,35 @@ export async function lookAfterChat(path: string) {
     return;
   }
   if (film.path === path) apply(path, l);
-  if (!was) return;
+  if (!was) return lookHooks.after(path, l, false);
   const chat = l;
   // A write that leaves the list out changes nothing in it (as the edit's, 0.8.3): it and its
   // values go back as they were.
   const relist = !chat.hand_listed && was.hand.length > 0;
-  const changed = (k: FilmKey) => was.hand.includes(k) && (relist || chat.set_by_hand.includes(k)) && was[k] !== chat[k];
+  const changed = (k: FilmKey) => was.hand.includes(k) && (relist || chat.set_by_hand.includes(k)) && (was[k] !== chat[k] || (k === "approval" && was.approval_note !== chat.approval_note));
   const kept = FILM_KEYS.filter(changed);
   try {
     if (changed("aspect_ratio")) l = await film02.setFormat(path, was.aspect_ratio);
-    const back: { captions?: CaptionsChoice; ai_sets_new_clips?: boolean } = {};
+    const back: { captions?: CaptionsChoice; ai_sets_new_clips?: boolean; approval?: Approval | ""; approval_note?: string } = {};
     if (changed("captions")) back.captions = was.captions;
     if (changed("ai_sets_new_clips")) back.ai_sets_new_clips = was.ai_sets_new_clips;
+    // The user's review goes back with its note.
+    if (changed("approval")) Object.assign(back, { approval: was.approval, approval_note: was.approval_note });
     const hand = was.hand as FilmKey[];
     if (Object.keys(back).length || relist) l = await film02.setFilm(path, back, relist ? hand : [], relist ? FILM_KEYS.filter((k) => !hand.includes(k)) : []);
   } catch {
     return void (film.path === path && loadLook(path));
   }
-  if (film.path !== path || (!kept.length && !relist)) return;
+  lookHooks.after(path, l, kept.includes("approval"));
+  // The review is said on the Review screen (lookHooks), not under a dock's field.
+  const docked = kept.filter((x) => x !== "approval");
+  if (film.path !== path || (!docked.length && !relist)) return;
   apply(path, l);
-  if (!kept.length) return;
+  if (!docked.length) return;
   const shown = (k: FilmKey) => (k === "aspect_ratio" ? formatOf(was.aspect_ratio).name : k === "captions" ? captionsName(was.captions) : was.ai_sets_new_clips ? "On" : "Off");
-  const k = kept[0];
-  const what = kept.map((x) => (x === "ai_sets_new_clips" ? `“${NAMES[x]}” ${shown(x).toLowerCase()}` : `${NAMES[x]} at ${shown(x)}`)).join(" and ");
-  const it = kept.length > 1 ? "them" : "it";
+  const k = docked[0];
+  const what = docked.map((x) => (x === "ai_sets_new_clips" ? `“${NAMES[x]}” ${shown(x).toLowerCase()}` : `${NAMES[x]} at ${shown(x)}`)).join(" and ");
+  const it = docked.length > 1 ? "them" : "it";
   setLookNote({ id: k === "aspect_ratio" ? "size" : k === "captions" ? "captions" : "ai", text: `Kept your ${what}: you set ${it} by hand. Ask the chat to change ${it}, or change ${it} here.` });
 }
 
