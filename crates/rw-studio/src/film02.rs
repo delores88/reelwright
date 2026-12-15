@@ -124,6 +124,8 @@ pub const FILM_KEYS: [&str; 4] = ["aspect_ratio", "ai_sets_new_clips", "captions
 
 /// A film's review (0.9.2): approved, or needs changes.
 pub const APPROVALS: [&str; 2] = ["approved", "changes"];
+/// What film.json keeps with a review, beside `approval` itself: its note, and every review the film had.
+pub const REVIEW_KEYS: [&str; 2] = ["approval_note", "approval_log"];
 /// The longest note kept with a review, in characters.
 const NOTE_LIMIT: usize = 4000;
 /// How many reviews `approval_log` keeps, newest last.
