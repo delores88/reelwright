@@ -115,6 +115,19 @@ fn request(turn: &mut Turn, s: &Session, frame: &Value) -> Result<()> {
     s.message(json!({"type":"control_response","response":response}))
 }
 
+/// A step in a few words, for the film's history: a command as it ran, the file a Read, Edit
+/// or Write touched (0.9.2: it was only "Write", so the history couldn't say which file), the
+/// pattern a search used; the tool's name when there is nothing more to say.
+fn step(tool: &str, input: &Value) -> String {
+    let s = match tool {
+        "Bash" | "PowerShell" => input["command"].as_str(),
+        "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => input["file_path"].as_str().or(input["notebook_path"].as_str()),
+        "Glob" | "Grep" => input["pattern"].as_str(),
+        _ => input["command"].as_str(),
+    };
+    s.filter(|s| !s.trim().is_empty()).unwrap_or(tool).to_owned()
+}
+
 pub(super) fn run(turn: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
     let probe = turn.spawn(exe, &["--restricted", "auth", "status"].map(Into::into))?;
     super::super::check_claude_status(probe, &mut || turn.check())?;
@@ -153,7 +166,7 @@ pub(super) fn run(turn: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
                         }
                         Some("tool_use") => {
                             let tool = block["name"].as_str().unwrap_or("Tool");
-                            turn.emit("activity",json!({"tool":tool,"action":block["input"]["command"].as_str().unwrap_or(tool)}))?;
+                            turn.emit("activity",json!({"tool":tool,"action":step(tool, &block["input"])}))?;
                         }
                         _ => (),
                     }
@@ -188,5 +201,20 @@ pub(super) fn run(turn: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
             }
             _ => (),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The history says which file a step wrote and which command it ran (0.9.2).
+    #[test]
+    fn a_step_names_its_file_or_command() {
+        assert_eq!(step("Write", &json!({"file_path": "edit/timeline.json", "content": "{}"})), "edit/timeline.json");
+        assert_eq!(step("Edit", &json!({"file_path": "edit/timeline.json"})), "edit/timeline.json");
+        assert_eq!(step("Bash", &json!({"command": "rw timeline joins ."})), "rw timeline joins .");
+        assert_eq!(step("Grep", &json!({"pattern": "lut"})), "lut");
+        assert_eq!(step("Write", &json!({})), "Write");
     }
 }

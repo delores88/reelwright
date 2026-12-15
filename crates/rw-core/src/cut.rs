@@ -296,19 +296,45 @@ fn plain(w: &str) -> String {
     w.chars().filter(|c| c.is_alphanumeric() || *c == '\'').flat_map(char::to_lowercase).collect()
 }
 
+/// A pause in the sound this long or longer between two words ends a sentence, when the
+/// transcript has no punctuation (Windows' recognizer writes none).
+pub const SENTENCE_PAUSE: f64 = 0.45;
+
+fn ends_sentence(w: &Word) -> bool {
+    w.w.trim_end_matches(['"', '\'', ')', '”', '’']).ends_with(['.', '?', '!'])
+}
+
+/// Whether the transcript is punctuated: sentence ends at least once in 40 words (a recognizer
+/// without punctuation still writes an abbreviation's dot now and then: "T.").
+fn punctuated(words: &[Word]) -> bool {
+    let n = words.iter().filter(|w| ends_sentence(w)).count();
+    n >= 2 && n * 40 >= words.len()
+}
+
 /// The words as sentences: they end at . ? or ! when the transcript has punctuation, else at a
-/// pause of 0.6 s or more.
+/// gap of 0.6 s or more between the words' times.
 pub fn sentences(words: &[Word]) -> Vec<Sentence> {
-    let punctuated = words.iter().any(|w| w.w.trim_end_matches(['"', '\'', ')', '”', '’']).ends_with(['.', '?', '!']));
+    if punctuated(words) {
+        return split(words, |i| ends_sentence(&words[i]));
+    }
+    split(words, |i| words.get(i + 1).is_none_or(|n| n.s - words[i].e >= 0.6))
+}
+
+/// The words as sentences, the sound telling where a transcript without punctuation pauses: a
+/// recognizer often stretches a word over the pause after it, so the words' own times don't show
+/// it. A pause of SENTENCE_PAUSE or more in the sound between the middles of two words ends one.
+pub fn sentences_heard(words: &[Word], sound: Option<&Envelope>) -> Vec<Sentence> {
+    let Some(env) = sound.filter(|_| !punctuated(words)) else { return sentences(words) };
+    let mids: Vec<f64> = env.pauses(0.0, env.seconds()).into_iter().filter(|(s, e)| e - s >= SENTENCE_PAUSE).map(|(s, e)| (s + e) / 2.0).collect();
+    let mid = |w: &Word| (w.s + w.e) / 2.0;
+    split(words, |i| words.get(i + 1).is_none_or(|n| mids.iter().any(|m| *m > mid(&words[i]) && *m < mid(n))))
+}
+
+fn split(words: &[Word], ends: impl Fn(usize) -> bool) -> Vec<Sentence> {
     let mut out = Vec::new();
     let mut first = 0;
     for i in 0..words.len() {
-        let ends = if punctuated {
-            words[i].w.trim_end_matches(['"', '\'', ')', '”', '’']).ends_with(['.', '?', '!'])
-        } else {
-            words.get(i + 1).is_none_or(|n| n.s - words[i].e >= 0.6)
-        };
-        if ends || i + 1 == words.len() {
+        if ends(i) || i + 1 == words.len() {
             let text = words[first..=i].iter().map(|w| w.w.as_str()).collect::<Vec<_>>().join(" ");
             out.push(Sentence { n: out.len() + 1, start: words[first].s, end: words[i].e, text, first, last: i });
             first = i + 1;
@@ -321,6 +347,11 @@ pub fn sentences(words: &[Word]) -> Vec<Sentence> {
 /// numbers from `rw timeline sentences`), or `text:First words ... last words` (a whole sentence
 /// works too). Returns source seconds as the transcript has them (before the snap).
 pub fn keep_range(spec: &str, words: &[Word]) -> Result<(f64, f64, String)> {
+    keep_range_in(spec, words, &sentences(words))
+}
+
+/// `keep_range` with the sentences as `rw timeline sentences` numbers them.
+pub fn keep_range_in(spec: &str, words: &[Word], list: &[Sentence]) -> Result<(f64, f64, String)> {
     let spec = spec.trim();
     if let Some(text) = spec.strip_prefix("text:") {
         let (a, b) = match text.split_once("...").or_else(|| text.split_once('…')) {
@@ -342,7 +373,6 @@ pub fn keep_range(spec: &str, words: &[Word]) -> Result<(f64, f64, String)> {
         return Ok((words[i].s, words[j].e, text));
     }
     if let Some(n) = spec.strip_prefix('s').or_else(|| spec.strip_prefix('S')).filter(|r| r.starts_with(|c: char| c.is_ascii_digit())) {
-        let list = sentences(words);
         let (a, b) = n.split_once('-').unwrap_or((n, n));
         let (a, b): (usize, usize) = (a.trim().parse().context("A sentence number is a whole number.")?, b.trim().parse().context("A sentence number is a whole number.")?);
         ensure!(a >= 1 && a <= b && b <= list.len(), "Sentences run from 1 to {}; \"{spec}\" is not a range of them.", list.len());
@@ -608,6 +638,7 @@ pub fn cut(film: &mut Film, plan: &CutPlan) -> Result<Value> {
         edit["tracks"] = json!([]);
     }
     let sound = film.sound(&source)?.clone();
+    let heard = sentences_heard(&words, Some(&sound));
     let mut taken = ids(edit);
     if plan.replace {
         for id in [plan.video_track, plan.audio_track] {
@@ -632,7 +663,7 @@ pub fn cut(film: &mut Film, plan: &CutPlan) -> Result<Value> {
     let (mut videos, mut audios) = (Vec::new(), Vec::new());
     let mut n = 0;
     for spec in plan.keep {
-        let (a, b, text) = keep_range(spec, &words)?;
+        let (a, b, text) = keep_range_in(spec, &words, &heard)?;
         let (i, o) = (sound.snap_in(a), sound.snap_out(b));
         ensure!(o.at > i.at, "The passage \"{spec}\" is shorter than a pause once snapped; give a longer range.");
         // On the source's frame grid: the in point at or before the snap (more room, never a
@@ -987,7 +1018,7 @@ fn render_short(film: &Film, short: &Value, name: &str) -> Result<(String, Vec<S
             let (src_in, src_out, at) = (it["in"].as_f64().unwrap_or(0.0), it["out"].as_f64().unwrap_or(0.0), it["at"].as_f64().unwrap_or(0.0));
             let speed = it["speed"].as_f64().unwrap_or(1.0);
             if (speed - 1.0).abs() > 1e-6 {
-                notes.push(format!("{}: plays at {speed}x in the edit; this render plays it at 1x", it["id"]));
+                notes.push(format!("{}: plays at {speed}x in the edit; this render plays it at 1x", it["id"].as_str().unwrap_or("")));
             }
             let src = relative(it["source"].as_str().unwrap_or(""))?;
             args.extend(["-ss".into(), format!("{src_in:.6}"), "-t".into(), format!("{:.6}", src_out - src_in), "-i".into(), src.clone()]);
@@ -1000,7 +1031,7 @@ fn render_short(film: &Film, short: &Value, name: &str) -> Result<(String, Vec<S
                 if let Some(log) = fx["log"].as_str() {
                     match log_lut(log).filter(|p| film.dir.join(p).is_file()) {
                         Some(p) => f.push(format!("lut3d=file={p}:interp=tetrahedral")),
-                        None => notes.push(format!("{}: its log conversion needs Reelwright's LUT in work/.luts (sent with each chat message)", it["id"])),
+                        None => notes.push(format!("{}: its log conversion needs Reelwright's LUT in work/.luts (written before each chat message)", it["id"].as_str().unwrap_or(""))),
                     }
                 }
                 if let Some(lut) = fx["color"]["lut"].as_str() {
@@ -1010,7 +1041,7 @@ fn render_short(film: &Film, short: &Value, name: &str) -> Result<(String, Vec<S
                     if k == "color" { v.as_object().into_iter().flatten().filter(|(c, _)| *c != "lut").map(|(c, _)| format!("color.{c}")).collect::<Vec<_>>() } else { vec![k.clone()] }
                 }).collect();
                 if !other.is_empty() {
-                    notes.push(format!("{}: {} are applied by Reelwright's own render, not this one", it["id"], other.join(", ")));
+                    notes.push(format!("{}: {} not applied here (Reelwright's own render applies it)", it["id"].as_str().unwrap_or(""), other.join(", ")));
                 }
                 f.push(format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps={}/{},setpts=PTS-STARTPTS+{at:.6}/TB", rate.num, rate.den));
                 chains.push(format!("[{k}:v]{}[v{k}]", f.join(",")));
@@ -1060,10 +1091,12 @@ fn render_short(film: &Film, short: &Value, name: &str) -> Result<(String, Vec<S
 
 /* ------------------------------------------------------------ sentences */
 
-pub fn list_sentences(film: &Film, source: &str, words: Option<&Path>) -> Result<Value> {
+pub fn list_sentences(film: &mut Film, source: &str, words: Option<&Path>) -> Result<Value> {
     let source = relative(source)?;
     let w = film.words(&source, words)?;
-    let s = sentences(&w);
+    // Without punctuation the sound says where the speaker pauses; without the sound, the words' times.
+    let sound = film.sound(&source).ok().cloned();
+    let s = sentences_heard(&w, sound.as_ref());
     Ok(json!({"ok": true, "source": source, "count": s.len(), "sentences": s}))
 }
 

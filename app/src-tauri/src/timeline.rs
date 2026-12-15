@@ -58,6 +58,14 @@ impl Timelines {
 
 /// Look at every watched edit twice a second; tell the Studio when someone else changed one.
 pub fn watch(app: tauri::AppHandle) {
+    // The Studio's own writes to an edit are the user's changes in Reelwright: the film chat's
+    // history takes them in as seen, so it never calls them a change outside the chat.
+    let writer = app.clone();
+    timeline::on_studio_write(move |film| {
+        if let Ok(dir) = crate::harness::store(&writer, film) {
+            rw_studio::harness::edit_written_by_studio(&dir, film);
+        }
+    });
     let _ = std::thread::Builder::new().name("timeline-watch".into()).spawn(move || {
         loop {
             std::thread::sleep(EVERY);
@@ -76,6 +84,13 @@ pub fn watch(app: tauri::AppHandle) {
 /// are named (docs/TIMELINE.md section 2).
 fn notice(app: &tauri::AppHandle, path: &str, film: &Path) {
     if let Some(o) = timeline::outside_change(film) {
+        // Not the chat's (no message running) and not the Studio's: the film's chat history says
+        // "Timeline changed outside the chat" with what changed (0.9.2), and the open chat shows it.
+        if let Ok(dir) = crate::harness::store(app, film)
+            && let Some(line) = rw_studio::harness::note_outside_edit(&dir, film)
+        {
+            let _ = app.emit("film-chat-note", serde_json::json!({ "path": path, "text": line }));
+        }
         // not_kept: the edit before the change couldn't be kept as a version; the dock says so (0.8.2).
         let _ = app.emit("timeline-changed", serde_json::json!({ "path": path, "revision": o.revision, "not_kept": o.not_kept }));
         if !o.by_hand.is_empty() {

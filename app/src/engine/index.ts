@@ -445,6 +445,15 @@ export interface HarnessTurn {
   started_ms: number;
   version: string | null;
   artifacts: string[];
+  /** What the AI did, in order: each tool call, command and file written (0.9.2; older turns have none). */
+  steps?: { tool: string; action: string }[];
+  /** One plain line for what the message changed in the film's edit, when it did. */
+  edit?: string | null;
+}
+/** Something that happened in the film outside its chats (rw_studio::harness::Note), e.g. "Timeline changed outside the chat: ...". */
+export interface FilmNote {
+  at_ms: number;
+  text: string;
 }
 /** One of a film's chats, locked to one AI (rw_studio::harness::Chat). */
 export interface FilmChat {
@@ -459,6 +468,8 @@ export interface HarnessState {
   turns: HarnessTurn[];
   active: { request_id: string; chat: string; activity: string; reply: string } | null;
   chats: FilmChat[];
+  /** What happened in the film outside its chats, oldest first (0.9.2). */
+  notes?: FilmNote[];
 }
 /** A file the film session made (rw_core::creative_artifacts::Artifact). */
 export interface HarnessArtifact {

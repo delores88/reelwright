@@ -895,7 +895,7 @@ mod tests {
         let mut event = json!({"event": "message", "text": format!("I see {VALUE} on the page"), "nested": [VALUE]});
         redact_value(&mut event);
         assert!(!event.to_string().contains(VALUE));
-        let mut turn = crate::harness::Turn { request_id: "r1".into(), chat: String::new(), provider: "claude".into(), text: format!("my key is {VALUE}"), reply: VALUE.into(), status: "done".into(), detail: String::new(), started_ms: 1, version: None, artifacts: vec![] };
+        let mut turn = crate::harness::Turn { request_id: "r1".into(), chat: String::new(), provider: "claude".into(), text: format!("my key is {VALUE}"), reply: VALUE.into(), status: "done".into(), detail: String::new(), started_ms: 1, version: None, artifacts: vec![], steps: vec![], edit: None };
         let place = crate::socials::SetupPlace { folder: tmp.path().into(), platform: None, args: vec![], token: None };
         crate::harness::Place::redact_turn(&place, &mut turn);
         assert!(!serde_json::to_string(&turn).unwrap().contains(VALUE));

@@ -360,3 +360,20 @@ fn a_short_puts_every_clip_in_one_portrait_crop_window() {
     // The edit itself is unchanged.
     assert_eq!(f.edit().unwrap().unwrap(), edit);
 }
+
+/// Windows' recognizer writes no punctuation and stretches a word over the pause after it, so
+/// the words' own times show no pause: the sound says where each sentence ends.
+#[test]
+fn without_punctuation_the_sound_says_where_sentences_end() {
+    let e = env();
+    // Each word runs on to the next one's start, as the recognizer has them.
+    let words: Vec<Word> = WORDS.iter().enumerate().map(|(i, (w, s, _))| Word { w: w.trim_end_matches('.').to_lowercase(), s: *s, e: WORDS.get(i + 1).map_or(6.0, |n| n.1) }).collect();
+    assert_eq!(sentences(&words).len(), 1, "the words' times alone show no pause");
+    let heard = sentences_heard(&words, Some(&e));
+    assert_eq!(heard.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["so it began", "then waited", "done now"]);
+    let (a, _, _) = keep_range_in("s3", &words, &heard).unwrap();
+    assert!(near(a, 4.30, 1e-9));
+    // With punctuation the transcript's own sentences stand.
+    let punctuated = words_from_json(&whisper_words());
+    assert_eq!(sentences_heard(&punctuated, Some(&e)).len(), 3);
+}
