@@ -22,6 +22,7 @@ use std::{
 };
 
 pub mod byhand;
+pub mod describe;
 pub mod interchange;
 pub mod made;
 pub mod render;

@@ -48,7 +48,36 @@ pub struct Turn {
     pub started_ms: u64,
     pub version: Option<String>,
     pub artifacts: Vec<String>,
+    /// What the AI did, in order (0.9.2): each tool call, command and file it wrote, kept in the
+    /// film's history so the chat shows them after the message ends and after a restart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
+    /// One plain line for what this message changed in the edit (`edit/timeline.json`), when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<String>,
 }
+
+/// One step of a message: the tool and what it did ("Bash", "rw timeline cut ..."), as the AI's
+/// own session reported it.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Step {
+    pub tool: String,
+    pub action: String,
+}
+
+/// The most steps one message keeps, and the longest a step's words are kept.
+const MAX_STEPS: usize = 1000;
+const MAX_STEP_CHARS: usize = 4000;
+
+/// Something that happened in the film outside its chats, kept in its chat history (0.9.2):
+/// "Timeline changed outside the chat" when another program wrote the edit.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Note {
+    pub at_ms: u64,
+    pub text: String,
+}
+/// The most notes a film keeps (the oldest go).
+const MAX_NOTES: usize = 200;
 
 #[derive(Serialize, Deserialize)]
 struct Record {
@@ -86,6 +115,8 @@ pub struct State {
     pub turns: Vec<Turn>,
     pub active: Option<Active>,
     pub chats: Vec<Chat>,
+    /// What happened in the film outside its chats, oldest first; every chat shows them in time order.
+    pub notes: Vec<Note>,
 }
 
 fn valid_chat(id: &str) -> bool {
@@ -300,6 +331,8 @@ pub fn import_outside(dir: &Path, chat: &str, session: &str, items: Vec<Outside>
                 started_ms: it.at_ms,
                 version: None,
                 artifacts: Vec::new(),
+                steps: Vec::new(),
+                edit: None,
             },
             signature: String::new(),
             session: Some(session.to_owned()),
@@ -310,6 +343,16 @@ pub fn import_outside(dir: &Path, chat: &str, session: &str, items: Vec<Outside>
         save(dir, &records)?;
     }
     Ok(added)
+}
+
+/// Keep a step in the message's history; the same step again (a provider repeating it) is none.
+fn keep_step(steps: &mut Vec<Step>, tool: &str, action: &str) {
+    let action: String = action.chars().filter(|c| !c.is_control() || *c == '\n').take(MAX_STEP_CHARS).collect();
+    let tool: String = tool.chars().filter(|c| !c.is_control()).take(80).collect();
+    if steps.len() >= MAX_STEPS || steps.last().is_some_and(|s| s.tool == tool && s.action == action) {
+        return;
+    }
+    steps.push(Step { tool, action });
 }
 
 fn running(dir: &Path) -> Option<Live> {
@@ -342,7 +385,93 @@ pub fn state(dir: &Path) -> Result<State> {
         turns,
         active,
         chats,
+        notes: notes(dir),
     })
+}
+
+/* ------------------------------------------------------------ the edit seen from the chat (0.9.2) */
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// The film's notes, oldest first.
+pub fn notes(dir: &Path) -> Vec<Note> {
+    File::open(dir.join("notes.json")).ok().and_then(|f| serde_json::from_reader(BufReader::new(f)).ok()).unwrap_or_default()
+}
+
+fn add_note(dir: &Path, text: String) -> Result<()> {
+    let mut all = notes(dir);
+    all.push(Note { at_ms: now_ms(), text });
+    let extra = all.len().saturating_sub(MAX_NOTES);
+    all.drain(..extra);
+    fs::create_dir_all(dir)?;
+    project::write(&dir.join("notes.json"), &all)
+}
+
+/// The edit as the film's chat history last accounted for it: after a chat's message, a save in
+/// the Studio's own docks, or a change already noted. `edit-seen.json` holds its revision and bytes.
+#[derive(Serialize, Deserialize)]
+struct Seen {
+    revision: String,
+    /// The file as it was (text), so the next change can be described; None: there was no edit.
+    text: Option<String>,
+}
+
+fn edit_bytes(film: &Path) -> Option<Vec<u8>> {
+    fs::read(crate::timeline::file(film)).ok()
+}
+
+fn seen(dir: &Path) -> Option<Seen> {
+    File::open(dir.join("edit-seen.json")).ok().and_then(|f| serde_json::from_reader(BufReader::new(f)).ok())
+}
+
+fn remember_edit(dir: &Path, bytes: Option<&[u8]>) -> Result<()> {
+    let s = Seen {
+        revision: bytes.map(crate::timeline::revision_of).unwrap_or_default(),
+        text: bytes.map(|b| String::from_utf8_lossy(b).into_owned()),
+    };
+    fs::create_dir_all(dir)?;
+    project::write(&dir.join("edit-seen.json"), &s)
+}
+
+/// The Studio itself wrote the edit (a save, Undo, a new edit, an import, a transcript cut): it's
+/// the user's own change in Reelwright, so it isn't "outside the chat". Call after the write.
+pub fn edit_written_by_studio(dir: &Path, film: &Path) {
+    let _ = remember_edit(dir, edit_bytes(film).as_deref());
+}
+
+/// When the edit changed since the film's chat history last accounted for it, and no message is
+/// running in the film (a message's own changes are its own), note "Timeline changed outside the
+/// chat" with what changed, and return that line. The first look at a film only remembers it.
+pub fn note_outside_edit(dir: &Path, film: &Path) -> Option<String> {
+    if is_running(dir) {
+        return None;
+    }
+    let _lock = lock(dir).ok()?;
+    outside_edit(dir, film)
+}
+
+/// `note_outside_edit` with the film's lock already held (and a message not yet running).
+fn outside_edit(dir: &Path, film: &Path) -> Option<String> {
+    let now = edit_bytes(film);
+    let revision = now.as_deref().map(crate::timeline::revision_of).unwrap_or_default();
+    let Some(was) = seen(dir) else {
+        let _ = remember_edit(dir, now.as_deref());
+        return None;
+    };
+    if was.revision == revision {
+        return None;
+    }
+    // A file being written right now (not an edit yet) is looked at again next time.
+    if now.as_deref().is_some_and(|b| crate::timeline::parse(b).is_err()) {
+        return None;
+    }
+    let what = crate::timeline::describe::describe_bytes(was.text.as_deref().map(str::as_bytes), now.as_deref());
+    let line = format!("Timeline changed outside the chat: {what}");
+    add_note(dir, line.clone()).ok()?;
+    let _ = remember_edit(dir, now.as_deref());
+    Some(line)
 }
 
 pub fn restore(dir: &Path, film: &Path, turn: &str) -> Result<Version> {
@@ -584,6 +713,8 @@ struct FilmPlace<'a> {
     ordinary: PathBuf,
     kit: &'a Toolkit,
     before: Option<Inventory>,
+    /// The edit's file as the message began (None: no edit).
+    edit_before: Option<Vec<u8>>,
 }
 impl Place for FilmPlace<'_> {
     fn folder(&self) -> &Path {
@@ -598,6 +729,10 @@ impl Place for FilmPlace<'_> {
         let _ = baseline(self.dir, film)?;
         let attached = rw_agents::attachments::prepare(film, &req.attachments)?;
         self.before = Some(creative_artifacts::inventory(film)?);
+        // A change someone else made since the history last saw the edit is theirs, noted now,
+        // not this message's.
+        let _ = outside_edit(self.dir, film);
+        self.edit_before = edit_bytes(film);
         Ok(format!(
             "Film tools and example argument lists: {}\nComposer attachments: {}\nComposer preference: {}\nFor deliverables, optionally write out/artifacts.json with an artifacts array containing project-relative path and title in display order. Other generated files are also visible in Studio.\n\nUser:\n{}",
             serde_json::to_string(self.kit)?,
@@ -618,6 +753,13 @@ impl Place for FilmPlace<'_> {
     }
     fn finish(&mut self, t: &mut Turn) {
         let film = self.film;
+        // What the message did to the edit, in one line; the history accounts for the edit from here.
+        let after = edit_bytes(film);
+        let rev = |b: &Option<Vec<u8>>| b.as_deref().map(crate::timeline::revision_of).unwrap_or_default();
+        if rev(&self.edit_before) != rev(&after) {
+            t.edit = Some(crate::timeline::describe::describe_bytes(self.edit_before.as_deref(), after.as_deref()));
+        }
+        let _ = remember_edit(self.dir, after.as_deref());
         let Some(before) = self.before.take() else { return };
         match creative_artifacts::list(film, &before) {
             Ok(items) => {
@@ -656,7 +798,7 @@ pub fn send(
     for log in [crate::logfootage::Log::Slog3Cine, crate::logfootage::Log::Slog3] {
         let _ = crate::logfootage::lut_file(&film.join("work").join(".luts"), log);
     }
-    let mut place = FilmPlace { dir, film, ordinary: PathBuf::from(library::display(film)), kit, before: None };
+    let mut place = FilmPlace { dir, film, ordinary: PathBuf::from(library::display(film)), kit, before: None, edit_before: None };
     run(dir, exe, req, &mut place, emit)
 }
 
@@ -729,6 +871,8 @@ pub(crate) fn run(
         started_ms,
         version: None,
         artifacts: Vec::new(),
+        steps: Vec::new(),
+        edit: None,
     };
     let live = Arc::new(Mutex::new(Running {
         view: Active {
@@ -795,6 +939,9 @@ pub(crate) fn run(
         if e["event"] == "session_started" {
             records[index].session = e["session_id"].as_str().map(String::from);
             save(dir, &records)?;
+        }
+        if e["event"] == "activity" {
+            keep_step(&mut records[index].turn.steps, e["tool"].as_str().unwrap_or(""), e["action"].as_str().unwrap_or(""));
         }
         emit(e.clone());
         Ok(())
@@ -868,6 +1015,8 @@ mod tests {
             started_ms: ms,
             version: None,
             artifacts: vec![],
+            steps: vec![],
+            edit: None,
         }
     }
 
