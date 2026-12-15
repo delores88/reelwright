@@ -35,6 +35,8 @@ export interface FilmLook {
   approval: Approval | "";
   /** What needs changing (film.json `approval_note`), with "changes"; "" otherwise. */
   approval_note: string;
+  /** When that review was made (the time of its line in film.json's `approval_log`); 0 when the log doesn't say. */
+  approval_ms: number;
 }
 /** A film's review: approved, or needs changes (with a note). */
 export type Approval = "approved" | "changes";

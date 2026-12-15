@@ -15,7 +15,7 @@ import { jobs } from "./jobs";
 import { setSettings } from "./settings";
 
 /** The open film's look as the host last said it (`path` names the film it is for). */
-export const [look, setLook] = createStore<FilmLook & { path: string | null }>({ path: null, aspect_ratio: "16:9", width: 1920, height: 1080, captions: "off", subtitles: [], set_by_hand: [], hand_listed: false, ai_sets_new_clips: true, approval: "", approval_note: "" });
+export const [look, setLook] = createStore<FilmLook & { path: string | null }>({ path: null, aspect_ratio: "16:9", width: 1920, height: 1080, captions: "off", subtitles: [], set_by_hand: [], hand_listed: false, ai_sets_new_clips: true, approval: "", approval_note: "", approval_ms: 0 });
 /** A change that could not be saved, or a value kept from the chat, in plain words (shown under the field; never red). */
 export const [lookNote, setLookNote] = createSignal<{ id: "size" | "captions" | "ai"; text: string } | null>(null);
 /** The docks' setting for each of film.json's own values. */
@@ -58,6 +58,15 @@ function apply(path: string | null, l: FilmLook) {
   setLook({ path, ...l, subtitles: [...l.subtitles], set_by_hand: [...l.set_by_hand] });
   setSettings("size", { value: formatOf(l.aspect_ratio).name, pinned: l.set_by_hand.includes("aspect_ratio") });
   setSettings("captions", { value: captionsName(l.captions), pinned: l.set_by_hand.includes("captions") });
+}
+
+/**
+ * A film's own value was set away from its docks (its review, on the Review screen): when it is the
+ * open film, what the app holds for it follows, so the base of the chat's next turn on it has it
+ * (0.9.2 review: the open film's review read as the chat's to change, and wasn't put back).
+ */
+export function lookSetOutside(path: string, l: FilmLook) {
+  if (look.path === path || film.path === path) apply(path, l);
 }
 
 /** Read the film's shape and captions when it opens (and after a make). */

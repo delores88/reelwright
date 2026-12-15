@@ -148,12 +148,28 @@ fn a_review_is_read_back_by_the_next_scan() {
     meta["aspect_ratio"] = "4:5".into();
     fs::write(short_dir.join("film.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
 
+    // A review is not an edit: the Library's "last edited" for each film, and so its order, stays as it was
+    // (0.9.2 review: each Approve moved the film to the top of the last-edited order).
+    let before = library::scan(&root).unwrap();
+    let edited = |lib: &library::Library, name: &str| lib.films.iter().find(|f| f.name == name).unwrap().edited_ms;
+    let order = |lib: &library::Library| lib.films.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    let reviewed_after = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+
     rw_studio::film02::set_approval(std::path::Path::new(&long.path), "approved", "").unwrap();
     rw_studio::film02::set_approval(&short_dir, "changes", "Start on the laugh").unwrap();
 
     let again = library::scan(&root).unwrap();
+    for name in ["Long cut", "Extended cut", "Short one"] {
+        assert_eq!(edited(&again, name), edited(&before, name), "{name}'s last edited moved with a review");
+    }
+    assert_eq!(order(&again), order(&before), "reviewing reordered the Library");
     let find = |name: &str| again.films.iter().find(|f| f.name == name).unwrap().clone();
     let (long, extended, short) = (find("Long cut"), find("Extended cut"), find("Short one"));
+    // When each was reviewed: a preview made after that is one the review didn't see.
+    assert!(long.approval_ms.is_some_and(|ms| ms >= reviewed_after), "Long cut's review has no time: {:?}", long.approval_ms);
+    assert!(short.approval_ms.is_some_and(|ms| ms >= reviewed_after));
+    assert_eq!(extended.approval_ms, None);
     assert_eq!((long.approval.as_deref(), long.approval_note.as_deref()), (Some("approved"), None));
     assert_eq!((extended.approval.as_deref(), extended.short_of.as_deref()), (None, None));
     assert_eq!((short.approval.as_deref(), short.approval_note.as_deref()), (Some("changes"), Some("Start on the laugh")));

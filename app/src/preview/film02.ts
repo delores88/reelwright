@@ -51,7 +51,12 @@ const saveReviews = () => {
 /** What the Library's scan reads from a film's film.json about its review. */
 export const approvalOf = (path: string) => {
   const r = reviews[path];
-  return r?.approval ? { approval: r.approval, approval_note: r.approval === "changes" ? r.note : null } : { approval: null, approval_note: null };
+  return r?.approval ? { approval: r.approval, approval_note: r.approval === "changes" ? r.note : null, approval_ms: whenOf(r) || null } : { approval: null, approval_note: null, approval_ms: null };
+};
+/** rw_studio::film02::approval_of: when the review was made, as the log's last line says it (0 when that line is of another review). */
+const whenOf = (r: Review) => {
+  const last = r.log[r.log.length - 1];
+  return r.approval && last && last.approval === r.approval ? last.at_ms : 0;
 };
 /** rw_studio::film02::hand_of: the list, or (no list) the choices that aren't the default. */
 const handOf = (f: Film) => [...new Set(f.hand ?? [...(f.ratio !== "16:9" ? ["aspect_ratio"] : []), ...(f.captions !== "off" ? ["captions"] : [])])].sort();
@@ -71,7 +76,7 @@ function look(path: string): FilmLook {
   const [width, height] = SIZES[f.ratio];
   const out = `${path}\\out\\captions`;
   const r = reviewOf(path);
-  return { aspect_ratio: f.ratio, width, height, captions: f.captions, subtitles: f.files ? [{ kind: "srt", path: `${out}.srt`, bytes: 4182 }, { kind: "vtt", path: `${out}.vtt`, bytes: 4207 }] : [], set_by_hand: handOf(f) as FilmLook["set_by_hand"], hand_listed: f.hand !== null, ai_sets_new_clips: f.ai, approval: r.approval, approval_note: r.approval === "changes" ? r.note : "" };
+  return { aspect_ratio: f.ratio, width, height, captions: f.captions, subtitles: f.files ? [{ kind: "srt", path: `${out}.srt`, bytes: 4182 }, { kind: "vtt", path: `${out}.vtt`, bytes: 4207 }] : [], set_by_hand: handOf(f) as FilmLook["set_by_hand"], hand_listed: f.hand !== null, ai_sets_new_clips: f.ai, approval: r.approval, approval_note: r.approval === "changes" ? r.note : "", approval_ms: whenOf(r) };
 }
 
 /** For the headless checks (via window.__rwPreview): film.json as the chat would change it, and as it is. */

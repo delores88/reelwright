@@ -93,6 +93,8 @@ export interface LibFilm {
   approval?: "approved" | "changes" | null;
   /** What needs changing, with "changes" (film.json `approval_note`). */
   approval_note?: string | null;
+  /** When the film was reviewed (film.json `approval_log`): a preview made after it hasn't been reviewed. */
+  approval_ms?: number | null;
   /** A Short made from another film: that film's selection_id (film.json `short.source_film_id`). */
   short_of?: string | null;
 }

@@ -9,7 +9,11 @@
 import type { HarnessArtifact, HarnessState, LibFilm, Library } from "../engine";
 import { ROOT, sampleSelectionId } from "./sample";
 
-export const on = () => new URLSearchParams(location.search).get("reviewlib") === "1";
+// With ?reviewlib=2 two more films come after them (0.9.2 review): "No render yet", a chat film with
+// nothing to watch, and "After the gap", a chat film that plays, so a film with no preview sits
+// between two that have one.
+const which = () => new URLSearchParams(location.search).get("reviewlib");
+export const on = () => which() === "1" || which() === "2";
 const PROJECT = "Interview";
 const at = (name: string) => `${ROOT}\\${PROJECT}\\${name}`;
 const row = (name: string, slug: string, scenes: number, aspect: string, edited: number, short_of: string | null = null): LibFilm & { slug: string } => ({
@@ -28,7 +32,8 @@ const row = (name: string, slug: string, scenes: number, aspect: string, edited:
 });
 const now = Date.now();
 const LONG = row("Long cut", "long", 3, "16:9", now - 3_600_000);
-const FILMS = [LONG, row("Extended cut", "extended", 0, "16:9", now - 7_200_000), row("Short one", "short", 0, "4:5", now - 10_800_000, LONG.selection_id)];
+const MORE = [row("No render yet", "none", 0, "16:9", now - 14_400_000), row("After the gap", "after", 0, "16:9", now - 18_000_000)];
+const FILMS = [LONG, row("Extended cut", "extended", 0, "16:9", now - 7_200_000), row("Short one", "short", 0, "4:5", now - 10_800_000, LONG.selection_id), ...(which() === "2" ? MORE : [])];
 const slugOf = (path: string) => FILMS.find((f) => f.path === path)?.slug;
 
 export function library(): Library {
@@ -40,6 +45,13 @@ export function library(): Library {
     restore_conflicts: [],
   };
 }
+
+/** A film's chat rendered a new preview (the headless check says so): the file it plays now, and when it was made. */
+const rendered: Record<string, { file: string; at: number }> = {};
+export const hooks = {
+  /** The film's chat finishes a new render: `clip` is the test video it plays (/rv/<clip>.mp4). */
+  chatRenders: (path: string, clip: string) => void (rendered[path] = { file: `out/${clip}.mp4`, at: Date.now() }),
+};
 
 const art = (path: string, final_artifact: boolean, modified_ms: number): HarnessArtifact => ({ path, title: path.split("/").pop() ?? path, kind: "video", bytes: 40_000, modified_ms, pinned: false, final_artifact, changed: false, order: null });
 const TURNS = "rw.preview.reviewlib.turns";
@@ -61,15 +73,18 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
     case "film_media":
       return slug === "long" ? { film: { path: "/rv/long.mp4", bytes: 40_000, modified_ms: 1 }, scenes: [], poster: null } : { film: null, scenes: [], poster: null };
     case "harness_artifacts":
+      if (rendered[path]) return [art(rendered[path].file, true, rendered[path].at)];
+      if (slug === "after") return [art("out/after-the-gap.mp4", true, now - 19_000_000)];
       // The extended cut's chat made a test render along the way, then the finished file.
       if (slug === "extended") return [art("work/test-render.mp4", false, now - 9_000_000), art("out/extended-cut.mp4", true, now - 8_000_000)];
       if (slug === "short") return [art("out/short-4x5.mp4", false, now - 11_000_000)];
       return [];
     case "harness_media": {
       const file = String(args.file ?? "");
-      const name = { "out/extended-cut.mp4": "extended", "out/short-4x5.mp4": "short", "work/test-render.mp4": "extended-test" }[file];
+      const made = rendered[path]?.file === file ? rendered[path] : null;
+      const name = made ? file.replace(/^out\/|\.mp4$/g, "") : { "out/extended-cut.mp4": "extended", "out/short-4x5.mp4": "short", "work/test-render.mp4": "extended-test", "out/after-the-gap.mp4": "extended-test" }[file];
       if (!name) throw { title: "Not in the preview" };
-      return { path: `/rv/${name}.mp4`, bytes: 40_000, modified_ms: 1 };
+      return { path: `/rv/${name}.mp4`, bytes: 40_000, modified_ms: made ? made.at : 1 };
     }
     case "director_history":
       // The browser preview reads a film's chat history here (the app reads the film session's turns too).
