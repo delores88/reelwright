@@ -138,6 +138,11 @@ pub struct Film {
     pub linkedin_posts: Vec<String>,
     /// Permalinks from this film's confirmed Instagram publication receipts.
     pub instagram_posts: Vec<String>,
+    /// Clips and pictures on the video tracks of the film's edit (`edit/timeline.json`); none when
+    /// the film has no edit. The Library's card says "Edit" for a film cut by hand, not "Writing".
+    pub edit_clips: Option<u32>,
+    /// Videos in the film's `out` folder: what Export video made.
+    pub exports: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -220,6 +225,7 @@ pub(crate) fn scan_index(root: &Path, created: bool, index: &mut studio_library:
             .films(&filter)
             .map_err(|_| StudioError::refused("Could not read indexed films."))?
         {
+            let (edit_clips, exports) = edit_state(&f.path);
             let status = match f.phase.as_str() {
                 "made" => Status::Made,
                 "rendered" => Status::Rendered,
@@ -247,6 +253,8 @@ pub(crate) fn scan_index(root: &Path, created: bool, index: &mut studio_library:
                     .filter(|r| r["platform"] == "instagram")
                     .filter_map(|r| rw_publish::instagram_post_url(r["url"].as_str()?))
                     .collect(),
+                edit_clips,
+                exports,
             });
         }
     }
@@ -480,7 +488,34 @@ fn read_film(dir: &Path, id: String, selection_id: String, project: Option<Strin
             edited_ms = edited_ms.max(modified_ms(&entry.path()));
         }
     }
-    Film { id, selection_id, name: file_name(dir), project, path: display(dir), status, seconds, scenes, edited_ms, archived: false, needs_you: false, linkedin_posts: Vec::new(), instagram_posts: Vec::new() }
+    let (edit_clips, exports) = edit_state(dir);
+    Film { id, selection_id, name: file_name(dir), project, path: display(dir), status, seconds, scenes, edited_ms, archived: false, needs_you: false, linkedin_posts: Vec::new(), instagram_posts: Vec::new(), edit_clips, exports }
+}
+
+/// Videos Export video writes into a film's `out` folder.
+const EXPORT_EXT: &[&str] = &["mp4", "mov"];
+
+/// A film's edit, as its Library card tells it: how many clips and pictures are on the video tracks
+/// of `edit/timeline.json` (none when the film has no edit, or the file can't be read), and how many
+/// videos its `out` folder holds. Titles and sound are not counted as clips.
+fn edit_state(dir: &Path) -> (Option<u32>, u32) {
+    let clips = read_json(&dir.join("edit").join("timeline.json")).filter(Value::is_object).map(|t| {
+        let tracks = t.get("tracks").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        tracks
+            .iter()
+            .filter(|track| track.get("kind").and_then(Value::as_str) == Some("video"))
+            .flat_map(|track| track.get("items").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default())
+            .filter(|item| matches!(item.get("kind").and_then(Value::as_str), Some("clip" | "image")))
+            .count() as u32
+    });
+    let exports = fs::read_dir(dir.join("out")).map_or(0, |entries| {
+        entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.extension().and_then(|x| x.to_str()).is_some_and(|x| EXPORT_EXT.iter().any(|e| x.eq_ignore_ascii_case(e))))
+            .count() as u32
+    });
+    (clips, exports)
 }
 
 /// The films a Library search finds (name and project name), as the folders
@@ -567,6 +602,51 @@ pub fn display(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A film cut on the Edit timeline has no script: the Library reads its edit and its exports, so
+    /// its card can say "Edit, 3 clips, exported" where it said "Writing, 0 scenes".
+    #[test]
+    fn an_edit_film_reports_its_clips_and_exports() {
+        let tmp = tempfile::tempdir().unwrap();
+        let film = tmp.path().join("Counter Walkthrough");
+        fs::create_dir_all(film.join("edit")).unwrap();
+        // No edit and no out folder yet: nothing to report.
+        assert_eq!(edit_state(&film), (None, 0));
+        let timeline = serde_json::json!({
+            "version": 1, "fps": 30, "width": 1920, "height": 1080,
+            "tracks": [
+                { "id": "V1", "kind": "video", "items": [
+                    { "kind": "clip", "id": "c1", "source": "assets/a.mp4" },
+                    { "kind": "clip", "id": "c2", "source": "assets/b.mp4" },
+                    { "kind": "title", "id": "t1", "text": "Hello" },
+                    { "kind": "image", "id": "c3", "source": "assets/c.png" }
+                ] },
+                { "id": "A1", "kind": "audio", "items": [
+                    { "kind": "clip", "id": "c4", "source": "assets/a.mp4" },
+                    { "kind": "clip", "id": "c5", "source": "assets/b.mp4" }
+                ] }
+            ]
+        });
+        fs::write(film.join("edit").join("timeline.json"), timeline.to_string()).unwrap();
+        // Two clips and a picture on the video track; the title and the sound are not clips.
+        assert_eq!(edit_state(&film), (Some(3), 0));
+        fs::create_dir_all(film.join("out")).unwrap();
+        fs::write(film.join("out").join("timeline-1.mp4"), b"x").unwrap();
+        fs::write(film.join("out").join("timeline-2.MOV"), b"x").unwrap();
+        fs::write(film.join("out").join("timeline-1.otio"), b"x").unwrap();
+        assert_eq!(edit_state(&film), (Some(3), 2));
+        // The one-film read (a new or renamed film) says the same, and the status stays "writing":
+        // there is still no script. The card's words are the interface's.
+        let read = read_film(&film, "Counter Walkthrough".into(), "id".into(), None);
+        assert_eq!((read.status, read.scenes, read.edit_clips, read.exports), (Status::Writing, 0, Some(3), 2));
+        let json = serde_json::to_value(&read).unwrap();
+        assert_eq!((json["edit_clips"].as_u64(), json["exports"].as_u64()), (Some(3), Some(2)));
+        // An empty edit is still an edit; a file that isn't an edit is not.
+        fs::write(film.join("edit").join("timeline.json"), r#"{"version":1,"tracks":[{"id":"V1","kind":"video","items":[]}]}"#).unwrap();
+        assert_eq!(edit_state(&film).0, Some(0));
+        fs::write(film.join("edit").join("timeline.json"), "not json").unwrap();
+        assert_eq!(edit_state(&film).0, None);
+    }
 
     /// The index refresh's report shape (studio_library::Library::rebuild) becomes the Library's list.
     #[test]
