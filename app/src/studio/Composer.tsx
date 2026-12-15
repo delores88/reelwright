@@ -337,12 +337,16 @@ export default function Composer(props: { thread: string; width: number }) {
             </>
           }
         >
-          {/* The mode's words, tooltip and menu all come from chatMode (state/chat.ts): one answer in the film and in the Library. */}
-          <button type="button" class="selb" data-owner="composer" data-picker="behavior" data-chat-mode={chatMode(props.thread).kind} title={chatMode(props.thread).tip} onClick={(e) => menuAt(e.currentTarget, chatMode(props.thread).kind === "runs" ? bypassMenu : behaviorMenu, { up: true, right: true, width: 300, owner: "composer" })}>
-            <I n="shield" s="s" />
-            {props.width >= 640 ? chatMode(props.thread).long : chatMode(props.thread).short}
-            <I n="cd" s="xs" />
-          </button>
+          {/* The mode's words, tooltip and menu all come from chatMode (state/chat.ts): one answer in the film and in the Library. With no film open there is no mode, and no button. */}
+          <Show when={chatMode(props.thread)}>
+            {(mode) => (
+              <button type="button" class="selb" data-owner="composer" data-picker="behavior" data-chat-mode={mode().kind} title={mode().tip} onClick={(e) => menuAt(e.currentTarget, mode().kind === "runs" ? bypassMenu : behaviorMenu, { up: true, right: true, width: 300, owner: "composer" })}>
+                <I n="shield" s="s" />
+                {props.width >= 640 ? mode().long : mode().short}
+                <I n="cd" s="xs" />
+              </button>
+            )}
+          </Show>
           <Show when={!narrow()}>
             <button type="button" class="selb" data-owner="composer" data-picker="effort" title="How hard the AI thinks: more effort is slower and better for big changes" onClick={(e) => menuAt(e.currentTarget, effortMenu, { up: true, right: true, width: 300, owner: "composer" })}>
               <I n="gauge" s="s" />

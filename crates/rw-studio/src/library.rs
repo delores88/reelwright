@@ -152,7 +152,8 @@ pub struct Film {
     /// Clips and pictures on the video tracks of the film's edit (`edit/timeline.json`); none when
     /// the film has no edit. The Library's card says "Edit" for a film cut by hand, not "Writing".
     pub edit_clips: Option<u32>,
-    /// Videos in the film's `out` folder: what Export video made.
+    /// Videos Export video made from the film's edit: the `timeline-N` files in its `out` folder.
+    /// A chat-made film's own clips are in `out` too, and are not counted.
     pub exports: u32,
 }
 
@@ -654,12 +655,14 @@ fn read_film(dir: &Path, id: String, selection_id: String, project: Option<Strin
     Film { id, selection_id, name: file_name(dir), project, path: display(dir), status, seconds, scenes, edited_ms, archived: false, needs_you: false, linkedin_posts: Vec::new(), instagram_posts: Vec::new(), aspect_ratio, approval, approval_note, short_of, edit_clips, exports }
 }
 
-/// Videos Export video writes into a film's `out` folder.
+/// Videos Export video writes into a film's `out` folder, named `timeline-N` (timeline/render.rs
+/// `output_for`). Everything else there is the chat's own (timeline/mod.rs `chat_clips`).
 const EXPORT_EXT: &[&str] = &["mp4", "mov"];
+const EXPORT_NAME: &str = "timeline-";
 
 /// A film's edit, as its Library card tells it: how many clips and pictures are on the video tracks
 /// of `edit/timeline.json` (none when the film has no edit, or the file can't be read), and how many
-/// videos its `out` folder holds. Titles and sound are not counted as clips.
+/// videos Export video made from it (`out/timeline-N`). Titles and sound are not counted as clips.
 fn edit_state(dir: &Path) -> (Option<u32>, u32) {
     let clips = read_json(&dir.join("edit").join("timeline.json")).filter(Value::is_object).map(|t| {
         let tracks = t.get("tracks").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
@@ -674,7 +677,8 @@ fn edit_state(dir: &Path) -> (Option<u32>, u32) {
         entries
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.is_file() && p.extension().and_then(|x| x.to_str()).is_some_and(|x| EXPORT_EXT.iter().any(|e| x.eq_ignore_ascii_case(e))))
+            .filter(|p| p.is_file() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(EXPORT_NAME)))
+            .filter(|p| p.extension().and_then(|x| x.to_str()).is_some_and(|x| EXPORT_EXT.iter().any(|e| x.eq_ignore_ascii_case(e))))
             .count() as u32
     });
     (clips, exports)
@@ -881,6 +885,34 @@ mod tests {
         assert_eq!(edit_state(&film).0, Some(0));
         fs::write(film.join("edit").join("timeline.json"), "not json").unwrap();
         assert_eq!(edit_state(&film).0, None);
+    }
+
+    /// A chat-made film keeps the chat's own clips in `out`, and an edit cut from them is not an
+    /// export: only what Export video wrote (`out/timeline-N`) says "exported" on the card.
+    #[test]
+    fn a_chat_films_own_clips_are_not_exports() {
+        let tmp = tempfile::tempdir().unwrap();
+        let film = tmp.path().join("Shelf Reset Basics");
+        fs::create_dir_all(film.join("edit")).unwrap();
+        fs::create_dir_all(film.join("out").join("timeline-old.mp4")).unwrap();
+        fs::write(film.join("out").join("scene-1.mp4"), b"x").unwrap();
+        fs::write(film.join("out").join("scene-2.mp4"), b"x").unwrap();
+        fs::write(film.join("out").join("film.mov"), b"x").unwrap();
+        let timeline = serde_json::json!({
+            "version": 1, "fps": 30, "width": 1920, "height": 1080,
+            "tracks": [ { "id": "V1", "kind": "video", "items": [
+                { "kind": "clip", "id": "c1", "source": "out/scene-1.mp4" },
+                { "kind": "clip", "id": "c2", "source": "out/scene-2.mp4" }
+            ] } ]
+        });
+        fs::write(film.join("edit").join("timeline.json"), timeline.to_string()).unwrap();
+        // Export video was never run: the chat's clips, a folder and other files don't count.
+        assert_eq!(edit_state(&film), (Some(2), 0));
+        fs::write(film.join("out").join("timeline-1.json"), b"x").unwrap();
+        assert_eq!(edit_state(&film), (Some(2), 0));
+        // Export video ran once: one export, whatever else the folder holds.
+        fs::write(film.join("out").join("timeline-1.mp4"), b"x").unwrap();
+        assert_eq!(edit_state(&film), (Some(2), 1));
     }
 
     /// The index refresh's report shape (studio_library::Library::rebuild) becomes the Library's list.

@@ -964,9 +964,13 @@ export function isHarness(key: string): boolean {
  * chat read "No asking".
  *  - runs: the film's chat is the user's own Claude Code or Codex, which runs commands without stopping to ask.
  *  - ask / do: the Director of a film made from a script asks before big changes, or makes them and shows Undo.
+ *  - null: no film is open, so there is no chat to have a mode; the composer shows no mode button then.
  */
-export function chatMode(thread: string): { kind: "runs" | "ask" | "do"; short: string; long: string; tip: string } {
+export function chatMode(thread: string): { kind: "runs" | "ask" | "do"; short: string; long: string; tip: string } | null {
   const key = thread === "library" || thread === "none" ? (film.path ?? thread) : thread;
+  // No film is open: this chat can run nothing (send answers "Open a film to talk to the Director"), so it has
+  // no mode to state. Stating one here said "Ask first" while the next film opened said "No asking".
+  if (key === "library" || key === "none") return null;
   if (isHarness(key))
     return {
       kind: "runs",
