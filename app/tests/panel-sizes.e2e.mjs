@@ -351,7 +351,9 @@ for (const theme of THEMES) {
           const c = await cutSideways(page, d);
           await page.locator(`.dockrow > .dock[data-dock="${d}"]`).screenshot({ path: join(SHOTS, `${theme}-${d}-narrowest.png`) });
           await page.locator(`[data-bar="${bar}"]`).dblclick();
-          assert(c.w < w0 - 0.5 || c.w <= 260, `${NAMES[d]} is ${r0(c.w)} px wide, was ${r0(w0)}: the bar didn't narrow it`);
+          // 0.9.2: in a row this full the panels nobody dragged are already at their least widths (shell.css .dock.fit), so there is nothing left for the bar to take.
+          const least = await page.evaluate((d) => parseFloat(getComputedStyle(document.querySelector(`.dockrow > .dock[data-dock="${d}"]`)).minWidth) || 0, d);
+          assert(c.w < w0 - 0.5 || c.w <= 260 || c.w <= least + 0.5, `${NAMES[d]} is ${r0(c.w)} px wide, was ${r0(w0)}: the bar didn't narrow it`);
           assert(!c.cut.length, `at ${r0(c.w)} px: ${c.cut.slice(0, 4).join("; ")}`);
           return `${r0(w0)} -> ${r0(c.w)} px, nothing cut`;
         });
