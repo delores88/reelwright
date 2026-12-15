@@ -1777,13 +1777,15 @@ fn the_settings_reference_covers_every_control_and_names_real_fields() {
     // 2. Every entry is a real field: what each kind of thing has when written out.
     let edits = serde_json::to_value(crate::finish::Edits::default()).unwrap();
     let items: Vec<Value> = [
-        r#"{ "id": "c", "kind": "clip", "source": "assets/a.mov", "in": 0, "out": 1, "at": 0 }"#,
+        // `crop` (0.9.2) is a clip's own key, read by `Clip::crop`; nothing writes it by default.
+        r#"{ "id": "c", "kind": "clip", "source": "assets/a.mov", "in": 0, "out": 1, "at": 0, "crop": { "x": 0.25, "y": 0, "w": 0.5, "h": 1 } }"#,
         r#"{ "id": "t", "kind": "title", "text": "T", "at": 0, "duration": 1 }"#,
         r#"{ "id": "i", "kind": "image", "source": "assets/a.png", "at": 0, "duration": 1, "x": 0, "y": 0, "w": 1, "h": 1 }"#,
     ]
     .iter()
     .map(|j| serde_json::to_value(serde_json::from_str::<Item>(j).unwrap()).unwrap())
     .collect();
+    assert_eq!(serde_json::from_value::<Item>(items[0].clone()).ok().and_then(|i| if let Item::Clip(c) = i { c.crop() } else { None }), Some((0.25, 0.0, 0.5, 1.0)), "item.crop is the key Clip::crop reads");
     let edit = serde_json::to_value(parse(SAMPLE.as_bytes()).unwrap()).unwrap();
     // A path's `[i]` is each item of a list (the view's panes): checked on the first.
     let has = |v: &Value, path: &str| path.split('.').try_fold(v, |v, k| match k.strip_suffix("[i]") {

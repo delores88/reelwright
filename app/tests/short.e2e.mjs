@@ -285,6 +285,7 @@ await check("no page errors", async () => {
   assert(!errors.length, errors.join("\n"));
 });
 
-await browser.close();
 console.log(`${results.length - failed}/${results.length} passed`);
+// The browser can take its time to close on a busy machine; the result above doesn't wait for it.
+await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 10000))]);
 process.exit(failed ? 1 : 0);
