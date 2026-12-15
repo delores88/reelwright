@@ -787,6 +787,19 @@ fn keep_before_outside_change(seen: &mut HashMap<PathBuf, Seen>, film: &Path, no
 
 /// The film's edit and its revision.
 pub fn load(film: &Path) -> Result<Opened> {
+    load_as(film, false)
+}
+
+/// `load` for the docks that save the whole edit from their own copy of it (the Edit view): that
+/// copy is now the edit on disk, so the docks show every pin an earlier save put on the lists for
+/// them (`Seen::hidden`), and one of those left off the next save is the user's own release
+/// (0.9.3, G4: it went back on, and the next look pinned the value again). Any other reader
+/// (a render, the Transcript dock) uses `load`: the docks may still hold their earlier copy.
+pub fn load_shown(film: &Path) -> Result<Opened> {
+    load_as(film, true)
+}
+
+fn load_as(film: &Path, shown: bool) -> Result<Opened> {
     let mut seen = seen_lock();
     let bytes = read(film)?;
     let (timeline, revision) = match &bytes {
@@ -799,6 +812,9 @@ pub fn load(film: &Path) -> Result<Opened> {
     if !seen.get(film).is_some_and(|k| k.again) {
         not_kept = keep_before_outside_change(&mut seen, film, bytes.as_deref());
         remember(&mut seen, film, bytes);
+    } else if let Some(k) = seen.get_mut(film).filter(|k| shown && k.hidden_in == revision) {
+        k.hidden.clear();
+        k.hidden_in.clear();
     }
     Ok(Opened { timeline, revision, can_undo: can_undo_here(&seen, film), not_kept })
 }
@@ -908,8 +924,15 @@ fn write_atomic(film: &Path, bytes: &[u8], was: Option<&[u8]>) -> Result<()> {
 /// `replace::persist` for the edit: a write from the chat that lands before the replace (or while a
 /// held file is tried again) is never replaced; that's `stale`.
 fn persist(tmp: tempfile::NamedTempFile, film: &Path, still: impl Fn() -> bool) -> Result<()> {
-    crate::replace::persist(tmp, &file(film), still).map_err(|e| match e {
+    persist_within(tmp, film, crate::replace::HELD_FOR, still)
+}
+
+/// `persist`, trying a held file again for `held_for`. With no wait (the file is already known to
+/// be held: a look tried for a second), a held file is refused at once and said as still open.
+fn persist_within(tmp: tempfile::NamedTempFile, film: &Path, held_for: std::time::Duration, still: impl Fn() -> bool) -> Result<()> {
+    crate::replace::persist_within(tmp, &file(film), held_for, still).map_err(|e| match e {
         crate::replace::Fail::Changed => stale(),
+        crate::replace::Fail::Io(e) if held_for.is_zero() && crate::replace::held(&e) => crate::replace::still_held("Saving the edit", FILE),
         crate::replace::Fail::Io(e) => crate::replace::error("Saving the edit", FILE, &e),
     })
 }
@@ -926,6 +949,7 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
     }
     // The user's values are still owed to the chat's write this save is made from (another program
     // held the edit when it was looked at): `before` is the keeper's base, `chat` that write.
+    let known_held = seen.get(film).is_some_and(|k| k.again);
     let owing = seen.get(film).filter(|k| k.again).and_then(|k| k.bytes.as_deref()).and_then(as_json).zip(current.as_deref().and_then(as_json));
     // The owed paths the docks couldn't show go on the save's lists, so the next look puts the user's
     // values back rather than read the save's list as a release.
@@ -943,12 +967,26 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
     let bytes = to_bytes(t)?;
     // The same edit (laid out its own way, perhaps: the chat's) is no change and no Undo step.
     if current.is_some() && revision_of(&bytes) == current_rev {
-        remember(&mut seen, film, current);
+        // What's owed stays owed, and the next look puts it back (0.9.3, G3: the file was
+        // remembered as the app's own here, so the user's values never went back).
+        if !known_held {
+            remember(&mut seen, film, current);
+        }
         return Ok(Saved { revision: current_rev, can_undo: can_undo_here(&seen, film), not_kept: None });
     }
     // Both files are written first; the earlier edit becomes a version only once the new one
     // has replaced it, so a save that fails leaves no Undo step that changes nothing.
-    let earlier = current.as_deref().map(|prev| version_file(film, prev)).transpose()?;
+    // The edit on disk is this save's Undo step. While the user's values are owed to it, the step is
+    // that edit with them put back, as the next look would have written it (0.9.3, G1: the chat's
+    // write was kept as it was, so Undo brought back the chat's values, still listed as the user's,
+    // with nothing owed any more).
+    let put_back = owing.as_ref().and_then(|(before, chat)| {
+        let mut fixed = chat.clone();
+        let by = byhand::keep(before, &mut fixed, fits);
+        (!by.kept.is_empty() || !by.relisted.is_empty()).then_some(fixed)
+    });
+    let step = put_back.and_then(|fixed| serde_json::from_value::<Timeline>(fixed).ok()).and_then(|t| to_bytes(&t).ok()).or(current);
+    let earlier = step.as_deref().map(|prev| version_file(film, prev)).transpose()?;
     let next = edit_file(film, &bytes)?;
     // The save doesn't settle what's owed: the next look puts back what the chat changed, from the
     // user's base with this save's own changes taken in.
@@ -959,9 +997,19 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
         .and_then(|base| to_bytes(&base).ok());
     // The edit from before that chat write: an Undo step, older than the one this save keeps (the
     // next look would have kept it; with the save's base, it keeps none).
-    let before_chat = seen.get(film).filter(|k| owed.is_some() && !k.base_only).and_then(|k| k.bytes.clone());
-    // The chat may have written since the check above: it's looked at again before every try.
-    persist(next, film, || read(film).ok().flatten().as_deref().map(revision_of).unwrap_or_default() == current_rev)?;
+    // Not when it says what this save's own step says (the chat changed only values that go back):
+    // that would be an Undo that changes nothing.
+    let before_chat = seen
+        .get(film)
+        .filter(|k| owed.is_some() && !k.base_only)
+        .and_then(|k| k.bytes.clone())
+        .filter(|b| step.as_deref().map(revision_of) != Some(revision_of(b)));
+    // The chat may have written since the check above: it's looked at again before every try. A
+    // file already known to be held (a look tried it for a second, and the put-back is owed) is
+    // tried once: the save is refused at once, not after another second under the lock every
+    // film's edit shares (0.9.3, W2).
+    let held_for = if known_held { std::time::Duration::ZERO } else { crate::replace::HELD_FOR };
+    persist_within(next, film, held_for, || read(film).ok().flatten().as_deref().map(revision_of).unwrap_or_default() == current_rev)?;
     let revision = revision_of(&bytes);
     match owed {
         Some(base) => {
@@ -974,7 +1022,7 @@ pub fn save(film: &Path, t: &Timeline, base: &str) -> Result<Saved> {
     // then the edit this save replaced: each becomes the newest version, after any held ones. One
     // that can't be is held and said (0.8.2: the save failed after replacing the edit, and Undo lost it).
     let before_chat_not_kept = before_chat.and_then(|prev| keep_in_order(&mut seen, film, prev).err()).map(|e| not_kept_words("the chat's change", &e));
-    let not_kept = match (earlier, current) {
+    let not_kept = match (earlier, step) {
         (Some(earlier), Some(prev)) => keep_written(&mut seen, film, earlier, prev).err().map(|e| not_kept_words("this change", &e)),
         _ => None,
     };
@@ -1166,6 +1214,15 @@ pub fn outside_change(film: &Path) -> Option<Outside> {
     Some(Outside { revision, by_hand, not_kept })
 }
 
+/// Whether an edit (as JSON) is one the app can save, or why not in the docks' words: the
+/// keeper's test for putting a value back.
+fn fits(v: &Value) -> std::result::Result<(), String> {
+    match serde_json::from_value::<Timeline>(v.clone()) {
+        Ok(t) => validate_in_dock_words(&t).map_err(|e| e.detail),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// An edit's file as JSON, with every key its model knows filled in, so two edits compare by
 /// what they say. None when it isn't an edit this version can read.
 fn as_json(bytes: &[u8]) -> Option<Value> {
@@ -1178,10 +1235,6 @@ fn as_json(bytes: &[u8]) -> Option<Value> {
 fn merge_by_hand(before: Option<&[u8]>, now: Option<&[u8]>) -> Option<(Value, byhand::ByHand)> {
     let (Some(old), Some(mut new)) = (before.and_then(as_json), now.and_then(as_json)) else {
         return None;
-    };
-    let fits = |v: &Value| match serde_json::from_value::<Timeline>(v.clone()) {
-        Ok(t) => validate_in_dock_words(&t).map_err(|e| e.detail),
-        Err(e) => Err(e.to_string()),
     };
     let kept = byhand::keep(&old, &mut new, fits);
     Some((new, kept))

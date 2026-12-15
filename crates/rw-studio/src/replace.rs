@@ -110,6 +110,17 @@ pub fn error(what: &str, file: &str, e: &std::io::Error) -> StudioError {
     StudioError::io(what, e)
 }
 
+/// The error for a file that is already known to be held (it was tried for a second before) and
+/// still is: said at once, with nothing tried again.
+pub fn still_held(what: &str, file: &str) -> StudioError {
+    StudioError::new(
+        "held",
+        "Another program still has the file open",
+        format!("{what}: another program still has {file} open, so this change wasn't saved."),
+        "Close the program that has the file open, then make the change again.",
+    )
+}
+
 /// `p` as Windows takes a path of any length: absolute, with `\\?\` before it (`\\?\UNC\` for a
 /// share). Elsewhere, `p`.
 #[cfg(windows)]

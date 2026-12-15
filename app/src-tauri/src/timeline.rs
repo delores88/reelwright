@@ -119,11 +119,13 @@ fn prober(ffmpeg: Option<PathBuf>) -> impl Fn(&Path) -> Option<timeline::Media> 
     move |p| ffmpeg.as_deref().and_then(|f| timeline::probe(f, p))
 }
 
-/// The film's edit and its revision (`timeline` null when the film has none yet).
+/// The film's edit and its revision (`timeline` null when the film has none yet). `shown`: the
+/// caller saves the whole edit from this copy (the Edit view), so its docks now show every pin on
+/// disk (`timeline::load_shown`); any other reader leaves it out.
 #[tauri::command]
-pub async fn timeline_get(app: tauri::AppHandle, path: String) -> Result<Opened, StudioError> {
+pub async fn timeline_get(app: tauri::AppHandle, path: String, shown: Option<bool>) -> Result<Opened, StudioError> {
     let film = opened(&app, &path)?;
-    blocking(move || timeline::load(&film)).await
+    blocking(move || if shown == Some(true) { timeline::load_shown(&film) } else { timeline::load(&film) }).await
 }
 
 /// Save the edit over the revision it was opened at; refused when that is stale.

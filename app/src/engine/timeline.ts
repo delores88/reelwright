@@ -143,7 +143,11 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 }
 
 export const timeline = {
-  get: (path: string) => call<TimelineDoc>("timeline_get", { path }),
+  /**
+   * The Edit view's own read: it saves the whole edit from this copy, so `shown` tells the engine its docks now show
+   * every pin on disk (one taken off after this is the user's own release). Other readers (the Transcript dock) leave it out.
+   */
+  get: (path: string) => call<TimelineDoc>("timeline_get", { path, shown: true }),
   /** Refused with "The edit changed since you opened it" when `base` is no longer the file's revision. */
   save: (path: string, timeline: Timeline, base: Revision) => call<{ revision: Revision; can_undo: boolean; not_kept?: string | null }>("timeline_save", { path, timeline, base }),
   create: (path: string, from: NewFrom) => call<TimelineDoc>("timeline_new", { path, from }),
