@@ -71,7 +71,12 @@ const colours = (loc) => loc.evaluate((el) => [getComputedStyle(el).color, getCo
 async function playing(page) {
   const v = page.locator('[role="dialog"] video[data-preview-video]');
   await v.waitFor({ timeout: 5000 });
-  return { file: await v.getAttribute("data-preview-video"), src: await v.getAttribute("src"), title: (await page.locator('[role="dialog"] .dt').innerText()).trim() };
+  // The whole path is under the picture, on one line (cut with … when long, whole in its tooltip).
+  const path = page.locator('[role="dialog"] [data-preview-path]');
+  const shown = await path.evaluate((el) => ({ text: el.textContent, tip: el.getAttribute("data-tip") ?? el.getAttribute("title") ?? el.getAttribute("aria-label") ?? "", lines: Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)) }));
+  const file = await v.getAttribute("data-preview-video");
+  assert(shown.text === file && shown.tip.includes(file) && shown.lines <= 1, `the window's path line: ${JSON.stringify(shown)} for ${file}`);
+  return { file, src: await v.getAttribute("src"), title: (await page.locator('[role="dialog"] .dt').innerText()).trim() };
 }
 
 /* ------------------------------------------------------------ the Edit panel's note */

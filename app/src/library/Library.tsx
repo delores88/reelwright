@@ -553,7 +553,7 @@ function Details() {
                 <div class="sec" data-exports>
                   Exports<span>{exportsOf().length || ""}</span>
                 </div>
-                <For each={exportsOf()} fallback={<div class="dr off"><span class="faint">No exports yet. Export video in the Edit panel saves one here.</span></div>}>
+                <For each={exportsOf()} fallback={<div class="dr off"><span class="faint">No exports yet</span></div>}>
                   {(e, i) => <Export e={e} film={f().path} cur={i() === 0 && e.video} />}
                 </For>
                 <div class="sec">

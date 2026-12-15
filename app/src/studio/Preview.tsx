@@ -7,7 +7,7 @@ import { Modal } from "../shell/dialogs";
 
 interface Shown {
   title: string;
-  /** Beside the title: where the file is, whole. */
+  /** Under the picture: where the file is, whole. */
   sub?: string;
   kind: string;
   url?: string;
@@ -74,7 +74,7 @@ export function PreviewHost() {
   return (
     <Show when={shown()} keyed>
       {(p) => (
-        <Modal title={p.title} sub={p.sub} width={880} onClose={() => setShown(null)} foot={<span class="grow" />}>
+        <Modal title={p.title} width={880} onClose={() => setShown(null)} foot={<span class="grow faint ell" data-preview-path title={p.sub}>{p.sub ?? ""}</span>}>
           <Show when={p.kind === "video"}>
             <video src={p.url} data-preview-video={p.sub ?? p.title} controls autoplay style={{ width: "100%", "max-height": "70vh", background: "#000" }} />
           </Show>
