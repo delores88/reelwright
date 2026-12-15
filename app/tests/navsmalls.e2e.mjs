@@ -424,6 +424,24 @@ await check("every button in the Library has a tooltip: its toolbar, the films a
   return `${seen} buttons and pickers over four looks, each with a tooltip; ${chips.join(" | ")}`;
 });
 
+await check("every button of the app's own in the Machines view has a tooltip", async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1", width: 1707, height: 1066 });
+  await p.locator("button:not([data-menu])", { hasText: /^\s*Machines\s*$/ }).first().click();
+  await p.waitForSelector('[data-action="add-helper"]', { timeout: 8000 });
+  await p.waitForTimeout(800);
+  // The chat's answers carry their own buttons (.arow, and the choices of a question): the chat's words, not the app's controls.
+  const { n, bad } = await p.evaluate(() => {
+    const all = [...document.querySelectorAll("button, select, [role=button]")].filter((b) => b.checkVisibility() && b.getBoundingClientRect().width > 0).filter((b) => !b.closest(".mb .menu") && !b.closest(".pop") && !b.closest(".director"));
+    return { n: all.length, bad: all.filter((b) => !(b.getAttribute("data-tip") ?? "").trim()).map((b) => (b.textContent ?? "").trim().slice(0, 30) || b.getAttribute("aria-label") || b.className) };
+  });
+  await p.screenshot({ path: join(SHOTS, `tips-machines-${THEME}.png`) });
+  await c.close();
+  assert(n > 20, `only ${n} buttons were looked at`);
+  assert(!bad.length, `${bad.length} with no tooltip: ${bad.join("; ")}`);
+  assert(e.length === 0, e.join(" | "));
+  return `${n} buttons, each with a tooltip`;
+});
+
 await browser.close();
 console.log(`${passed} passed, ${failed} failed (${THEME})`);
 process.exit(failed ? 1 : 0);

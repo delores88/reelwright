@@ -1046,7 +1046,7 @@ export default function Machines() {
           )}
         </Show>
         <div class="row">
-          <button class="button secondary small" type="button" data-action="hardware" onClick={openHardware}>
+          <button class="button secondary small" type="button" data-action="hardware" title="See what this computer has for making films: its processor, memory and graphics card" onClick={openHardware}>
             Hardware check
           </button>
         </div>
@@ -1212,7 +1212,7 @@ export default function Machines() {
               the job there.
             </p>
           </div>
-          <button class="button primary" type="button" data-action="add-helper" onClick={() => setAdding(true)}>
+          <button class="button primary" type="button" data-action="add-helper" title="Add another computer on your network to make films faster" onClick={() => setAdding(true)}>
             <Icon name="plus" />
             Add a helper
           </button>
@@ -1245,7 +1245,7 @@ export default function Machines() {
               on it (Windows Settings, Optional features), make sure you can sign in to it with an SSH key, then add it
               here. Reelwright installs one small program on it and removes it again when you remove the helper.
             </p>
-            <button class="button secondary" type="button" onClick={() => setAdding(true)}>
+            <button class="button secondary" type="button" title="Add another computer on your network to make films faster" onClick={() => setAdding(true)}>
               Add your first helper
             </button>
           </div>
