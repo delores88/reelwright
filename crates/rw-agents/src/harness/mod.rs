@@ -337,10 +337,17 @@ pub fn cli(args: &[OsString]) -> Result<()> {
     if manual && provider == "codex" {
         return Err(Refusal("manual_approval_unavailable", "This Codex protocol can run trusted commands without an approval card. Choose Claude for Manual, or select Codex Auto.").into());
     }
+    // The film's folder stays where it is for the whole turn (no delete sharing), but the app and
+    // the engine keep publishing the film's own files inside it meanwhile (the asset index, the
+    // edit, state.json: a file renamed into the folder, which needs write sharing on it). An
+    // ordinary pin shares reads only, so the Assets dock's refresh failed with "used by another
+    // process" (os error 32) for as long as the chat ran. The published form holds the folder's
+    // anchor file first, so the shared folder can't become a link (docs: rw-components disk.rs).
     let root = crate::disk::ProjectDir::root(
         Path::new(flags.get("--film").context("Choose a film folder.")?),
         false,
-    )?;
+    )?
+    .for_publish()?;
     for name in ["--resume", "--model", "--effort"] {
         ensure!(
             arg(name).is_none_or(identifier),

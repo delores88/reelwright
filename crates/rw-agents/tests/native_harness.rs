@@ -72,6 +72,21 @@ fn claude() -> Result<()> {
         ensure!(get("--resume") == Some(ID));
     }
     emit(json!({"type":"system","subtype":"init","session_id":ID}))?;
+    if prompt == "publish" {
+        // While the chat's turn runs, the app's Assets dock publishes the film's asset index the
+        // way rw-core does (a synced temporary file renamed over asset-index.json, project::write).
+        let mut temp = tempfile::NamedTempFile::new_in(".")?;
+        temp.write_all(b"{\"version\":1,\"assets\":[]}
+")?;
+        let said = match temp.persist("asset-index.json") {
+            Ok(_) => "published".to_owned(),
+            Err(e) => format!("not published: {}", e.error),
+        };
+        emit(json!({"type":"assistant","message":{"content":[{"type":"text","text":said}]}}))?;
+        return emit(
+            json!({"type":"result","subtype":"success","is_error":false,"session_id":ID,"result":said}),
+        );
+    }
     if prompt == "stop" {
         std::thread::sleep(Duration::from_secs(15));
         return Ok(());
@@ -353,6 +368,16 @@ fn main() -> Result<()> {
         ensure!(other.iter().all(|e| e["text"] != "memories tidied"), "{prompt}: another thread's message became the film's: {other:?}");
         println!("PASS {prompt}: work from a thread the film didn't start is passed over and the film's turn finishes");
     }
+    // A film chat's turn keeps the film's folder where it is, but lets the film's own files be
+    // published inside it meanwhile: 0.9.1 held the folder without write sharing for the whole
+    // turn, so the Assets dock's refresh failed ("used by another process", os error 32) and the
+    // film couldn't go to the Recycle Bin until the chat finished.
+    fs::write(film.join("asset-index.json"), "{\"version\":1,\"assets\":[{\"file\":\"old\"}]}")?;
+    let published = exercise(film, "claude", "manual", "publish", false)?;
+    let said: Vec<_> = published.iter().filter(|e| e["event"] == "message").map(|e| e["text"].as_str().unwrap_or("")).collect();
+    ensure!(said == ["published"], "the asset index couldn't be published during the chat's turn: {said:?} {published:?}");
+    ensure!(fs::read_to_string(film.join("asset-index.json"))?.contains("\"assets\":[]"), "the published index isn't the film's");
+    println!("PASS the film's asset index is published while its chat's turn runs");
     let end = std::time::Instant::now();
     ensure!(
         exercise(film, "claude", "manual", "stop", false)?
