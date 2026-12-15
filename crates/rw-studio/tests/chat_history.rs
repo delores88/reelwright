@@ -153,9 +153,13 @@ fn main() {
     all &= check("it is noted once", harness::note_outside_edit(&dir, &film).is_none(), ());
 
     // A save from the Studio's own docks is the user's change in Reelwright: not "outside".
-    edit["tracks"][0]["items"][0]["effects"] = json!({"exposure": 0.2});
-    std::fs::write(&path, serde_json::to_string_pretty(&edit).unwrap()).unwrap();
-    harness::edit_written_by_studio(&dir, &film);
+    // The hook as the app registers it (app/src-tauri/src/timeline.rs), and the Studio's own save.
+    let store = dir.clone();
+    rw_studio::timeline::on_studio_write(move |f| harness::edit_written_by_studio(&store, f));
+    let opened = rw_studio::timeline::load(&film).unwrap();
+    let mut t = opened.timeline.unwrap();
+    t.tracks[0].items.clear();
+    rw_studio::timeline::save(&film, &t, &opened.revision).unwrap();
     all &= check("a save in the Studio is not noted as outside", harness::note_outside_edit(&dir, &film).is_none() && harness::state(&dir).unwrap().notes.len() == 1, ());
 
     let _ = std::fs::remove_dir_all(&base);

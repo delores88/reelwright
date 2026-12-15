@@ -64,7 +64,8 @@ async function open(theme) {
   await page.goto(URL0 + "?chats=1&history=1");
   await page.waitForSelector('.comp textarea[aria-label="Ask the Director"]', { timeout: 30000 });
   await page.getByText("Front Desk Tour", { exact: true }).click();
-  await page.waitForFunction((t) => document.body.innerText.includes(t), ASKED, { timeout: 15000 });
+  // 0.9.1 doesn't load a film's chat history in the preview: the checks below then fail on what's missing.
+  await page.waitForFunction((t) => document.body.innerText.includes(t), ASKED, { timeout: 15000 }).catch(() => {});
   const dark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
   assert(dark === (theme === "dark"), `the ${theme} theme did not apply`);
   return { page, ctx, errors };
