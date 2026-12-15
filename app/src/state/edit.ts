@@ -341,7 +341,8 @@ export function showEditInPlayer(at: number | null) {
   const path = ed.path;
   if (!path) return;
   if (at !== null) setPh(Math.max(0, at));
-  if (ed.preview) void playIn(path, ed.preview, ph());
+  // Paused on the clip the tools are about to change (the player's own start flag came with the one-playhead fix).
+  if (ed.preview) void playIn(path, ed.preview, ph(), false);
   else void renderEdit("preview");
 }
 /** The preview render is older than the edit. */
