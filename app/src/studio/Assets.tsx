@@ -12,6 +12,7 @@ import { addMedia } from "../state/media";
 import { addDropped, ASSET_ICON, askAbout, bins, heard, letGo, loadAssets, loadMade, made, metaOf, nameOf, notAddedText, putBack, removeAsset, stillText } from "../state/assets";
 import { sizeText } from "../state/chat";
 import { film } from "../state/film";
+import { ASSET_DRAG, assetDrag, editFilm, placedOf } from "../state/addmusic";
 import { setConfirm } from "../shell/actions";
 import { I, IB } from "../ui/icons";
 import { DockFrame } from "./Docks";
@@ -141,7 +142,18 @@ export function AssetsDock(props: { width: number }) {
             <div class="alist">
               <For each={list()}>
                 {(a) => (
-                  <div class="arow" data-asset={a.file} data-kind={a.kind} title={`${a.warnings.length ? a.warnings.join(" ") : a.file} · Read-only, so a chat can't write over it. Remove takes it out of the film.`}>
+                  <div
+                    class="arow"
+                    data-asset={a.file}
+                    data-kind={a.kind}
+                    // 0.9.2: drag a clip, picture or sound onto a track of the Edit timeline.
+                    draggable={editFilm() && !!placedOf(assetDrag(a))}
+                    onDragStart={(e) => {
+                      e.dataTransfer?.setData(ASSET_DRAG, assetDrag(a));
+                      if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
+                    }}
+                    title={`${a.warnings.length ? a.warnings.join(" ") : a.file} · ${editFilm() && placedOf(assetDrag(a)) ? "Drag it onto a track of the Edit timeline. " : ""}Read-only, so a chat can't write over it. Remove takes it out of the film.`}
+                  >
                     <span class="athumb">
                       <Show when={a.poster_media} fallback={<I n={ASSET_ICON[a.kind]} s="s" />}>
                         <img src={mediaUrl(a.poster_media!)} alt="" loading="lazy" />

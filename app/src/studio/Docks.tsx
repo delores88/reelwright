@@ -24,6 +24,7 @@ import { I, IB } from "../ui/icons";
 import { RecorderPanel } from "./Recorder";
 import { PublishPanel } from "./Publish";
 import { MixerBody, mixerSub } from "./Sound";
+import { addMusic, editFilm } from "../state/addmusic";
 import { AssetsDock } from "./Assets";
 import { TranscriptDock } from "./Transcript";
 import { ScopesDock } from "./Scopes";
@@ -314,7 +315,21 @@ function ClassicContentsDock(props: { width: number }) {
 export function MixerDock(props: { width: number }) {
   return (
     <DockFrame id="mixer" sub={onEdit() ? "The selected clip in the edit" : sessionFilm() ? "The clip in the player" : mixerSub()} width={props.width} row>
-      <Show when={!clipTools()} fallback={<SessionMixer />}>
+      <Show
+        when={!clipTools()}
+        fallback={
+          <>
+            <SessionMixer />
+            {/* 0.9.2: a film with an edit plays its timeline, so music goes on an audio track there. */}
+            <Show when={editFilm()}>
+              <button type="button" class="tbn" data-action="add-music" title="Search free music (CC0 and CC BY, with its credit) or pick a file of your own; it goes on an audio track at the playhead" onClick={() => addMusic()}>
+                <I n="plus" s="s" />
+                Add music…
+              </button>
+            </Show>
+          </>
+        }
+      >
         <MixerBody />
       </Show>
     </DockFrame>

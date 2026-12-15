@@ -340,6 +340,6 @@ createRoot(() =>
     // Auto's readout names the mix's tracks, not the 0.1 placeholder.
     const n = snd.settings.tracks.length;
     const music = n ? `${n} track${n === 1 ? "" : "s"}` : "No music";
-    setSettings("music", { value: music, options: [music], why: n ? "The tracks in the Audio mixer, under the narration." : "Add music, effects, ambience or a recording in the Audio mixer." });
+    setSettings("music", { value: music, options: [music], why: n ? "The tracks in the Audio mixer, under the narration." : "Add music with Add music… in the Audio mixer, or drag a sound from Assets onto an audio track of the Edit timeline." });
   }),
 );

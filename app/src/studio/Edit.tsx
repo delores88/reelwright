@@ -42,6 +42,7 @@ import {
   view,
 } from "../state/edit";
 import { addMedia, addMediaTip } from "../state/media";
+import { addMusic, ASSET_DRAG, placedOf } from "../state/addmusic";
 import { openExport } from "./ExportSheet";
 import * as ops from "../state/editops";
 import { dur, endOf, EPS, tc } from "../state/editops";
@@ -81,6 +82,8 @@ const [viewW, setViewW] = createSignal(900);
 const [snapLine, setSnapLine] = createSignal<number | null>(null);
 const [marquee, setMarquee] = createSignal<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
 const [ownSpeed, setOwnSpeed] = createSignal(0);
+/** The track an Assets file is being dragged over (0.9.2). */
+const [dropOn, setDropOn] = createSignal<string | null>(null);
 const [focusTitle, setFocusTitle] = createSignal(0);
 
 const tracks = () => (view.tl ? ops.shownTracks(view.tl) : []);
@@ -1011,8 +1014,48 @@ function Lane(props: { track: TlTrack }) {
     return out;
   });
   return (
-    <div class="edlane" classList={{ locked: props.track.locked, muted: props.track.muted }} data-track={props.track.id} style={{ width: `${contentW()}px` }}>
+    <div
+      class="edlane"
+      classList={{ locked: props.track.locked, muted: props.track.muted, drop: dropOn() === props.track.id }}
+      data-track={props.track.id}
+      style={{ width: `${contentW()}px` }}
+      onDragOver={(e) => {
+        if (!e.dataTransfer?.types.includes(ASSET_DRAG) || props.track.locked) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        setDropOn(props.track.id);
+      }}
+      onDragLeave={() => dropOn() === props.track.id && setDropOn(null)}
+      onDrop={(e) => {
+        setDropOn(null);
+        const raw = e.dataTransfer?.getData(ASSET_DRAG);
+        const p = raw ? placedOf(raw) : null;
+        const base = committed();
+        if (!raw) return;
+        e.preventDefault();
+        if (!p || !base) return void tell("That file can't go on the timeline: only clips, pictures and sound can.");
+        // On this track when it takes the file's kind (a video's sound goes on an audio track); else the first that fits.
+        const kind = p.kind === "audio" ? "audio" : "video";
+        const { tl, ids } = ops.placeSource(base, p, at(e).t, props.track.kind === kind ? props.track.id : undefined);
+        commit(tl);
+        setSel(ids);
+      }}
+    >
       <For each={shown()}>{(it) => <ItemView it={it} track={props.track} />}</For>
+      <Show when={props.track.kind === "audio" && !props.track.items.length && !props.track.locked}>
+        <button
+          type="button"
+          class="tbn sm edaddmusic"
+          data-action="add-music-track"
+          style={{ left: `${Math.max(0, scrollX()) + 8}px` }}
+          title="Search free music (CC0 and CC BY, with its credit) or pick a file of your own; it goes on this track. Or drag a sound from Assets here."
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => addMusic(props.track.id)}
+        >
+          <I n="plus" s="xs" />
+          Add music…
+        </button>
+      </Show>
       <For each={cuts()}>
         {(c) => (
           <Show

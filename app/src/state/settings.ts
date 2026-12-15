@@ -41,7 +41,7 @@ export const [settings, setSettings] = createStore<Record<string, Setting>>({
   // Optional captions (rw film make --captions): off unless chosen, kept in the film's film.json.
   captions: S("captions", "Captions", "Off", ["Off", "Subtitle files (SRT and VTT)", "Burned in", "Both"], "Optional, and off unless you turn them on. They are lined up with the narration by the English speech recognizer built into Windows.", "look"),
   type: S("type", "Type", "Inter", ["Inter", "Segoe UI Variable", "IBM Plex Sans"], "Clear at small sizes.", "look"),
-  music: S("music", "Music", "No music", ["No music"], "Music comes in a later release.", "mixer"),
+  music: S("music", "Music", "No music", ["No music"], "Add music with Add music… in the Audio mixer.", "mixer"),
   voiceLevel: S("voiceLevel", "Voice level", "82", [], "Narration sits on top.", "mixer"),
   musicLevel: S("musicLevel", "Music level", "46", [], "13 dB under the voice.", "mixer"),
   effectsLevel: S("effectsLevel", "Effects level", "58", [], "Effects stay under the music.", "mixer"),

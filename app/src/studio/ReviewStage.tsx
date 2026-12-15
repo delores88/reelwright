@@ -135,7 +135,7 @@ export function ReviewMusic() {
       <GateNote stage="music" />
       <div class="rvf">
         <div class="sum">
-          <span>{g() ? (none() ? "No music track" : `${s().tracks.length} track${s().tracks.length === 1 ? "" : "s"}`) : "Not presented"}</span>
+          <span>{g() ? (none() ? "No music track" : `${s().tracks.length} track${s().tracks.length === 1 ? "" : "s"}`) : "No music to review yet"}</span>
         </div>
         <span class="grow" />
         <GateActions stage="music" ask="the music" revision={gateRevision()} disabled={gateMixChanged()} />

@@ -8,7 +8,7 @@
 // - a clip covers at .. at + (out - in) / speed; in >= 0 and, when the source's length is known,
 //   out <= that length;
 // - locked tracks are never changed.
-import type { Timeline, TlClip, TlItem, TlMarker, TlTrack } from "../engine/timeline";
+import type { Timeline, TlClip, TlImage, TlItem, TlMarker, TlTrack } from "../engine/timeline";
 
 export const EPS = 1e-4;
 /** What an operation may need to know about the media: a source's length in seconds, when known. */
@@ -539,6 +539,58 @@ export function addTitle(src: Timeline, t: number, trackId?: string, seconds = 3
   const id = newId(tl, "title");
   track.items.push({ id, kind: "title", text: "Your title", sub: "", style: "title", pos: "mc", at: t, duration: seconds, anim: "fade" });
   return { tl: normalize(tl), id };
+}
+
+/** A file to put on the edit (0.9.2): an asset dragged from Assets, or music added on an audio track or in the Mixer. */
+export interface Placed {
+  /** Film-relative, forward slashes: assets/shop/arrival.mp4, music/<sha>.mp3. */
+  source: string;
+  kind: "video" | "audio" | "image";
+  /** Its length; a picture's time on the edit. */
+  seconds: number;
+  /** A video's sound comes too, on an audio track, linked to the picture. */
+  hasAudio?: boolean;
+  volumeDb?: number;
+}
+
+/**
+ * Put a file on the edit at `t`: on `trackId` when it is of the file's kind, unlocked and free there,
+ * else on the first such track that is free, else on a new track. A video with sound gets its sound,
+ * linked, on an audio track the same way. Returns the edit and the new items' ids.
+ */
+export function placeSource(src: Timeline, p: Placed, t: number, trackId?: string): { tl: Timeline; ids: string[] } {
+  let tl = structuredClone(src);
+  t = snapT(tl, Math.max(0, t));
+  const seconds = p.seconds > EPS ? p.seconds : 5;
+  const taken = allIds(tl);
+  const free = (kind: "video" | "audio") => (tr: TlTrack) => !tr.locked && tr.kind === kind && !tr.items.some((i) => endOf(i) > t + EPS && i.at < t + seconds - EPS);
+  // Each track is found (or made) first, by id: a track made here clones the edit, so items go in after.
+  const trackFor = (kind: "video" | "audio"): string => {
+    const ok = free(kind);
+    let track = trackId ? tl.tracks.find((x) => x.id === trackId && ok(x)) : undefined;
+    track ??= (kind === "video" ? shownTracks(tl) : tl.tracks).find(ok);
+    if (track) return track.id;
+    const before = new Set(tl.tracks.map((x) => x.id));
+    tl = addTrack(tl, kind);
+    return tl.tracks.find((x) => !before.has(x.id))!.id;
+  };
+  const kinds: ("video" | "audio")[] = p.kind === "audio" ? ["audio"] : p.kind === "image" || !p.hasAudio ? ["video"] : ["video", "audio"];
+  const on = kinds.map(trackFor).map((id) => tl.tracks.find((x) => x.id === id)!);
+  const ids: string[] = [];
+  if (p.kind === "image") {
+    const id = newId(tl, "image", taken);
+    ids.push(id);
+    const img: TlImage = { id, kind: "image", source: p.source, at: t, duration: seconds, x: 0, y: 0, w: tl.width, h: tl.height, opacity: 1 };
+    on[0].items.push(img);
+  } else {
+    for (let i = 0; i < on.length; i++) ids.push(newId(tl, "clip", taken));
+    on.forEach((track, i) => {
+      const link = on.length === 2 ? ids[1 - i] : null;
+      const c: TlClip = { id: ids[i], kind: "clip", source: p.source, in: 0, out: seconds, at: t, speed: 1, volume_db: p.volumeDb ?? 0, muted: false, link, transition_in: null, effects: {} };
+      track.items.push(c);
+    });
+  }
+  return { tl: normalize(tl), ids };
 }
 
 export function addTrack(src: Timeline, kind: "video" | "audio"): Timeline {

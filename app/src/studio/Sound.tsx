@@ -14,6 +14,7 @@ import type { MixKeyframe, MusicAsset, MusicCandidate, MusicRights, MusicSearch,
 import { sound as engine } from "../engine/sound";
 import { s4, type ClipView } from "../engine/slice4";
 import { film } from "../state/film";
+import { addMusic, forgetMusicPlace, placeMusic } from "../state/addmusic";
 import { review, setReview } from "../state/review";
 import {
   addToMix,
@@ -334,7 +335,7 @@ export function MixerBody() {
       <Show when={snd.loaded && !snd.settings.tracks.length}>
         <div class="faint snone">No music, effects, ambience or recordings in this film's mix.</div>
       </Show>
-      <button type="button" class="tbn" data-action="add-music" disabled={!film.path} onClick={() => setPickerOpen("search")}>
+      <button type="button" class="tbn" data-action="add-music" disabled={!film.path} onClick={() => addMusic()}>
         <I n="plus" s="s" />
         Add sound
       </button>
@@ -503,7 +504,7 @@ function SearchTab() {
     setAdding(c.id);
     const a = await getTrack(c.id);
     setAdding(null);
-    if (a) tell(`Added “${a.title}” by ${a.artist} to the mix.`);
+    if (a) tell((await placeMusic(a, c.duration_ms ? c.duration_ms / 1000 : null)) ?? `Added “${a.title}” by ${a.artist} to the mix.`);
   };
   return (
     <>
@@ -741,7 +742,7 @@ function ImportTab() {
         kind(),
       );
       if (a) {
-        tell(`Added “${a.title}” by ${a.artist} to the mix as ${KIND_WORDS[kind()].toLowerCase()}.`);
+        tell((await placeMusic(a, null)) ?? `Added “${a.title}” by ${a.artist} to the mix as ${KIND_WORDS[kind()].toLowerCase()}.`);
         setF({ title: "", artist: "", source_url: "", license: "", license_url: "", content_id_note: "" });
       }
     } catch (e) {
@@ -993,6 +994,7 @@ function MusicPicker() {
     // closes: its track still comes into the film and the mix, and reopening Get from Pixabay shows it working.
     if (confirm()) return;
     setPickerOpen(null);
+    forgetMusicPlace();
     setSnd("error", null);
   };
   return (
