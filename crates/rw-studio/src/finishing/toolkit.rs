@@ -51,6 +51,12 @@ pub fn toolkit(places: &Places, film: &Path) -> Toolkit {
     add("available_music", "rw", &["music", "list", "."]);
     add("find_music", "rw", &["music", "search", "<search words>"]);
     add("import_music", "rw", &["music", "import", "--help"]);
+    // 0.9.2, the interview tools (.reelwright/reference/INTERVIEW.md).
+    add("list_sentences", "rw", &["timeline", "sentences", ".", "--source", "<assets/raw/A001.mp4>"]);
+    add("cut_interview", "rw", &["timeline", "cut", ".", "--source", "<assets/raw/A001.mp4>", "--keep", "s1-4", "--keep", "s9", "--replace"]);
+    add("check_joins", "rw", &["timeline", "joins", "."]);
+    add("set_look", "rw", &["timeline", "look", ".", "--items", "all", "--log", "slog3_cine", "--lut", "<assets/Look.cube>"]);
+    add("portrait_short", "rw", &["timeline", "short", ".", "--name", "<teaser>", "--from", "<seconds>", "--to", "<seconds>", "--aspect", "4:5", "--render"]);
     add(
         "check_composition",
         "rw",

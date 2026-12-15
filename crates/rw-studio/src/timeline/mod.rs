@@ -160,6 +160,17 @@ impl Clip {
         let (w, h) = (n("w")?, n("h")?);
         (w > 0.0 && h > 0.0).then(|| (n("x").unwrap_or(0.0), n("y").unwrap_or(0.0), w, h))
     }
+    /// The part of the source picture a video clip shows (0.9.2): `crop` holds `x`, `y`, `w`,
+    /// `h` as fractions of the source picture (0..1 from its top left), so a portrait short keeps
+    /// one window on a wide source. None, the usual, shows all of it; a window that isn't inside
+    /// the picture or has no size is none.
+    pub fn crop(&self) -> Option<(f64, f64, f64, f64)> {
+        let c = self.extra.get("crop")?;
+        let n = |k: &str, d: f64| c.get(k).map_or(Some(d), |v| v.as_f64().filter(|v| v.is_finite()));
+        let (x, y, w, h) = (n("x", 0.0)?, n("y", 0.0)?, n("w", 1.0)?, n("h", 1.0)?);
+        let fits = x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0 && x + w <= 1.0 + 1e-6 && y + h <= 1.0 + 1e-6;
+        (fits && (w < 1.0 - 1e-6 || h < 1.0 - 1e-6)).then_some((x, y, w.min(1.0 - x), h.min(1.0 - y)))
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

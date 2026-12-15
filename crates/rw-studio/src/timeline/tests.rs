@@ -2436,6 +2436,31 @@ fn render_windows_cut_clips_and_titles_on_their_own_frames() {
     assert_eq!(g.inputs.len(), 1, "{:?}", g.inputs);
 }
 
+/// A clip's crop window (0.9.2, `rw timeline short`): its part of the source picture, cut out
+/// before the scale so it fills a portrait frame; a window outside the picture is none.
+#[test]
+fn a_crop_window_is_cut_before_the_scale() {
+    let scratch = tempfile::tempdir().unwrap();
+    let film = Path::new("C:/films/demo");
+    let fonts = Fonts { regular: None, semibold: None, bold: None };
+    let mut t = sample(29.97);
+    t.width = 1080;
+    t.height = 1350;
+    if let Item::Clip(c) = &mut t.tracks[0].items[0] {
+        c.extra.insert("crop".into(), json!({ "x": 0.395, "y": 0.0, "w": 0.45, "h": 1.0 }));
+        assert_eq!(c.crop(), Some((0.395, 0.0, 0.45, 1.0)));
+    }
+    let g = render::video(film, &t, Quality::Final, Format::H264, &media(), &fonts, scratch.path(), (0, 100)).unwrap();
+    assert!(g.filter.contains("crop=w=trunc(iw*0.45/2)*2:h=trunc(ih*1/2)*2:x=trunc(iw*0.395):y=trunc(ih*0),settb="), "{}", g.filter);
+    assert!(g.filter.contains("scale=1080:1350:force_original_aspect_ratio=decrease"), "{}", g.filter);
+    for bad in [json!({ "x": 0.7, "w": 0.45 }), json!({ "w": 0 }), json!({ "x": "left" }), json!({})] {
+        if let Item::Clip(c) = &mut t.tracks[0].items[0] {
+            c.extra.insert("crop".into(), bad.clone());
+            assert_eq!(c.crop(), None, "{bad}");
+        }
+    }
+}
+
 /// The picture is cut into windows, each its own ffmpeg: what a window holds doesn't grow with
 /// the edit, no cut falls inside a dissolve, and the windows cover every frame once.
 #[test]
