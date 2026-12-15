@@ -102,6 +102,12 @@ fn held_open(e: &anyhow::Error) -> bool {
         .any(|w| matches!(w.code().0 as u32, 0x8007_0005 | 0x8007_0020))
 }
 
+/// An emptied project's folder, to the Recycle Bin, checked to still be the folder `expected_id`.
+pub(crate) fn recycle_folder(path: &Path, expected_id: &str) -> Result<()> {
+    ensure!(folder_id(path)? == expected_id, "the project changed");
+    shell_recycle(path, expected_id)
+}
+
 fn shell_recycle(path: &Path, expected_id: &str) -> Result<()> {
     // A dedicated STA also works when the caller is a Tauri MTA thread.
     // Shell parsing accepts a DOS path, including one originally returned by

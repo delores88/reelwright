@@ -627,6 +627,7 @@ export function installPreview() {
     holdScan: () => void (scanHold = new Promise<void>((done) => (releaseScan = done))),
     /** ?strays=busy: the film in use is free again (its stage ended). */
     freeFilm: (name: string) => libOps.freeFilm(name),
+    emptyProject: (name: string) => libOps.emptyProject(name),
     finishScan: () => { releaseScan?.(); scanHold = releaseScan = undefined; },
     archives: () => structuredClone(archiveCalls),
     replaceLegacy: (path: string) => legacyDrafts.set(path, "c".repeat(64)),
@@ -949,6 +950,12 @@ export function installPreview() {
         }
         case "library_gather":
           return libOps.gather();
+        case "library_new_project":
+          return libOps.newProject(args);
+        case "library_rename_project":
+          return libOps.renameProject(args);
+        case "library_recycle_project":
+          return libOps.recycleProject(args);
         case "film_brief":
           return `# ${String(args.path).split("\\").pop()}\n`;
         case "film_brief_set":

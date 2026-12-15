@@ -31,6 +31,7 @@ const at = (...parts) => [ROOT, ...parts].join("\\");
 
 let failed = 0;
 async function check(name, fn) {
+  if (process.env.RW_ONLY && !name.includes(process.env.RW_ONLY)) return;
   try {
     const note = await fn();
     console.log(`PASS ${name}${note ? ` — ${note}` : ""}`);
@@ -272,6 +273,170 @@ await check(`the Library has no "No project": no row, no list cell, no Move targ
   assert(!NOT_IN.test(text), "the Library says No project or Not in a project");
   assert(e.length === 0, e.join(" | "));
   return `the busy film's cell "${cells.find((t) => t.includes("In ")) ?? ""}", then moved to ${moved.path}`;
+});
+
+/* ------------------------------------------------------------ naming, renaming, deleting and switching projects (0.9.2 newcomer test) */
+
+/** The project rows of the Library's Projects panel, by name. */
+const projectRows = (p) => p.$$eval('[data-pane="projects"] .pj', (rs) => rs.map((r) => r.querySelector(".ell")?.textContent ?? ""));
+const scanNow = (p) => p.evaluate(async () => (await import("/src/state/library.ts")).scan());
+const projectsNow = (p) => p.evaluate(async () => (await import("/src/state/library.ts")).lib.data.projects.map((x) => ({ id: x.id, name: x.name })));
+
+await check(`the Library's + asks for the new project's name, shows it with "No films yet", and Details lets go of the film from another project (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ view: "library" });
+  // A film of another project selected, its Details showing.
+  const card = p.locator(".pgrid .pc, .lrs .lr").first();
+  await card.waitFor({ timeout: 5000 });
+  await card.click();
+  await p.waitForSelector('[data-pane="details"] .dp h2, [data-pane="details"] .dp .dn, [data-pane="details"] .dp button', { timeout: 5000 }).catch(() => {});
+  const picked = await p.evaluate(async () => (await import("/src/state/library.ts")).selectedFilms().map((f) => f.name));
+  await p.locator('[data-pane="projects"] .pjh button').first().click();
+  const dlg = p.locator(".dlg", { hasText: "New project" });
+  await dlg.waitFor({ timeout: 3000 });
+  const box = dlg.locator('input[aria-label="Name"]');
+  const asked = await box.inputValue();
+  await box.fill("Spring campaign");
+  await p.screenshot({ path: join(SHOTS, `projects-new-project-name-${THEME}.png`) });
+  await dlg.locator("button", { hasText: "Make the project" }).click();
+  await p.waitForFunction(async () => (await import("/src/state/library.ts")).lib.data.projects.some((x) => x.name === "Spring campaign"), null, { timeout: 5000 });
+  await p.waitForTimeout(300);
+  const rows = await projectRows(p);
+  const scope = await p.evaluate(async () => JSON.stringify((await import("/src/state/library.ts")).lib.scope));
+  const head = await p.locator("[data-empty-head]").textContent().catch(() => null);
+  const details = await p.locator('[data-pane="details"]').innerText();
+  const stillSelected = await p.evaluate(async () => (await import("/src/state/library.ts")).selectedFilms().map((f) => f.name));
+  await p.screenshot({ path: join(SHOTS, `projects-new-project-empty-${THEME}.png`) });
+  await c.close();
+  assert(picked.length === 1, `no film was selected first: ${picked.join(", ")}`);
+  assert(asked === "", `the name box starts with "${asked}"`);
+  assert(rows.includes("Spring campaign") && !rows.some((r) => /^New project /.test(r)), `the projects: ${rows.join(", ")}`);
+  assert(scope === JSON.stringify({ kind: "project", id: "Spring campaign" }), `the Library shows ${scope}`);
+  assert(head === "No films yet", `the empty project says "${head}"`);
+  assert(!stillSelected.length && !details.includes(picked[0]), `Details still shows ${picked[0]} (selected: ${stillSelected.join(", ")}): ${details.slice(0, 120).replace(/\n/g, " | ")}`);
+  assert(e.length === 0, e.join(" | "));
+  return `made "Spring campaign"; Details: "${details.split("\n").slice(-1)[0]}"`;
+});
+
+await check(`File > New project… and the project row's right-click Rename and Delete: a project with films is never deleted, an empty one goes to the Recycle Bin after asking (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ view: "library" });
+  await p.locator('.mb [data-menu="File"]').click();
+  const file = await p.locator(".pop [role=menuitem]").allTextContents();
+  const item = p.locator(".pop [role=menuitem]", { hasText: "New project…" });
+  const inFile = (await item.count()) > 0;
+  if (inFile) await item.first().click();
+  else await p.keyboard.press("Escape");
+  const dlg = p.locator(".dlg", { hasText: "New project" });
+  if (inFile) {
+    await dlg.waitFor({ timeout: 3000 });
+    await dlg.locator('input[aria-label="Name"]').fill("Old pitch");
+    await dlg.locator("button", { hasText: "Make the project" }).click();
+    await p.waitForFunction(async () => (await import("/src/state/library.ts")).lib.data.projects.some((x) => x.name === "Old pitch"), null, { timeout: 5000 });
+  }
+  // Rename a project with films: its name changes, its films stay where they were.
+  const retail = (await projectsNow(p)).find((x) => /Retail/.test(x.name));
+  const before = (await films(p)).filter((f) => f.project === retail.id);
+  const row = (name) => p.locator('[data-pane="projects"] .pj', { hasText: name }).first();
+  await row(retail.name).click({ button: "right" });
+  await p.waitForSelector(".pop [role=menuitem]", { timeout: 3000 });
+  const menu = await p.locator(".pop [role=menuitem]").allTextContents();
+  await p.screenshot({ path: join(SHOTS, `projects-row-menu-${THEME}.png`) });
+  const rename = p.locator(".pop [role=menuitem]", { hasText: "Rename" });
+  assert((await rename.count()) > 0, `no Rename on a project row: ${menu.join(" | ")}`);
+  await rename.first().click();
+  const rdlg = p.locator(".dlg", { hasText: "Rename project" });
+  await rdlg.waitFor({ timeout: 3000 });
+  await rdlg.locator('input[aria-label="Name"]').fill("Stores");
+  await rdlg.locator("button", { hasText: "Rename" }).click();
+  await p.waitForFunction(async () => (await import("/src/state/library.ts")).lib.data.projects.some((x) => x.name === "Stores"), null, { timeout: 5000 });
+  const after = (await films(p)).filter((f) => f.project === retail.id);
+  // Delete on a project with films: nothing is asked or deleted; the notice says why.
+  await row("Stores").click({ button: "right" });
+  await p.locator(".pop [role=menuitem]", { hasText: "Delete" }).first().click();
+  await p.waitForTimeout(400);
+  const askedFull = (await p.locator(".dlg").count()) > 0;
+  const said = (await notices(p)).slice(-1)[0] ?? "";
+  const kept = (await projectsNow(p)).some((x) => x.name === "Stores") && (await films(p)).filter((f) => f.project === retail.id).length === before.length;
+  // Delete on the empty one: asked, then gone.
+  await row("Old pitch").click({ button: "right" });
+  await p.locator(".pop [role=menuitem]", { hasText: "Delete" }).first().click();
+  const cdlg = p.locator(".dlg", { hasText: 'Delete the project "Old pitch"?' });
+  await cdlg.waitFor({ timeout: 3000 });
+  const ask = await cdlg.innerText();
+  await p.screenshot({ path: join(SHOTS, `projects-delete-empty-${THEME}.png`) });
+  await cdlg.locator("button", { hasText: "Move to the Recycle Bin" }).click();
+  await p.waitForFunction(async () => !(await import("/src/state/library.ts")).lib.data.projects.some((x) => x.name === "Old pitch"), null, { timeout: 5000 });
+  const rows = await projectRows(p);
+  await c.close();
+  assert(inFile, `File has no New project…: ${file.join(" | ")}`);
+  assert(menu.some((t) => t.includes("Delete")), `no Delete on a project row: ${menu.join(" | ")}`);
+  assert(after.length === before.length && after.every((f, i) => f.path === before[i].path), `Rename moved its films: ${before.map((f) => f.path).join(", ")} -> ${after.map((f) => f.path).join(", ")}`);
+  assert(!askedFull && kept && new RegExp(`holds ${before.length} films?, so it was not deleted`).test(said), `Delete on a project with ${before.length} films: asked ${askedFull}, kept ${kept}, said "${said}"`);
+  assert(/Recycle Bin/.test(ask) && /no films/.test(ask), `the confirmation: ${ask.replace(/\n/g, " | ")}`);
+  assert(!rows.includes("Old pitch") && rows.includes("Stores"), `the projects: ${rows.join(", ")}`);
+  assert(e.length === 0, e.join(" | "));
+  return `renamed ${retail.name} -> Stores (${after.length} films stay); "${said}"`;
+});
+
+await check(`choosing a project in the project panel shows its films and opens none; an empty one says "No films yet · New film" (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ lastFilm: { path: at("Retail", "Shelf Reset Basics"), name: "Shelf Reset Basics" } });
+  await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent === "Shelf Reset Basics", null, { timeout: 8000 });
+  await p.evaluate(() => window.__rwPreview.emptyProject("Empty pitch"));
+  await scanNow(p);
+  const planning = (await projectsNow(p)).find((x) => /Planning/.test(x.name));
+  const inPlanning = (await films(p)).filter((f) => f.project === planning.id).map((f) => f.name).sort();
+  await p.locator(".nv2-proj").click();
+  await p.locator(".pop [role=menuitem]", { hasText: planning.name }).first().click();
+  await p.waitForTimeout(800);
+  const open1 = await filmNow(p);
+  // The rows shorten long names in the middle; each row's full name is its title.
+  const listed = (await p.locator(".nv2-f .nv2-name").evaluateAll((els) => els.map((el) => (el.getAttribute("title") ?? el.textContent).split(String.fromCharCode(10))[0]))).sort();
+  const head1 = (await p.locator(".nv2-proj").textContent())?.trim();
+  await p.screenshot({ path: join(SHOTS, `projects-switch-planning-${THEME}.png`) });
+  await p.locator(".nv2-proj").click();
+  await p.locator(".pop [role=menuitem]", { hasText: "Empty pitch" }).first().click();
+  await p.waitForTimeout(500);
+  const open2 = await filmNow(p);
+  const head2 = (await p.locator(".nv2-proj").textContent())?.trim();
+  const none = await p.locator("[data-no-films]").innerText().catch(() => "");
+  await p.screenshot({ path: join(SHOTS, `projects-switch-empty-${THEME}.png`) });
+  await p.locator("[data-no-films] button", { hasText: "New film" }).click();
+  const dlg = p.locator('.dlg[aria-label="New film"]');
+  await dlg.waitFor({ timeout: 3000 });
+  const into = await dlg.locator('select[aria-label="Project"]').inputValue();
+  await c.close();
+  assert(open1.bar === "Shelf Reset Basics", `choosing ${planning.name} opened ${open1.bar}`);
+  assert(head1 === planning.name && listed.length === inPlanning.length && listed.every((t) => inPlanning.some((n) => n.startsWith(t.split("…")[0]))), `the panel: "${head1}" listing ${listed.join(", ")} (Planning has ${inPlanning.join(", ")})`);
+  assert(open2.bar === "Shelf Reset Basics" && head2 === "Empty pitch", `the empty project: "${head2}", open ${open2.bar}`);
+  assert(/No films yet/.test(none) && /New film/.test(none), `the empty project's panel: "${none}"`);
+  assert(into === "Empty pitch", `New film from it picks "${into}"`);
+  assert(e.length === 0, e.join(" | "));
+  return `${planning.name}: ${listed.join(", ")}; empty: "${none.replace(/\n/g, " ")}"`;
+});
+
+await check(`the film switcher's project row shows that project's films, even an empty one, and opens none (${THEME})`, async () => {
+  const { page: p, ctx: c, errors: e } = await open({ lastFilm: { path: at("Retail", "Shelf Reset Basics"), name: "Shelf Reset Basics" } });
+  await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent === "Shelf Reset Basics", null, { timeout: 8000 });
+  await p.evaluate(() => window.__rwPreview.emptyProject("Empty pitch"));
+  await scanNow(p);
+  // Ctrl+O, once more if the window was still busy opening the film.
+  for (let i = 0; i < 3; i++) {
+    await p.keyboard.press("Control+O");
+    if (await p.waitForSelector('.fnd[data-finder="films"] input', { timeout: 3000 }).then(() => true, () => false)) break;
+  }
+  await p.fill(".fnd input", "Empty pitch");
+  const row = p.locator(".fnd-r", { hasText: "Empty pitch" }).first();
+  const sub = await row.innerText();
+  await row.click();
+  await p.waitForTimeout(600);
+  const now = await filmNow(p);
+  const head = (await p.locator(".nv2-proj").textContent().catch(() => ""))?.trim();
+  const none = await p.locator("[data-no-films]").innerText().catch(() => "");
+  await p.screenshot({ path: join(SHOTS, `projects-switcher-empty-${THEME}.png`) });
+  await c.close();
+  assert(now.bar === "Shelf Reset Basics", `opened ${now.bar}`);
+  assert(head === "Empty pitch" && /No films yet/.test(none), `the project panel: "${head}", "${none}" (row: ${sub.replace(/\n/g, " ")})`);
+  assert(e.length === 0, e.join(" | "));
+  return `row "${sub.replace(/\n/g, " ")}"; panel "${none.replace(/\n/g, " ")}"`;
 });
 
 await browser.close();

@@ -146,6 +146,34 @@ export function libraryOps(lib: Library) {
         return f.path;
       });
     },
+    /** library_new_project: a project folder with that name; one already at the top of the Library is refused. */
+    newProject(args: Record<string, unknown>) {
+      const name = plain(String(args.name));
+      if (onTop(name)) throw { kind: "io", title: "Reelwright could not use a folder", detail: `Making the project "${name}": something with that name is already there.`, fix: "Check the folder in Explorer, then try again." };
+      const p = addProject(name);
+      if (args.color) p.color = String(args.color);
+      return structuredClone(p);
+    },
+    /** As rw_studio's library_ops: the project row by its id and folder identity, else "changed". */
+    projectRow(args: Record<string, unknown>) {
+      const p = lib.projects.find((x) => x.id === String(args.id) && x.selection_id === String(args.selectionId));
+      if (!p) throw { kind: "refused", title: "That is not in the Library", detail: `The project "${String(args.id)}" changed. Refresh the Library.`, fix: "Pick a film from the Library and try again." };
+      return p;
+    },
+    /** library_rename_project: the name shown; the folder (id, path) and the films stay. */
+    renameProject(args: Record<string, unknown>) {
+      const p = this.projectRow(args);
+      p.name = plain(String(args.name));
+      return p.name;
+    },
+    /** library_recycle_project: an empty project only; one with films is refused and says how many. */
+    recycleProject(args: Record<string, unknown>) {
+      const p = this.projectRow(args);
+      const n = films.filter((f) => f.project === p.id).length;
+      if (n) throw { kind: "refused", title: "That is not in the Library", detail: `"${p.id}" still holds ${n} film${n === 1 ? "" : "s"}. Move ${n === 1 ? "it" : "them"} to another project or delete ${n === 1 ? "it" : "them"} first; nothing was deleted.`, fix: "Pick a film from the Library and try again." };
+      lib.projects.splice(lib.projects.indexOf(p), 1);
+      return null;
+    },
     /** library_new_film: in `project`, else the project called `newProject`, else one named after the film. */
     newFilm(args: Record<string, unknown>, selection_id: string) {
       const name = plain(String(args.name));
@@ -182,6 +210,8 @@ export function libraryOps(lib: Library) {
       if (opts.shortOf) shortOf.set(name, opts.shortOf);
       if (opts.busy) busyFilms.add(name);
     },
+    /** For the checks: a project with no films yet, as one made in Explorer. */
+    emptyProject: (id: string) => structuredClone(addProject(id)),
     /** The film in use is free again (the next start moves it). */
     freeFilm: (name: string) => void busyFilms.delete(name),
     archive(args: Record<string, unknown>) {

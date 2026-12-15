@@ -585,19 +585,23 @@ await check(`the films list keeps its order when a film is clicked (${THEME})`, 
   return after.join(", ");
 });
 
-await check(`choosing a project opens a film in it (${THEME})`, async () => {
+await check(`choosing a project shows its films and leaves the film on screen open (${THEME})`, async () => {
+  // 0.9.2 newcomer test: choosing a project used to open its last film at once, and a film was opened by mistake.
   const { page: p, ctx: c, errors: e } = await open();
   await p.waitForSelector('[data-item="clip-1"]');
+  const before = await place(p);
   await p.locator(".nv2-proj").click();
   await p.locator(".pop [role=menuitem]", { hasText: "Planning" }).click();
-  await p.waitForFunction(() => document.querySelector(".wt-film b")?.textContent !== "Shelf Reset Basics", null, { timeout: 5000 }).catch(() => {});
+  await p.waitForTimeout(800);
   const w = await place(p);
+  const head = (await p.locator(".nv2-proj").textContent())?.trim();
   const listed = await p.locator(".nv2-f .nv2-name").allTextContents();
   await p.screenshot({ path: join(SHOTS, `nav-project-${THEME}.png`) });
   await c.close();
-  assert(listed.includes(w.film), `the panel lists ${listed.join(", ")} while ${w.film} is open`);
+  assert(w.film === before.film, `choosing Planning opened ${w.film} (was ${before.film})`);
+  assert(/Planning/.test(head ?? "") && listed.length > 0 && !listed.includes(before.film), `the panel: "${head}" lists ${listed.join(", ")}`);
   assert(e.length === 0, e.join(" | "));
-  return `Planning: ${w.film} opened`;
+  return `Planning listed (${listed.join(", ")}); ${w.film} stays open`;
 });
 
 await check(`the Scopes dock's pictures go when another film opens (${THEME})`, async () => {

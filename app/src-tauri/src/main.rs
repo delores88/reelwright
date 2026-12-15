@@ -874,6 +874,8 @@ fn main() {
             studio::library_film_details,
             studio::library_new_film,
             studio::library_new_project,
+            studio::library_rename_project,
+            studio::library_recycle_project,
             studio::library_reveal,
             studio::library_add_folder,
             studio::library_posters,

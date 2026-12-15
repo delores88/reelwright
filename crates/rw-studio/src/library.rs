@@ -22,7 +22,7 @@ pub use crate::library_ops::{
     FilmChange, library_archive, library_duplicate, library_make_short, library_move,
     library_recents, library_recycle, library_recycle_confirmed, library_prepare_recycle, RecycleConfirmation,
     library_rename, library_restore, library_search, library_move_selected, library_rename_selected,
-    library_archive_selected, library_restore_selected, library_gather, library_move_into_own_project, Gathered, GatheredFilm, KeptFilm, library_recycle_batch_confirmed, library_recycle_batch_confirmed_each, RecycleBatchFailure, RecycleBatchPhase, recycle_kept_words, recycle_not_closed_words, recycle_stopped_words,
+    library_archive_selected, library_restore_selected, library_recycle_empty_project, library_gather, library_move_into_own_project, Gathered, GatheredFilm, KeptFilm, library_recycle_batch_confirmed, library_recycle_batch_confirmed_each, RecycleBatchFailure, RecycleBatchPhase, recycle_kept_words, recycle_not_closed_words, recycle_stopped_words,
 };
 pub use studio_library::Filter as SearchFilter;
 
@@ -441,6 +441,57 @@ pub fn new_project(root: &Path, name: &str, color: Option<&str>) -> Result<Proje
     Ok(Project { id: folder.clone(), selection_id, name: folder, color: color.map(str::to_owned), archived: false, path: display(&dir) })
 }
 
+/// The project folder `id` at the top of the Library, checked to be the folder the Library showed
+/// (`selection_id`, its Windows identity) and a project, not a film.
+pub(crate) fn project_dir(root: &Path, id: &str, selection_id: &str) -> Result<PathBuf> {
+    let folder = plain_name(id)?;
+    let dir = root.join(&folder);
+    let gone = || StudioError::refused(format!("The project \"{folder}\" changed. Refresh the Library."));
+    let meta = fs::symlink_metadata(&dir).map_err(|_| gone())?;
+    if !is_project_folder(&dir, &meta) {
+        return Err(gone());
+    }
+    if studio_library::windows_ops::folder_id(&dir).ok().as_deref() != Some(selection_id) {
+        return Err(gone());
+    }
+    Ok(dir)
+}
+
+/// Rename a project (0.9.2): the name the app shows, kept in its `project.json`. Its folder keeps
+/// its name, so its films, their chats and what the window keeps by a film's path stay as they are.
+pub fn rename_project(root: &Path, id: &str, selection_id: &str, name: &str) -> Result<String> {
+    let name = plain_name(name)?;
+    let dir = project_dir(root, id, selection_id)?;
+    let file = dir.join("project.json");
+    let mut meta = match fs::read(&file) {
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes).ok().filter(Value::is_object).unwrap_or_else(|| serde_json::json!({})),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(e) => return Err(StudioError::io(&format!("Reading project.json for \"{id}\""), &e)),
+    };
+    meta["name"] = Value::String(name.clone());
+    fs::write(&file, serde_json::to_vec_pretty(&meta).unwrap_or_default()).map_err(|e| StudioError::io(&format!("Writing project.json for \"{id}\""), &e))?;
+    Ok(name)
+}
+
+/// What a project holds besides its own `project.json` and the empty anchor a move leaves: the
+/// films in it, and anything else (files or folders put there in Explorer).
+pub fn project_contents(dir: &Path) -> Result<(Vec<String>, Vec<String>)> {
+    const OWN: [&str; 2] = ["project.json", "!directory-anchor"];
+    let entries = fs::read_dir(dir).map_err(|e| StudioError::io("Reading the project's folder", &e))?;
+    let (mut films, mut other) = (Vec::new(), Vec::new());
+    for e in entries {
+        let e = e.map_err(|e| StudioError::io("Reading the project's folder", &e))?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if OWN.iter().any(|n| name.eq_ignore_ascii_case(n)) {
+            continue;
+        }
+        if is_film(&e.path()) { films.push(name) } else { other.push(name) }
+    }
+    films.sort();
+    other.sort();
+    Ok((films, other))
+}
+
 /// A project the app makes for a film (0.9.2): folder `folder`, shown as `name`, in one of the
 /// six reel colours picked from the name, so the same name always gets the same colour.
 pub(crate) fn new_project_named(root: &Path, folder: &str, name: &str) -> Result<Project> {
@@ -651,6 +702,37 @@ pub fn display(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0.9.2: a project is renamed by the name shown (its folder, films and colour stay), and Delete
+    /// sends only an empty project to the Recycle Bin: one holding a film or anything else is kept,
+    /// and the answer says what it holds. A stale row (another folder's identity) is refused.
+    #[test]
+    fn a_project_is_renamed_and_only_an_empty_one_deleted() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("Library");
+        let full = new_project(&root, "Spring campaign", Some("c3")).unwrap();
+        new_film_into(&root, Some("Spring campaign"), None, "Teaser", None).unwrap();
+        assert_eq!(rename_project(&root, &full.id, &full.selection_id, "  Summer campaign ").unwrap(), "Summer campaign");
+        let shown = scan(&root).unwrap();
+        let p = shown.projects.iter().find(|p| p.id == "Spring campaign").unwrap();
+        assert_eq!((p.name.as_str(), p.color.as_deref()), ("Summer campaign", Some("c3")));
+        assert!(root.join("Spring campaign").join("Teaser").join("brief.md").is_file(), "the films stay where they were");
+        assert!(rename_project(&root, &full.id, &full.selection_id, "a/b").is_err());
+        assert!(rename_project(&root, &full.id, "not-this-folder", "Other").is_err(), "a stale row is refused");
+        assert!(rename_project(&root, "Spring campaign/Teaser", &full.selection_id, "X").is_err(), "a film is not a project");
+        let err = library_recycle_empty_project(&root, &full.id, &full.selection_id).unwrap_err();
+        assert!(format!("{err:?}").contains("still holds 1 film"), "{err:?}");
+        assert!(root.join("Spring campaign").join("Teaser").is_dir(), "nothing was deleted");
+        let odd = new_project(&root, "rw-test odd project", None).unwrap();
+        fs::write(root.join("rw-test odd project").join("notes.txt"), "kept").unwrap();
+        assert!(library_recycle_empty_project(&root, &odd.id, &odd.selection_id).is_err());
+        assert!(root.join("rw-test odd project").join("notes.txt").is_file());
+        let empty = new_project(&root, "rw-test empty project", None).unwrap();
+        assert!(library_recycle_empty_project(&root, &empty.id, "not-this-folder").is_err());
+        assert!(root.join("rw-test empty project").is_dir());
+        library_recycle_empty_project(&root, &empty.id, &empty.selection_id).unwrap();
+        assert!(!root.join("rw-test empty project").exists(), "the empty project went to the Recycle Bin");
+    }
 
     /// 0.9.2: New film never makes a film outside a project. With none chosen it goes into a project
     /// named after it (made once, then used again), or into the new project the user named; a film at

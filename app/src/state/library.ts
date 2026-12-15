@@ -222,6 +222,16 @@ export const activeProjects = () => (lib.data?.projects ?? []).filter((p) => !p.
 
 export const selectedFilms = () => (lib.data?.films ?? []).filter((f) => lib.selected.includes(f.id));
 
+/** The selection keeps only films the Library shows now (0.9.2): after choosing another project, Details, Delete and
+ *  the right-click menu never act on a film of the project left behind (an empty project showed another's film). */
+export function keepSelectionInView() {
+  const shown = new Set(visible().map((f) => f.id));
+  const kept = lib.selected.filter((id) => shown.has(id));
+  if (kept.length === lib.selected.length) return;
+  setLib({ selected: kept, anchor: lib.anchor && shown.has(lib.anchor) ? lib.anchor : null });
+  void loadDetails();
+}
+
 async function loadDetails() {
   const sel = selectedFilms();
   if (sel.length !== 1) {

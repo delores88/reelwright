@@ -347,6 +347,29 @@ pub fn library_recycle(_root: &Path, _film: &str) -> StudioResult<FilmChange> {
     ))
 }
 
+/// Delete a project (0.9.2): its folder goes to the Windows Recycle Bin, only while it holds no
+/// film and nothing else; otherwise nothing is deleted and the answer says what it holds.
+pub fn library_recycle_empty_project(root: &Path, id: &str, selection_id: &str) -> StudioResult<()> {
+    let dir = super::library::project_dir(root, id, selection_id)?;
+    let (films, other) = super::library::project_contents(&dir)?;
+    if !films.is_empty() {
+        let n = films.len();
+        return Err(StudioError::refused(format!(
+            "\"{id}\" still holds {n} film{}. Move {} to another project or delete {} first; nothing was deleted.",
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "it" } else { "them" },
+            if n == 1 { "it" } else { "them" },
+        )));
+    }
+    if !other.is_empty() {
+        return Err(StudioError::refused(format!(
+            "\"{id}\" holds other things put there in Explorer ({}). Nothing was deleted.",
+            other.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+        )));
+    }
+    windows_mutations::recycle_folder(&dir, selection_id).map_err(|e| StudioError::refused(format!("The project could not go to the Recycle Bin: {e}")))
+}
+
 pub fn library_search(root: &Path, filter: &Filter) -> StudioResult<Vec<Film>> {
     let mut index = super::library::index_for(root)?;
     index.rebuild().map_err(studio_error)?;

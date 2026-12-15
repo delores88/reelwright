@@ -6,16 +6,15 @@ import { onPhone, phoneItems } from "./Phone";
 import { createEffect, createSignal, For, on, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { studio, type FilmChat, type LibFilm } from "../engine";
-import { lib, scan } from "../state/library";
+import { lib, scan, setLib } from "../state/library";
 import { film } from "../state/film";
 import { busyIn } from "../state/busy";
-import { goProject as openProjectFilm } from "../shell/nav";
 import { MidName } from "../ui/MidName";
 import { aiName, archiveChat, chat, currentChat, loadArchived, newChat, openChat, pickChat, refreshChats } from "../state/chat";
 import { openLibFilm, setConfirm, setPrompt, tell } from "../shell/actions";
 import { menuAt } from "../shell/overlay";
 import { Modal } from "../shell/dialogs";
-import { setDock, setUi } from "../state/ui";
+import { setDock, setUi, ui } from "../state/ui";
 import { clips, playClip } from "./SessionClips";
 import { sessionClip } from "./player-state";
 import { kindOfFile, previewFile } from "./Preview";
@@ -157,6 +156,17 @@ function pickProject(id: string | null) {
   }
 }
 
+/** Show a project's films (0.9.2, the film switcher's project rows): in the Library, its films; elsewhere, the project
+ *  panel opens on it. Nothing opens until a film is chosen. */
+export function showProject(id: string) {
+  if (ui.view === "library") {
+    setLib("scope", { kind: "project", id });
+    return;
+  }
+  if (!navOpen()) toggleNav();
+  pickProject(id);
+}
+
 const shortAgo = (ms: number) => {
   const m = Math.max(0, (Date.now() - ms) / 60000);
   if (m < 1) return "now";
@@ -287,13 +297,11 @@ export default function Navigator() {
       ? [loose()].filter((f): f is LibFilm => !!f)
       : (lib.data?.films ?? []).filter((f) => f.project === shown() && !f.archived).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
   /**
-   * Choosing a project goes to it (0.9.0): its film used last, else its newest, opens as it was left.
-   * A project with no films yet keeps the film on screen, and the panel says where that is.
+   * Choosing a project shows its films in the panel (0.9.2); the film on screen stays until one is clicked. (0.9.0
+   * opened the project's last film at once, and a newcomer opened a film by mistake that way.) A project with no
+   * films says so, with New film.
    */
-  const goProject = (id: string) => {
-    pickProject(id);
-    openProjectFilm(id);
-  };
+  const goProject = (id: string) => pickProject(id);
   const intoOwnProject = (f: LibFilm) => void import("../shell/actions").then((m) => m.moveFilms([f], null));
   const elsewhere = () => {
     if (!film.path || films().some((f) => f.path === film.path)) return null;
@@ -309,6 +317,7 @@ export default function Navigator() {
         ...projects().map((p) => ({ label: p.name, swatch: p.color ? `--${p.color}` : "--faint", checked: shown() === p.id, run: () => goProject(p.id) })),
         ...(loose() ? [{ sep: true }, { label: `A new project named "${loose()!.name}"`, detail: "The open film moves into it", icon: "plus", run: () => intoOwnProject(loose()!) }] : []),
         { sep: true },
+        { label: "New project…", icon: "plus", run: () => void import("../shell/actions").then((m) => m.newProject()) },
         { label: "Manage projects and films…", icon: "library", run: () => setUi("view", "library") },
         { label: "Manage chats…", icon: "newchat", run: () => void openChatsManager() },
       ],
@@ -340,7 +349,22 @@ export default function Navigator() {
           </button>
         </div>
         <div class="nv2-tree">
-          <For each={films()} fallback={<div class="nv2-row none">{!lib.data ? "Reading the Library…" : shown() === null ? "Choose a project above." : `No films in this project yet.${elsewhere() ? ` ${elsewhere()}` : ""}`}</div>}>
+          <For
+            each={films()}
+            fallback={
+              <Show when={lib.data && shown() !== null} fallback={<div class="nv2-row none">{!lib.data ? "Reading the Library…" : "Choose a project above."}</div>}>
+                <div class="nv2-row none" data-no-films>
+                  <span>
+                    No films yet ·{" "}
+                    <button type="button" class="lnk" onClick={() => void import("../shell/actions").then((m) => m.newFilm(shown()))}>
+                      New film
+                    </button>
+                  </span>
+                  <Show when={elsewhere()}>{(w) => <span class="faint">{w()}</span>}</Show>
+                </div>
+              </Show>
+            }
+          >
             {(f) => <FilmNode f={f} />}
           </For>
           <Show when={loose()}>

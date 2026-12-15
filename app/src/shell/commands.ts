@@ -15,6 +15,7 @@ import {
   makeFilm,
   duplicateFilms,
   newFilm,
+  newProject,
   openFromLibrary,
   openSettings,
   recycleFilms,
@@ -90,6 +91,7 @@ const DOCK_KEYS: Partial<Record<DockId, string>> = {
 export const COMMANDS: Record<string, Command> = {
   // File
   "film.new": { label: "New film", accel: "Ctrl+N", icon: "plus", run: () => void newFilm() },
+  "project.new": { label: "New project…", icon: "folder", run: () => newProject() },
   "view.library": { label: "Library", accel: "Ctrl+L", icon: "library", run: () => goView("library") },
   "view.navigator": { label: "Projects and chats panel", accel: "Ctrl+B", icon: "list", run: toggleNav, checked: () => navOpen() },
   "film.projects": { label: "Manage projects and films…", icon: "library", run: () => goView("library") },
@@ -250,7 +252,7 @@ for (const d of Object.keys(DOCK_NAMES) as DockId[]) {
 COMMANDS["dock.recorder"].accel = undefined;
 
 export const MENUS: { name: string; items: string[] }[] = [
-  { name: "File", items: ["film.new", "film.media", "view.library", "film.open", "-", "film.projects", "film.chats", "film.phone", "-", "film.reveal", "library.add", "library.location", "-", "film.export", "-", "film.close", "app.exit"] },
+  { name: "File", items: ["film.new", "project.new", "film.media", "view.library", "film.open", "-", "film.projects", "film.chats", "film.phone", "-", "film.reveal", "library.add", "library.location", "-", "film.export", "-", "film.close", "app.exit"] },
   { name: "Edit", items: ["edit.undo", "edit.redo", "-", "edit.cut", "edit.copy", "edit.paste", "edit.all", "-", "edit.note", "edit.ask", "edit.palette"] },
   { name: "View", items: ["view.studio", "view.library2", "view.machines", "view.socials", "view.animate", "view.navigator", "-", "nav.back", "nav.forward", "nav.next", "film.open", "edit.palette", "-", "view.script", "view.board", "view.audio", "view.music", "view.cut", "-", "view.light", "view.dark", "view.theme"] },
   {

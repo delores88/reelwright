@@ -979,6 +979,75 @@ export function renameFilm(f: LibFilm | undefined) {
     },
   });
 }
+/** New project… (0.9.2): asks for the name, makes it, and shows it in the Library, ready for its first film. */
+export function newProject() {
+  setPrompt({
+    title: "New project",
+    label: "A project holds a client's or a series' films",
+    value: "",
+    ok: "Make the project",
+    run: async (name) => {
+      try {
+        const made = await studio.newProject(name, "c2");
+        await scan();
+        setLib("scope", { kind: "project", id: made.id });
+        setUi("view", "library");
+        tell(`Made the project "${made.name}" in ${shortRoot()}.`);
+        return null;
+      } catch (e) {
+        return fail(e, "The project could not be made.");
+      }
+    },
+  });
+}
+/** Rename a project (0.9.2): the name the app shows. Its folder, films and chats stay as they are. */
+export function renameProject(id: string) {
+  const p = lib.data?.projects.find((x) => x.id === id);
+  if (!p) return;
+  setPrompt({
+    title: "Rename project",
+    label: "Its films stay where they are",
+    value: p.name,
+    ok: "Rename",
+    run: async (name) => {
+      if (name === p.name) return null;
+      try {
+        await studio.renameProject(p.id, p.selection_id, name);
+        await afterOp(`Renamed the project "${p.name}" to "${name}".`);
+        return null;
+      } catch (e) {
+        return fail(e, "The project could not be renamed.");
+      }
+    },
+  });
+}
+/** The films a project holds, archived ones included (Delete never takes them with it). */
+export const filmsInProject = (id: string) => (lib.data?.films ?? []).filter((f) => f.project === id);
+/** Delete a project (0.9.2): an empty one goes to the Recycle Bin after a confirmation; one holding films is kept,
+ *  and the notice says how many and what to do, so a project's films are never deleted with it unseen. */
+export function deleteProject(id: string) {
+  const p = lib.data?.projects.find((x) => x.id === id);
+  if (!p) return;
+  const n = filmsInProject(id).length;
+  if (n) return tell(`"${p.name}" holds ${n} film${n === 1 ? "" : "s"}, so it was not deleted. Move ${n === 1 ? "it" : "them"} to another project, or delete ${n === 1 ? "it" : "them"}, first.`, "info", "click");
+  setConfirm({
+    title: `Delete the project "${p.name}"?`,
+    text: `It holds no films. Its folder, ${inLibrary(p.path)}, goes to the Windows Recycle Bin.`,
+    detail: "You can put it back from the Recycle Bin until it is emptied.",
+    ok: "Move to the Recycle Bin",
+    working: "Moving to the Recycle Bin…",
+    run: async () => {
+      try {
+        await studio.recycleProject(p.id, p.selection_id);
+        if (lib.scope.kind === "project" && lib.scope.id === p.id) setLib("scope", { kind: "all" });
+        await afterOp(`The project "${p.name}" is in the Recycle Bin.`);
+      } catch (e) {
+        await scan();
+        tell(fail(e, "The project could not be deleted."), "info", "click");
+      }
+    },
+  });
+}
 /**
  * Move films into a project, or (null) each into a new project named after it: a film is never moved out of every
  * project (0.9.2). Drag onto a project does the same. What the window keeps by a film's path follows it, and the

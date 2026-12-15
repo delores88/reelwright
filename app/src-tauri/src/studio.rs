@@ -119,6 +119,22 @@ pub async fn library_new_project(app: tauri::AppHandle, name: String, color: Opt
     admitted(work::LIBRARY, move || library::new_project(&root, &name, color.as_deref())).await
 }
 
+/// Rename a project (0.9.2): the name the app shows; its folder and its films stay where they are.
+/// `selection_id` is the project row's Windows identity, so a stale row is refused.
+#[tauri::command]
+pub async fn library_rename_project(app: tauri::AppHandle, id: String, selection_id: String, name: String) -> StudioResult<String> {
+    let root = library_root(&app)?;
+    admitted(work::LIBRARY, move || library::rename_project(&root, &id, &selection_id, &name)).await
+}
+
+/// Delete a project (0.9.2): to the Windows Recycle Bin, only while it holds no film and nothing
+/// else; otherwise it is kept, and the answer says what it holds.
+#[tauri::command]
+pub async fn library_recycle_project(app: tauri::AppHandle, id: String, selection_id: String) -> StudioResult<()> {
+    let root = library_root(&app)?;
+    admitted(work::LIBRARY, move || library::library_recycle_empty_project(&root, &id, &selection_id)).await
+}
+
 /// Show a film's folder selected in Explorer. Only folders inside the Library.
 #[tauri::command]
 pub async fn library_reveal(app: tauri::AppHandle, path: String) -> StudioResult<()> {
@@ -1256,6 +1272,8 @@ mod tests {
         for name in [
             "library_new_film",
             "library_new_project",
+            "library_rename_project",
+            "library_recycle_project",
             "library_add_folder",
             "film_brief_set",
             "note_add",

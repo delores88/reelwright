@@ -18,7 +18,8 @@ import { setDock, type DockId } from "../state/ui";
 import { I, IB } from "../ui/icons";
 import { openLibFilm, tell } from "./actions";
 import { COMMANDS, MENUS, type Command } from "./commands";
-import { back, ctrlHeld, goBack, goProject, placeName, recentFilms } from "./nav";
+import { back, ctrlHeld, goBack, placeName, recentFilms } from "./nav";
+import { showProject } from "../studio/Navigator";
 import { closeOverlay, openOverlay, overlay } from "./overlay";
 import "../styles/finder.css";
 
@@ -266,7 +267,7 @@ function filmRows(all: boolean): Row[] {
     rows.push(...films.filter((f) => !seen.has(f.path)).sort(byName).map((f) => filmRow(f, "All films")));
     for (const p of (lib.data?.projects ?? []).filter((x) => !x.archived)) {
       const n = films.filter((f) => f.project === p.id).length;
-      rows.push({ key: `project:${p.id}`, label: p.name, tag: "Project", detail: `${n} film${n === 1 ? "" : "s"}: opens the one used last`, swatch: p.color ? `--${p.color}` : "--faint", group: "Projects", run: () => goProject(p.id) });
+      rows.push({ key: `project:${p.id}`, label: p.name, tag: "Project", detail: n ? `${n} film${n === 1 ? "" : "s"}: shows them` : "No films yet", swatch: p.color ? `--${p.color}` : "--faint", group: "Projects", run: () => showProject(p.id) });
     }
     rows.push({ key: "go:library", label: "Open the Library", detail: "Every film and project, to open, rename, move or delete", icon: "library", accel: COMMANDS["view.library2"].accel, group: "Library", run: () => COMMANDS["view.library2"].run() });
   }

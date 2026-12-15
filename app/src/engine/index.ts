@@ -748,6 +748,10 @@ export const studio = {
   /** At start, before the Library is read: films at the top of the Library, outside every project, each moved into one. */
   gather: () => call<Gathered>("library_gather"),
   newProject: (name: string, color: string | null) => call<LibProject>("library_new_project", { name, color }),
+  /** The name a project shows (0.9.2); its folder and films stay. `selectionId` is the row's folder identity. */
+  renameProject: (id: string, selectionId: string, name: string) => call<string>("library_rename_project", { id, selectionId, name }),
+  /** An empty project to the Recycle Bin (0.9.2); one holding films or anything else is refused, saying what it holds. */
+  recycleProject: (id: string, selectionId: string) => call<null>("library_recycle_project", { id, selectionId }),
   reveal: (path: string) => call<void>("library_reveal", { path }),
   /** The Windows folder picker, then the chosen film copied into the Library. Null when cancelled. */
   addFolder: (project: string | null) => call<Added | null>("library_add_folder", { project }),
