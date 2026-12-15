@@ -301,7 +301,7 @@ export function ClaudeCodePanel() {
           </Show>
         </span>
         <span class="grow" />
-        <button type="button" class="tbn ol" data-action="ai-check" disabled={aiCheck.checking} onClick={() => void checkAi()}>
+        <button type="button" class="tbn ol" data-action="ai-check" disabled={aiCheck.checking} title="Look again for Claude Code and Codex on this computer, and whether each is signed in" onClick={() => void checkAi()}>
           <Show when={aiCheck.checking} fallback={<I n="refresh" s="s" />}>
             <I n="spin" s="s" />
           </Show>
@@ -329,7 +329,7 @@ export function OnboardingDialog() {
         <>
           <span class="faint">Settings &gt; Claude Code has this check any time.</span>
           <span class="grow" />
-          <button type="button" class="pbn big" data-action="onboarding-done" onClick={close}>
+          <button type="button" class="pbn big" data-action="onboarding-done" title={ready() ? "Close this and go to the app" : "Close this for now: Settings has this check any time"} onClick={close}>
             {ready() ? "Start making films" : "Continue without it"}
           </button>
         </>

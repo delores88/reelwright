@@ -111,7 +111,7 @@ function NewFilm() {
             {ui.reviews.cut === "stop" ? ", and before the film is done" : ""}
           </span>
           <span class="grow" />
-          <button type="button" class="tbn big pl" disabled={busy()} onClick={close}>
+          <button type="button" class="tbn big pl" disabled={busy()} title="Close this without making a film (Esc)" onClick={close}>
             Cancel
           </button>
           <button type="button" class="tbn big" disabled={busy() || !name().trim()} title="The film's folder, with nothing in it yet: add media or write the brief later" onClick={() => void go(false)}>
@@ -120,7 +120,7 @@ function NewFilm() {
           <Show
             when={way() === "ai"}
             fallback={
-              <button type="button" class="pbn big" disabled={busy() || !name().trim()} onClick={() => void go(false, "media")}>
+              <button type="button" class="pbn big" disabled={busy() || !name().trim()} title={name().trim() ? "Make the film's folder, then pick the videos, pictures and sound to put in it" : "Give the film a name first"} onClick={() => void go(false, "media")}>
                 <I n="plus" s="s" />
                 Make it and add media…
               </button>
@@ -135,12 +135,12 @@ function NewFilm() {
       }
     >
       <div class="nfway" role="radiogroup" aria-label="How to start">
-        <button type="button" role="radio" aria-checked={way() === "footage"} classList={{ on: way() === "footage" }} data-way="footage" onClick={() => pickWay("footage")}>
+        <button type="button" role="radio" aria-checked={way() === "footage"} classList={{ on: way() === "footage" }} data-way="footage" title="Start from your own videos, pictures and sound" onClick={() => pickWay("footage")}>
           <I n="video" />
           <b>Edit my footage</b>
           <small>Pick your videos, pictures and sound: they go on the Edit timeline. The AI can help you edit.</small>
         </button>
-        <button type="button" role="radio" aria-checked={way() === "ai"} classList={{ on: way() === "ai" }} data-way="ai" onClick={() => pickWay("ai")}>
+        <button type="button" role="radio" aria-checked={way() === "ai"} classList={{ on: way() === "ai" }} data-way="ai" title="Start from a few words: the AI writes the script and makes the film" onClick={() => pickWay("ai")}>
           <I n="script" />
           <b>Let AI write it</b>
           <small>Say what the film is for: the AI writes the script, then voices and makes the film.</small>
@@ -153,14 +153,14 @@ function NewFilm() {
         </label>
         <label class="nfl">
           <span>Project</span>
-          <select class="nfi" value={project()} onChange={(e) => setProject(e.currentTarget.value)} aria-label="Project">
+          <select class="nfi" value={project()} onChange={(e) => setProject(e.currentTarget.value)} aria-label="Project" title="The project this film is filed under in the Library">
             <option value="">No project</option>
             <For each={(lib.data?.projects ?? []).filter((p) => !p.archived)}>{(p) => <option value={p.id}>{p.name}</option>}</For>
           </select>
         </label>
         <label class="nfl">
           <span>Shape</span>
-          <select class="nfi" value={shape()} onChange={(e) => setShape(e.currentTarget.value as AspectRatio)} aria-label="Shape" data-new-shape>
+          <select class="nfi" value={shape()} onChange={(e) => setShape(e.currentTarget.value as AspectRatio)} aria-label="Shape" title="The film's frame: wide for YouTube, tall for phones, square" data-new-shape>
             <For each={FORMATS}>{(f) => <option value={f.ratio}>{`${f.name} · ${f.width}×${f.height}`}</option>}</For>
           </select>
         </label>
@@ -248,10 +248,10 @@ function ReviewSettings() {
             With these settings: <b style={{ color: "var(--text)" }}>{stops() === 0 ? "no stops" : `${stops()} stop${stops() === 1 ? "" : "s"}`}</b> while a film is made. The film engine stops, tells you or skips at each step.
           </span>
           <span class="grow" />
-          <button type="button" class="tbn big pl" onClick={() => setReviewSettingsOpen(false)}>
+          <button type="button" class="tbn big pl" title="Close this and keep the review settings as they were (Esc)" onClick={() => setReviewSettingsOpen(false)}>
             Cancel
           </button>
-          <button type="button" class="pbn big" onClick={save}>
+          <button type="button" class="pbn big" title="Keep these review settings for the films made from now on" onClick={save}>
             Save
           </button>
         </>
@@ -499,7 +499,7 @@ function UpdatesSection() {
         <span class="grow">{update.message || "Check for an approved Reelwright update."}</span>
         <Show when={step()}>
           {(s) => (
-            <button type="button" class={s().action === "check" ? "tbn ol" : "pbn"} disabled={update.busy || confirming()} onClick={run}>
+            <button type="button" class={s().action === "check" ? "tbn ol" : "pbn"} disabled={update.busy || confirming()} title={s().action === "check" ? "Look for a newer approved Reelwright now" : "Go on with this update step"} onClick={run}>
               {s().label}
             </button>
           )}
@@ -611,7 +611,7 @@ function SettingsDialog() {
       foot={
         <>
           <span class="grow" />
-          <button type="button" class="pbn big" onClick={() => setSettingsOpen(false)}>
+          <button type="button" class="pbn big" title="Close Settings: each change is already kept (Esc)" onClick={() => setSettingsOpen(false)}>
             Done
           </button>
         </>
@@ -622,11 +622,11 @@ function SettingsDialog() {
       <div class="sset" data-settings="theme">
         <h4>Look of the app</h4>
         <div class="seg" role="radiogroup" aria-label="Look of the app">
-          <button type="button" role="radio" aria-checked={ui.theme === "dark"} classList={{ on: ui.theme === "dark" }} onClick={() => setUi("theme", "dark")}>
+          <button type="button" role="radio" aria-checked={ui.theme === "dark"} classList={{ on: ui.theme === "dark" }} title="Use the dark (charcoal) look" onClick={() => setUi("theme", "dark")}>
             <I n="moon" s="s" />
             Dark
           </button>
-          <button type="button" role="radio" aria-checked={ui.theme === "light"} classList={{ on: ui.theme === "light" }} onClick={() => setUi("theme", "light")}>
+          <button type="button" role="radio" aria-checked={ui.theme === "light"} classList={{ on: ui.theme === "light" }} title="Use the light look" onClick={() => setUi("theme", "light")}>
             <I n="sun" s="s" />
             Light
           </button>
@@ -647,7 +647,7 @@ function SettingsDialog() {
               Use Videos\Reelwright
             </button>
           </Show>
-          <button type="button" class="tbn ol" onClick={() => void chooseLocation(false)}>
+          <button type="button" class="tbn ol" title="Pick another folder for new films: films already made stay where they are" onClick={() => void chooseLocation(false)}>
             Change...
           </button>
         </div>

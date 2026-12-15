@@ -399,6 +399,7 @@ export function ChatsManager() {
                       <button
                         type="button"
                         class="tbn"
+                        title="Close this list and open the chat in its film"
                         onClick={async () => {
                           setManaging(false);
                           await openFilmChat(r.f, r.c.id);
@@ -409,6 +410,7 @@ export function ChatsManager() {
                       <button
                         type="button"
                         class="tbn"
+                        title="Give this chat another name"
                         onClick={() =>
                           setPrompt({
                             title: "Rename chat",
@@ -433,6 +435,7 @@ export function ChatsManager() {
                       <button
                         type="button"
                         class="tbn"
+                        title={r.archived ? "Put this chat back in its film's tabs" : "Take this chat out of its film's tabs: it stays with the film"}
                         onClick={async () => {
                           await archiveChat(r.f.path, r.c.id, !r.archived);
                           setRows(i(), "archived", !r.archived);

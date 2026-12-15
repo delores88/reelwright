@@ -8,6 +8,8 @@
 //   hidden, and a tooltip in plain words either way.
 // - Every button in a toolbar or a panel's header has a tooltip, with every panel open; the same in
 //   the Library (toolbar, posters, list, Projects and Details panels) and in the Machines view.
+// - The same in the Socials view (each platform, its account and its three tabs), in Settings and in
+//   each dialog the menus open; a tooltip says what pressing does, not the button's own words again.
 // - A film with two clips, left on the older one, comes back on it when a clip's file is slow to read.
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -445,6 +447,126 @@ await check("every button of the app's own in the Machines view has a tooltip", 
   assert(!bad.length, `${bad.length} with no tooltip: ${bad.join("; ")}`);
   assert(e.length === 0, e.join(" | "));
   return `${n} buttons, each with a tooltip`;
+});
+
+/** The app's own visible buttons and pickers under these roots: what each says and its tooltip. Menus and the chat's answer buttons are not counted. */
+const tipsIn = (p, roots) =>
+  p.evaluate(
+    (roots) =>
+      [...new Set([...document.querySelectorAll(roots)].flatMap((r) => [...r.querySelectorAll("button, select, [role=button]")]))]
+        .filter((b) => b.checkVisibility() && b.getBoundingClientRect().width > 0)
+        .filter((b) => !b.closest(".mb .menu") && !b.closest(".pop:not(.fnd-pop)") && !b.closest(".arow"))
+        .map((b) => {
+          // The words the button shows (a picker shows its choices, an icon alone shows none).
+          const words = b.tagName === "SELECT" ? "" : (b.textContent ?? "").trim().replace(/\s+/g, " ");
+          return { says: words.slice(0, 40) || b.getAttribute("aria-label") || b.className.toString() || b.tagName, words, tip: (b.getAttribute("data-tip") ?? "").trim() };
+        }),
+    roots,
+  );
+/** The ones with no tooltip, or with one that only repeats the words the button already shows. */
+const poorTips = (list) => list.filter((b) => !b.tip || (b.words && b.tip.toLowerCase() === b.words.toLowerCase())).map((b) => (b.tip ? `${b.says} (its tooltip repeats it)` : b.says));
+
+await check("every button in the Socials view has a tooltip that says what pressing it does: each platform's row, account and three tabs, with the setup chat", async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1", width: 1707, height: 1066 });
+  await p.keyboard.press("Control+4");
+  await p.waitForSelector(".socials .socr", { timeout: 8000 });
+  await p.waitForTimeout(800);
+  const bad = [];
+  let seen = 0;
+  const named = new Map();
+  const platforms = await p.evaluate(() => [...document.querySelectorAll(".socr")].map((b) => b.getAttribute("data-platform")));
+  assert(platforms.length >= 4, `the Socials view lists ${platforms.join(", ") || "no platforms"}`);
+  for (const plat of platforms) {
+    await p.locator(`.socr[data-platform="${plat}"]`).click();
+    await p.waitForTimeout(250);
+    const tabs = await p.evaluate(() => [...document.querySelectorAll(".socright .dh .t")].map((b) => b.getAttribute("data-tab")));
+    assert(tabs.length === 3, `${plat} shows the tabs ${tabs.join(", ")}`);
+    for (const t of tabs) {
+      await p.locator(`.socright .dh .t[data-tab="${t}"]`).click();
+      await p.waitForTimeout(300);
+      const all = await tipsIn(p, "body");
+      seen += all.length;
+      bad.push(...poorTips(all).map((s) => `${s} [${plat}, ${t}]`));
+      for (const b of all) named.set(b.says, b.tip);
+    }
+  }
+  // The buttons the 0.9.2 audit found with nothing: each is on screen and says something of its own.
+  const has = (re) => [...named].some(([says, tip]) => re.test(says) && tip.length >= 12);
+  const lacking = [/^YouTube/, /^LinkedIn/, /^Instagram/, /^TikTok/, /^Connect YouTube$/, /^Do it myself$/, /^Why it works this way$/, /^Guided setup$/, /^Here's exactly what Reelwright/, /^Set up YouTube$/, /^Ask about setup$/].filter((re) => !has(re)).map(String);
+  // Resting on a platform's row shows its tooltip (the app's own, not the browser's).
+  const row = p.locator('.socr[data-platform="linkedin"]');
+  await p.mouse.move(900, 700);
+  await row.hover();
+  await p.waitForTimeout(800);
+  const shown = await tipNow(p);
+  await p.screenshot({ path: join(SHOTS, `tips-socials-${THEME}.png`) });
+  const native = await p.evaluate(() => document.querySelectorAll(".socials [title]").length);
+  await c.close();
+  assert(seen > 250, `only ${seen} buttons were looked at`);
+  assert(!bad.length, `${new Set(bad.map((b) => b.replace(/ \[.*$/, ""))).size} with no tooltip of their own: ${[...new Set(bad)].join("; ")}`);
+  assert(!lacking.length, `not on screen with a tooltip in words: ${lacking.join(", ")}`);
+  assert(/LinkedIn/.test(shown ?? "") && !/^LinkedIn$/.test(shown ?? ""), `resting on LinkedIn's row shows ${JSON.stringify(shown)}`);
+  assert(native === 0, `${native} in the Socials view still carry the browser's own tooltip`);
+  assert(e.length === 0, e.join(" | "));
+  return `${seen} buttons and pickers over ${platforms.length} platforms and 3 tabs, each with a tooltip; LinkedIn's row: "${shown}"`;
+});
+
+// Every menu command that opens a dialog or a finder over the window, by the menu it is in.
+const DIALOGS = [
+  ["File", "New film", "New film"],
+  ["File", "Open a film", null],
+  ["File", "Manage chats", "Chats"],
+  ["File", "Use chats on your phone", "Your chats on your phone"],
+  ["File", "Library location", "Settings"],
+  ["File", "Export video", "Export video"],
+  ["Edit", "Find a command", null],
+  ["Film", "Review settings", "Review settings"],
+  ["Machines", "Hardware check", "Hardware check"],
+  ["Tools", "Settings", "Settings"],
+  ["Help", "Getting started", "Getting started"],
+  ["Help", "Keyboard shortcuts", null],
+  ["Help", "Claude Code setup", "Set up Claude Code"],
+  ["Help", "Check for updates", "Settings"],
+  ["Help", "Send a report", "Send a report"],
+];
+await check("every button in Settings and in each dialog the menus open has a tooltip that says what pressing it does", async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour&chats=1", width: 1707, height: 1066 });
+  await p.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
+  await p.waitForTimeout(600);
+  const bad = [];
+  const counts = [];
+  let seen = 0;
+  const look = async (what) => {
+    const all = await tipsIn(p, ".dlg, .fnd");
+    seen += all.length;
+    counts.push(`${what} ${all.length}`);
+    bad.push(...poorTips(all).map((s) => `${s} [${what}]`));
+    return all;
+  };
+  for (const [menu, item, title] of DIALOGS) {
+    await p.locator(`.mb .menu button[data-menu="${menu}"]`).dispatchEvent("mousedown");
+    await p.waitForSelector(".pop.menu-dd", { timeout: 3000 });
+    await p.locator(".pop.menu-dd button, .pop.menu-dd [role=menuitem]", { hasText: item }).first().click();
+    await p.waitForSelector(title ? `.dlg[aria-label="${title}"]` : ".fnd", { timeout: 5000 });
+    await p.waitForTimeout(700);
+    const all = await look(`${menu} > ${item}`);
+    assert(all.length >= 1, `${menu} > ${item} opened with no buttons to look at`);
+    if (title === "New film") {
+      // Its other way to start shows other buttons at the foot.
+      const other = (await p.locator('.dlg [data-way="ai"]').getAttribute("aria-checked")) === "true" ? "footage" : "ai";
+      await p.locator(`.dlg [data-way="${other}"]`).click();
+      await p.waitForTimeout(300);
+      await look(`${menu} > ${item}, the other way`);
+    }
+    if (title === "Settings" && menu === "Tools") await p.screenshot({ path: join(SHOTS, `tips-settings-${THEME}.png`) });
+    await p.keyboard.press("Escape");
+    await p.waitForFunction(() => !document.querySelector(".dlg, .fnd"), null, { timeout: 5000 });
+  }
+  await c.close();
+  assert(seen > 80, `only ${seen} buttons were looked at`);
+  assert(!bad.length, `${new Set(bad).size} with no tooltip of their own: ${[...new Set(bad)].join("; ")}`);
+  assert(e.length === 0, e.join(" | "));
+  return `${seen} buttons and pickers in ${DIALOGS.length} dialogs and finders, each with a tooltip (${counts.join(", ")})`;
 });
 
 await browser.close();

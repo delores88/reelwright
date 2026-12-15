@@ -106,10 +106,10 @@ function ReportDialog() {
         >
           <span class="faint">Nothing has been sent. Saving writes this file on your PC and opens the report page.</span>
           <span class="grow" />
-          <button type="button" class="tbn big pl" onClick={() => setReportOpen(false)}>
+          <button type="button" class="tbn big pl" title="Close this: nothing is saved or sent (Esc)" onClick={() => setReportOpen(false)}>
             Cancel
           </button>
-          <button type="button" class="pbn big" data-action="report-save" disabled={busy() || !prepared()} onClick={() => void save()}>
+          <button type="button" class="pbn big" data-action="report-save" disabled={busy() || !prepared()} title="Write the report to a file on this PC and open the report page: nothing is sent by itself" onClick={() => void save()}>
             <I n="download" s="s" />
             Save report…
           </button>

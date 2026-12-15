@@ -140,7 +140,7 @@ export function PhoneHost() {
                 </button>
               </Show>
               <Show when={s.kind !== "trust"}>
-                <button type="button" class="pbn big" onClick={close}>
+                <button type="button" class="pbn big" title="Close this (Esc)" onClick={close}>
                   OK
                 </button>
               </Show>

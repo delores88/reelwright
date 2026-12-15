@@ -18,10 +18,10 @@ import Markdown from "../ui/Markdown";
 import SetupChat from "./SetupChat";
 import { I } from "../ui/icons";
 
-const TABS: { id: SocialsTab; label: string }[] = [
-  { id: "manual", label: "Do it myself" },
-  { id: "explainer", label: "Why it works this way" },
-  { id: "guided", label: "Guided setup" },
+const TABS: { id: SocialsTab; label: string; tip: string }[] = [
+  { id: "manual", label: "Do it myself", tip: "Read the steps for posting a film by hand, written out in full" },
+  { id: "explainer", label: "Why it works this way", tip: "Read why posting here is set up the way it is, and what each part is for" },
+  { id: "guided", label: "Guided setup", tip: "Show the checklist and a chat that walks you through the setup one step at a time" },
 ];
 const WHO: Record<string, string> = { agent: "AI", you: "You", app: "App" };
 const WHO_HINT: Record<string, string> = { agent: "Claude or Codex does this step", you: "Only you can do this step (a password, a code, a decision)", app: "Reelwright does this itself" };
@@ -55,6 +55,7 @@ function PlatformList() {
               aria-selected={socialsNav.platform === p}
               data-platform={p}
               data-state={st().state}
+              title={socialsNav.platform === p ? `${SOCIAL_NAMES[p]}'s account and guides are shown now` : `Show ${SOCIAL_NAMES[p]}'s account and its setup guides`}
               onClick={() => setSocialsNav({ platform: p, tab: null })}
             >
               <span class="sdot" data-state={st().state} />
@@ -101,6 +102,7 @@ function AccountPane(props: { p: Social }) {
                 type="button"
                 class="tbn pl"
                 data-action="disconnect"
+                title={`Stop posting as ${a.display} and remove its sign-in tokens from this PC`}
                 onClick={() =>
                   void disconnect(a).then(() => {
                     setDone({ p: props.p, text: `${a.display} is disconnected from ${name()}. Its sign-in tokens were removed from Windows Credential Manager.` });
@@ -124,7 +126,13 @@ function AccountPane(props: { p: Social }) {
           <Show
             when={pub.connecting === props.p}
             fallback={
-              <button type="button" class="pbn" data-action="connect" disabled={!!pub.connecting} onClick={() => void connect(props.p).then(() => loadAccounts())}>
+              <button
+                type="button"
+                class="pbn"
+                data-action="connect"
+                disabled={!!pub.connecting}
+                title={st().state === "needs" ? `Sign in to ${name()} again in your browser, so Reelwright can post there` : st().accounts.length ? `Sign in to one more ${name()} account in your browser` : `Open ${name()}'s sign-in page in your browser, so Reelwright can post your films there`}
+                onClick={() => void connect(props.p).then(() => loadAccounts())}>
                 {st().state === "needs" ? `Reconnect ${name()}` : st().accounts.length ? "Connect another account" : `Connect ${name()}`}
               </button>
             }
@@ -132,7 +140,7 @@ function AccountPane(props: { p: Social }) {
             <span class="faint">
               <I n="spin" s="s" /> Waiting for you on {name()}'s sign-in page in your browser…
             </span>
-            <button type="button" class="tbn pl" onClick={() => void s4.connectCancel()}>
+            <button type="button" class="tbn pl" title="Stop waiting for the sign-in: no account is connected" onClick={() => void s4.connectCancel()}>
               Cancel
             </button>
           </Show>
@@ -218,7 +226,7 @@ function Tabs(props: { p: Social }) {
       <div class="dh">
         <For each={TABS}>
           {(t) => (
-            <button type="button" class="t" classList={{ on: tab() === t.id }} data-tab={t.id} onClick={() => setSocialsNav("tab", t.id)}>
+            <button type="button" class="t" classList={{ on: tab() === t.id }} data-tab={t.id} title={t.tip} onClick={() => setSocialsNav("tab", t.id)}>
               {t.label}
             </button>
           )}
@@ -253,7 +261,7 @@ function Tabs(props: { p: Social }) {
               <Show when={st().direct}>
                 <p class="soclead">
                   Prefer to do it yourself?{" "}
-                  <button type="button" class="lnk" data-action="manual" onClick={() => setSocialsNav("tab", "manual")}>
+                  <button type="button" class="lnk" data-action="manual" title="Go to the Do it myself tab, where every step is written out" onClick={() => setSocialsNav("tab", "manual")}>
                     Here's exactly what Reelwright does, step by step.
                   </button>
                 </p>
@@ -292,7 +300,7 @@ function StoredList(props: { p: Social }) {
                   {s.target} · {new Date(s.stored_ms).toLocaleDateString()}
                 </small>
               </span>
-              <button type="button" class="tbn pl" onClick={() => void deleteStored(s.target).then(() => setError("")).catch((e: { title?: string; detail?: string }) => setError(e.detail ?? e.title ?? "It could not be deleted."))}>
+              <button type="button" class="tbn pl" title="Remove this item from Windows Credential Manager on this PC" onClick={() => void deleteStored(s.target).then(() => setError("")).catch((e: { title?: string; detail?: string }) => setError(e.detail ?? e.title ?? "It could not be deleted."))}>
                 Delete
               </button>
             </div>
@@ -330,11 +338,11 @@ function YourTurn() {
                 <span class="faint">{c.confirm ? `Nothing happens until you press ${c.confirm}.` : "Reelwright can't see what you type on the site."}</span>
                 <span class="grow" />
                 <Show when={c.wait}>
-                  <button type="button" class="tbn pl" onClick={() => void answerCard(c, false)}>
+                  <button type="button" class="tbn pl" title="Close this card and tell the setup chat it was not done" onClick={() => void answerCard(c, false)}>
                     Cancel
                   </button>
                 </Show>
-                <button type="button" class="pbn" data-action="done" onClick={() => void answerCard(c, true)}>
+                <button type="button" class="pbn" data-action="done" title={c.confirm ? "Go ahead with what this card says" : "Tell the setup chat you have done this, so it can go on"} onClick={() => void answerCard(c, true)}>
                   {c.confirm ?? "Done"}
                 </button>
               </div>
@@ -373,10 +381,10 @@ export function SecretDialogHost() {
             <>
               <span class="faint">Stored in Windows Credential Manager. Claude and Codex never see it.</span>
               <span class="grow" />
-              <button type="button" class="tbn pl" onClick={() => void cancelSecret(a)}>
+              <button type="button" class="tbn pl" title="Close this without storing anything" onClick={() => void cancelSecret(a)}>
                 Cancel
               </button>
-              <button type="button" class="pbn" data-action="store" onClick={store}>
+              <button type="button" class="pbn" data-action="store" title="Keep what you typed in Windows Credential Manager on this PC" onClick={store}>
                 Store
               </button>
             </>

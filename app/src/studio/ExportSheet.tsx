@@ -188,10 +188,10 @@ export function ExportSheet() {
         <>
           <span class="faint xwhy">{exportBlocked() ?? ""}</span>
           <span class="grow" />
-          <button type="button" class="tbn big pl" onClick={() => setExportOpen(false)}>
+          <button type="button" class="tbn big pl" title="Close this without exporting (Esc)" onClick={() => setExportOpen(false)}>
             Cancel
           </button>
-          <button type="button" class="pbn big" data-export-start disabled={!!exportBlocked()} onClick={startExport}>
+          <button type="button" class="pbn big" data-export-start disabled={!!exportBlocked()} title={exportBlocked() ?? "Write the video file with these settings: it shows in Jobs while it is made"} onClick={startExport}>
             <I n="playc" s="s" />
             Start
           </button>

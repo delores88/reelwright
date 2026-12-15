@@ -51,7 +51,7 @@ export function GettingStarted() {
       foot={
         <>
           <span class="grow" />
-          <button type="button" class="pbn big" onClick={close}>
+          <button type="button" class="pbn big" title="Close Getting started: Help has it any time (Esc)" onClick={close}>
             Done
           </button>
         </>
