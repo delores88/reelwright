@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { asError, finished } from "../bridge";
 import type { Format } from "../state/finish";
+import type { MediaRef } from "./index";
 
 export interface TlTransition {
   type: "dissolve";
@@ -97,6 +98,31 @@ export interface UndoneDoc extends TimelineDoc {
   /** That file's revision. One the dock never had is a change (the chat's) Undo took back before the dock showed it. */
   took_back_revision: Revision;
 }
+/** An audio clip in the preview's stems, as the preview was made (rw_studio::timeline::render::StemClip). */
+export interface StemClip {
+  id: string;
+  track: string;
+  /** Its stem, an index into PreviewSound.stems. */
+  lane: number;
+  /** Where it starts and how long it plays (seconds), and the dissolves' fades at its ends. */
+  at: number;
+  len: number;
+  xfade_in: number;
+  xfade_out: number;
+  /** The timeline volume already in its stem (dB). */
+  volume_db: number;
+  in_mix: boolean;
+  effects: Record<string, unknown>;
+  /** Its stem's integrated loudness (LUFS), or null for silence. */
+  lufs: number | null;
+}
+/** The edit preview's stems: each audio clip's sound before its level, by track (0.9.2). */
+export interface PreviewSound {
+  sample_rate: number;
+  stems: { track: string; media: MediaRef }[];
+  clips: StemClip[];
+}
+
 /** The watcher's report that someone else (the chat) changed the edit. */
 export interface Changed {
   path: string;
@@ -131,6 +157,8 @@ export const timeline = {
   undo: (path: string) => call<UndoneDoc>("timeline_undo", { path }),
   /** What the film's chat recorded about a file it made from an original (`<file>.made.json`), or null. */
   made: (path: string, source: string) => call<Made | null>("timeline_made", { path, source }),
+  /** The preview's stems (0.9.2), for the player to play each clip's level live; null for a preview made before them. */
+  previewSound: (path: string, preview: string) => call<PreviewSound | null>("timeline_preview_sound", { path, preview }),
   /** `not_kept`: as TimelineDoc's, for the edit before this change (0.8.2). */
   onChanged: (handler: (e: Changed) => void): Promise<UnlistenFn> => listen<Changed>("timeline-changed", (m) => handler(m.payload)),
   onProgress: (handler: (pct: number) => void): Promise<UnlistenFn> => listen<{ pct: number }>("timeline-progress", (m) => handler(m.payload.pct)),

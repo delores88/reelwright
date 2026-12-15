@@ -2735,6 +2735,52 @@ fn writes_the_sample_exports() {
     }
 }
 
+/// 0.9.2: the preview's stems. Each audio clip's sound before its level, fades and leveller (its
+/// timeline volume and voice tools in it), from the same decode as its sound in the mix (which
+/// is unchanged); muted clips and muted tracks too, for the stems only; one stem per track and
+/// another where clips overlap (the dissolve), so the player can set each clip's level alone.
+#[test]
+fn preview_stems_carry_each_clip_before_its_level() {
+    let scratch = tempfile::tempdir().unwrap();
+    let film = Path::new("C:/films/demo");
+    let mut t = sample(29.97);
+    if let Item::Clip(c) = &mut t.tracks[2].items[1] {
+        c.effects = json!({ "gain_db": 4.0, "fade_in": 1.0, "loudness": -16.0, "audio": { "highpass": 80.0 } }).as_object().unwrap().clone();
+    }
+    t.tracks[3].muted = true;
+    let ready = HashMap::new();
+    let mix = render::sound_batches(film, &t, &media(), scratch.path()).unwrap();
+    let s = render::sound_with_stems(film, &t, &media(), scratch.path(), &ready).unwrap();
+    // The mix is the same clips at the same samples: the muted music isn't in it.
+    let starts = |b: &render::Sound| b.batches.iter().flat_map(|b| b.outputs.iter().map(|(_, at)| *at)).collect::<Vec<_>>();
+    assert_eq!(starts(&mix), [0, 216216, 640640]);
+    assert_eq!(starts(&s), starts(&mix));
+    assert!(mix.lanes.is_empty() && mix.clips.is_empty() && mix.batches.iter().all(|b| b.stems.is_empty()));
+    // Stems: A1's clips, the dissolve's second clip on a stem of its own, and the muted music.
+    assert_eq!(s.lanes, [2, 2, 3]);
+    let ids: Vec<(&str, &str, usize, bool)> = s.clips.iter().map(|c| (c.id.as_str(), c.track.as_str(), c.lane, c.in_mix)).collect();
+    assert_eq!(ids, [("as", "A1", 0, true), ("bs", "A1", 1, true), ("cs", "A1", 0, true), ("m", "A2", 2, false)]);
+    let (a, b, m) = (&s.clips[0], &s.clips[1], &s.clips[3]);
+    assert!((a.xfade_out - 0.5005).abs() < 1e-9 && a.xfade_in == 0.0 && (b.xfade_in - 0.5005).abs() < 1e-9, "{a:?} {b:?}");
+    assert!((b.at - 135.0 * 1001.0 / 30000.0).abs() < 1e-9 && (b.len - 150.0 * 1001.0 / 30000.0).abs() < 1e-9, "{b:?}");
+    assert_eq!((m.volume_db, b.effects.get("gain_db").and_then(|v| v.as_f64())), (-6.0, Some(4.0)));
+    let one = &s.batches[0];
+    assert_eq!(one.stems.iter().map(|(_, at, i)| (*at, *i)).collect::<Vec<_>>(), [(0, 0), (216216, 1), (640640, 2), (0, 3)]);
+    // bs: its voice tools before the split, its level, fade and leveller after it, in the mix only.
+    let line = |label: &str| one.filter.lines().find(|l| l.trim_end_matches(';').contains(&format!("[{label}]"))).unwrap_or_else(|| panic!("{label}: {}", one.filter)).to_owned();
+    let stem_b = line(&one.stems[1].0);
+    let split = one.filter.lines().find(|l| l.contains("asplit=2") && l.contains("B.mov")).unwrap();
+    assert!(split.contains("highpass=f=80:p=2,asplit=2") && !split.contains("volume=4") && !split.contains("loudnorm"), "{split}");
+    assert!(stem_b.starts_with("[p") && stem_b.contains("aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad=whole_dur=5.005") && !stem_b.contains("afade"), "{stem_b}");
+    let mix_b = line(&one.outputs[1].0);
+    assert!(mix_b.starts_with("[q") && mix_b.contains("anull,volume=4.00dB,afade=t=in:st=0:d=1.000,loudnorm=I=-16.0") && mix_b.contains("afade=t=in:st=0:d=0.5005"), "{mix_b}");
+    // The muted music: its stem only, with its timeline volume.
+    let stem_m = line(&one.stems[3].0);
+    assert!(stem_m.contains("music.wav") && stem_m.contains("volume=-6dB") && !stem_m.contains("asplit"), "{stem_m}");
+    // Where the stems go: beside the preview, named by it.
+    assert_eq!(render::sound_for("edit/previews/preview-0123456789abcdef.mp4"), "edit/previews/preview-0123456789abcdef.sound.json");
+}
+
 /// Real renders with ffmpeg (synthetic sources):
 /// RW_FFMPEG=<ffmpeg.exe> cargo test -p rw-studio --lib timeline::tests::real -- --ignored --nocapture
 mod real {
@@ -3333,6 +3379,104 @@ mod real {
         t.tracks.push(a2);
         validate(&t).unwrap();
         (t, last)
+    }
+
+    /// 0.9.2: the preview's stems played at each clip's level (its gain, its fades and the
+    /// dissolve's, linear as afade's) add up to the preview's mix, which the stems leave as it
+    /// was, to the sample. A muted clip is in its stem, not in the mix. A preview render leaves
+    /// the stems beside the preview, with their sound file and each clip's loudness.
+    #[test]
+    #[ignore]
+    fn real_preview_stems_at_each_clips_level_make_the_mix() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        make(&ff, &film.join("assets/talk.wav"), &["-f", "lavfi", "-i", "sine=f=440:r=48000:d=20", "-af", "volume=6dB", "-ac", "2"]);
+        make(&ff, &film.join("assets/music.wav"), &["-f", "lavfi", "-i", "anoisesrc=d=20:c=pink:r=48000:a=0.1:s=5", "-ac", "2"]);
+        make(&ff, &film.join("assets/pic.mp4"), &["-f", "lavfi", "-i", "testsrc=s=320x180:r=30:d=10", "-pix_fmt", "yuv420p"]);
+        let mut t = Timeline { fps: 30.0, width: 320, height: 180, ..Timeline::default() };
+        let mut x = clip("x", "assets/talk.wav", 1.0, 5.0, 0.0);
+        x.effects = json!({ "gain_db": -6.0, "fade_in": 0.5 }).as_object().unwrap().clone();
+        let mut y = clip("y", "assets/talk.wav", 6.0, 10.5, 3.5);
+        y.transition_in = Some(Transition::dissolve(0.5));
+        y.volume_db = -3.0;
+        y.effects = json!({ "gain_db": 3.0, "fade_out": 1.0 }).as_object().unwrap().clone();
+        let mut z = clip("z", "assets/talk.wav", 0.0, 1.0, 8.0);
+        z.muted = true;
+        let mut m = clip("m", "assets/music.wav", 0.0, 9.0, 0.0);
+        m.volume_db = -12.0;
+        t.tracks[0].items = vec![Item::Clip(clip("v", "assets/pic.mp4", 0.0, 9.0, 0.0))];
+        t.tracks[1].items = vec![Item::Clip(x), Item::Clip(y), Item::Clip(z)];
+        let mut a2 = Track::new("A2", TrackKind::Audio);
+        a2.items = vec![Item::Clip(m)];
+        t.tracks.push(a2);
+        validate(&t).unwrap();
+        let media: HashMap<String, Media> = ["assets/talk.wav", "assets/music.wav"].into_iter().map(|p| (p.to_owned(), crate::timeline::probe(&ff, &film.join(p)).unwrap())).collect();
+        let scratch = tempfile::tempdir().unwrap();
+        let sc = scratch.path();
+        let scripts = |sound: &render::Sound, tag: &str| -> Vec<PathBuf> {
+            sound.batches.iter().enumerate().map(|(k, b)| {
+                let p = sc.join(format!("{tag}-{k}.txt"));
+                std::fs::write(&p, &b.filter).unwrap();
+                p
+            }).collect()
+        };
+        let plain = render::sound_batches(film, &t, &media, sc).unwrap();
+        render::mix_sound(&ff, &plain, &scripts(&plain, "plain"), sc, &sc.join("plain.f32")).unwrap();
+        let sound = render::sound_with_stems(film, &t, &media, sc, &HashMap::new()).unwrap();
+        let lufs = render::mix_sound(&ff, &sound, &scripts(&sound, "stems"), sc, &sc.join("mix.f32")).unwrap();
+        let (want, mix) = (floats(&sc.join("plain.f32")), floats(&sc.join("mix.f32")));
+        assert_eq!(want, mix, "the stems changed the mix");
+        assert_eq!(sound.lanes, [1, 1, 2], "A1, A1's dissolve, A2");
+        let lanes: Vec<Vec<f32>> = (0..sound.lanes.len()).map(|k| floats(&render::lane_file(sc, k))).collect();
+        // Each clip's level at time t, from its settings as the player reads them.
+        let level = |c: &render::StemClip, t: f64| -> f64 {
+            let u = t - c.at;
+            if u < 0.0 || u >= c.len || !c.in_mix {
+                return 0.0;
+            }
+            let num = |k: &str| c.effects.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let mut g = 10f64.powf(num("gain_db") / 20.0);
+            for (d, from) in [(num("fade_in"), u), (num("fade_out"), c.len - u), (c.xfade_in, u), (c.xfade_out, c.len - u)] {
+                if d > 0.0 && from < d {
+                    g *= (from / d).max(0.0);
+                }
+            }
+            g
+        };
+        let (mut most, mut peak) = (0.0f64, 0.0f64);
+        for n in 0..mix.len() / 2 {
+            let t = n as f64 / 48000.0;
+            for ch in 0..2 {
+                let rebuilt: f64 = sound.clips.iter().map(|c| level(c, t) * lanes[c.lane][2 * n + ch] as f64).sum();
+                most = most.max((rebuilt - mix[2 * n + ch] as f64).abs());
+                peak = peak.max((mix[2 * n + ch] as f64).abs());
+            }
+        }
+        println!("STEMS {} samples, peak {peak:.3}, rebuilt within {most:.6}; loudness {lufs:?}", mix.len() / 2);
+        assert!(peak > 0.1 && most < 2e-3 * peak, "rebuilt within {most} of a {peak} peak");
+        // The muted clip: in its stem (the tone), not in the mix (only the quiet music there).
+        let z = sound.clips.iter().find(|c| c.id == "z").unwrap();
+        let heard = |v: &[f32], from: f64| v[(from * 48000.0) as usize * 2..((from + 0.5) * 48000.0) as usize * 2].iter().map(|x| x.abs()).fold(0.0f32, f32::max);
+        assert!(!z.in_mix && heard(&lanes[z.lane], 8.2) > 0.15 && heard(&mix, 8.2) < 0.03, "z's stem");
+        // Loudness of each clip's stem: the 440 Hz tone at +6 dB on the sine's 1/8 is about -16 LUFS;
+        // y has 3 dB of timeline volume in it.
+        let x = lufs[0].unwrap();
+        assert!((-17.0..-14.0).contains(&x), "{lufs:?}");
+        assert!((lufs[1].unwrap() - (x - 3.0)).abs() < 0.3, "{lufs:?}");
+        // A preview render: the stems beside the preview, named in its sound file.
+        let rel = render::render(&ff, film, &t, Quality::Preview, Format::H264, |_| {}).unwrap();
+        let doc: render::PreviewSound = serde_json::from_slice(&std::fs::read(film.join(render::sound_for(&rel))).unwrap()).unwrap();
+        assert_eq!(doc.stems.iter().map(|s| s.track.as_str()).collect::<Vec<_>>(), ["A1", "A1", "A2"]);
+        for s in &doc.stems {
+            let p = crate::finish::probe(&ff, &film.join(&s.file)).unwrap();
+            assert!((p.seconds - 9.0).abs() < 0.1, "{} is {} s", s.file, p.seconds);
+        }
+        assert!(doc.clips.iter().all(|c| c.lufs.is_some()), "{:?}", doc.clips);
+        assert_eq!(render::preview_sound(film, &rel).as_ref(), Some(&doc));
+        // Made again, the preview comes from what's there.
+        let again = render::render(&ff, film, &t, Quality::Preview, Format::H264, |_| {}).unwrap();
+        assert_eq!(again, rel);
     }
 
     /// The sound pass in batches makes the mix one ffmpeg with every clip makes, to the sample,

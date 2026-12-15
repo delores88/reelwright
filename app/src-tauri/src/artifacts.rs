@@ -110,6 +110,15 @@ pub async fn harness_media(app: tauri::AppHandle, path: String, file: String) ->
     .await
 }
 
+/// The integrated loudness (LUFS) of one of the film's files, so the player can play Finish's
+/// loudness target live (0.9.2); none for a file without sound.
+#[tauri::command]
+pub async fn harness_loudness(app: tauri::AppHandle, path: String, file: String) -> Result<Option<f64>, StudioError> {
+    let (film, original) = film_file(&app, &path, &file)?;
+    let ffmpeg = ffmpeg_for(&app, &film)?;
+    blocking(move || rw_studio::effects::audio::loudness_of_file(&ffmpeg, &original).map_err(|e| StudioError::refused(e.to_string()))).await
+}
+
 /// A film file's path inside the film folder, refused when it isn't plainly inside it.
 fn film_file(app: &tauri::AppHandle, path: &str, file: &str) -> Result<(std::path::PathBuf, std::path::PathBuf), StudioError> {
     let film = intake::film_dir(&library_root(app)?, path)?;

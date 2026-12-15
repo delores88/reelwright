@@ -346,7 +346,14 @@ fn blur_tag() -> String {
 
 pub(crate) fn audio_filter(e: &Edits, seconds: f64) -> Option<String> {
     // 0.8.0: the voice tools come first, before the level, the fades and the leveller.
-    let mut f: Vec<String> = crate::effects::audio::filter(&e.audio, e.ready.noise_floor).into_iter().collect();
+    let f: Vec<String> = crate::effects::audio::filter(&e.audio, e.ready.noise_floor).into_iter().chain(level_filter(e, seconds)).collect();
+    (!f.is_empty()).then(|| f.join(","))
+}
+
+/// The part of `audio_filter` after the voice tools: the level, the fades and the leveller. The
+/// edit's preview keeps each clip's sound from before it (0.9.2), so the player can play these live.
+pub(crate) fn level_filter(e: &Edits, seconds: f64) -> Option<String> {
+    let mut f: Vec<String> = Vec::new();
     if e.gain_db.abs() > 0.01 {
         f.push(format!("volume={:.2}dB", e.gain_db.clamp(-60.0, 24.0)));
     }

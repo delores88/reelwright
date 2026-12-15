@@ -16,7 +16,7 @@
 // ?edit=kept (the sample edit with one earlier edit kept from before, as a film saved in an earlier
 // session: its title-1 reads "Shelf Reset, first cut").
 import { emit } from "@tauri-apps/api/event";
-import type { Interchange, NewFrom, Timeline, TlClip, TlItem, TlTrack } from "../engine/timeline";
+import type { Interchange, NewFrom, PreviewSound, StemClip, Timeline, TlClip, TlItem, TlTrack } from "../engine/timeline";
 // A circular import (transcript.ts cuts through editStore below); neither module uses the other while loading.
 import { talkTimeline } from "./transcript";
 
@@ -232,6 +232,35 @@ function levelsFor(source: string): number[] {
 }
 const isShot = (file: string) => SHOTS.includes(file) || /^out\/edit\//.test(file) || /^out\/[^/]+-edit\.(mp4|mov)$/.test(file);
 
+/** The stems each film's newest preview was made with (timeline_preview_sound). */
+const previewSounds = new Map<string, PreviewSound>();
+/**
+ * The stems a preview render leaves (rw_studio::timeline::render::sound_with_stems), from the edit
+ * as rendered: each audio clip, muted ones too, on its track's stem, or another where it overlaps
+ * the one before (a dissolve), with the dissolves' fades. Every stem plays /preview-stem-<k>.m4a,
+ * which tests serve (a steady tone); each clip's loudness is -20 LUFS.
+ */
+function stemsOf(tl: Timeline): PreviewSound {
+  const clips: StemClip[] = [];
+  const lanes: { track: string; end: number }[] = [];
+  for (const tr of tl.tracks.filter((t) => t.kind === "audio")) {
+    const cs = tr.items.filter((i): i is TlClip => i.kind === "clip").sort((a, b) => a.at - b.at);
+    cs.forEach((c, k) => {
+      const len = (c.out - c.in) / (c.speed || 1);
+      const prev = cs[k - 1];
+      const next = cs[k + 1];
+      const over = (p: TlClip | undefined, n: TlClip) => (p ? Math.max(0, p.at + (p.out - p.in) / (p.speed || 1) - n.at) : 0);
+      const xin = c.transition_in ? over(prev, c) || c.transition_in.duration : 0;
+      const xout = next?.transition_in && !next.muted ? over(c, next) : 0;
+      let lane = lanes.findIndex((l) => l.track === tr.id && l.end <= c.at + 1e-9);
+      if (lane < 0) lane = lanes.push({ track: tr.id, end: 0 }) - 1;
+      lanes[lane].end = c.at + len;
+      clips.push({ id: c.id, track: tr.id, lane, at: c.at, len, xfade_in: Math.min(xin, len), xfade_out: Math.min(xout, len), volume_db: c.volume_db ?? 0, in_mix: !c.muted && !tr.muted, effects: clone(c.effects ?? {}), lufs: -20 });
+    });
+  }
+  return { sample_rate: tl.sample_rate || 48000, stems: lanes.map((l, k) => ({ track: l.track, media: { path: `/preview-stem-${k}.m4a`, bytes: 0, modified_ms: 1 } })), clips };
+}
+
 export async function answer(cmd: string, args: Record<string, unknown>): Promise<unknown> {
   const path = String(args.path ?? "");
   switch (cmd) {
@@ -284,8 +313,12 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
         void emit("timeline-progress", { pct });
       }
       const master = args.format !== "h264" && args.format !== "hevc10";
+      if (args.quality === "preview") previewSounds.set(path, stemsOf(filmOf(path).tl!));
       return args.quality === "preview" ? "out/edit/preview.mp4" : `out/${slug(path)}-edit.${master ? "mov" : "mp4"}`;
     }
+    case "timeline_preview_sound":
+      // ?stems=0: a preview made before 0.9.2, with no stems beside it.
+      return new URLSearchParams(location.search).get("stems") === "0" ? null : clone(previewSounds.get(path) ?? null);
     case "timeline_export": {
       calls.push({ cmd, args: clone(args) });
       const f = filmOf(path);

@@ -17,6 +17,7 @@ import * as ops from "../state/editops";
 import { markHand } from "../state/pins";
 import type { Timeline, TlTitle } from "../engine/timeline";
 import { sessionClip } from "./player-state";
+import { bindSound, finishLive, liveOn, stemsWhy } from "./player-sound";
 import { finishKept, finishTrouble, type FinishPart } from "../state/finishfile";
 import { FirstPassFinish } from "./FirstPass";
 import { finishFileOf } from "../engine/finishfile";
@@ -25,18 +26,22 @@ import { dpr, waveLines } from "./edit/media";
 
 const mmss = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 
-/** Live preview on the player's video: the look as a filter, the sound settings as its volume,
- *  the Fix group's speed as its rate (on top of the player's own: L twice at 2x is 4x). While the
- *  player shows the Edit dock's preview, only the selected clip's look, and only on that clip, and
- *  its volume turned down where it plays alone (0.9.0, state/clipfx.ts liveSound). */
+/** Live preview on the player's video: the look as a filter, the sound settings played live
+ *  (0.9.2, player-sound.ts: every clip's level on the Edit's preview, Finish's clip's level, fades
+ *  and loudness; the video silent meanwhile), the Fix group's speed as its rate (on top of the
+ *  player's own: L twice at 2x is 4x). While the player shows the Edit dock's preview, only the
+ *  selected clip's look, and only on that clip. Without the live sound (media that won't play
+ *  through WebAudio, or a preview made before 0.9.2), the video's volume, as in 0.9.0
+ *  (state/clipfx.ts liveSound). */
 export function bindPreview(el: HTMLVideoElement) {
+  bindSound(el);
   el.addEventListener("loadedmetadata", () => {
     if (el.videoWidth && el.videoHeight) setFin("size", { w: el.videoWidth, h: el.videoHeight });
   });
   createEffect(() => {
     const on = !!sessionClip();
     el.style.filter = on && liveLook() ? lookFilter() : "";
-    el.volume = !on ? 1 : onEdit() ? liveSound().volume : previewVolume();
+    el.volume = !on ? 1 : liveOn() ? 0 : onEdit() ? liveSound().volume : previewVolume();
   });
   // The player sets its rate on play; a rate this didn't set is the player's, and the clip's
   // speed goes on top of it. The sound keeps its pitch, as it does when saved.
@@ -173,13 +178,19 @@ function FinishFileNotes(props: { part: FinishPart }) {
 
 /** The Look dock for a film made by its chat. */
 /** Why the Mixer's change to a clip in the edit isn't heard in the player yet (state/clipfx.ts liveSound). */
-const SOUND_WHY: Record<Exclude<SoundWhy, null>, string> = {
+const SOUND_WHY: Record<Exclude<SoundWhy, null> | "voice", string> = {
   away: "Heard in the player while it plays this clip.",
   louder: "Turning it up past the preview's level is heard once the edit is rendered.",
   mixed: "Other sound plays with this clip here, so the change is heard once the edit is rendered.",
   loudness: "With a loudness target, the change is heard once the edit is rendered.",
   other: "Fades and the voice tools are heard once the edit is rendered.",
   unmade: "Heard once the edit is rendered.",
+  voice: "The voice tools are heard once the edit is rendered; the level and fades are heard now.",
+};
+/** Why the Mixer's change to the selected clip in the edit isn't heard yet: with the preview's stems only the voice tools wait (0.9.2), else 0.9.0's reasons. */
+const editWhy = () => {
+  const w = stemsWhy();
+  return w === undefined ? liveSound().why : w;
 };
 
 export function SessionLook() {
@@ -256,8 +267,8 @@ export function SessionMixer() {
               <For each={[-60, -48, -36, -24, -12, -6, 0]}>{(db) => <span style={{ left: `${((db + 60) / 60) * 100}%` }}>{db}</span>}</For>
             </div>
             <input class="ffader" type="range" min={-30} max={12} step={0.5} value={fin.edits.gain_db} onInput={(e) => setFin("edits", "gain_db", Number(e.currentTarget.value))} onDblClick={() => setFin("edits", "gain_db", 0)} aria-label="Volume" />
-            <Show when={onEdit() ? liveSound().why : fin.edits.gain_db > 0}>
-              <div class="faint fask" data-sound-why={onEdit() ? (liveSound().why ?? "") : "boost"}>{onEdit() ? SOUND_WHY[liveSound().why ?? "other"] : "A boost above 0 dB is heard once it's saved."}</div>
+            <Show when={onEdit() ? editWhy() : fin.edits.gain_db > 0 && !finishLive()}>
+              <div class="faint fask" data-sound-why={onEdit() ? (editWhy() ?? "") : "boost"}>{onEdit() ? SOUND_WHY[editWhy() ?? "other"] : "A boost above 0 dB is heard once it's saved."}</div>
             </Show>
           </div>
           <div class="fgrid">

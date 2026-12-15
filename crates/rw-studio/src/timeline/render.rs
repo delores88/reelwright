@@ -675,7 +675,7 @@ impl Builder<'_> {
     /// in 32-bit float stereo at the edit's rate, at least as long as the clip, so a mix of them
     /// adds in float however the clips are grouped.
     fn audio_clip(&mut self, p: &Part, place: bool) -> Result<String, StudioError> {
-        let (c, frames, fade_in, fade_out) = (p.clip, p.frames, p.fade_in, p.fade_out);
+        let (c, frames) = (p.clip, p.frames);
         let len = self.rate.seconds(frames);
         let mut f = vec![self.sound(c, len * c.speed)];
         f.extend(atempo(c.speed));
@@ -692,6 +692,51 @@ impl Builder<'_> {
         if let Some(af) = finish::audio_filter(&e, len) {
             f.push(af);
         }
+        self.audio_end(f, p, place)
+    }
+
+    /// A clip's sound in two (0.9.2): for the edit's preview, its sound before its level, fades
+    /// and leveller (the voice tools and its timeline volume applied), for the player to play
+    /// those live; and, when it is heard in the mix, the sound `audio_clip` makes, from the same
+    /// decode. Both whole, from 0, in 32-bit float stereo at the edit's rate.
+    fn audio_clip_stem(&mut self, p: &Part) -> Result<(String, Option<String>), StudioError> {
+        let (c, frames) = (p.clip, p.frames);
+        let len = self.rate.seconds(frames);
+        let mut f = vec![self.sound(c, len * c.speed)];
+        f.extend(atempo(c.speed));
+        f.push(format!("aresample={}", self.sample_rate));
+        f.push(format!("aformat=sample_fmts=fltp:sample_rates={}:channel_layouts=stereo", self.sample_rate));
+        f.push(format!("atrim=duration={}", num(len)));
+        if c.volume_db.abs() > 0.01 {
+            f.push(format!("volume={}dB", num(c.volume_db.clamp(-60.0, 24.0))));
+        }
+        let mut e = edits(&c.id, &c.effects)?;
+        if let Some(r) = self.ready.get(&c.id) {
+            e.ready = r.clone();
+        }
+        f.extend(crate::effects::audio::filter(&e.audio, e.ready.noise_floor));
+        let stem_end = [format!("aformat=sample_fmts=fltp:sample_rates={}:channel_layouts=stereo", self.sample_rate), format!("apad=whole_dur={}", num(len))];
+        let stem = self.label("s");
+        if !p.in_mix {
+            f.extend(stem_end);
+            self.chains.push(format!("{}[{stem}]", f.join(",")));
+            return Ok((stem, None));
+        }
+        let (pre, rest) = (self.label("p"), self.label("q"));
+        f.push("asplit=2".to_owned());
+        self.chains.push(format!("{}[{pre}][{rest}]", f.join(",")));
+        self.chains.push(format!("[{pre}]{}[{stem}]", stem_end.join(",")));
+        let mut g = vec![format!("[{rest}]anull")];
+        g.extend(finish::level_filter(&e, len));
+        let mix = self.audio_end(g, p, false)?;
+        Ok((stem, Some(mix)))
+    }
+
+    /// The end of a clip's sound for the mix: the dissolves' fades, the edit's rate, padded to
+    /// its length, and `adelay`ed to its place when `place`.
+    fn audio_end(&mut self, mut f: Vec<String>, p: &Part, place: bool) -> Result<String, StudioError> {
+        let (frames, fade_in, fade_out) = (p.frames, p.fade_in, p.fade_out);
+        let len = self.rate.seconds(frames);
         if fade_in > 0.0 {
             f.push(format!("afade=t=in:st=0:d={}", num(fade_in)));
         }
@@ -723,6 +768,12 @@ struct Part<'t> {
     frames: i64,
     fade_in: f64,
     fade_out: f64,
+    /// Heard in the mix: false for a muted clip, or one on a muted track, which the preview's
+    /// stems still carry (0.9.2), so unmuting it is heard at once.
+    in_mix: bool,
+    /// Its track's place in the edit, and the stem it goes in (`lanes`).
+    track: usize,
+    lane: usize,
 }
 
 /// Reelwright's transition names to xfade's: a dissolve is xfade's `fade` (xfade's own
@@ -895,18 +946,25 @@ pub fn video_ready(film: &Path, t: &Timeline, quality: Quality, format: Format, 
     Ok(Graph { inputs: b.inputs, filter: b.chains.join(";\n"), files: b.files, frames, rate: b.rate, seconds: b.rate.seconds(total), width: w, height: h, pix_fmt: pix })
 }
 
-/// The audio clips the edit's sound mixes, in the order they are mixed.
-fn sound_parts<'t>(b: &Builder, t: &'t Timeline) -> Result<Vec<Part<'t>>, StudioError> {
+/// The audio clips the edit's sound mixes, in the order they are mixed; with `stems`, also the
+/// muted ones (and those on muted tracks) whose file is there, for the preview's stems only.
+fn sound_parts<'t>(b: &Builder, t: &'t Timeline, stems: bool) -> Result<Vec<Part<'t>>, StudioError> {
     let mut parts = Vec::new();
-    for track in t.tracks.iter().filter(|tr| !tr.muted && tr.kind == TrackKind::Audio) {
+    for (ti, track) in t.tracks.iter().enumerate().filter(|(_, tr)| (stems || !tr.muted) && tr.kind == TrackKind::Audio) {
         let mut items: Vec<&Item> = track.items.iter().filter(|i| !matches!(i, Item::Other(_))).collect();
         items.sort_by(|a, b| a.at().total_cmp(&b.at()));
         let clips: Vec<&Clip> = items.iter().copied().filter_map(|i| if let Item::Clip(c) = i { Some(c) } else { None }).collect();
         for (k, c) in clips.iter().enumerate() {
-            if c.muted {
+            let in_mix = !c.muted && !track.muted;
+            if !in_mix && !stems {
                 continue;
             }
-            let m = b.media(c)?;
+            let m = match b.media(c) {
+                Ok(m) => m,
+                // A muted clip's file isn't needed for the mix: without it, it has no stem.
+                Err(_) if !in_mix => continue,
+                Err(e) => return Err(e),
+            };
             if !m.audio {
                 continue;
             }
@@ -924,10 +982,28 @@ fn sound_parts<'t>(b: &Builder, t: &'t Timeline) -> Result<Vec<Part<'t>>, Studio
             });
             let fade_out = clips.get(k + 1).filter(|n| n.transition_in.is_some() && !n.muted).map(|n| overlap(Some(c), n)).filter(|o| *o > 0).map(|o| b.rate.seconds(o));
             let len = b.rate.seconds(frames);
-            parts.push(Part { clip: c, at, frames, fade_in: fade_in.unwrap_or(0.0).min(len), fade_out: fade_out.unwrap_or(0.0).min(len) });
+            parts.push(Part { clip: c, at, frames, fade_in: fade_in.unwrap_or(0.0).min(len), fade_out: fade_out.unwrap_or(0.0).min(len), in_mix, track: ti, lane: 0 });
         }
     }
     Ok(parts)
+}
+
+/// Puts each part in a stem: one per track, and another wherever clips on it overlap (a dissolve),
+/// so the player can set each clip's level on its own. Returns each stem's track index.
+fn lanes(parts: &mut [Part]) -> Vec<usize> {
+    let mut lanes: Vec<(usize, i64)> = Vec::new();
+    for p in parts.iter_mut() {
+        let free = lanes.iter().position(|(tr, end)| *tr == p.track && *end <= p.at);
+        p.lane = match free {
+            Some(k) => k,
+            None => {
+                lanes.push((p.track, 0));
+                lanes.len() - 1
+            }
+        };
+        lanes[p.lane].1 = p.at + p.frames;
+    }
+    lanes.into_iter().map(|(tr, _)| tr).collect()
 }
 
 /// The edit's sound as one ffmpeg's graph, ending in `[aout]`: every audio clip `adelay`ed to
@@ -944,7 +1020,7 @@ pub fn sound_ready(film: &Path, t: &Timeline, media: &HashMap<String, Media>, sc
     let fonts = Fonts { regular: None, semibold: None, bold: None };
     let (mut b, total) = builder(film, t, Quality::Preview, Format::H264, media, &fonts, scratch, ready, (0, i64::MAX), "sound".into())?;
     let mut sounds = Vec::new();
-    for p in &sound_parts(&b, t)? {
+    for p in &sound_parts(&b, t, false)? {
         sounds.push(b.audio_clip(p, true)?);
     }
     let seconds = b.rate.seconds(total);
@@ -991,12 +1067,45 @@ pub struct SoundBatch {
     pub filter: String,
     /// Each output's label and the edit's sample it starts on, in the order they are added.
     pub outputs: Vec<(String, i64)>,
+    /// The preview's stems (0.9.2): each clip's sound before its level, its label, the edit's
+    /// sample it starts on, and its place in `Sound::clips`.
+    pub stems: Vec<(String, i64, usize)>,
 }
 
 /// The edit's sound in batches of audio clips, and its length in samples.
 pub struct Sound {
     pub batches: Vec<SoundBatch>,
     pub samples: i64,
+    /// The edit's sample rate.
+    pub rate: u32,
+    /// The preview's stems: each one's track (an index into the edit's tracks). Empty for a final.
+    pub lanes: Vec<usize>,
+    /// What the player needs about each clip in the stems.
+    pub clips: Vec<StemClip>,
+}
+
+/// An audio clip in the preview's stems, as the preview was made (0.9.2): the player plays its
+/// stem at the level its settings give now, so a change to them is heard without a render.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct StemClip {
+    pub id: String,
+    pub track: String,
+    /// Its stem (an index into the preview's stems).
+    pub lane: usize,
+    /// Where it starts and how long it plays, in seconds, on whole frames as rendered.
+    pub at: f64,
+    pub len: f64,
+    /// The dissolves' fades at its start and end, in seconds.
+    pub xfade_in: f64,
+    pub xfade_out: f64,
+    /// The timeline volume already in its stem (dB).
+    pub volume_db: f64,
+    /// It is in the preview's mix (not muted, nor on a muted track).
+    pub in_mix: bool,
+    /// Its effects as rendered.
+    pub effects: Map<String, Value>,
+    /// The integrated loudness of its stem (LUFS), for a loudness target; none for silence.
+    pub lufs: Option<f64>,
 }
 
 /// The edit's sound in batches of up to `SOUND_BATCH` audio clips and `SOUND_BATCH_BYTES` of
@@ -1009,23 +1118,63 @@ pub fn sound_batches(film: &Path, t: &Timeline, media: &HashMap<String, Media>, 
 
 /// `sound_batches`, with what `finish::prepare` found for each clip (by its id): its noise floor.
 pub fn sound_batches_ready(film: &Path, t: &Timeline, media: &HashMap<String, Media>, scratch: &Path, ready: &HashMap<String, Ready>) -> Result<Sound, StudioError> {
+    sound_pass(film, t, media, scratch, ready, false)
+}
+
+/// `sound_batches_ready`, with the preview's stems (0.9.2): every audio clip's sound before its
+/// level, fades and leveller, muted ones too, in one stem per track (two where clips overlap).
+pub fn sound_with_stems(film: &Path, t: &Timeline, media: &HashMap<String, Media>, scratch: &Path, ready: &HashMap<String, Ready>) -> Result<Sound, StudioError> {
+    sound_pass(film, t, media, scratch, ready, true)
+}
+
+fn sound_pass(film: &Path, t: &Timeline, media: &HashMap<String, Media>, scratch: &Path, ready: &HashMap<String, Ready>, stems: bool) -> Result<Sound, StudioError> {
     let fonts = Fonts { regular: None, semibold: None, bold: None };
     let (b, total) = builder(film, t, Quality::Preview, Format::H264, media, &fonts, scratch, ready, (0, i64::MAX), "sound".into())?;
-    let parts = sound_parts(&b, t)?;
+    let mut parts = sound_parts(&b, t, stems)?;
+    let lanes = if stems { lanes(&mut parts) } else { Vec::new() };
+    let clips: Vec<StemClip> = if stems {
+        parts
+            .iter()
+            .map(|p| StemClip {
+                id: p.clip.id.clone(),
+                track: t.tracks[p.track].id.clone(),
+                lane: p.lane,
+                at: b.rate.seconds(p.at),
+                len: b.rate.seconds(p.frames),
+                xfade_in: p.fade_in,
+                xfade_out: p.fade_out,
+                volume_db: p.clip.volume_db.clamp(-60.0, 24.0),
+                in_mix: p.in_mix,
+                effects: p.clip.effects.clone(),
+                lufs: None,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let samples = (b.rate.seconds(total) * t.sample_rate as f64).round() as i64;
     let lengths: Vec<i64> = parts.iter().map(|p| b.sample_of(p.at + p.frames) - b.sample_of(p.at)).collect();
     let mut batches = Vec::new();
     for (k, span) in sound_batch_spans(&lengths).into_iter().enumerate() {
         let (mut b, _) = builder(film, t, Quality::Preview, Format::H264, media, &fonts, scratch, ready, (0, i64::MAX), format!("sound-{k}"))?;
-        let chunk = &parts[span];
-        let mut outputs = Vec::with_capacity(chunk.len());
-        for p in chunk {
-            let label = b.audio_clip(p, false)?;
-            outputs.push((label, b.sample_of(p.at)));
+        let mut outputs = Vec::with_capacity(span.len());
+        let mut stem_outs = Vec::new();
+        for i in span {
+            let p = &parts[i];
+            if stems {
+                let (stem, mix) = b.audio_clip_stem(p)?;
+                stem_outs.push((stem, b.sample_of(p.at), i));
+                if let Some(label) = mix {
+                    outputs.push((label, b.sample_of(p.at)));
+                }
+            } else {
+                let label = b.audio_clip(p, false)?;
+                outputs.push((label, b.sample_of(p.at)));
+            }
         }
-        batches.push(SoundBatch { filter: b.chains.join(";\n"), outputs });
+        batches.push(SoundBatch { filter: b.chains.join(";\n"), outputs, stems: stem_outs });
     }
-    Ok(Sound { batches, samples })
+    Ok(Sound { batches, samples, rate: t.sample_rate, lanes, clips })
 }
 
 /// Bytes of one 4:2:0 picture.
@@ -1180,14 +1329,28 @@ fn add_into(mix: &mut std::fs::File, samples: i64, clip: &Path, at: i64) -> std:
     Ok(())
 }
 
+/// The scratch file of the preview's stem `k` (raw 32-bit float stereo, as long as the edit).
+pub(crate) fn lane_file(scratch: &Path, k: usize) -> PathBuf {
+    scratch.join(format!("lane-{k}.f32"))
+}
+
 /// The sound pass: silence as long as the edit in `out`, then each batch's ffmpeg (its graph in
-/// `scripts`), its clips added in.
-pub(crate) fn mix_sound(ffmpeg: &Path, sound: &Sound, scripts: &[PathBuf], scratch: &Path, out: &Path) -> anyhow::Result<()> {
-    let mut mix = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(out).context("making the sound file")?;
-    mix.set_len(sound.samples.max(0) as u64 * 8).context("making the sound file")?;
+/// `scripts`), its clips added in. With stems (`sound.lanes`), each clip's sound before its level
+/// is added into its stem's file (`lane_file`) too; returns their loudness, by `sound.clips`.
+pub(crate) fn mix_sound(ffmpeg: &Path, sound: &Sound, scripts: &[PathBuf], scratch: &Path, out: &Path) -> anyhow::Result<Vec<Option<f64>>> {
+    let blank = |path: &Path| -> anyhow::Result<std::fs::File> {
+        let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path).context("making the sound file")?;
+        f.set_len(sound.samples.max(0) as u64 * 8).context("making the sound file")?;
+        Ok(f)
+    };
+    let mut mix = blank(out)?;
+    let mut lanes = (0..sound.lanes.len()).map(|k| blank(&lane_file(scratch, k))).collect::<anyhow::Result<Vec<_>>>()?;
+    let mut lufs = vec![None; sound.clips.len()];
     for (k, (batch, script)) in sound.batches.iter().zip(scripts).enumerate() {
         let files: Vec<PathBuf> = (0..batch.outputs.len()).map(|i| scratch.join(format!("sound-{k}-{i}.f32"))).collect();
-        let outputs: Vec<(&str, &Path)> = batch.outputs.iter().zip(&files).map(|((label, _), f)| (label.as_str(), f.as_path())).collect();
+        let stems: Vec<PathBuf> = (0..batch.stems.len()).map(|i| scratch.join(format!("stem-{k}-{i}.f32"))).collect();
+        let mut outputs: Vec<(&str, &Path)> = batch.outputs.iter().zip(&files).map(|((label, _), f)| (label.as_str(), f.as_path())).collect();
+        outputs.extend(batch.stems.iter().zip(&stems).map(|((label, _, _), f)| (label.as_str(), f.as_path())));
         let said = finish::command(ffmpeg).args(sound_arguments(script, &outputs)).stdin(Stdio::null()).output().context("ffmpeg could not be started")?;
         if !said.status.success() {
             bail!("ffmpeg stopped on the sound: {}", last_said(&String::from_utf8_lossy(&said.stderr)));
@@ -1196,8 +1359,34 @@ pub(crate) fn mix_sound(ffmpeg: &Path, sound: &Sound, scripts: &[PathBuf], scrat
             add_into(&mut mix, sound.samples, f, *at).context("mixing the sound")?;
             let _ = std::fs::remove_file(f);
         }
+        for ((_, at, i), f) in batch.stems.iter().zip(&stems) {
+            let c = &sound.clips[*i];
+            lufs[*i] = loudness_of(f, (c.len * sound.rate as f64).round() as u64, sound.rate).context("measuring a clip's loudness")?;
+            add_into(&mut lanes[c.lane], sound.samples, f, *at).context("making the preview's stems")?;
+            let _ = std::fs::remove_file(f);
+        }
     }
-    Ok(())
+    Ok(lufs)
+}
+
+/// The integrated loudness of the first `samples` of raw 32-bit float stereo in `path`.
+fn loudness_of(path: &Path, samples: u64, rate: u32) -> std::io::Result<Option<f64>> {
+    let mut m = crate::effects::audio::Loudness::new(rate);
+    let mut f = std::fs::File::open(path)?.take(samples * 8);
+    let mut buf = vec![0u8; 1 << 20];
+    let mut held = 0;
+    loop {
+        let n = f.read(&mut buf[held..])?;
+        if n == 0 {
+            break;
+        }
+        let have = held + n;
+        let whole = have / 8 * 8;
+        m.push_raw(&buf[..whole]);
+        buf.copy_within(whole..have, 0);
+        held = have - whole;
+    }
+    Ok(m.integrated())
 }
 
 /// The encoder's command line: the windows' raw frames on standard input (`g` is any window, for
@@ -1391,11 +1580,28 @@ fn render_windows(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline, qual
     validate(t)?;
     let rel = output_for(film, t, quality, format)?;
     let output = film.join(&rel);
-    if quality == Quality::Preview && output.is_file() {
+    let preview = quality == Quality::Preview;
+    // A preview made before 0.9.2 has no stems: it is made again, once.
+    if preview && output.is_file() && film.join(sound_for(&rel)).is_file() {
         progress(100);
         return Ok(rel);
     }
     let mut media = HashMap::new();
+    if preview {
+        // The preview's stems carry muted clips too (0.9.2): their files, where they are there.
+        for track in t.tracks.iter().filter(|tr| tr.kind == TrackKind::Audio) {
+            for item in &track.items {
+                if let Item::Clip(c) = item
+                    && (c.muted || track.muted)
+                    && !media.contains_key(&c.source)
+                    && !is_image(&c.source)
+                    && let Some(m) = super::probe(ffmpeg, &source_path(film, &c.source))
+                {
+                    media.insert(c.source.clone(), m);
+                }
+            }
+        }
+    }
     for track in t.tracks.iter().filter(|tr| !tr.muted) {
         for item in &track.items {
             if let Item::Clip(c) = item
@@ -1434,7 +1640,7 @@ fn render_windows(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline, qual
     let ready = prepare_clips(ffmpeg, film, t, &media, &mut progress)?;
     let base: u32 = if ready.is_empty() { 0 } else { 30 };
     let fonts = Fonts::system();
-    let sound = sound_batches_ready(film, t, &media, scratch, &ready)?;
+    let sound = if preview { sound_with_stems(film, t, &media, scratch, &ready)? } else { sound_batches_ready(film, t, &media, scratch, &ready)? };
     let mut pictures = Vec::with_capacity(spans.len());
     for w in &spans {
         pictures.push(video_ready(film, t, quality, format, &media, &fonts, scratch, &ready, *w)?);
@@ -1472,13 +1678,14 @@ fn render_windows(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline, qual
     let seconds = pictures[0].seconds;
     let ffmpeg = ffmpeg.to_path_buf();
     let mut report = |pct: u8| progress((base + pct as u32 * (100 - base) / 100) as u8);
+    let mut lufs = Vec::new();
     let mut run = |card: bool| -> anyhow::Result<()> {
         let args = arguments_on(&pictures[0], quality, format, t.sample_rate, &sound_file, &part, card);
         let window_args = window_args.clone();
         // The first window starts with the sound, so its clips are open and decoding by the
         // time the encoder wants frames.
         let first = Window::start(&ffmpeg, &window_args[0])?;
-        mix_sound(&ffmpeg, &sound, &sound_scripts, scratch, &sound_file)?;
+        lufs = mix_sound(&ffmpeg, &sound, &sound_scripts, scratch, &sound_file)?;
         // Then the encoder, and each window's frames into it, one window after another.
         let (frames, mut sink) = frame_pipe().context("making a pipe for the encoder")?;
         // As for a window: once the encoder has the read end, only it holds one, so a stopped
@@ -1550,6 +1757,79 @@ fn render_windows(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline, qual
         return Err(failed(e.to_string()));
     }
     std::fs::rename(&part, &output).map_err(|e| StudioError::io("Saving the render", &e))?;
+    if preview {
+        let mut clips = sound.clips.clone();
+        for (c, l) in clips.iter_mut().zip(lufs) {
+            c.lufs = l;
+        }
+        save_stems(&ffmpeg, film, t, &rel, scratch, &sound, clips);
+    }
     progress(100);
     Ok(rel)
+}
+
+/// What the player needs to play an edit's preview with each clip's level live (0.9.2): the
+/// stems beside the preview (`edit/previews/preview-<rev>.sound.json`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PreviewSound {
+    pub sample_rate: u32,
+    /// Each stem: its track's id and its file, film-relative. None when they couldn't be made:
+    /// the player then plays the preview's own sound, as before.
+    pub stems: Vec<Stem>,
+    pub clips: Vec<StemClip>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Stem {
+    pub track: String,
+    pub file: String,
+}
+
+/// The preview's sound file (`PreviewSound`) for a preview, film-relative.
+pub fn sound_for(preview: &str) -> String {
+    format!("{}.sound.json", preview.strip_suffix(".mp4").unwrap_or(preview))
+}
+
+/// A preview's sound file, read: none for a preview made before 0.9.2, or one that can't be read.
+/// Stems outside the preview's folder, or missing, are left out (the player then plays the
+/// preview's own sound).
+pub fn preview_sound(film: &Path, preview: &str) -> Option<PreviewSound> {
+    let doc: PreviewSound = serde_json::from_slice(&std::fs::read(film.join(sound_for(preview))).ok()?).ok()?;
+    let folder = Path::new(preview).parent()?;
+    let fine = doc.stems.iter().all(|s| {
+        let p = Path::new(&s.file);
+        p.parent() == Some(folder) && p.components().all(|c| matches!(c, std::path::Component::Normal(_))) && film.join(p).is_file()
+    });
+    Some(if fine { doc } else { PreviewSound { stems: Vec::new(), clips: Vec::new(), ..doc } })
+}
+
+/// The preview's stems, encoded from the sound pass's (`lane_file`) beside it, and its sound
+/// file. A stem that can't be made leaves the preview as it was: its sound file then lists none.
+fn save_stems(ffmpeg: &Path, film: &Path, t: &Timeline, rel: &str, scratch: &Path, sound: &Sound, clips: Vec<StemClip>) {
+    let base = rel.strip_suffix(".mp4").unwrap_or(rel);
+    let stems: Vec<Stem> = sound.lanes.iter().enumerate().map(|(k, tr)| Stem { track: t.tracks[*tr].id.clone(), file: format!("{base}-s{k}.m4a") }).collect();
+    let made = stems.is_empty() || {
+        let mut a: Vec<String> = ["-hide_banner", "-y", "-nostats", "-loglevel", "error"].map(String::from).to_vec();
+        for k in 0..stems.len() {
+            a.extend(["-f".into(), "f32le".into(), "-sample_rate".into(), t.sample_rate.to_string(), "-ch_layout".into(), "stereo".into(), "-i".into(), lane_file(scratch, k).to_string_lossy().into_owned()]);
+        }
+        for (k, s) in stems.iter().enumerate() {
+            a.extend(["-map".into(), format!("{k}:a"), "-c:a".into(), "aac".into(), "-b:a".into(), "160k".into(), "-movflags".into(), "+faststart".into(), film.join(&s.file).to_string_lossy().into_owned()]);
+        }
+        finish::command(ffmpeg).args(&a).stdin(Stdio::null()).output().is_ok_and(|o| o.status.success())
+    };
+    for k in 0..sound.lanes.len() {
+        let _ = std::fs::remove_file(lane_file(scratch, k));
+    }
+    let doc = if made {
+        PreviewSound { sample_rate: t.sample_rate, stems, clips }
+    } else {
+        for s in &stems {
+            let _ = std::fs::remove_file(film.join(&s.file));
+        }
+        PreviewSound { sample_rate: t.sample_rate, stems: Vec::new(), clips: Vec::new() }
+    };
+    if let Ok(text) = serde_json::to_string(&doc) {
+        let _ = std::fs::write(film.join(sound_for(rel)), text);
+    }
 }

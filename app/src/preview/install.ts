@@ -1085,6 +1085,10 @@ export function installPreview() {
           if (q.get("camlog") === "1" && file === "out/reelwright-launch-16x9.mp4") return { path: "/preview-clip.mp4", modified_ms: 1, log: "slog3_cine" };
           throw { title: "Not in the preview" };
         }
+        // The loudness Finish's target is played against (0.9.2): -20 LUFS for any clip, or
+        // ?lufs=<n>.
+        case "harness_loudness":
+          return q.get("lufs") === "none" ? null : Number(q.get("lufs") ?? -20);
         case "harness_levels":
           return tlp.givenLevels((args as { file: string }).file) ?? Array.from({ length: 600 }, (_, i) => Math.round(55 + 30 * Math.abs(Math.sin(i / 9)) * (0.6 + 0.4 * Math.sin(i / 53))));
         // Preview only (?clip=1): the 0.8.0 pro post tools. Scopes are drawn from the player's frame

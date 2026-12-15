@@ -117,6 +117,114 @@ pub fn noise_floor(ffmpeg: &Path, input: &Path, start: f64, seconds: f64) -> Res
     Ok(floor_of(&samples, 48_000))
 }
 
+/// Integrated loudness (LUFS, ITU-R BS.1770-4 / EBU R 128) of stereo sound, fed a sample pair at
+/// a time, so a clip of any length is measured in a few hundred bytes a second of it. The live
+/// player (0.9.2) turns a loudness target into the level that reaches it: target minus this.
+pub struct Loudness {
+    shelf: [Biquad; 2],
+    high: [Biquad; 2],
+    /// The K-weighted energy of each 100 ms step, both channels added.
+    steps: Vec<f64>,
+    step: usize,
+    filled: usize,
+    acc: f64,
+}
+
+#[derive(Clone, Copy)]
+struct Biquad {
+    b: [f64; 3],
+    a: [f64; 2],
+    z: [f64; 2],
+}
+
+impl Biquad {
+    fn run(&mut self, x: f64) -> f64 {
+        let y = self.b[0] * x + self.z[0];
+        self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
+        self.z[1] = self.b[2] * x - self.a[1] * y;
+        y
+    }
+}
+
+impl Loudness {
+    pub fn new(sample_rate: u32) -> Loudness {
+        let fs = sample_rate.max(1) as f64;
+        // The K-weighting's two stages for any rate, as libebur128 derives them from the
+        // standard's 48 kHz numbers: a +4 dB shelf above about 1.7 kHz, a high-pass at about 38 Hz.
+        let (f0, g, q) = (1_681.974_450_955_533, 3.999_843_853_973_347, 0.707_175_236_955_419_6);
+        let k = (std::f64::consts::PI * f0 / fs).tan();
+        let vh = 10f64.powf(g / 20.0);
+        let vb = vh.powf(0.499_666_774_154_541_6);
+        let a0 = 1.0 + k / q + k * k;
+        let shelf = Biquad { b: [(vh + vb * k / q + k * k) / a0, 2.0 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0], a: [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0], z: [0.0; 2] };
+        let (f0, q) = (38.135_470_876_024_44, 0.500_327_037_323_877_3);
+        let k = (std::f64::consts::PI * f0 / fs).tan();
+        let a0 = 1.0 + k / q + k * k;
+        let high = Biquad { b: [1.0, -2.0, 1.0], a: [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0], z: [0.0; 2] };
+        Loudness { shelf: [shelf; 2], high: [high; 2], steps: Vec::new(), step: ((fs / 10.0).round() as usize).max(1), filled: 0, acc: 0.0 }
+    }
+
+    /// One stereo sample.
+    pub fn push(&mut self, l: f32, r: f32) {
+        for (ch, x) in [l, r].into_iter().enumerate() {
+            let y = self.high[ch].run(self.shelf[ch].run(x as f64));
+            self.acc += y * y;
+        }
+        self.filled += 1;
+        if self.filled == self.step {
+            self.steps.push(self.acc);
+            (self.filled, self.acc) = (0, 0.0);
+        }
+    }
+
+    /// Raw 32-bit float stereo, little-endian (as the render's sound pass writes it).
+    pub fn push_raw(&mut self, bytes: &[u8]) {
+        for pair in bytes.as_chunks::<8>().0 {
+            self.push(f32::from_le_bytes([pair[0], pair[1], pair[2], pair[3]]), f32::from_le_bytes([pair[4], pair[5], pair[6], pair[7]]));
+        }
+    }
+
+    /// The integrated loudness: 400 ms blocks every 100 ms, gated at -70 LUFS, then 10 LU under
+    /// the loudness of what passed. None for under 400 ms of sound, or silence.
+    pub fn integrated(&self) -> Option<f64> {
+        let n = self.step as f64;
+        let blocks: Vec<f64> = self.steps.windows(4).map(|w| w.iter().sum::<f64>() / (4.0 * n)).collect();
+        let lufs = |z: f64| -0.691 + 10.0 * z.log10();
+        let mean = |v: &mut dyn Iterator<Item = f64>| {
+            let (s, k) = v.fold((0.0, 0usize), |(s, k), z| (s + z, k + 1));
+            (k > 0).then(|| s / k as f64)
+        };
+        let loud = mean(&mut blocks.iter().copied().filter(|z| *z > 0.0 && lufs(*z) > -70.0))?;
+        let gate = lufs(loud) - 10.0;
+        mean(&mut blocks.iter().copied().filter(|z| *z > 0.0 && lufs(*z) > -70.0 && lufs(*z) > gate)).map(lufs)
+    }
+}
+
+/// The integrated loudness of `input`'s sound (see [`Loudness`]), read whole at 48 kHz: what the
+/// player (0.9.2) needs to play a loudness target live in Finish. None for a file without sound.
+pub fn loudness_of_file(ffmpeg: &Path, input: &Path) -> Result<Option<f64>> {
+    use std::io::Read;
+    let mut c = crate::finish::command(ffmpeg);
+    c.args(["-hide_banner", "-nostdin", "-v", "error", "-i"]).arg(input).args(["-vn", "-ac", "2", "-ar", "48000", "-f", "f32le", "pipe:1"]);
+    let mut child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().context("ffmpeg could not be started")?;
+    let mut out = child.stdout.take().context("no ffmpeg output")?;
+    let mut m = Loudness::new(48_000);
+    let (mut buf, mut held) = (vec![0u8; 1 << 20], 0);
+    loop {
+        let n = out.read(&mut buf[held..])?;
+        if n == 0 {
+            break;
+        }
+        let have = held + n;
+        let whole = have / 8 * 8;
+        m.push_raw(&buf[..whole]);
+        buf.copy_within(whole..have, 0);
+        held = have - whole;
+    }
+    child.wait()?;
+    Ok(m.integrated())
+}
+
 /// A speed change for the sound with its pitch kept (`atempo`, chained in steps of at most 2x
 /// either way, where it sounds cleanest), or none at the original speed.
 pub fn tempo(speed: f64) -> Option<String> {
@@ -187,6 +295,61 @@ mod tests {
         let f = floor_of(&s, 16_000).unwrap();
         assert!((f + 46.0).abs() < 1.0, "{f}");
         assert_eq!(floor_of(&s[..4000], 16_000), None);
+    }
+
+    #[test]
+    fn loudness_of_the_ebu_test_tones() {
+        // EBU Tech 3341 test 1 and 2: a 1 kHz sine in both channels at -23 and -33 dBFS is -23
+        // and -33 LUFS (within 0.1 LU); at 44.1 kHz too; and 20 s of it then silence is the same
+        // (the gate leaves the silence out). Under 400 ms, or silence alone, is none.
+        for (rate, db) in [(48_000u32, -23.0f64), (48_000, -33.0), (44_100, -23.0)] {
+            let a = 10f64.powf(db / 20.0);
+            let mut m = Loudness::new(rate);
+            for i in 0..rate * 20 {
+                let v = (a * (2.0 * std::f64::consts::PI * 1000.0 * i as f64 / rate as f64).sin()) as f32;
+                m.push(v, v);
+            }
+            for _ in 0..rate * 10 {
+                m.push(0.0, 0.0);
+            }
+            let l = m.integrated().unwrap();
+            assert!((l - db).abs() < 0.1, "{rate} Hz, {db} dBFS: {l} LUFS");
+        }
+        let mut m = Loudness::new(48_000);
+        for _ in 0..48_000 {
+            m.push(0.0, 0.0);
+        }
+        assert_eq!(m.integrated(), None);
+        let mut short = Loudness::new(48_000);
+        let mut raw = Vec::new();
+        for i in 0..14_400 {
+            let v = (0.1 * (i as f32 * 0.13).sin()).to_le_bytes();
+            raw.extend(v);
+            raw.extend(v);
+        }
+        short.push_raw(&raw);
+        assert_eq!(short.integrated(), None, "300 ms is under one block");
+    }
+
+    /// RW_FFMPEG=<ffmpeg.exe> cargo test -p rw-studio --lib effects::audio -- --ignored
+    #[test]
+    #[ignore]
+    fn real_loudness_of_a_file() {
+        let ff = std::path::PathBuf::from(std::env::var("RW_FFMPEG").expect("RW_FFMPEG names an ffmpeg.exe"));
+        let dir = tempfile::tempdir().unwrap();
+        let tone = dir.path().join("tone.mp4");
+        // A 1 kHz tone at -23 dBFS in both channels, as AAC at 44.1 kHz beside a picture: -23 LUFS.
+        let ok = std::process::Command::new(&ff)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=8", "-f", "lavfi", "-i", "aevalsrc=0.0708*sin(2*PI*1000*t)|0.0708*sin(2*PI*1000*t):s=44100:d=8", "-c:a", "aac", "-b:a", "192k", "-shortest"])
+            .arg(&tone)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let l = loudness_of_file(&ff, &tone).unwrap().unwrap();
+        assert!((l + 23.0).abs() < 0.3, "{l} LUFS");
+        let pic = dir.path().join("pic.mp4");
+        assert!(std::process::Command::new(&ff).args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=2"]).arg(&pic).status().unwrap().success());
+        assert_eq!(loudness_of_file(&ff, &pic).unwrap(), None);
     }
 
     #[test]

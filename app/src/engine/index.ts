@@ -898,6 +898,8 @@ export const studio = {
   harnessArtifacts: (path: string) => call<HarnessArtifact[]>("harness_artifacts", { path }),
   /** A player link for one of the film's own files (an artifact), checked to be inside the film. */
   harnessMedia: (path: string, file: string) => call<MediaRef>("harness_media", { path, file }),
+  /** A film file's integrated loudness (LUFS), or null without sound: Finish's loudness target played live (0.9.2). */
+  harnessLoudness: (path: string, file: string) => call<number | null>("harness_loudness", { path, file }),
   // Manual tweaks to what a film's chat made (0.5.3): the sound's level over time, and a new version.
   clipLevels: (path: string, file: string) => call<number[]>("harness_levels", { path, file }),
   finishClip: (path: string, file: string, edits: Record<string, unknown>) => call<string>("harness_finish", { path, file, edits }),
