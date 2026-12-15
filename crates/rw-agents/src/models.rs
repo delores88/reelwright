@@ -1,5 +1,5 @@
 //! Read the signed-in CLI's picker metadata without starting a content turn.
-use crate::session::{Session, check_claude, check_codex};
+use crate::session::{CodexStart, Session, check_claude, check_codex};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -160,19 +160,11 @@ pub fn list_models(provider: &str, executable: &Path) -> Result<Value> {
                 r#"web_search="disabled""#,
             ]
             .map(OsString::from);
-            let init = json!({"clientInfo":{"name":"reelwright","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}});
-            let mut session = Session::spawn(executable, &args, dir.path(), end)?;
-            if let Err(e) = session.rpc(1, "initialize", init.clone()) {
-                // Codex 0.153 has no `--no-daemon` (its app-server never uses the shared daemon unless
-                // asked): it refuses the option (exit code 2), and the model menu had no Codex models.
-                // Started again without it.
-                if session.exited() != Some(2) {
-                    return Err(e);
-                }
-                session = Session::spawn(executable, &args[1..], dir.path(), end)?;
-                session.rpc(1, "initialize", init)?;
-            }
-            session.message(json!({"method":"initialized"}))?;
+            // Started as the writer and the sign-in check start it (session.rs CodexStart): a Codex
+            // with no `--no-daemon` (0.153) is started again without it, or the menu had no Codex models.
+            let start = CodexStart { exe: executable, args: &args, cwd: dir.path(), deadline: end, visual_tools: false };
+            let mut session = start.spawn()?;
+            start.initialize(&mut session, &mut || Ok(()))?;
             check_codex(&session)?;
             let mut cursor = Value::Null;
             let mut seen = HashSet::new();
