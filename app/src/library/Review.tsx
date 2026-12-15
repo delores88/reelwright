@@ -140,8 +140,7 @@ function Stage() {
   /** What the player should hold: the film's preview file as it is now (a new render of the same film is another). */
   const holds = () => {
     const s = src();
-    return s ? `${s.url}
-${s.modified_ms}` : s;
+    return s ? `${s.url} ${s.modified_ms}` : s;
   };
   createEffect(
     on(holds, (now, was) => {
@@ -407,7 +406,6 @@ function Decide() {
                     if (e.key === "Enter" && e.ctrlKey) void send();
                     if (e.key === "Escape") setWriting(false);
                   }}
-                  data-for={film().name}
                   ref={(el) => setTimeout(() => el.focus())}
                 />
                 <div class="row">
