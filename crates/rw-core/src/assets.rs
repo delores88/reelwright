@@ -335,7 +335,14 @@ fn analysis(
             let hash = project::hash_reader(temp.as_file())?;
             let path = cache.path().join("poster.jpg");
             check_file_if_present(&path)?;
-            temp.persist(&path)?;
+            // A read again (a clip with no speech or a warning is read on each visit) makes the same picture: the
+            // poster already there is kept as it is, so opening a film never rewrites its files (0.9.2 newcomer).
+            match project::project_hash(&path) {
+                Ok(old) if old == hash => drop(temp),
+                Ok(_) => _ = temp.persist(&path)?,
+                Err(e) if missing(&e) => _ = temp.persist(&path)?,
+                Err(e) => return Err(e),
+            }
             Some(hash)
         }
         _ => anyhow::bail!("The asset extractor returned an invalid poster name."),
@@ -344,14 +351,23 @@ fn analysis(
     let stopped = result["warnings"]
         .as_array()
         .is_some_and(|w| w.iter().any(|w| w.as_str().is_some_and(media::was_stopped)));
-    project::write(
-        &receipt,
-        &json!({
-            "revision":revision, "result_hash": project::digest(&result)?, "result":result, "poster_hash":poster_hash,
-            "stopped_at": stopped.then(now_s)
-        }),
-    )?;
+    let saved = json!({
+        "revision":revision, "result_hash": project::digest(&result)?, "result":result, "poster_hash":poster_hash,
+        "stopped_at": stopped.then(now_s)
+    });
+    write_if_changed(&receipt, &saved)?;
     Ok(result)
+}
+
+/// Writes `value` unless the file already holds it, so a read that finds nothing new leaves the film's files (and
+/// their times, which the Library shows as "last edited") as they were.
+fn write_if_changed(path: &Path, value: &Value) -> Result<()> {
+    match project::read(path) {
+        Ok(old) if old == *value => Ok(()),
+        Ok(_) => project::write(path, value),
+        Err(e) if missing(&e) || e.downcast_ref::<serde_json::Error>().is_some() => project::write(path, value),
+        Err(e) => Err(e),
+    }
 }
 
 fn assets_dir(project: &Project) -> Result<disk::ProjectDir> {
@@ -416,7 +432,7 @@ fn publish(project: &Project, entries: &[Entry]) -> Result<Value> {
     let index = json!({"version":1,"assets":entries.iter().map(|e| &e.row).collect::<Vec<_>>()});
     let path = project.dir.join(INDEX);
     check_file_if_present(&path)?;
-    project::write(&path, &index)?;
+    write_if_changed(&path, &index)?;
     // Not in the published index: the originals deleted or replaced outside the app, for the dock.
     Ok(json!({"ok":true,"index":index,"originals":crate::originals::missing(project)}))
 }

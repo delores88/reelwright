@@ -106,10 +106,19 @@ struct Media {
     poster: Option<String>,
     has_render: bool,
 }
+/// What the app derives from a film's files rather than the user's edits: the asset reader's cache (posters,
+/// receipts) and its index. Reading a film's assets can write these, so they never count as the film's last edit.
+fn derived(relative: &str) -> bool {
+    let lower = relative.to_ascii_lowercase();
+    lower == "asset-cache" || lower.starts_with("asset-cache/") || lower == "asset-index.json"
+}
 fn inspect_media(root: &Path) -> Result<Media> {
+    let folder = modified(&fs::metadata(root)?);
     let mut found = Media {
         size: 0,
-        modified: modified(&fs::metadata(root)?),
+        // The film's own folder time changes whenever anything is made in it (a cache folder, a temporary file), so
+        // it counts only for a film with nothing else in it; the times of its files and inner folders count.
+        modified: 0,
         has_render: false,
         files: BTreeMap::new(),
         poster: None,
@@ -129,7 +138,14 @@ fn inspect_media(root: &Path) -> Result<Media> {
             if !disk::cloud::eligible(&path, &meta)? {
                 continue;
             }
+            let relative = path
+                .strip_prefix(root)?
+                .to_string_lossy()
+                .replace('\\', "/");
             if meta.is_dir() {
+                if !derived(&relative) {
+                    found.modified = found.modified.max(modified(&meta));
+                }
                 stack.push(path);
                 continue;
             }
@@ -137,11 +153,9 @@ fn inspect_media(root: &Path) -> Result<Media> {
                 continue;
             }
             found.size = found.size.saturating_add(meta.len());
-            found.modified = found.modified.max(modified(&meta));
-            let relative = path
-                .strip_prefix(root)?
-                .to_string_lossy()
-                .replace('\\', "/");
+            if !derived(&relative) {
+                found.modified = found.modified.max(modified(&meta));
+            }
             let lower = relative.to_ascii_lowercase();
             let ext = lower.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
             found.has_render |= lower.starts_with("render/") && ext == "mp4";
@@ -181,6 +195,9 @@ fn inspect_media(root: &Path) -> Result<Media> {
                 },
             );
         }
+    }
+    if found.modified == 0 {
+        found.modified = folder;
     }
     Ok(found)
 }
@@ -304,4 +321,48 @@ pub(crate) fn film(dir: &Path, parent: Option<&Project>) -> Result<Film> {
             .filter_map(|s| s.as_str().map(String::from))
             .collect(),
     })
+}
+
+#[cfg(test)]
+mod edited_tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::time::{Duration, SystemTime};
+
+    fn age(path: &Path, by: Duration) -> Result<SystemTime> {
+        let at = SystemTime::now() - by;
+        fs::File::options().write(true).open(path)?.set_modified(at)?;
+        Ok(at)
+    }
+    fn ms(at: SystemTime) -> u64 {
+        at.duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
+    }
+
+    /// Opening a film reads its assets, which can write the asset cache (posters, receipts) and the asset index.
+    /// None of that is an edit: the Library's "last edited" stays at the user's own last change (0.9.2 newcomer test).
+    #[test]
+    fn reading_a_films_assets_never_changes_its_last_edit() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let film_dir = temp.path().join("Film");
+        fs::create_dir_all(film_dir.join("assets"))?;
+        fs::write(film_dir.join("brief.md"), "A film")?;
+        fs::write(film_dir.join("assets/clip.mp4"), b"clip")?;
+        let edited = age(&film_dir.join("brief.md"), Duration::from_secs(9 * 86_400))?;
+        age(&film_dir.join("assets/clip.mp4"), Duration::from_secs(10 * 86_400))?;
+        let assets_dir = fs::File::options().write(true).custom_flags(0x0200_0000).open(film_dir.join("assets"))?;
+        assets_dir.set_modified(SystemTime::now() - Duration::from_secs(10 * 86_400))?;
+        drop(assets_dir);
+        // What a read of the assets writes, today.
+        fs::create_dir_all(film_dir.join("asset-cache/abc"))?;
+        fs::write(film_dir.join("asset-cache/abc/poster.jpg"), b"jpg")?;
+        fs::write(film_dir.join("asset-cache/abc/analysis-video.json"), b"{}")?;
+        fs::write(film_dir.join("asset-index.json"), b"{}")?;
+        let film = film(&film_dir, None)?;
+        assert_eq!(film.edited_ms, ms(edited), "the asset cache counted as an edit");
+        // A real edit still counts.
+        fs::write(film_dir.join("script.json"), "{}")?;
+        let now = ms(fs::metadata(film_dir.join("script.json"))?.modified()?);
+        assert_eq!(super::film(&film_dir, None)?.edited_ms, now);
+        Ok(())
+    }
 }

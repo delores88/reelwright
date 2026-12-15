@@ -87,6 +87,8 @@
 .edlane { position: relative; flex: none; height: 100%; }
 .edlane.locked { background: repeating-linear-gradient(135deg, transparent 0 7px, var(--fill-hover) 7px 14px); }
 .edlane.muted .edit { opacity: .42; }
+.edlane.drop { outline: 2px dashed var(--accent); outline-offset: -2px; background: var(--fill-hover); }
+.edaddmusic { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; }
 
 /* items: a clip, its sound, a title, a picture */
 .edit { --k: var(--c4); position: absolute; top: 3px; bottom: 3px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--k) 20%, var(--raise)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k) 60%, transparent); color: var(--text); font-size: 11px; line-height: 14px; }
