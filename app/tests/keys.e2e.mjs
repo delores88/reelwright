@@ -175,6 +175,10 @@ for (const theme of ["light", "dark"]) {
     const { page, ctx, errors } = await open(theme);
     try {
       await dock(page, "Look", '[data-dock="look"] [data-pro-look]');
+      // 0.9.2: the film has an edit, so Look waits on the edit's clip until the user picks; the file's own
+      // blur box and Save, which this check is about, are "Change only this file".
+      await page.locator("[data-file-only]").click({ timeout: 15000 });
+      await page.waitForSelector('[data-edit-away="file"]', { timeout: 10000 });
       const fix = page.locator('[data-dock="look"] [data-group="fix"]').first();
       if (!(await fix.evaluate((el) => el.open))) await fix.locator("> summary").click();
       await keysToPage(page);

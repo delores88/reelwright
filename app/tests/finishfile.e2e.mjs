@@ -46,8 +46,16 @@ await page.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, c
 await page.addInitScript((theme) => {
   localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme, view: "studio", mode: "manual", onboarded: true, open: { auto: ["director", "look", "mixer", "contents"], manual: ["director", "look", "mixer", "contents"] } }));
 }, THEME);
+// 0.9.2: the sample film has an edit, which is what its export is made from, so with one of its files
+// in the player the panels wait on the edit's clip until the user picks. Finish, which this suite is
+// about, is the second choice: "Change only this file".
+const fileOnly = async (p) => {
+  await p.locator("[data-file-only]").click({ timeout: 30000 });
+  await p.waitForSelector('[data-edit-away="file"]', { timeout: 10000 });
+};
 await page.goto(URL0 + "?clip=1&chats=1");
 await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+await fileOnly(page);
 
 const look = page.locator("[data-session-look]");
 const mixer = page.locator("[data-session-mixer]");
@@ -193,6 +201,7 @@ await check("10. playing the clip again reads the file back: the values, pins an
   const f0 = await file();
   await page.reload();
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await fileOnly(page);
   await page.waitForFunction(() => window.__rwPreview.finishOpen() !== null, null, { timeout: 8000 });
   await page.waitForSelector('[data-session-look] [data-byhand="saturation"]', { timeout: 3000 });
   assert(Math.abs(Number(await slider(look, "Saturation").inputValue()) - f0.saturation) < 1e-6, "Saturation didn't come back");
@@ -250,6 +259,7 @@ await check("14. log footage the app converted from its camera file has no AI ma
   p2.on("pageerror", (e) => errors.push(String(e)));
   await p2.goto(URL0 + "?clip=1&chats=1&camlog=1");
   await p2.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await fileOnly(p2);
   await p2.waitForFunction(() => document.querySelector('select[aria-label="Log footage"]')?.value === "slog3_cine", null, { timeout: 8000 });
   await p2.waitForTimeout(500);
   const marks = await p2.locator('[data-byai="log"]').count();
