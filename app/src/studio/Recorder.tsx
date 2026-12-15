@@ -192,10 +192,10 @@ export function RecorderPanel() {
   return (
     <div class="recpanel">
       <div class="seg recmode" role="tablist" aria-label="Recorder">
-        <button type="button" role="tab" aria-selected={cap.mode === "snippet"} class={cap.mode === "snippet" ? "on" : ""} disabled={busy()} onClick={() => setCap("mode", "snippet")}>
+        <button type="button" role="tab" aria-selected={cap.mode === "snippet"} class={cap.mode === "snippet" ? "on" : ""} title="Record a short piece of your voice with the microphone" disabled={busy()} onClick={() => setCap("mode", "snippet")}>
           Mic snippet
         </button>
-        <button type="button" role="tab" aria-selected={cap.mode === "video"} class={cap.mode === "video" ? "on" : ""} disabled={recording()} onClick={() => setCap("mode", "video")}>
+        <button type="button" role="tab" aria-selected={cap.mode === "video"} class={cap.mode === "video" ? "on" : ""} title="Record your camera, your screen, or both at once" disabled={recording()} onClick={() => setCap("mode", "video")}>
           Camera and screen
         </button>
       </div>

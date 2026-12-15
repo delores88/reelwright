@@ -343,14 +343,14 @@ export function TranscriptDock(props: { width: number }) {
             when={tx.review}
             fallback={
               <>
-                <button type="button" class="tbn sm std" disabled={!words().length || tx.busy} onClick={() => void startReview("filler", run(), words(), pause())} data-remove-filler>
+                <button type="button" class="tbn sm std" disabled={!words().length || tx.busy} onClick={() => void startReview("filler", run(), words(), pause())} data-remove-filler title="Find words like um and uh in what is said, then choose which ones to cut">
                   Remove filler words
                 </button>
                 <span class="txpause">
-                  <button type="button" class="tbn sm std" disabled={!words().length || tx.busy} onClick={() => void startReview("silence", run(), words(), pause())} data-remove-pauses>
+                  <button type="button" class="tbn sm std" disabled={!words().length || tx.busy} onClick={() => void startReview("silence", run(), words(), pause())} data-remove-pauses title="Find the silences longer than the time beside this, then choose which ones to cut">
                     Remove pauses longer than
                   </button>
-                  <select value={String(pause())} onChange={(e) => setPause(Number(e.currentTarget.value))} aria-label="Pause length" disabled={tx.busy}>
+                  <select value={String(pause())} onChange={(e) => setPause(Number(e.currentTarget.value))} aria-label="Pause length" title="How long a silence must be to count as a pause" disabled={tx.busy}>
                     <For each={PAUSES}>{(p) => <option value={String(p)}>{`${p} s`}</option>}</For>
                   </select>
                 </span>

@@ -1614,11 +1614,11 @@ function Body() {
             )}
           </For>
           <div class="edadd">
-            <button type="button" class="tbn sm" onClick={() => commit(ops.addTrack(committed()!, "video"))}>
+            <button type="button" class="tbn sm" title="Add an empty video track above the others: for a picture, a title or a second camera over the main one" onClick={() => commit(ops.addTrack(committed()!, "video"))}>
               <I n="plus" s="xs" />
               Video track
             </button>
-            <button type="button" class="tbn sm" onClick={() => commit(ops.addTrack(committed()!, "audio"))}>
+            <button type="button" class="tbn sm" title="Add an empty audio track below the others: for music, a voice or a sound effect" onClick={() => commit(ops.addTrack(committed()!, "audio"))}>
               <I n="plus" s="xs" />
               Audio track
             </button>

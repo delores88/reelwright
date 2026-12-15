@@ -1,0 +1,331 @@
+// Headless checks for the smaller getting-around fixes in 0.9.2, driven through the browser preview:
+// - A film with no scenes (made from footage: its player shows a clip) left and opened again: the
+//   player is back on the same clip at the same time, whether the other film has a clip of its own
+//   or not. Before, the player came back at 0 while the Edit timeline came back where it was.
+// - A tooltip shows again on a button that was just clicked, once the pointer moves on it and rests
+//   (Undo, clicked and then rested on, showed nothing until the pointer left and came back).
+// - The films list's toggle says what it is: the word "Films" beside its icon when the list is
+//   hidden, and a tooltip in plain words either way.
+// - Every button in a toolbar or a panel's header has a tooltip, with every panel open.
+//
+// Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
+// then:                                node tests/navsmalls.e2e.mjs
+// Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER as in tests/edit.e2e.mjs; RW_THEME (default: dark).
+import { createRequire } from "node:module";
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const pw = process.env.RW_PLAYWRIGHT ? createRequire(join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
+const URL0 = process.env.RW_PREVIEW_URL ?? "http://localhost:1479/";
+const SHOTS = process.env.RW_SHOTS ?? join(here, "out", "navsmalls");
+const THEME = process.env.RW_THEME ?? "dark";
+mkdirSync(SHOTS, { recursive: true });
+const STATE_ITEM = "reelwright.window.v1";
+
+let failed = 0;
+let passed = 0;
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+async function check(name, fn) {
+  try {
+    const note = await fn();
+    passed++;
+    console.log(`PASS ${THEME}: ${name}${note ? ` — ${note}` : ""}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${THEME}: ${name} — ${e?.stack ?? e}`);
+  }
+}
+
+const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
+
+/** The test clip (12 s) by byte range, as the app's rwmedia protocol answers: the player can seek in it before it has all of it. */
+let clipBytes = null;
+function serveClip(route) {
+  clipBytes ??= readFileSync(join(here, "fixtures", "preview-clip.mp4"));
+  const size = clipBytes.length;
+  const r = /bytes=(\d+)-(\d*)/.exec(route.request().headers()["range"] ?? "");
+  if (!r) return route.fulfill({ status: 200, body: clipBytes, contentType: "video/mp4", headers: { "Accept-Ranges": "bytes" } });
+  const start = Number(r[1]);
+  const end = r[2] ? Math.min(Number(r[2]), size - 1) : size - 1;
+  return route.fulfill({ status: 206, body: clipBytes.subarray(start, end + 1), contentType: "video/mp4", headers: { "Accept-Ranges": "bytes", "Content-Range": `bytes ${start}-${end}/${size}` } });
+}
+
+let warmed = false;
+async function open({ query = "", docks = ["director", "edit"], mode = "auto", width = 1600, height = 1000, nav = true } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height } });
+  await ctx.addInitScript(
+    ([key, state]) => {
+      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(state));
+    },
+    [STATE_ITEM, { theme: THEME, view: "studio", mode, open: { auto: docks, manual: docks }, onboarded: true, nav }],
+  );
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.route("**/preview-clip.mp4", serveClip);
+  await page.goto(URL0 + query);
+  await page.waitForSelector(".vsw", { timeout: 30000 });
+  // The first page after a source change can be reloaded by vite once; let that happen before a check clicks anything.
+  if (!warmed) {
+    warmed = true;
+    await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
+    await page.waitForSelector(".vsw", { timeout: 30000 });
+  }
+  const dark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
+  assert(dark === (THEME === "dark"), `the ${THEME} theme did not apply`);
+  return { page, ctx, errors };
+}
+
+/** The tooltip showing now (its words), or null when none shows. */
+const tipNow = (p) =>
+  p.evaluate(() => {
+    const t = document.querySelector('.tip[role="tooltip"]');
+    return t && !t.hidden ? t.textContent : null;
+  });
+
+/* ------------------------------------------------------------ the player returns to the same time */
+
+/** A new film with no script (as one made from footage), with one video dropped on its Assets panel: it plays in the player. */
+async function clipFilm(p, name, file) {
+  await p.keyboard.press("Control+n");
+  await p.locator('.dlg input[aria-label="Film name"]').fill(name);
+  await p.locator(".dlg button", { hasText: /Make an empty film|Just make the folder/ }).click();
+  await p.waitForFunction((n) => document.querySelector(".wt-film b")?.textContent === n, name, { timeout: 5000 });
+  await p.waitForSelector("[data-asset-bin]", { state: "attached", timeout: 8000 });
+  await p.evaluate((file) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(4096)], file, { type: "video/mp4" }));
+    const bin = document.querySelector("[data-asset-bin]");
+    for (const type of ["dragenter", "dragover", "drop"]) bin.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
+  }, file);
+  await p.waitForFunction((file) => (document.querySelector(".srcov")?.textContent ?? "").includes(file), file, { timeout: 8000 });
+  await p.waitForFunction(() => (document.querySelector(".stage video")?.readyState ?? 0) >= 1, null, { timeout: 8000 });
+  await p.waitForTimeout(700);
+  // Stopped, so the time it is left at holds still.
+  await p.keyboard.press("k");
+}
+/** Open a film by its name through the film switcher (Ctrl+O), and wait until the window shows it. */
+async function toFilm(p, name) {
+  await p.keyboard.press("Control+o");
+  await p.waitForSelector('.fnd[data-finder="films"] input', { timeout: 3000 });
+  await p.keyboard.type(name);
+  await p.waitForTimeout(150);
+  await p.keyboard.press("Enter");
+  await p.waitForFunction((n) => document.querySelector(".wt-film b")?.textContent === n, name, { timeout: 5000 });
+  await p.waitForTimeout(1200);
+}
+/** Put the player at this share of its time strip, by a click on it. */
+async function scrubTo(p, share) {
+  const trk = await p.locator(".pbar .scrub .trk").boundingBox();
+  await p.mouse.click(trk.x + trk.width * share, trk.y + trk.height / 2);
+  await p.waitForTimeout(400);
+}
+/** What the player shows: the film, the clip named on the stage, the clock, and the video's own time. */
+const player = (p) =>
+  p.evaluate(() => {
+    const v = document.querySelector(".stage video");
+    return {
+      film: document.querySelector(".wt-film b")?.textContent ?? null,
+      shows: document.querySelector(".srcov")?.textContent ?? null,
+      clock: document.querySelector(".pbar .tc")?.textContent?.trim() ?? null,
+      video: v ? Math.round(v.currentTime * 10) / 10 : null,
+    };
+  });
+const DOCKS_A = ["director", "edit", "scenes", "assets"];
+
+await check("a film with no scenes, left for a film with scenes and opened again: the player is back on its clip at the same time", async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1&edit=none", docks: DOCKS_A });
+  await clipFilm(p, "Clip film A", "take-a.mp4");
+  await scrubTo(p, 0.6);
+  const left = await player(p);
+  await p.screenshot({ path: join(SHOTS, `place-left-${THEME}.png`) });
+  assert(/take-a\.mp4/.test(left.shows ?? "") && left.video > 5 && left.video < 9, `the player was not moved into its clip first: ${JSON.stringify(left)}`);
+  await toFilm(p, "Shelf Reset Basics");
+  const other = await player(p);
+  await toFilm(p, "Clip film A");
+  await p.waitForFunction(() => (document.querySelector(".stage video")?.readyState ?? 0) >= 1, null, { timeout: 8000 }).catch(() => {});
+  await p.waitForTimeout(800);
+  const back = await player(p);
+  await p.screenshot({ path: join(SHOTS, `place-back-${THEME}.png`) });
+  await c.close();
+  assert(other.film === "Shelf Reset Basics" && !/take-a/.test(other.shows ?? ""), `the other film shows ${JSON.stringify(other)}`);
+  assert(back.shows === left.shows, `left showing "${left.shows}", back showing "${back.shows}"`);
+  assert(back.clock === left.clock, `the clock was left at ${left.clock} and came back at ${back.clock}`);
+  assert(back.video !== null && Math.abs(back.video - left.video) <= 0.1, `the picture was left at ${left.video} s and came back at ${back.video} s`);
+  assert(e.length === 0, e.join(" | "));
+  return `left and back at ${back.clock} (picture ${back.video} s), "${back.shows}"`;
+});
+
+await check("two films with no scenes, each with its own clip: each comes back on its own clip at its own time", async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1&edit=none", docks: DOCKS_A });
+  await clipFilm(p, "Clip film A", "take-a.mp4");
+  await scrubTo(p, 0.6);
+  const leftA = await player(p);
+  await clipFilm(p, "Clip film B", "take-b.mp4");
+  await scrubTo(p, 0.25);
+  const leftB = await player(p);
+  assert(/take-b\.mp4/.test(leftB.shows ?? "") && leftB.video > 2 && leftB.video < 4, `film B's player was not moved into its clip: ${JSON.stringify(leftB)}`);
+  await toFilm(p, "Clip film A");
+  await p.waitForTimeout(600);
+  const backA = await player(p);
+  await p.screenshot({ path: join(SHOTS, `place-two-a-${THEME}.png`) });
+  await toFilm(p, "Clip film B");
+  await p.waitForTimeout(600);
+  const backB = await player(p);
+  await c.close();
+  for (const [name, left, back] of [["A", leftA, backA], ["B", leftB, backB]]) {
+    assert(back.shows === left.shows, `film ${name} was left showing "${left.shows}" and came back showing "${back.shows}"`);
+    assert(back.clock === left.clock, `film ${name}'s clock was left at ${left.clock} and came back at ${back.clock}`);
+    assert(back.video !== null && Math.abs(back.video - left.video) <= 0.1, `film ${name}'s picture was left at ${left.video} s and came back at ${back.video} s`);
+  }
+  assert(e.length === 0, e.join(" | "));
+  return `A back at ${backA.clock} on "${backA.shows}"; B back at ${backB.clock} on "${backB.shows}"`;
+});
+
+/* ------------------------------------------------------------ tooltips */
+
+await check("Undo: resting on it shows its tooltip, and again after it is clicked, once the pointer moves on it and rests", async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour" });
+  await p.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
+  // A change to take back, so Undo is on: a split at the playhead.
+  await p.locator('[data-item="clip-1"]').click();
+  const ruler = await p.locator(".edruler").boundingBox();
+  await p.mouse.click(ruler.x + 40, ruler.y + ruler.height / 2);
+  await p.keyboard.press("s");
+  const undo = p.locator('.edbar button[aria-label^="Undo"]');
+  await p.waitForFunction(() => !document.querySelector('.edbar button[aria-label^="Undo"]')?.disabled, null, { timeout: 5000 });
+  const box = await undo.boundingBox();
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await p.mouse.move(1, 1);
+  await p.mouse.move(x, y);
+  await p.waitForTimeout(800);
+  const first = await tipNow(p);
+  await p.mouse.click(x, y);
+  await p.waitForTimeout(300);
+  const onPress = await tipNow(p);
+  // The pointer never left the button: a small move on it, then a rest.
+  await p.mouse.move(x + 2, y + 1);
+  await p.waitForTimeout(900);
+  const again = await tipNow(p);
+  await p.screenshot({ path: join(SHOTS, `undo-tip-${THEME}.png`) });
+  // Held down and dragged over it, no tooltip opens.
+  await p.mouse.move(1, 1);
+  await p.mouse.move(x - 60, y + 200);
+  await p.mouse.down();
+  await p.mouse.move(x, y, { steps: 4 });
+  await p.waitForTimeout(800);
+  const held = await tipNow(p);
+  await p.mouse.move(x - 60, y + 200);
+  await p.mouse.up();
+  await c.close();
+  assert(/^Undo \(Ctrl\+Z\)/.test(first ?? ""), `resting on Undo shows ${JSON.stringify(first)}`);
+  assert(onPress === null, `the tooltip stayed up through the click: ${JSON.stringify(onPress)}`);
+  assert(/^Undo \(Ctrl\+Z\)/.test(again ?? ""), `after a click, a move on Undo and a rest shows ${JSON.stringify(again)}`);
+  assert(held === null, `a tooltip opened under a held button: ${JSON.stringify(held)}`);
+  assert(e.length === 0, e.join(" | "));
+  return `"${first}", closed by the click, back after a move and a rest`;
+});
+
+await check("the films list's toggle says what it is: the word Films when the list is hidden, a tooltip in plain words either way, Ctrl+B and the View menu the same", async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour" });
+  await p.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
+  const hide = p.locator(".nv2-head button.ib");
+  await p.mouse.move(600, 400);
+  await hide.hover();
+  await p.waitForTimeout(800);
+  const hideTip = await tipNow(p);
+  await hide.click();
+  await p.waitForSelector(".nvrail button", { timeout: 3000 });
+  const show = p.locator(".nvrail button");
+  const word = (await show.textContent())?.trim() ?? "";
+  const shown = await show.evaluate((b) => {
+    const s = b.querySelector("span");
+    // No word in the button at all (before 0.9.2: an icon alone).
+    if (!s) return { inside: false, ratio: 0 };
+    const r = s.getBoundingClientRect();
+    const rail = b.closest(".nvrail").getBoundingClientRect();
+    const rgb = (v) => v.match(/[\d.]+/g).map(Number);
+    const lum = (c) => {
+      const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+    };
+    let bg = null;
+    for (let n = b; n && !bg; n = n.parentElement) {
+      const v = rgb(getComputedStyle(n).backgroundColor);
+      if ((v[3] ?? 1) >= 1) bg = v;
+    }
+    const [hi, lo] = [lum(rgb(getComputedStyle(s).color)), lum(bg ?? [255, 255, 255])].sort((a, z) => z - a);
+    return { inside: !!r && r.width > 0 && r.left >= rail.left - 0.5 && r.right <= rail.right + 0.5 && s.scrollWidth <= s.clientWidth + 1, ratio: Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100 };
+  });
+  await p.mouse.move(600, 400);
+  await show.hover();
+  await p.waitForTimeout(800);
+  const showTip = await tipNow(p);
+  await p.screenshot({ path: join(SHOTS, `films-toggle-${THEME}.png`) });
+  await show.click();
+  await p.waitForSelector(".nv2-head", { timeout: 3000 });
+  await p.locator('.mb .menu button[data-menu="View"]').dispatchEvent("mousedown");
+  await p.waitForSelector(".pop.menu-dd", { timeout: 3000 });
+  const inMenu = await p.locator(".pop.menu-dd").innerText();
+  await p.keyboard.press("Escape");
+  await c.close();
+  assert(word === "Films", `the hidden list's button reads "${word}"`);
+  assert(shown.inside, "the word Films is cut off or outside its rail");
+  assert(shown.ratio >= 4.5, `the word Films is at ${shown.ratio}:1 against what is under it`);
+  assert(/films list/i.test(showTip ?? "") && /Ctrl\+B/.test(showTip ?? "") && /^Show/.test(showTip ?? ""), `its tooltip: ${JSON.stringify(showTip)}`);
+  assert(/films list/i.test(hideTip ?? "") && /Ctrl\+B/.test(hideTip ?? "") && /^Hide/.test(hideTip ?? ""), `the hide button's tooltip: ${JSON.stringify(hideTip)}`);
+  assert(/Films list/.test(inMenu) && !/Projects and chats panel/.test(inMenu), `the View menu names it differently: ${inMenu.replace(/\s+/g, " ").slice(0, 200)}`);
+  assert(e.length === 0, e.join(" | "));
+  return `"${word}" at ${shown.ratio}:1; "${showTip}"; "${hideTip}"`;
+});
+
+/** Visible buttons and pickers with no tooltip, by panel. The menu bar's names (File, Edit…) are menus, read as words. */
+const noTip = (p) =>
+  p.evaluate(() =>
+    [...document.querySelectorAll("button, select, [role=button]")]
+      .filter((b) => b.checkVisibility() && b.getBoundingClientRect().width > 0)
+      .filter((b) => !b.closest(".mb .menu") && !b.closest(".pop"))
+      .filter((b) => !(b.getAttribute("data-tip") ?? "").trim())
+      .map((b) => `${(b.textContent ?? "").trim().slice(0, 30) || b.getAttribute("aria-label") || b.className || b.tagName} (${b.closest("[data-dock]")?.getAttribute("data-dock") ?? b.closest("header, nav, footer, aside, section")?.className?.toString().slice(0, 24) ?? "window"})`),
+  );
+const PANELS = [
+  ["director", "edit", "scenes", "mixer", "look", "assets", "export", "transcript"],
+  ["director", "edit", "notes", "issues", "contents", "scopes", "jobs", "recorder"],
+];
+await check("every button in the edit view's toolbars, panel headers and panels has a tooltip, with every panel open", async () => {
+  const bad = [];
+  let seen = 0;
+  for (const [i, docks] of PANELS.entries()) {
+    const { page: p, ctx: c, errors: e } = await open({ query: "?film=Front%20Desk%20Tour&chats=1", docks, mode: "manual", width: 1707, height: 1066 });
+    await p.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
+    await p.waitForTimeout(1500);
+    const open1 = await p.evaluate(() => [...document.querySelectorAll("[data-dock]")].map((d) => d.getAttribute("data-dock")));
+    seen += await p.evaluate(() => document.querySelectorAll("button, select, [role=button]").length);
+    bad.push(...(await noTip(p)));
+    await p.screenshot({ path: join(SHOTS, `tips-panels-${i + 1}-${THEME}.png`) });
+    // The chat column's other tabs (Notes, Issues), each looked at in turn.
+    for (const t of await p.locator(".director .t").all()) {
+      await t.click();
+      await p.waitForTimeout(300);
+      seen += await p.locator(".director button").count();
+      bad.push(...(await noTip(p)));
+    }
+    await c.close();
+    // The Director is the chat column, not a panel in the rows.
+    // Notes and Issues show only where the film has some: asked for, not required.
+    const missing = docks.filter((d) => !["director", "notes", "issues"].includes(d) && !open1.includes(d));
+    assert(!missing.length, `panels not on screen: ${missing.join(", ")} (on screen: ${open1.join(", ")})`);
+    assert(e.length === 0, e.join(" | "));
+  }
+  assert(seen > 150, `only ${seen} buttons were looked at`);
+  assert(!bad.length, `${bad.length} with no tooltip: ${[...new Set(bad)].join("; ")}`);
+  return `${seen} buttons and pickers with ${[...new Set(PANELS.flat())].join(", ")} open, each with a tooltip`;
+});
+
+await browser.close();
+console.log(`${passed} passed, ${failed} failed (${THEME})`);
+process.exit(failed ? 1 : 0);

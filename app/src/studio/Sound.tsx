@@ -334,7 +334,7 @@ export function MixerBody() {
       <Show when={snd.loaded && !snd.settings.tracks.length}>
         <div class="faint snone">No music, effects, ambience or recordings in this film's mix.</div>
       </Show>
-      <button type="button" class="tbn" data-action="add-music" disabled={!film.path} onClick={() => setPickerOpen("search")}>
+      <button type="button" class="tbn" data-action="add-music" title="Add music, a sound effect, background sound or a recording to this film" disabled={!film.path} onClick={() => setPickerOpen("search")}>
         <I n="plus" s="s" />
         Add sound
       </button>
@@ -423,7 +423,7 @@ export function GateMix() {
     <div class="sgate" data-heard={heard()}>
       <div class="sgrow">
         <PlayMix />
-        <button type="button" class="tbn" data-action="add-music" disabled={busyFilm()} onClick={() => setPickerOpen("search")}>
+        <button type="button" class="tbn" data-action="add-music" title="Add music, a sound effect, background sound or a recording to this film" disabled={busyFilm()} onClick={() => setPickerOpen("search")}>
           <I n="plus" s="s" />
           Add sound
         </button>
