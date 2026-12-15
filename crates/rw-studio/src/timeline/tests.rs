@@ -2396,6 +2396,55 @@ fn a_changed_lut_file_makes_a_new_preview() {
     assert_ne!(name(&t), with_lut, "the LUT changed and the preview kept its name");
 }
 
+/// 0.9.2: each clip wears its own LUT and no other's. Two camera clips with different LUTs and a
+/// graphic between them with none: each camera clip's chain names its own LUT once, and the
+/// graphic's chain is the same, character for character, as in the edit where no clip has a LUT.
+#[test]
+fn each_clip_has_its_own_lut_and_a_clip_without_one_has_none() {
+    use crate::effects::Ready;
+    let scratch = tempfile::tempdir().unwrap();
+    let film = Path::new("C:/films/demo");
+    let fonts = Fonts { regular: None, semibold: None, bold: None };
+    let rate = Rate::of(30.0);
+    let mut plain = Timeline { fps: 30.0, ..Timeline::default() };
+    plain.tracks[0].items = vec![Item::Clip(clip("cam-a", "assets/A.mov", 0, 30, 0, rate)), Item::Clip(clip("graphic", "assets/C.mov", 0, 30, 30, rate)), Item::Clip(clip("cam-b", "assets/B.mov", 0, 30, 60, rate))];
+    validate(&plain).unwrap();
+    let mut graded = plain.clone();
+    for (i, lut) in [(0, "assets/luts/camera-a.cube"), (2, "assets/luts/camera-b.cube")] {
+        if let Item::Clip(c) = &mut graded.tracks[0].items[i] {
+            c.effects.insert("color".into(), json!({ "lut": lut }));
+        }
+    }
+    // What prepare finds: each clip's own LUT file, by the clip's id.
+    let ready = HashMap::from([
+        ("cam-a".to_owned(), Ready { look_lut: Some(film.join("assets/luts/camera-a.cube")), ..Default::default() }),
+        ("cam-b".to_owned(), Ready { look_lut: Some(film.join("assets/luts/camera-b.cube")), ..Default::default() }),
+    ]);
+    for quality in [Quality::Final, Quality::Preview] {
+        let all = (0, i64::MAX);
+        let with = render::video_ready(film, &graded, quality, Format::H264, &media(), &fonts, scratch.path(), &ready, all).unwrap();
+        let without = render::video(film, &plain, quality, Format::H264, &media(), &fonts, scratch.path(), all).unwrap();
+        assert_eq!(with.inputs, without.inputs, "a LUT changed what is read");
+        // A clip's chain: the lines that start at its input.
+        let chain = |g: &render::Graph, source: &str| {
+            let path = source_path(film, source).to_string_lossy().into_owned();
+            let k = g.inputs.iter().position(|i| i.last() == Some(&path)).unwrap_or_else(|| panic!("{source} is read"));
+            let lines: Vec<&str> = g.filter.lines().filter(|l| l.starts_with(&format!("[{k}:v]"))).collect();
+            assert!(!lines.is_empty(), "{source} has no chain in
+{}", g.filter);
+            lines.join("
+")
+        };
+        let (a, b, graphic) = (chain(&with, "assets/A.mov"), chain(&with, "assets/B.mov"), chain(&with, "assets/C.mov"));
+        assert!(a.matches("lut3d=").count() == 1 && a.contains("camera-a.cube") && !a.contains("camera-b.cube"), "{quality:?} camera A: {a}");
+        assert!(b.matches("lut3d=").count() == 1 && b.contains("camera-b.cube") && !b.contains("camera-a.cube"), "{quality:?} camera B: {b}");
+        assert!(!graphic.contains("lut3d") && !graphic.contains(".cube"), "{quality:?} the graphic: {graphic}");
+        assert_eq!(graphic, chain(&without, "assets/C.mov"), "{quality:?}: another clip's LUT changed the graphic's chain");
+        assert_eq!(with.filter.matches("lut3d=").count(), 2, "{}", with.filter);
+        assert!(!without.filter.contains("lut3d"), "{}", without.filter);
+    }
+}
+
 /// A window that starts inside a clip and a title shows the frames they show whole: the clip
 /// seeks further in and keeps its times from its in point; the title skips its first frames and
 /// its slide keeps its times.

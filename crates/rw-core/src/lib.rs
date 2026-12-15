@@ -10,6 +10,7 @@ pub mod creative_artifacts;
 pub mod design;
 pub mod scenes;
 pub mod timeline;
+pub mod cut;
 pub mod production;
 pub mod draft;
 pub mod presets;
