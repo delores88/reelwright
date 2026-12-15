@@ -129,9 +129,9 @@ function ProjectsDock() {
       classList={{ on: is(p.s) }}
       onClick={() => setLib("scope", p.s)}
       onContextMenu={(e) => {
-        const films = visible(p.s);
         if (p.s.kind !== "project") return;
-        contextMenu(e, () => [{ label: films.length ? `Review all films (${films.length})` : "Review all films", icon: "play", disabled: !films.length, hint: films.length ? undefined : "no films yet", run: () => startReview(films) }]);
+        // Other project items (Rename, Delete…) go in this list beside the review item.
+        contextMenu(e, () => [...projectReviewItems(p.s)]);
       }}
       onDragOver={(e) => {
         if (dropTo(p.s) === undefined || !e.dataTransfer?.types.includes("application/x-rw-films")) return;
@@ -210,6 +210,12 @@ function ProjectsDock() {
       </div>
     </Show>
   );
+}
+
+/** A project's right-click items for Review (kept apart so other project items sit beside them). */
+function projectReviewItems(s: Scope) {
+  const films = visible(s);
+  return [{ label: films.length ? `Review all films (${films.length})` : "Review all films", icon: "play", disabled: !films.length, hint: films.length ? undefined : "no films yet", run: () => startReview(films) }];
 }
 
 function Head() {
