@@ -347,6 +347,20 @@ fn update_meta_at(dir: &Path, keep_times: bool, change: impl FnOnce(&mut Map<Str
     lock.try_lock().map_err(|_| busy())?;
     let path = dir.join("film.json");
     let file_was = modified(&path).filter(|_| keep_times);
+    // A film.json made just now must not be the film's newest file either: the Library's "last edited" counts
+    // the times of the film's files, not its folder's (studio-library scan.rs). It takes the newest time of the
+    // film's other files beside it, else the time the folder was made.
+    let made_at = || {
+        let newest = fs::read_dir(dir).ok().and_then(|entries| {
+            entries
+                .flatten()
+                .filter(|e| e.file_name().to_str().is_some_and(|n| !n.starts_with('.') && n != "film.json"))
+                .filter_map(|e| e.metadata().ok().filter(fs::Metadata::is_file).and_then(|m| m.modified().ok()))
+                .max()
+        });
+        newest.or_else(|| fs::metadata(dir).and_then(|m| m.created()).ok())
+    };
+    let new_file_at = if keep_times && file_was.is_none() { made_at() } else { None };
     let mut meta = match fs::read(&path) {
         Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => json!({}),
         Ok(bytes) => serde_json::from_slice::<Value>(strip_bom(&bytes)).map_err(|_| unreadable())?,
@@ -364,8 +378,8 @@ fn update_meta_at(dir: &Path, keep_times: bool, change: impl FnOnce(&mut Map<Str
     let body = serde_json::to_vec_pretty(&meta).unwrap_or_default();
     tmp.write_all(&body).and_then(|_| tmp.write_all(b"\n")).and_then(|_| tmp.as_file().sync_all()).map_err(|e| StudioError::io("Saving the film's settings", &e))?;
     tmp.persist(&path).map_err(|e| StudioError::io("Saving the film's settings", &e.error))?;
-    // The times as they were (film.json made just now takes the folder's): best effort, the write stands either way.
-    if let Some(time) = file_was.or(folder_was) {
+    // The times as they were (film.json made just now: see new_file_at): best effort, the write stands either way.
+    if let Some(time) = file_was.or(new_file_at).or(folder_was) {
         let _ = set_modified(&path, time);
     }
     if let Some(time) = folder_was {
