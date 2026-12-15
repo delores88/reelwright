@@ -11,7 +11,8 @@ import { s4 } from "../engine/slice4";
 import { ago, colorOf, gb, lib, projectOf, refreshOnFocus, scan, search, select, selectedFilms, setLib, statusOf, visible, type Scope, type SortKey } from "../state/library";
 import { isCollapsed, isOpen, paneSize, setDock, setPane, setUi, toggleCollapsed, ui } from "../state/ui";
 import { mmss } from "../state/film";
-import { addExistingFolder, archiveFilms, duplicateFilms, moveFilms, newFilm, openFromLibrary, openSettings, playFilm, recycleFilms, renameFilm, revealFilm, shortRoot, tell } from "../shell/actions";
+import { addExistingFolder, archiveFilms, duplicateFilms, moveFilms, newFilm, openFromLibrary, openSettings, recycleFilms, relIn, renameFilm, revealFile, revealFilm, shortRoot, tell } from "../shell/actions";
+import { playFileOf } from "../studio/Preview";
 import { contextMenu, menuAt, type MenuItem } from "../shell/overlay";
 import Gutter, { type Side } from "../shell/Gutter";
 import { SideDirector, sideSplit } from "../studio/Studio";
@@ -436,21 +437,36 @@ function Details() {
     await openFromLibrary();
   };
   const d = () => lib.details;
-  const Cut = (p: { name: string; meta: string; cur?: boolean; off?: boolean }) => (
-    <div class="dr" classList={{ cur: p.cur, off: p.off }}>
-      <button
-        type="button"
-        class="pl"
-        title="Open the film and play it"
-        onClick={async () => {
-          await openFromLibrary();
-          playFilm();
-        }}
-      >
-        <I n="play" s="xs" />
-      </button>
-      <span class="ell">{p.cur ? <b>{p.name}</b> : p.name}</span>
-      <span class="m">{p.meta}</span>
+  /**
+   * The film's exports: every finished file in its out and exports folders (what Export video, a make
+   * and the chat saved there) and its subtitle files, newest first. One list, one word.
+   */
+  const exportsOf = () => {
+    const x = d();
+    if (!x) return [];
+    return [...x.cuts, ...x.exports]
+      .map((m) => {
+        const file = m.path.split(/[\\/]/).pop() ?? m.name;
+        const video = /\.(mp4|mov|mkv)$/i.test(file);
+        // Subtitles keep their plain name; a video shows its real file name, the one to look for in the folder.
+        return { m, video, rel: relIn(x.path, m.path), label: video ? file : m.name };
+      })
+      .sort((a, b) => b.m.modified_ms - a.m.modified_ms);
+  };
+  const Export = (p: { e: ReturnType<typeof exportsOf>[number]; film: string; cur: boolean }) => (
+    <div class="dr" classList={{ cur: p.cur }} data-export={p.e.rel ?? p.e.m.path}>
+      <Show when={p.e.video && p.e.rel} fallback={<I n="file" s="xs" />}>
+        <button type="button" class="pl" data-export-play title={`Play ${p.e.m.path}`} onClick={() => void playFileOf(p.film, p.e.rel!, p.e.label)}>
+          <I n="play" s="xs" />
+        </button>
+      </Show>
+      <span class="ell" title={p.e.m.path}>{p.cur ? <b>{p.e.label}</b> : p.e.label}</span>
+      <span class="m">{gb(p.e.m.bytes)}</span>
+      <Show when={p.e.rel}>
+        <button type="button" class="pl fd" data-export-show title={`Show ${p.e.m.path} in its folder`} onClick={() => void revealFile(p.film, p.e.rel!)}>
+          <I n="folder" s="xs" />
+        </button>
+      </Show>
     </div>
   );
   const sizes = () => {
@@ -483,7 +499,7 @@ function Details() {
           <IB n="float" title="Float (next round)" onClick={() => tell("Not built yet: floating panels", "stub")} />
           <IB n="x" title="Close Details (Ctrl+Alt+T)" onClick={() => setDock("details", false)} disabled={ui.locked} />
         </div>
-        <Switch fallback={<div class="dp"><div class="dempty">Select a film to see its cuts, exports, recordings and size on disk.</div></div>}>
+        <Switch fallback={<div class="dp"><div class="dempty">Select a film to see its exports, recordings, chats and size on disk.</div></div>}>
           <Match when={one()}>
             {(f) => (
               <div class="dp">
@@ -534,13 +550,11 @@ function Details() {
                     )}
                   </For>
                 </Show>
-                <div class="sec">Cuts</div>
-                <For each={d()?.cuts ?? []} fallback={<div class="dr off"><span class="faint">No cuts yet</span></div>}>
-                  {(c, i) => <Cut name={c.name === "film" ? "Draft" : c.name} meta={ago(c.modified_ms)} cur={i() === 0} />}
-                </For>
-                <div class="sec">Exports</div>
-                <For each={d()?.exports ?? []} fallback={<div class="dr off"><span class="faint">No exports yet</span></div>}>
-                  {(c) => <Cut name={c.name} meta={gb(c.bytes)} />}
+                <div class="sec" data-exports>
+                  Exports<span>{exportsOf().length || ""}</span>
+                </div>
+                <For each={exportsOf()} fallback={<div class="dr off"><span class="faint">No exports yet. Export video in the Edit panel saves one here.</span></div>}>
+                  {(e, i) => <Export e={e} film={f().path} cur={i() === 0 && e.video} />}
                 </For>
                 <div class="sec">
                   Size on disk<span>{gb(d()?.size.total ?? 0)}</span>

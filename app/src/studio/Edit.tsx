@@ -27,6 +27,7 @@ import {
   heldPastPreview,
   importEdit,
   knowLength,
+  madeNow,
   ph,
   playerOnEdit,
   previewStale,
@@ -47,7 +48,8 @@ import * as ops from "../state/editops";
 import { dur, endOf, EPS, tc } from "../state/editops";
 import { closeOverlay, contextMenu, menuAt, openOverlay, type MenuItem } from "../shell/overlay";
 import { chord } from "../shell/commands";
-import { revealFilm, tell } from "../shell/actions";
+import { revealFile, revealFilm, tell, wholePath } from "../shell/actions";
+import { playFileOf } from "./Preview";
 import { I } from "../ui/icons";
 import { DockFrame } from "./Docks";
 import { ItemPin, KeptNote } from "./Pin";
@@ -1655,7 +1657,23 @@ export function EditDock() {
                 <span>{ed.rendering === "preview" ? "Rendering a preview of the edit" : "Rendering the edit"} · {Math.round(ed.pct)}%</span>
               </Show>
               <Show when={!ed.rendering && ed.note}>
-                <span class="grow">{ed.note}</span>
+                <span class="grow" title={madeNow() ? wholePath(madeNow()!.film, madeNow()!.rel) : undefined}>{ed.note}</span>
+                <Show when={madeNow()} keyed>
+                  {(m) => (
+                    <>
+                      <Show when={m.video}>
+                        <button type="button" class="edact" data-made="play" title={`Play ${wholePath(m.film, m.rel)}`} onClick={() => void playFileOf(m.film, m.rel)}>
+                          <I n="play" s="xs" />
+                          Play
+                        </button>
+                      </Show>
+                      <button type="button" class="edact" data-made="show" title={`Show ${wholePath(m.film, m.rel)} in its folder`} onClick={() => void revealFile(m.film, m.rel)}>
+                        <I n="folder" s="xs" />
+                        Show in folder
+                      </button>
+                    </>
+                  )}
+                </Show>
                 <button type="button" class="edx" title="Dismiss" onClick={() => say(null)}>
                   <I n="x" s="xs" />
                 </button>

@@ -739,6 +739,8 @@ export const studio = {
   newFilm: (project: string | null, name: string, brief: string | null = null) => call<LibFilm>("library_new_film", { project, name, brief }),
   newProject: (name: string, color: string | null) => call<LibProject>("library_new_project", { name, color }),
   reveal: (path: string) => call<void>("library_reveal", { path }),
+  /** Show one of a film's own files selected in Explorer: `relative` is from the film's folder ("out/timeline-1.mp4"). */
+  revealFile: (path: string, relative: string) => call<void>("harness_reveal", { path, relative }),
   /** The Windows folder picker, then the chosen film copied into the Library. Null when cancelled. */
   addFolder: (project: string | null) => call<Added | null>("library_add_folder", { project }),
   posters: (paths: string[]) => call<[string, MediaRef | null][]>("library_posters", { paths }),

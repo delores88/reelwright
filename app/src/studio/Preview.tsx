@@ -7,6 +7,8 @@ import { Modal } from "../shell/dialogs";
 
 interface Shown {
   title: string;
+  /** Beside the title: where the file is, whole. */
+  sub?: string;
   kind: string;
   url?: string;
   text?: string;
@@ -52,13 +54,29 @@ export async function previewFile(path: string, title?: string, kind?: string) {
   }
 }
 
+/**
+ * Play one video file of a film here, in the preview window: the file itself (an export), whatever
+ * the player shows and whichever film is open. The player stops first, so two sounds never play at once.
+ */
+export async function playFileOf(filmPath: string, rel: string, title?: string) {
+  const name = title || rel.split(/[\\/]/).pop() || rel;
+  const sub = [filmPath.replace(/[\\/]+$/, ""), ...rel.split(/[\\/]+/).filter(Boolean)].join("\\");
+  try {
+    const url = mediaUrl(await studio.harnessMedia(filmPath, rel));
+    (await import("./player-state")).stop();
+    setShown({ title: name, sub, kind: "video", url });
+  } catch {
+    setShown({ title: name, sub, kind: "text", text: "This file can't be played here. Use Show in folder to open it in another player." });
+  }
+}
+
 export function PreviewHost() {
   return (
     <Show when={shown()} keyed>
       {(p) => (
-        <Modal title={p.title} width={880} onClose={() => setShown(null)} foot={<span class="grow" />}>
+        <Modal title={p.title} sub={p.sub} width={880} onClose={() => setShown(null)} foot={<span class="grow" />}>
           <Show when={p.kind === "video"}>
-            <video src={p.url} controls autoplay style={{ width: "100%", "max-height": "70vh", background: "#000" }} />
+            <video src={p.url} data-preview-video={p.sub ?? p.title} controls autoplay style={{ width: "100%", "max-height": "70vh", background: "#000" }} />
           </Show>
           <Show when={p.kind === "image"}>
             <img src={p.url} alt={p.title} style={{ width: "100%", "max-height": "70vh", "object-fit": "contain" }} />
