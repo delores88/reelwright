@@ -80,11 +80,17 @@ await check(`Export video and the player's readout say the edit's own frame rate
     await p.waitForFunction((f) => (document.querySelector(".ro button")?.textContent ?? "").trim().endsWith(`· ${f}`), fps, { timeout: 4000 }).catch(() => {});
     const readout = squash(await p.locator(".ro button").first().textContent());
     const readoutTip = await tipOf(p.locator(".ro button").first());
+    // A click on the readout says the same, with a way to Export video (as its other entries explain themselves).
+    await p.locator(".ro button").first().click();
+    await p.waitForSelector(".ml .pr", { timeout: 2000 });
+    const more = squash(await p.locator(".ml").first().textContent());
+    await p.keyboard.press("Escape");
+    await p.waitForFunction(() => !document.querySelector(".ml"), null, { timeout: 2000 }).catch(() => {});
     await p.keyboard.press("Control+e");
     await p.waitForSelector(".dlg [data-export-form]", { timeout: 3000 });
     const what = squash(await p.textContent(".dlg [data-export-what]"));
     const rate = (await p.locator(".dlg [data-export-rate]").count()) ? squash(await p.textContent(".dlg [data-export-rate]")) : "";
-    return { fps, readout, readoutTip, what, rate };
+    return { fps, readout, readoutTip, more, what, rate };
   };
   const at30 = await read();
   await p.screenshot({ path: join(SHOTS, `export-rate-${THEME}.png`) });
@@ -106,6 +112,7 @@ await check(`Export video and the player's readout say the edit's own frame rate
     assert(got.readout === `1920×1080 · ${want}`, `the readout beside an edit at ${want}: "${got.readout}" (the sheet: "${got.what}")`);
     assert(/first clip/.test(got.rate) && /footage/.test(got.rate), `the sheet doesn't say where the frame rate comes from: "${got.rate}"`);
     assert(/Export video/.test(got.readoutTip) && got.readoutTip.length > 20, `the readout's tooltip: "${got.readoutTip}"`);
+    assert(new RegExp(`The edit: 1920×1080 at ${want} frames a second`).test(got.more) && /Open Export video/.test(got.more), `a click on the readout at ${want}: "${got.more}"`);
   }
   assert(e.length === 0, e.join(" | "));
   return `at 30: readout "${at30.readout}", sheet "${at30.what.slice(0, 90)}…"; at 60: readout "${at60.readout}"`;
