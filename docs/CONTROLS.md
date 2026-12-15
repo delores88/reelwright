@@ -74,6 +74,10 @@ The Mixer's Voice button sets the Mixer's values above at once (`SETTINGS.md`, "
 |---|---|---|---|
 | Speed | `app/src/studio/Edit.tsx` "Speed" | `edit/timeline.json` `item.speed` | `item.speed` |
 | Volume | `app/src/studio/Edit.tsx` "Volume" | `edit/timeline.json` `item.volume_db` | `item.volume_db` |
+| Place (a video clip: Full frame, or a box in a corner) | `app/src/studio/Edit.tsx` "Place" | `edit/timeline.json` `item.x`, `item.y`, `item.w`, `item.h` (all four left out: the clip fills the frame) | `item.x` |
+| Place, the box's distance from the top (set with Place and Size) | `app/src/state/byhand.ts` "Place (from the top)" | `edit/timeline.json` `item.y` | `item.y` |
+| Size (a video clip in a box: its share of the frame's width) | `app/src/studio/Edit.tsx` "Size" | `edit/timeline.json` `item.w`, `item.h`, and `item.x`, `item.y` so the box stays in its corner | `item.w` |
+| Size, the box's height (set with Size; the box keeps its shape) | `app/src/state/byhand.ts` "Size (height)" | `edit/timeline.json` `item.h` | `item.h` |
 | Mute or Unmute | `app/src/studio/Edit.tsx` "Unmute" | `edit/timeline.json` `item.muted` | `item.muted` |
 | Mute this clip (the item menu) | `app/src/studio/Edit.tsx` "Mute this clip" | `edit/timeline.json` `item.muted` | `item.muted` |
 | Use the original (a file the chat made from an original) | `app/src/studio/Edit.tsx` "Use the original" | `edit/timeline.json` `item.source` | `item.source` |
@@ -98,6 +102,7 @@ The chat re-cuts the edit freely; these aren't listed in `set_by_hand`, and Edit
 | A track's mute, lock and name | `app/src/studio/Edit.tsx` "Lock" | `edit/timeline.json` a track's `muted`, `locked`, `name` | Edit > Undo |
 | Link and unlink picture and sound | `app/src/studio/Edit.tsx` "Link picture and sound" | `edit/timeline.json` an item's `link` | Edit > Undo |
 | Cut words in the Transcript | `app/src/studio/Transcript.tsx` | `edit/timeline.json` the items | Edit > Undo |
+| Make a Short from this: the shape, the one crop frame and the part of the film (the Library; `SHORTS.md`) | `app/src/shell/ShortDialog.tsx` | `edit/timeline.json` of the Short, a film of its own: `width`, `height`, each video clip's `crop`, and the clips' `in`, `out` and `at` | Undo in the Short brings back the whole copy |
 
 ## The film
 

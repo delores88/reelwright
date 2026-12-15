@@ -2662,7 +2662,7 @@ fn render_windows_cut_clips_and_titles_on_their_own_frames() {
     assert_eq!(g.inputs.len(), 1, "{:?}", g.inputs);
 }
 
-/// A clip's crop window (0.9.2, `rw timeline short`): its part of the source picture, cut out
+/// A clip's crop window (0.9.2, Make a Short): its part of the source picture, cut out
 /// before the scale so it fills a portrait frame; a window outside the picture is none.
 #[test]
 fn a_crop_window_is_cut_before_the_scale() {
