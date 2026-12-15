@@ -214,25 +214,23 @@ if (typeof window !== "undefined") window.addEventListener("resize", () => setWi
 export { winWidth };
 /** The Director's least and greatest widths. */
 export const DIRECTOR = { min: 320, max: 760 };
-/** The Director's share of the window's width until it is dragged, and the most a width saved before 0.9.2 takes of a window. */
+/** The Director's share of the window's width until it is dragged. */
 const DIRECTOR_SHARE = 0.26;
-const DIRECTOR_LEGACY_SHARE = 0.4;
 /**
  * The Director's width in a window `win` px wide (0.9.2; a newcomer on 1280x800: the chat took half the
  * window and the player was a thumbnail). Never dragged (`saved` is the workspace's default, `def`, and
  * there is no `at`): about a quarter of the window, from 320 px up to the default, so the player and the
  * timeline get the room on a small window. Dragged on a window `at` px wide: the saved width on that
  * window and on wider ones; on a narrower one the same share of the window, never under what it would
- * have by default. A width saved before 0.9.2 has no window of its own: it is kept wherever it is at
- * most 40% of the window. The saved width itself is never changed here.
+ * have by default. A width saved before 0.9.2 has no window of its own: it is the user's, and is
+ * shown as saved on every window, as 0.9.1 showed it (never narrower). The saved width itself is never changed here.
  */
 export function directorFor(win: number, saved: number, def: number, at?: number) {
   const auto = Math.round(Math.max(DIRECTOR.min, Math.min(def, win * DIRECTOR_SHARE)));
   if (at == null && saved === def) return auto;
   const w = Math.max(DIRECTOR.min, Math.min(DIRECTOR.max, saved));
-  if (at != null && win >= at - 0.5) return w;
-  const share = at != null ? (w * win) / at : win * DIRECTOR_LEGACY_SHARE;
-  return Math.max(Math.min(w, auto), Math.min(w, Math.round(share)));
+  if (at == null || win >= at - 0.5) return w;
+  return Math.max(Math.min(w, auto), Math.min(w, Math.round((w * win) / at)));
 }
 /** Keeps the Director's width as dragged on this window; null puts its default back (it follows the window again). */
 export function setDirector(view: View, px: number | null) {

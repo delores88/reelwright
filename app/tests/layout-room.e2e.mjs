@@ -6,14 +6,17 @@
 //   player and the timeline get the room; it is still dragged 1:1 and the dragged width is kept;
 // - a width the user dragged is theirs: exactly as saved on the window it was dragged on and on wider ones;
 //   on a narrower window it keeps its share of the window, and it is back to the pixel when the window is
-//   wide again (what is saved is never changed); a width saved before 0.9.2 is kept wherever it is at most
-//   40% of the window;
+//   wide again (what is saved is never changed); a width saved before 0.9.2 is shown as saved on every
+//   window, as 0.9.1 showed it: an update never makes the user's own panel narrower;
 // - at 1920x1080 the Edit timeline with Scenes, Look, Assets and Transcript under it: every panel of the row
 //   is whole inside the row (none runs off its edge), and there is no "more panels" button;
 // - at 1280x800 the same row can't hold them all: a button at the edge says which panels are beyond it, has
 //   a tooltip, brings them into view when clicked, and one appears at the other edge to come back;
-// - the Edit timeline shows its audio tracks without scrolling: all of them at 1920x1080 beside the row, the
-//   first one at 1280x800, while the picture keeps 30% of the window's height;
+// - the picture is not traded away for the timeline: with the timeline and the row under it at 1920x1080,
+//   and with the timeline alone at 1280x800, it keeps 40% of the window's height, as in 0.9.0 and 0.9.1.
+//   NOT done here: every audio track in view by default. The timeline's tracks need about 355 px; beside an
+//   open row that leaves the picture under a third of any window shorter than about 1060 px, so it needs a
+//   design choice (what gives way), not a height rule;
 // - heights and widths the user dragged are shown exactly as saved on the window they were dragged on.
 // The player and the timeline showing the same time is fix/092-one-playhead-clip's (tests/oneplayhead.e2e.mjs).
 // Panels are found by what 0.9.1 already had (.director, .dockrow, data-dock, data-bar, data-track), so the
@@ -227,12 +230,11 @@ for (const theme of THEMES) {
     const old = { ...NEWCOMER, directorWidth: { studio: 605, library: 366, machines: 440, socials: 440 } };
     const big = await open(theme, old, BIG);
     const small = await open(theme, old, SMALL);
-    await check(`${theme}: a Director width saved before 0.9.2 (605 px) is kept at 1920 and takes at most 40% of a 1280 px window`, async () => {
+    await check(`${theme}: a Director width saved before 0.9.2 (605 px) is shown as saved at 1920 and at 1280 (the update doesn't narrow it)`, async () => {
       const a = await M(big.page);
       const b = await M(small.page);
       assert(near(a.director.w, 605), `at 1920 it is ${r0(a.director.w)} px, not 605`);
-      assert(b.director.w <= 0.4 * b.win.w + TOL, `at 1280 it is ${r0(b.director.w)} px (${pct(b.director.w, b.win.w)})`);
-      assert(b.col.w >= 480, `at 1280 the player column is ${r0(b.col.w)} px`);
+      assert(near(b.director.w, 605), `at 1280 it is ${r0(b.director.w)} px, not the 605 that was saved`);
       assert(b.saved.directorWidth?.studio === 605, `the saved width became ${b.saved.directorWidth?.studio}`);
       return `1920: ${r0(a.director.w)}; 1280: ${r0(b.director.w)} (${pct(b.director.w, b.win.w)}), player column ${r0(b.col.w)}`;
     });
@@ -252,13 +254,10 @@ for (const theme of THEMES) {
       assert(!(await cues(page)).length, "a 'more panels' button shows though every panel is in view");
       return m.docks.map((d) => `${d.id} ${r0(d.w)}`).join(", ");
     });
-    await check(`${theme} 1920x1080: the Edit timeline shows all its tracks, audio too, and the picture keeps 30% of the window`, async () => {
+    await check(`${theme} 1920x1080: with the timeline and the row under it, the picture keeps 40% of the window's height`, async () => {
       const m = await M(page);
-      assert(m.tracks.length >= 3, `${m.tracks.length} tracks in the timeline`);
-      const cut = m.tracks.filter((t) => t.seen < t.h - TOL).map((t) => `${t.id} (${r0(t.seen)} of ${r0(t.h)} px)`);
-      assert(!cut.length, `out of sight: ${cut.join(", ")}; band ${r0(m.band.h)} px`);
-      assert(m.picture.h >= 0.3 * m.win.h - TOL, `the picture is ${r0(m.picture.h)} px (${pct(m.picture.h, m.win.h)})`);
-      return `${m.tracks.map((t) => t.id).join(", ")} in a ${r0(m.band.h)} px band; picture ${r0(m.picture.h)} px (${pct(m.picture.h, m.win.h)})`;
+      assert(m.picture.h >= 0.4 * m.win.h - TOL, `the picture is ${r0(m.picture.h)} px (${pct(m.picture.h, m.win.h)}); band ${r0(m.band.h)}, row ${r0(m.row.h)}`);
+      return `picture ${r0(m.picture.h)} px (${pct(m.picture.h, m.win.h)}), band ${r0(m.band.h)}, row ${r0(m.row.h)}; tracks in view: ${m.tracks.map((t) => `${t.id} ${r0(t.seen)}/${r0(t.h)}`).join(", ")}`;
     });
     await context.close();
   }
@@ -303,14 +302,11 @@ for (const theme of THEMES) {
   }
   {
     const { page, context } = await open(theme, TIMELINE, SMALL);
-    await check(`${theme} 1280x800: the Edit timeline under the player shows its first audio track, and the picture keeps 30% of the window`, async () => {
+    await check(`${theme} 1280x800: with the timeline alone under it, the picture keeps 40% of the window's height`, async () => {
       const m = await M(page);
-      const audio = m.tracks.find((t) => /^a/i.test(t.id));
-      assert(audio, `no audio track among ${m.tracks.map((t) => t.id).join(", ")}`);
-      assert(audio.seen >= audio.h - TOL, `${audio.id} shows ${r0(audio.seen)} of ${r0(audio.h)} px; band ${r0(m.band.h)} px`);
-      assert(m.picture.h >= 0.3 * m.win.h - TOL, `the picture is ${r0(m.picture.h)} px (${pct(m.picture.h, m.win.h)})`);
+      assert(m.picture.h >= 0.4 * m.win.h - TOL, `the picture is ${r0(m.picture.h)} px (${pct(m.picture.h, m.win.h)}); band ${r0(m.band.h)}`);
       await page.screenshot({ path: join(SHOTS, `${theme}-1280x800-timeline.png`) });
-      return `band ${r0(m.band.h)} px, picture ${r0(m.picture.h)} px (${pct(m.picture.h, m.win.h)})`;
+      return `picture ${r0(m.picture.h)} px (${pct(m.picture.h, m.win.h)}), band ${r0(m.band.h)}; tracks in view: ${m.tracks.map((t) => `${t.id} ${r0(t.seen)}/${r0(t.h)}`).join(", ")}`;
     });
     await context.close();
   }
