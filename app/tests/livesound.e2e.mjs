@@ -421,6 +421,7 @@ const FINISH_LAYOUT = { theme: THEME, view: "studio", mode: "manual", onboarded:
 await check("in Finish, a boost, a fade and a loudness target on the chat's clip are heard at once; 0.9.1 said a boost was heard once saved", async () => {
   const p = await open({ layout: FINISH_LAYOUT, query: "?clip=1&chats=1", ready: "[data-session-mixer] [data-pro-sound]" });
   await p.waitForFunction(() => document.querySelector("video")?.readyState >= 2, null, { timeout: 10000 });
+  await fileOnly(p);
   const vol = p.locator('[data-session-mixer] input[aria-label="Volume"]');
   await vol.focus();
   for (let i = 0; i < 12; i++) await p.keyboard.press("ArrowRight");
@@ -462,6 +463,7 @@ await check("from a chat's clip to the edit's preview: the clip's own live sound
   const layout = { ...EDIT_LAYOUT, open: { auto: ["director", "edit"], manual: ["edit", "mixer"] } };
   const p = await open({ layout, query: "?clip=1&chats=1", ready: '[data-item="clip-1"]' });
   await p.waitForFunction(() => document.querySelector("video")?.readyState >= 2, null, { timeout: 10000 });
+  await fileOnly(p);
   assert(await peek(p), NO_LIVE);
   const vol = p.locator('[data-session-mixer] input[aria-label="Volume"]');
   await vol.focus();
@@ -490,6 +492,16 @@ console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
 
 /* ------------------------------------------------------------ helpers used above */
+
+/**
+ * 0.9.2 (fix/092-edit-target): the sample film has an edit, which is what its export is made from, so with
+ * one of its files in the player the Audio mixer waits on the edit's clip until the user picks. Finish's own
+ * clip, which these checks are about, is the second choice: "Change only this file".
+ */
+async function fileOnly(p) {
+  await p.locator("[data-file-only]").first().click({ timeout: 30000 });
+  await p.waitForSelector('[data-edit-away="file"]', { timeout: 10000 });
+}
 
 function p_wait(p, fn) {
   return p.waitForFunction(fn, null, { timeout: 10000 });
