@@ -602,6 +602,7 @@ export function installPreview() {
     ...ffp.hooks,
     /** film.json's own values and the chat's writes to them (preview/film02.ts). */
     ...f02.hooks,
+    ...rvl.hooks,
     /** Another editor changes a line of the script on disk; the review on screen still shows the old one. */
     editScriptElsewhere: async (text: string, path = lastReviewed) => {
       const r = await reviewOf(path);

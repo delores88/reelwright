@@ -24,6 +24,7 @@
 .rvp{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--sp-2)}
 .rvs{flex:1;min-height:0;position:relative;background:var(--stage);border-radius:var(--r-card);overflow:hidden}
 .rvs video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;background:var(--stage)}
+.rvs video.none{visibility:hidden}
 .rvs .rvsrc{position:absolute;left:var(--sp-2);top:var(--sp-2);background:rgba(10,10,12,.78);color:#f3f4f7;font-size:var(--fs-caption);padding:0 var(--sp-2);border-radius:var(--r-ctl);line-height:20px}
 .rvnone{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--sp-1);color:#c9ccd3;text-align:center;padding:var(--sp-4)}
 .rvnone b{color:#f3f4f7}

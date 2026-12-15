@@ -9,7 +9,7 @@ import { createStore } from "solid-js/store";
 import { mediaUrl, studio, type HarnessArtifact, type LibFilm } from "../engine";
 import { film02, type Approval, type FilmLook } from "../engine/film02";
 import { chat, sendToFilmChat } from "./chat";
-import { handDuringTurn, lookHooks } from "./film02";
+import { handDuringTurn, lookHooks, lookSetOutside } from "./film02";
 import { lib, setLib } from "./library";
 
 /** What plays for a film: its latest preview, as the app plays it when the film is open. */
@@ -17,6 +17,8 @@ export interface ReviewSource {
   url: string;
   /** The file, relative to the film's folder, as the tooltip says it. */
   file: string;
+  /** When the file was last written: a review older than this was of an earlier preview. */
+  modified_ms: number;
 }
 /** A film's picture as its preview file has it (read from the file itself). */
 export interface Probe {
@@ -44,8 +46,12 @@ interface ReviewState {
   kept: Record<string, boolean | undefined>;
   /** A review that could not be saved, in plain words, by film. */
   errors: Record<string, string | undefined>;
+  /** Each film's note as far as it was typed: kept while another film plays, until it is sent. */
+  drafts: Record<string, string | undefined>;
+  /** The films whose note box is open. */
+  writing: Record<string, boolean | undefined>;
 }
-export const [rv, setRv] = createStore<ReviewState>({ open: false, paths: [], at: 0, backToBack: false, sources: {}, probes: {}, notes: {}, kept: {}, errors: {} });
+export const [rv, setRv] = createStore<ReviewState>({ open: false, paths: [], at: 0, backToBack: false, sources: {}, probes: {}, notes: {}, kept: {}, errors: {}, drafts: {}, writing: {} });
 
 /** The Library's film at a path. */
 export const filmAt = (path: string): LibFilm | undefined => lib.data?.films.find((f) => f.path === path);
@@ -53,6 +59,13 @@ export const filmAt = (path: string): LibFilm | undefined => lib.data?.films.fin
 export const reviewFilms = (): LibFilm[] => rv.paths.map(filmAt).filter((f): f is LibFilm => !!f);
 export const current = (): LibFilm | undefined => filmAt(rv.paths[rv.at] ?? "");
 export const approvedFilms = () => reviewFilms().filter((f) => f.approval === "approved");
+/** The film's preview was made after its review: the review was of an earlier one. */
+export function newerPreview(f: LibFilm): boolean {
+  const s = rv.sources[f.path];
+  return !!s && !!f.approval && !!f.approval_ms && s.modified_ms > f.approval_ms;
+}
+/** Approved, with the approved preview there to post: not a film with nothing rendered, nor one rendered again since. */
+export const readyFilms = () => approvedFilms().filter((f) => rv.sources[f.path] !== null && !newerPreview(f));
 
 /* ------------------------------------------------------------ where each film stopped */
 
@@ -123,13 +136,14 @@ const newest = (a: HarnessArtifact, b: HarnessArtifact) => Number(b.final_artifa
  * script plays its finished film (out\film.mp4); a chat film plays the newest video its chat
  * finished (marked final, or saved in out), else the newest it made along the way.
  */
-async function findSource(path: string) {
-  setRv("sources", path, undefined);
+async function findSource(path: string, again = false) {
+  // Looked for again (the film's chat may have rendered a new one): what plays stays until the answer is in.
+  if (!again) setRv("sources", path, undefined);
   const f = filmAt(path);
   const finished = async (): Promise<ReviewSource | null> => {
     try {
       const m = await studio.filmMedia(path);
-      return m.film ? { url: mediaUrl(m.film), file: "out\\film.mp4" } : null;
+      return m.film ? { url: mediaUrl(m.film), file: "out\\film.mp4", modified_ms: m.film.modified_ms } : null;
     } catch {
       return null;
     }
@@ -139,7 +153,8 @@ async function findSource(path: string) {
       const vids = (await studio.harnessArtifacts(path)).filter(isVideo).filter((a) => isFinal(a) === finals).sort(newest);
       for (const a of vids) {
         try {
-          return { url: mediaUrl(await studio.harnessMedia(path, a.path)), file: a.path.replace(/\//g, "\\") };
+          const m = await studio.harnessMedia(path, a.path);
+          return { url: mediaUrl(m), file: a.path.replace(/\//g, "\\"), modified_ms: Math.max(m.modified_ms, a.modified_ms) };
         } catch {
           // the next one
         }
@@ -152,6 +167,9 @@ async function findSource(path: string) {
   const order = f && f.scenes > 0 ? [finished, () => fromChat(true), () => fromChat(false)] : [() => fromChat(true), finished, () => fromChat(false)];
   let src: ReviewSource | null = null;
   for (const step of order) if ((src = await step())) break;
+  const was = rv.sources[path];
+  // The same file as before keeps playing where it is.
+  if (again && was && src && was.url === src.url && was.modified_ms === src.modified_ms) return;
   setRv("sources", path, src);
   if (src) probe(path, src.url);
 }
@@ -192,6 +210,7 @@ function showLook(path: string, l: FilmLook) {
   batch(() => {
     setLib("data", "films", i, "approval", l.approval || null);
     setLib("data", "films", i, "approval_note", l.approval_note || null);
+    setLib("data", "films", i, "approval_ms", l.approval_ms || null);
   });
 }
 
@@ -205,12 +224,18 @@ export async function review(f: LibFilm, approval: Approval, note = "") {
   setRv("kept", f.path, undefined);
   try {
     const l = await film02.setApproval(f.path, approval, note);
-    // A turn running on the film now treats this review as the user's, not the chat's.
+    // A turn running on the film now treats this review as the user's, not the chat's; and so does the
+    // next one on the film that is open behind the Library, whose values the app holds in memory.
     handDuringTurn(f.path, "approval", l, true);
+    lookSetOutside(f.path, l);
     showLook(f.path, l);
     if (approval === "changes") {
+      // The film's newest note is its review: one still waiting gives way to it.
+      dropQueued(f.path);
       queue.push({ path: f.path, text: noteText(f, l.approval_note) });
+      keepQueue();
       setRv("notes", f.path, "waiting");
+      setRv("drafts", f.path, undefined);
       void pump();
     } else {
       // An approved film's note no longer needs to go.
@@ -224,10 +249,37 @@ export async function review(f: LibFilm, approval: Approval, note = "") {
 
 /* ------------------------------------------------------------ notes to the films' chats */
 
-/** Notes waiting for the chat to be free (one message runs at a time, the composer's included). */
-const queue: { path: string; text: string }[] = [];
+/**
+ * Notes waiting for the chat to be free (one message runs at a time, the composer's included). Kept
+ * between runs: film.json already says Needs changes, so a note the app closed on goes the next
+ * time the app is open, and until then the Review screen says it is waiting.
+ */
+const QUEUE_KEY = "reelwright.review.notes.v1";
+interface Waiting {
+  path: string;
+  text: string;
+}
+function readQueue(): Waiting[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(QUEUE_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((n) => n && typeof n.path === "string" && typeof n.text === "string") : [];
+  } catch {
+    return [];
+  }
+}
+const queue: Waiting[] = readQueue();
+function keepQueue() {
+  try {
+    if (queue.length) localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+    else localStorage.removeItem(QUEUE_KEY);
+  } catch {
+    // kept for this run
+  }
+}
+for (const n of queue) setRv("notes", n.path, "waiting");
 function dropQueued(path: string) {
   for (let i = queue.length - 1; i >= 0; i--) if (queue[i].path === path) queue.splice(i, 1);
+  keepQueue();
   if (rv.notes[path] === "waiting") setRv("notes", path, undefined);
 }
 let pumping = false;
@@ -235,13 +287,17 @@ async function pump() {
   if (pumping) return;
   pumping = true;
   try {
-    while (queue.length && !chat.request) {
-      const n = queue[0];
-      const f = filmAt(n.path);
+    // The Library says which films there are (and which have a Reelwright script): nothing goes before it is read.
+    while (lib.data && !chat.request) {
+      // A film that isn't in the Library now (moved, or another Library folder) keeps its note for when it is.
+      const n = queue.find((x) => filmAt(x.path));
+      if (!n) break;
       // A chat film (no Reelwright script) is asked as opening it would.
-      const sent = await sendToFilmChat(n.path, n.text, !f || f.scenes === 0);
+      const sent = await sendToFilmChat(n.path, n.text, filmAt(n.path)!.scenes === 0);
       if (!sent) break;
-      queue.shift();
+      const i = queue.indexOf(n);
+      if (i >= 0) queue.splice(i, 1);
+      keepQueue();
       setRv("notes", n.path, "sent");
     }
   } finally {
@@ -253,8 +309,19 @@ createRoot(() => {
   createEffect(
     on(
       () => chat.request,
-      (r) => {
+      (r, was) => {
         if (!r && queue.length) window.setTimeout(() => void pump(), 300);
+        // The film's chat may have rendered a new preview: the open Review screen plays the newest.
+        if (!r && was && rv.open && rv.paths.includes(was.film)) void findSource(was.film, true);
+      },
+    ),
+  );
+  // The app opened with notes still waiting from the last run: they go once the Library is read.
+  createEffect(
+    on(
+      () => !!lib.data,
+      (read) => {
+        if (read && queue.length) window.setTimeout(() => void pump(), 1500);
       },
     ),
   );

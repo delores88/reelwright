@@ -8,7 +8,7 @@ import type { LibFilm } from "../engine";
 import { mmss } from "../state/film";
 import { APPROVAL_WORD } from "../state/film02";
 import { lib } from "../state/library";
-import { approvedFilms, aspectOf, closeReview, current, go, keepPosition, next, positionOf, previous, review, reviewFilms, rv, secondsOf, setRv } from "../state/filmreview";
+import { aspectOf, closeReview, current, go, keepPosition, newerPreview, next, positionOf, previous, readyFilms, review, reviewFilms, rv, secondsOf, setRv } from "../state/filmreview";
 import { seedOf, thumb } from "../ui/art";
 import { I } from "../ui/icons";
 
@@ -18,14 +18,23 @@ const len = (f: LibFilm) => {
   return s ? mmss(s) : "";
 };
 
-/** A film's review as a small mark (the Library's cards and list too): Approved, or Needs changes with the note on hover. */
-export function ApprovalMark(props: { f: LibFilm }) {
+/**
+ * A film's review as a small mark (the Library's cards and list too): Approved, or Needs changes with the note on hover.
+ * `older` (the Review screen knows it): the film's preview was made after the review, so an approval isn't of what plays now.
+ */
+export function ApprovalMark(props: { f: LibFilm; older?: boolean }) {
+  const old = (a: string) => !!props.older && a === "approved";
   return (
     <Show when={props.f.approval}>
       {(a) => (
-        <span class={`apv ${a() === "approved" ? "apv-yes" : "apv-chg"}`} data-approval={a()} title={a() === "approved" ? "Approved in Review" : `Needs changes: ${props.f.approval_note ?? ""}`}>
-          <I n={a() === "approved" ? "check" : "edit"} s="xs" />
-          {APPROVAL_WORD[a()]}
+        <span
+          class={`apv ${a() === "approved" && !old(a()) ? "apv-yes" : "apv-chg"}`}
+          data-approval={a()}
+          data-older={old(a()) ? "" : undefined}
+          title={old(a()) ? "Approved before the newest preview was made. Watch it and review it again." : a() === "approved" ? "Approved in Review" : `Needs changes: ${props.f.approval_note ?? ""}`}
+        >
+          <I n={a() === "approved" && !old(a()) ? "check" : "edit"} s="xs" />
+          {old(a()) ? "Approved earlier" : APPROVAL_WORD[a()]}
         </span>
       )}
     </Show>
@@ -55,7 +64,7 @@ function FilmList() {
             <span class="rvm">
               <b class="ell" dir="auto">{f.name}</b>
               <span class="faint num">{[len(f), aspectOf(f)].filter(Boolean).join(" · ")}</span>
-              <ApprovalMark f={f} />
+              <ApprovalMark f={f} older={newerPreview(f)} />
             </span>
           </button>
         )}
@@ -84,7 +93,8 @@ function Stage() {
     setSpeed(1);
   };
   const play = (rate = 1) => {
-    if (!video) return;
+    // Nothing plays for a film with no preview (never the film before's, 0.9.2 review).
+    if (!video || !src()) return;
     stopRewind();
     setSpeed(rate);
     if (rate > 0) {
@@ -109,18 +119,34 @@ function Stage() {
   const isPlaying = () => !!video && (!video.paused || !!rewind);
   const toggle = () => (isPlaying() ? (pause(), setPlaying(false)) : play(1));
   const shuttle = (key: "J" | "K" | "L") => {
-    if (key === "K") return pause(), setPlaying(false);
+    if (key === "K" || !src()) return pause(), setPlaying(false);
     const dir = key === "L" ? 1 : -1;
     const cur = isPlaying() ? speed() : 0;
     play(Math.sign(cur) === dir ? Math.min(4, Math.abs(cur) * 2) * dir : dir);
   };
   // A film picked: its preview, from where it was left.
-  let autoplay = false;
+  /** Back to back: the film that plays as soon as its preview is loaded. Only that film: one picked by hand doesn't start on its own. */
+  let autoplayFor: string | null = null;
+  /** Back to back: the film that ended while its note was being written; the next one plays when the note is sent or put away. */
+  let heldAt: string | null = null;
   /** The film whose preview the player has loaded: until then its times aren't that film's place. */
   let loadedFor: string | null = null;
+  /** Back to back, from the film at `from`: the next film that has something to watch plays; a film with no preview is passed over. */
+  const playNext = (from: number) => {
+    const i = rv.paths.findIndex((p, n) => n > from && rv.sources[p] !== null);
+    autoplayFor = i < 0 ? null : rv.paths[i];
+    if (i >= 0) go(i);
+  };
+  /** What the player should hold: the film's preview file as it is now (a new render of the same film is another). */
+  const holds = () => {
+    const s = src();
+    return s ? `${s.url}
+${s.modified_ms}` : s;
+  };
   createEffect(
-    on(src, (s, was) => {
-      if (!video || s === was) return;
+    on(holds, (now, was) => {
+      const s = src();
+      if (!video || now === was) return;
       // The film being left keeps where it was.
       if (loadedFor) keepPosition(loadedFor, video.currentTime);
       loadedFor = null;
@@ -129,8 +155,41 @@ function Stage() {
       setTime(0);
       setLength(0);
       if (s) video.src = s.url;
-      else video.removeAttribute("src");
+      else {
+        // No preview (or still looked for): the film before's picture goes; taking the address away alone leaves it loaded.
+        video.removeAttribute("src");
+        video.load();
+      }
     }),
+  );
+  // Back to back came to a film that turns out to have no preview: on to the next one that has.
+  createEffect(() => {
+    const film = f();
+    if (film && autoplayFor === film.path && src() === null) playNext(rv.at);
+  });
+  // A film picked by hand ends what back to back was waiting to do.
+  createEffect(
+    on(
+      () => f()?.path,
+      (path) => {
+        if (autoplayFor && autoplayFor !== path) autoplayFor = null;
+        if (heldAt && heldAt !== path) heldAt = null;
+      },
+    ),
+  );
+  // Needs changes: the film waits where the note is about. When the note is sent or put away, a film
+  // that ended meanwhile hands over to the next one.
+  createEffect(
+    on(
+      () => !!(f() && rv.writing[f()!.path]),
+      (writing) => {
+        if (writing) return pause(), setPlaying(false);
+        const film = f();
+        if (film && heldAt === film.path && rv.backToBack) playNext(rv.at);
+        heldAt = null;
+      },
+      { defer: true },
+    ),
   );
   const loaded = () => {
     if (!video || !f()) return;
@@ -139,23 +198,24 @@ function Stage() {
     video.currentTime = at < (video.duration || 0) - 0.25 ? at : 0;
     setTime(video.currentTime);
     loadedFor = f()!.path;
-    if (autoplay) {
-      autoplay = false;
-      play(1);
-    }
+    const start = autoplayFor === loadedFor;
+    autoplayFor = null;
+    if (start) play(1);
   };
   const ended = () => {
     setPlaying(false);
     if (f()) keepPosition(f()!.path, 0);
-    // Back to back: the next film plays when this one ends.
-    if (rv.backToBack && rv.at < rv.paths.length - 1) {
-      autoplay = true;
-      next();
-    }
+    // Back to back: the next film plays when this one ends. Not while this film's note is being written:
+    // the note box stays with its film, and the next one plays when the note is sent or put away.
+    if (!rv.backToBack || !f()) return;
+    if (rv.writing[f()!.path]) heldAt = f()!.path;
+    else playNext(rv.at);
   };
+  /** Typing goes to the box it is typed in. The seek bar and the tick box take no typing, and keep the focus after a click: the keys stay the player's there. */
+  const typing = (t: EventTarget | null) =>
+    t instanceof HTMLTextAreaElement || (t instanceof HTMLElement && t.isContentEditable) || (t instanceof HTMLInputElement && !["range", "checkbox", "radio", "button"].includes(t.type));
   const onKey = (e: KeyboardEvent) => {
-    const t = e.target as HTMLElement;
-    if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || document.querySelector(".pop.ov, .dlg")) return;
+    if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || typing(e.target) || document.querySelector(".pop.ov, .dlg")) return;
     const k = e.key.length === 1 ? e.key.toUpperCase() : e.key;
     if (k === "J" || k === "K" || k === "L") shuttle(k);
     else if (k === " ") toggle();
@@ -180,6 +240,7 @@ function Stage() {
         <video
           ref={video}
           playsinline
+          classList={{ none: !src() }}
           onLoadedMetadata={loaded}
           onPlay={() => setPlaying(true)}
           onPause={() => !rewind && setPlaying(false)}
@@ -250,25 +311,23 @@ function Stage() {
 
 /** Approve, or Needs changes with a note for the film's chat. */
 function Decide() {
-  const [writing, setWriting] = createSignal(false);
-  const [note, setNote] = createSignal("");
   const f = () => current();
-  // Another film: its own note, if it has one.
-  createEffect(
-    on(
-      () => current()?.path,
-      () => {
-        setWriting(false);
-        setNote("");
-      },
-    ),
-  );
+  // Each film has its own note box and its own words: another film playing (picked, or back to back)
+  // leaves them as they are, and they are there again when the film comes back.
+  const writing = () => !!(f() && rv.writing[f()!.path]);
+  const setWriting = (on: boolean) => f() && setRv("writing", f()!.path, on || undefined);
+  const note = () => (f() ? (rv.drafts[f()!.path] ?? "") : "");
+  const setNote = (text: string) => f() && setRv("drafts", f()!.path, text);
   const send = async () => {
     const film = f();
-    if (!film || !note().trim()) return;
-    await review(film, "changes", note());
-    if (!rv.errors[film.path]) setWriting(false);
+    const text = note();
+    if (!film || !text.trim()) return;
+    await review(film, "changes", text);
+    if (!rv.errors[film.path]) setRv("writing", film.path, undefined);
   };
+  /** Nothing to watch: there is nothing to approve yet. Undefined while the preview is looked for. */
+  const nothing = () => (f() ? rv.sources[f()!.path] === null : false);
+  const looking = () => (f() ? rv.sources[f()!.path] === undefined : false);
   const waiting = () => (f() ? rv.notes[f()!.path] : undefined);
   return (
     <div class="rvd">
@@ -285,9 +344,19 @@ function Decide() {
             </div>
             <div class="rvnow">
               <Show when={film().approval} fallback={<span class="faint">Not reviewed yet</span>}>
-                <ApprovalMark f={film()} />
+                <ApprovalMark f={film()} older={newerPreview(film())} />
               </Show>
             </div>
+            <Show when={newerPreview(film())}>
+              <div class="faint rvsent" data-newer>
+                {film().approval === "approved" ? "A newer preview was made after you approved this film. Watch it and review it again." : "A new preview was made after your note. Watch it and review it again."}
+              </div>
+            </Show>
+            <Show when={film().approval === "approved" && nothing()}>
+              <div class="faint rvsent" data-unrendered>
+                Marked approved, but it has nothing rendered to post yet.
+              </div>
+            </Show>
             <Show when={film().approval === "changes" && film().approval_note}>
               <div class="rvnote" data-note>
                 {film().approval_note}
@@ -309,7 +378,14 @@ function Decide() {
               </div>
             </Show>
             <div class="rvact">
-              <button type="button" class="pbn" data-approve title="This film is ready to post" onClick={() => void review(film(), "approved")}>
+              <button
+                type="button"
+                class="pbn"
+                data-approve
+                title={nothing() ? "Nothing to approve yet: this film has no preview to watch" : looking() ? "Looking for this film's preview" : "This film is ready to post"}
+                disabled={nothing() || looking()}
+                onClick={() => void review(film(), "approved")}
+              >
                 <I n="check" s="s" />
                 Approve
               </button>
@@ -331,6 +407,7 @@ function Decide() {
                     if (e.key === "Enter" && e.ctrlKey) void send();
                     if (e.key === "Escape") setWriting(false);
                   }}
+                  data-for={film().name}
                   ref={(el) => setTimeout(() => el.focus())}
                 />
                 <div class="row">
@@ -349,10 +426,10 @@ function Decide() {
       </Show>
       <div class="rvsum" data-summary>
         <div class="sec">
-          {approvedFilms().length} of {reviewFilms().length} approved
+          {readyFilms().length} of {reviewFilms().length} approved
         </div>
         <div class="sec sm">Ready to post</div>
-        <For each={approvedFilms()} fallback={<div class="faint">None yet. Approve a film and it's listed here.</div>}>
+        <For each={readyFilms()} fallback={<div class="faint">None yet. Approve a film and it's listed here.</div>}>
           {(a) => (
             <div class="dr rvready" title={a.name}>
               <I n="check" s="xs" />
@@ -377,7 +454,7 @@ export default function ReviewView() {
         </button>
         <h1>Review</h1>
         <span class="meta">
-          {reviewFilms().length} films · {approvedFilms().length} approved
+          {reviewFilms().length} films · {readyFilms().length} approved
         </span>
       </div>
       <div class="rvbody">
