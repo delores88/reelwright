@@ -894,6 +894,8 @@ export const studio = {
   phoneTrust: (path: string) => call<unknown>("harness_phone_trust", { path }),
   harnessStop: (path: string, requestId: string) => call<unknown>("harness_stop", { path, requestId }),
   harnessAnswer: (path: string, requestId: string, approvalId: string, allow: boolean) => call<unknown>("harness_answer", { path, requestId, approvalId, allow }),
+  /** The user's answer to a question Claude Code showed in a live chat: a choice (from 0), or null to leave it. */
+  harnessLiveAnswer: (path: string, requestId: string, question: string, choice: number | null) => call<unknown>("harness_live_answer", { path, requestId, question, choice }),
   /** Everything the session has made in the film's folder, newest first. */
   harnessArtifacts: (path: string) => call<HarnessArtifact[]>("harness_artifacts", { path }),
   /** A player link for one of the film's own files (an artifact), checked to be inside the film. */
@@ -982,6 +984,8 @@ export interface KeptFile {
 export interface SentMessage {
   /** The text as sent, with the standing preferences on top. */
   text: string;
+  /** A request the app prepared (AI sets each clip): the plain line the chat shows for it instead of its text. */
+  shown?: string;
   /** The files as first sent, by path, and their chips. */
   attach: string[];
   /**
@@ -1040,6 +1044,9 @@ export interface ChatPart {
   stage?: StageId;
   /** A Director question that asks before changing the film: the change, and the tool call it came from ("undo", "remove_scene"). */
   confirm?: { target: EditTarget; call: string; reason: string; result?: DirectorEditResult };
+  /** A question Claude Code shows in its terminal on this PC (a live film chat): "trust" for its
+   *  folder-trust question, "other" for any other; its words as the terminal shows them; the folder. */
+  live?: { kind: "trust" | "other"; screen: string; folder: string };
 }
 export interface Note {
   n: number;

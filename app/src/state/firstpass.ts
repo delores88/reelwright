@@ -9,7 +9,11 @@
 // A request is never sent while another message is running or a question waits for the user's
 // answer (it waits, then goes), and never for a clip with a value set by hand; a clip in the
 // player is asked about once. Clips the chat put on the edit itself aren't asked about: it set
-// them as it chose.
+// them as it chose. Nor are files the app rendered itself (the edit's exports and previews) or a
+// copied film's clips (Duplicate, Make a Short), and clips added close together go as one request
+// (0.9.2). The chat shows the request as one plain line ("Setting colour and sound for 3 new
+// clips…"); when one fails, nothing more goes on its own until Retry, and its one failure line
+// replaces the last (0.9.1 stacked a "Claude stopped" card per request).
 //
 // It also reads the film's own settings again when the chat's turn ends: film.json (a value set by
 // hand that the chat changed goes back, state/film02.ts) and the film's mix (state/sound.ts).
@@ -17,7 +21,7 @@ import { createEffect, createRoot, on } from "solid-js";
 import { createStore } from "solid-js/store";
 import { inTauri, isPreview } from "../engine";
 import type { Timeline, TlClip } from "../engine/timeline";
-import { chat, isHarness, openQuestion, sendPrepared } from "./chat";
+import { chat, isHarness, openQuestion, preparedLine, sendPrepared } from "./chat";
 import { ed, edReplaced, edVersion, view } from "./edit";
 import { editsOf, onEdit } from "./clipfx";
 import { changedPaths, handOf } from "./byhand";
@@ -44,7 +48,40 @@ export const [fp, setFp] = createStore<{
   waiting: NewClip[];
   /** The last request sent: when and for which files. */
   sent: { at: number; files: string[] } | null;
-}>({ film: null, waiting: [], sent: null });
+  /** The last request didn't go through: why, and its clips (Retry sends them again). Nothing more
+   *  goes on its own meanwhile, so failures never stack up in the chat. */
+  failed: { why: string; clips: NewClip[] } | null;
+}>({ film: null, waiting: [], sent: null, failed: null });
+
+/**
+ * A file the app rendered itself is no new footage: the edit's exports and previews (out/timeline-*,
+ * and what this session exported), its stems, variants and music previews, and anything in exports/.
+ * 0.9.1 asked the chat to set the look and sound of the edit's own export when it played.
+ */
+export function appRendered(file: string): boolean {
+  const f = file.replace(/\\/g, "/").replace(/^\.\//, "");
+  if (ed.exports.includes(f) || ed.preview === f) return true;
+  return /^out\/(timeline-[^/]*|stems\/.*|variants\/.*|music-preview-[^/]*)$/i.test(f) || /^exports?\//i.test(f);
+}
+
+/* A film made as a copy (Duplicate, Make a Short) has its clips already: they aren't asked about
+   again. From the first message its chat finishes there, clips it makes are new as usual. */
+const COPY = (path: string) => `rw.firstpass.copy.${path}`;
+/** The film at `path` was just made as a copy of another (shell/actions.ts duplicateFilms). */
+export function markCopy(path: string) {
+  try {
+    localStorage.setItem(COPY(path), "1");
+  } catch {
+    // not kept this time
+  }
+}
+const isCopy = (path: string) => {
+  try {
+    return localStorage.getItem(COPY(path)) === "1";
+  } catch {
+    return false;
+  }
+};
 
 /** On unless the film's film.json says it's off (read when the film opens). */
 export const aiSetsNewClips = () => (look.path === film.path ? look.ai_sets_new_clips : true);
@@ -131,8 +168,18 @@ function flush(byClick = false) {
   // Gone from the edit, set by hand or by the chat meanwhile: nothing to ask about those.
   setFp("waiting", now);
   if (!now.length || (!byClick && !aiSetsNewClips())) return false;
+  // The last one didn't go through: nothing more goes on its own until Retry.
+  if (!byClick && fp.failed) return false;
   if (chat.request || !isHarness(path)) return false;
-  if (!sendPrepared(path, requestFor(now, !byClick))) return false;
+  const files = new Set(now.map((c) => c.file)).size;
+  const ok = sendPrepared(path, requestFor(now, !byClick), {
+    shown: preparedLine(files),
+    onEnd: (failed) => {
+      if (fp.film !== path) return;
+      setFp("failed", failed ? { why: failed, clips: now } : null);
+    },
+  });
+  if (!ok) return false;
   markAsked(
     path,
     now.filter((c) => c.where === "finish").map((c) => c.key),
@@ -142,17 +189,27 @@ function flush(byClick = false) {
 }
 /** "Let the AI set them": the waiting request, now (when it's off, or it waits behind a running message). */
 export const askNow = () => flush(true);
+/** Retry: what didn't go through goes again, with anything new, in one request. */
+export function retry() {
+  const f = fp.failed;
+  if (!f) return false;
+  setFp({ failed: null, waiting: [...f.clips.filter((c) => !fp.waiting.some((w) => w.key === c.key)), ...fp.waiting] });
+  return flush(true);
+}
 
 function queue(clips: NewClip[]) {
   const path = film.path;
   if (!path || !clips.length) return;
   const done = asked(path);
-  const fresh = clips.filter((c) => (c.where === "edit" || !done.has(c.key)) && !fp.waiting.some((w) => w.key === c.key));
+  // Files the app rendered itself, and a copied film's clips in the player, are never asked about.
+  const mine = clips.filter((c) => appRendered(c.file) || (c.where === "finish" && isCopy(path)));
+  if (mine.length) markAsked(path, mine.filter((c) => c.where === "finish").map((c) => c.key));
+  const fresh = clips.filter((c) => !mine.includes(c) && (c.where === "edit" || !done.has(c.key)) && !fp.waiting.some((w) => w.key === c.key));
   if (!fresh.length) return;
   setFp("waiting", (w) => [...w, ...fresh]);
-  // A drop of several files is one request.
+  // Clips added one after another (a drop, then another) are one request.
   clearTimeout(timer);
-  timer = setTimeout(() => void flush(), 1200);
+  timer = setTimeout(() => void flush(), 2000);
 }
 
 /* ------------------------------------------------------------ watching */
@@ -165,7 +222,7 @@ createRoot(() => {
       () => film.path,
       (path) => {
         clearTimeout(timer);
-        setFp({ film: path, waiting: [], sent: null });
+        setFp({ film: path, waiting: [], sent: null, failed: null });
       },
     ),
   );
@@ -210,6 +267,13 @@ createRoot(() => {
         if (was && was !== now && isHarness(was)) void lookAfterChat(was);
         if (now && now !== was && isHarness(now)) void lookBeforeChat(now);
         if (now || !was) return;
+        // A copied film's chat has worked in it: what it makes from now on is new.
+        if (isCopy(was))
+          try {
+            localStorage.removeItem(COPY(was));
+          } catch {
+            // kept a while longer
+          }
         if (was === film.path && snd.path === was) void loadSound(was);
         if (fp.waiting.length) timer = setTimeout(() => void flush(), 600);
       },

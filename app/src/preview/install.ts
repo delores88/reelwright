@@ -52,6 +52,14 @@ const busyNotes = (): Note[] => (busy() ? [{ n: 5, t: 3, text: "Use https://exam
 
 /** The film chats' turns the preview was sent (harness_send). */
 const harnessSends: { path: string; text: string; at: number }[] = [];
+/** Answers to questions Claude Code showed (harness_live_answer), and the turn waiting for one. */
+const liveAnswers: { question: string; choice: number | null }[] = [];
+let liveWait: ((choice: number | null) => void) | undefined;
+/** What Claude Code's screen shows for ?liveq=trust (2.1's wording) and ?liveq=other. */
+const LIVEQ = {
+  trust: { kind: "trust", options: ["No, exit", "Yes, I trust this folder"], text: ["Accessing workspace:", "", "D:/Library/New project/Film A", "", "Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first.", "", "> No, exit", "  Yes, I trust this folder", "", "Enter to confirm · Esc to cancel"].join("\n") },
+  other: { kind: "other", options: ["Yes, continue", "No, stop"], text: ["A new setting needs your answer:", "", "  Keep going with the     change?", "", "❯ 1. Yes, continue", "  2. No, stop", "", "Enter to confirm · Esc to cancel"].join("\n") },
+} as const;
 /** The film last opened (film_open), for the checks. */
 let filmOpened = "";
 /**
@@ -666,6 +674,8 @@ export function installPreview() {
     soundCalls: () => snd.previewSoundCalls(),
     /** The film chats' turns sent (harness_send), oldest first: the text and when. */
     harnessSends: () => structuredClone(harnessSends),
+    /** Answers sent to questions Claude Code showed (harness_live_answer): the question and the choice. */
+    liveAnswers: () => structuredClone(liveAnswers),
     /** The film last opened. */
     filmOpened: () => filmOpened,
     /** The chat sets the film mix's narration level (preview/sound.ts), as `rw film mix` would. */
@@ -1122,6 +1132,13 @@ export function installPreview() {
           return 2;
         case "harness_phone_trust":
           return null;
+        case "harness_live_answer": {
+          const a = args as { question?: string; choice?: number | null };
+          liveAnswers.push({ question: String(a.question ?? ""), choice: a.choice ?? null });
+          liveWait?.(a.choice ?? null);
+          liveWait = undefined;
+          return null;
+        }
         case "harness_send": {
           // Preview only (?chats=1): the film's chat answers as Codex does, each step coming in as the
           // engine's film-harness event (what it is doing now, in the words the harness sends), then its reply.
@@ -1137,6 +1154,14 @@ export function installPreview() {
             ["commandExecution", "Searched edit/timeline.json for exposure"],
             ["fileChange", "edit/timeline.json"],
           ];
+          // ?liveq=trust|other: Claude Code asks a question on this PC first, and the turn waits for the answer.
+          const lq = LIVEQ[(q.get("liveq") ?? "") as keyof typeof LIVEQ];
+          if (lq && !liveAnswers.some((a) => a.choice !== null)) {
+            await emit("film-harness", { path, request_id: rid, event: { event: "question", id: `live-${harnessSends.length}`, kind: lq.kind, text: lq.text, options: lq.options, folder: "D:/Library/New project/Film A" } });
+            const choice = await new Promise<number | null>((done) => (liveWait = done));
+            if (choice === null)
+              return { request_id: rid, chat: String(args.chat ?? ""), provider: String(args.provider), text: String(args.text), reply: "", status: "failed", detail: lq.kind === "trust" ? "Not trusted yet. Claude Code works in this film's folder only once you trust it; send a message again to be asked again." : "You didn't answer Claude Code's question, so the message wasn't sent.", started_ms: Date.now(), version: null, artifacts: [] };
+          }
           for (const [tool, action] of steps) {
             await new Promise((r) => setTimeout(r, 120));
             await emit("film-harness", { path, request_id: rid, event: { event: "activity", provider: args.provider, tool, action } });
@@ -1144,6 +1169,9 @@ export function installPreview() {
           const turn = Number(q.get("turnms") ?? 0);
           if (turn > Date.now() - began) await new Promise((go) => setTimeout(go, turn - (Date.now() - began)));
           if (q.get("hold") === "1") await new Promise<void>((done) => (releaseChat = done));
+          // ?turnfail=1: every turn ends as Claude Code closing mid-message (the newcomer's garbled "Claude stopped").
+          if (q.get("turnfail") === "1")
+            return { request_id: rid, chat: String(args.chat ?? ""), provider: String(args.provider), text: String(args.text), reply: "", status: "failed", detail: "Claude Code closed during the message: ──────── Accessingworkspace", started_ms: Date.now(), version: null, artifacts: [] };
           const done = { request_id: rid, chat: String(args.chat ?? ""), provider: String(args.provider), text: String(args.text), reply: "The first clip is a little brighter now.", status: "completed", detail: "", started_ms: Date.now(), version: null, artifacts: [] };
           rvl.keepTurn(path, done);
           return done;

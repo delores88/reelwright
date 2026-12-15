@@ -296,12 +296,25 @@ export async function refreshChats(key: string): Promise<HarnessState | null> {
     return null;
   }
 }
+/**
+ * A request "AI sets each clip" sent (state/firstpass.ts), as the chat shows it: one plain line, not its
+ * text for the AI ("Setting colour and sound for 3 new clips…"). Any other message as it is.
+ */
+export function plainPrepared(text: string): string {
+  if (!text.includes(`"AI sets the look and sound of new clips" is on`) || !/^Set the look, sound and fixes of/.test(text.trim())) return text;
+  const lists = [...text.matchAll(/just put on the edit \(([^)]*)\)|fixes of ([^,]+(?:, [^,]+)*?), playing in the player/g)];
+  const n = lists.reduce((k, m) => k + (m[1] ?? m[2] ?? "").split(", ").filter(Boolean).length, 0) || 1;
+  return preparedLine(n);
+}
+/** The plain line for a request about `n` new clips. */
+export const preparedLine = (n: number) => `Setting colour and sound for ${n} new clip${n === 1 ? "" : "s"}…`;
+
 /** One chat's turns as chat parts: each message and how it ended (or what it is doing now). */
 function chatParts(st: HarnessState, id: string): ChatPart[] {
   return st.turns
     .filter((t) => (t.chat ?? "") === id)
     .flatMap((t): ChatPart[] => {
-      const user: ChatPart = { kind: "user", text: stripPreamble(t.text), rid: t.request_id };
+      const user: ChatPart = { kind: "user", text: plainPrepared(stripPreamble(t.text)), rid: t.request_id };
       if (st.active?.request_id === t.request_id) return [user, { kind: "acts", acts: [{ text: `**Working** · ${st.active.activity}`, run: true }], rid: t.request_id }];
       return [user, ...harnessOutcome(t, aiName(t.provider), t.request_id)];
     });
@@ -728,6 +741,15 @@ export async function answerQuestion(key: string, part: ChatPart, text: string, 
   }
   markAnswered(key, part.qid, answer);
   try {
+    if (part.qid.startsWith("live:")) {
+      // A question Claude Code showed on this PC: the choice goes to its terminal (null: left unanswered).
+      const [, rid, question] = part.qid.split(":");
+      const at = (part.options ?? []).indexOf(answer);
+      // The last choice is the card's own Not now or Cancel. Trust this folder is Claude Code's yes (the engine finds it).
+      const choice = at >= 0 && at < (part.options ?? []).length - 1 ? at : null;
+      await studio.harnessLiveAnswer(key, rid, question, choice);
+      return;
+    }
     if (part.qid.startsWith("harness:")) {
       const [, rid, approval] = part.qid.split(":");
       await studio.harnessAnswer(key, rid, approval, answer === "Allow");
@@ -872,6 +894,16 @@ function harnessOutcome(h: HarnessTurn, who: string, rid: string): ChatPart[] {
   return out;
 }
 
+/** A prepared request's one failure line; the line of the one before it goes (with its request). */
+function preparedFailure(key: string, rid: string, why: string): ChatPart[] {
+  const old = new Set(preparedFails);
+  preparedFails.clear();
+  preparedFails.add(rid);
+  if (old.size) setChat("threads", key, (t) => (t ?? []).filter((p) => !(p.rid && old.has(p.rid))));
+  const short = why.split("\n")[0].slice(0, 240);
+  return [{ kind: "acts", acts: [{ text: `**Colour and sound weren't set** · ${short} Retry is on AI sets each clip in the Edit panel.`, off: true }], rid }];
+}
+
 /** Messages whose remaining commands the user allowed all at once. */
 const allowAll = new Set<string>();
 /** Allow this command and every later one in the same message (the card's "Allow all" button). */
@@ -900,6 +932,25 @@ function addStep(key: string, rid: string, tool: string, cmd: string) {
 /** Live film-session events: what it is doing now, and (Manual) each command it asks to run. */
 function harnessEvent(key: string, rid: string, e: Record<string, unknown>) {
   const kind = String(e.event ?? "");
+  if (kind === "question") {
+    // Claude Code asks something on this PC before it carries on (its folder trust, or another question):
+    // a card here answers it, and the message carries on.
+    const trust = e.kind === "trust";
+    const said = (Array.isArray(e.options) ? e.options : []).map(String);
+    const qid = `live:${rid}:${String(e.id ?? "")}`;
+    addParts(key, {
+      kind: "question",
+      origin: "director",
+      who: trust ? "Claude Code asks whether to trust this film's folder" : "Claude Code asks a question on this PC",
+      text: String(e.text ?? "").slice(0, 8000),
+      options: trust ? ["Trust this folder", "Not now"] : [...said, "Cancel"],
+      allowText: false,
+      qid,
+      rid,
+      live: { kind: trust ? "trust" : "other", screen: String(e.text ?? "").slice(0, 8000), folder: String(e.folder ?? "") },
+    });
+    return;
+  }
   if (kind === "activity") {
     addStep(key, rid, String(e.tool ?? ""), String(e.action ?? "").slice(0, 8000));
   } else if (kind === "approval_request") {
@@ -1017,7 +1068,7 @@ async function runTurn(key: string, m: SentMessage, via: "claude" | "codex", lab
     produce((c) => {
       c.threads[key] = [
         ...(c.threads[key] ?? []),
-        { kind: "user", text: stripPreamble(m.text), rid, files: m.files },
+        { kind: "user", text: m.shown ?? stripPreamble(m.text), rid, files: m.files },
         { kind: "acts", acts: [{ text: `**${via === "codex" ? "Codex" : "Claude"} is answering**${label}`, run: true }], rid },
       ];
       c.working = true;
@@ -1039,6 +1090,13 @@ async function runTurn(key: string, m: SentMessage, via: "claude" | "codex", lab
       }
       admit(rid);
       parts = harnessOutcome(h, via === "codex" ? "Codex" : "Claude", rid);
+      if (m.shown) {
+        // A prepared request (AI sets each clip) that didn't go through: one plain line, and it replaces
+        // the last such line, so failures never stack; Retry is on AI sets each clip.
+        const ok = !h.status || h.status === "completed" || h.status === "done";
+        lastPrepared.failed = ok ? null : (h.detail || "The chat stopped before it finished.").trim();
+        if (!ok) parts = preparedFailure(key, rid, lastPrepared.failed!);
+      }
       // The user moved to another chat meanwhile: the outcome stays with its own chat.
       if (currentChat(key) !== cid) parts = [];
       void refreshChats(key);
@@ -1059,6 +1117,10 @@ async function runTurn(key: string, m: SentMessage, via: "claude" | "codex", lab
     const err = e as { title?: string; detail?: string; fix?: string };
     admitted.delete(rid);
     parts = [{ kind: "reply", text: `**${err.title ?? "The Director could not answer"}.** ${err.detail ?? ""} ${err.fix ?? ""}`, rid }];
+    if (m.shown) {
+      lastPrepared.failed = (err.title ?? "The chat could not be reached.").trim();
+      parts = preparedFailure(key, rid, lastPrepared.failed);
+    }
     if (m.draft) hooks.directorDone(key, undefined, m.draft);
     }
   }
@@ -1172,18 +1234,23 @@ export async function send(key: string, text?: string) {
  * as the answer to an open question. Nothing is sent (false) while another message is running or a
  * question waits, or when the film has no film chat.
  */
-export function sendPrepared(key: string, text: string): boolean {
+export function sendPrepared(key: string, text: string, opts: { shown?: string; onEnd?: (failed: string | null) => void } = {}): boolean {
   if (chat.request || !isHarness(key) || openQuestion(key)) return false;
   const provider = chosenProvider();
   const chosen = chosenModel();
+  lastPrepared.failed = null;
   void runTurn(
     key,
-    { text: withPreamble(text), attach: [], draft: null, provider, model: chosen?.model.id ?? null, effort: chosen ? chat.effort : null, behavior: chat.behavior },
+    { text: withPreamble(text), shown: opts.shown ?? plainPrepared(text), attach: [], draft: null, provider, model: chosen?.model.id ?? null, effort: chosen ? chat.effort : null, behavior: chat.behavior },
     provider,
     chosen ? ` · ${chosen.model.label}, ${chat.effort}` : "",
-  );
+  ).then(() => opts.onEnd?.(lastPrepared.failed));
   return true;
 }
+/** How the last prepared request ended: null when it went through, else why not (for its onEnd). */
+const lastPrepared: { failed: string | null } = { failed: null };
+/** The request ids of prepared requests that failed: only the newest one's line stays in the chat. */
+const preparedFails = new Set<string>();
 
 /**
  * The user's note to a film's chat from the Review screen (0.9.2): sent as the user's own request to

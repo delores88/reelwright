@@ -931,7 +931,9 @@ export function duplicateFilms(films: LibFilm[], short: boolean) {
   const first = films[0];
   const run = async (name: string, f: LibFilm) => {
     try {
-      await studio.duplicate(f.path, projectPath(f.project), name, short);
+      const made = await studio.duplicate(f.path, projectPath(f.project), name, short);
+      // Its clips came with it: "AI sets each clip" doesn't ask about them again (state/firstpass.ts).
+      if (made) void import("../state/firstpass").then((m) => m.markCopy(made));
       return null;
     } catch (e) {
       return fail(e, "The copy could not be made.");
