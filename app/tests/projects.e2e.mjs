@@ -388,6 +388,11 @@ await check(`choosing a project in the project panel shows its films and opens n
   await p.locator(".pop [role=menuitem]", { hasText: planning.name }).first().click();
   await p.waitForTimeout(800);
   const open1 = await filmNow(p);
+  // Said at once: a film opened by choosing the project would also hide the rest of this check.
+  if (open1.bar !== "Shelf Reset Basics") {
+    await c.close();
+    throw new Error(`choosing ${planning.name} opened ${open1.bar}`);
+  }
   // The rows shorten long names in the middle; each row's full name is its title.
   const listed = (await p.locator(".nv2-f .nv2-name").evaluateAll((els) => els.map((el) => (el.getAttribute("title") ?? el.textContent).split(String.fromCharCode(10))[0]))).sort();
   const head1 = (await p.locator(".nv2-proj").textContent())?.trim();
