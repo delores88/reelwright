@@ -757,13 +757,19 @@ pub fn joins(film: &mut Film) -> Result<Value> {
 /// or `source:<path>`. `set` holds dotted effect paths and their JSON values (`color.lut`, `log`,
 /// `exposure`, ...; `null` clears one). Each clip keeps its own: a LUT set on one clip is no other
 /// clip's. A value the user set by hand (its path in the clip's `set_by_hand`) is left and said,
-/// and a clip where every value asked for is the user's is not counted as changed.
+/// and a clip where every value asked for is the user's is not counted as changed. Setting a
+/// group (`color={"lut": ...}`) that holds one of the user's values, or a value inside a group
+/// that is the user's, is left the same way: the clip keeps that group as it is.
 pub fn look(film: &Film, items: &str, set: &[(String, Value)], dry_run: bool) -> Result<Value> {
     let mut edit = film.edit()?.context("The film has no edit yet (edit/timeline.json).")?;
     for (path, v) in set {
-        if path == "color.lut"
-            && let Some(lut) = v.as_str()
-        {
+        // The LUT asked for, by its own path or inside the whole color group.
+        let lut = match path.as_str() {
+            "color.lut" => v.as_str(),
+            "color" => v.get("lut").and_then(Value::as_str),
+            _ => None,
+        };
+        if let Some(lut) = lut {
             let lut = relative(lut)?;
             ensure!(film.dir.join(&lut).is_file(), "The LUT {lut} is not in the film.");
             ensure!(lut.to_lowercase().ends_with(".cube"), "A LUT is a .cube file.");
@@ -801,8 +807,8 @@ pub fn look(film: &Film, items: &str, set: &[(String, Value)], dry_run: bool) ->
             }
             let mut any = false;
             for (path, v) in set {
-                if by_hand.iter().any(|p| p == path) {
-                    kept.push(format!("{id} {path}"));
+                if let Some(theirs) = users_value(&by_hand, path) {
+                    kept.push(if theirs == path { format!("{id} {path}") } else { format!("{id} {path} (the user set {theirs})") });
                     continue;
                 }
                 let mut at = &mut it["effects"];
@@ -840,6 +846,13 @@ pub fn look(film: &Film, items: &str, set: &[(String, Value)], dry_run: bool) ->
         summary.push_str(&format!(" Left as the user set by hand: {}.", kept.join(", ")));
     }
     Ok(json!({"ok": true, "summary": summary, "clips": changed, "left_as_set_by_hand": kept}))
+}
+
+/// The value the user set by hand that setting `path` would change: `path` itself, a value inside
+/// it (`color` holds the user's `color.lut`), or the group it is in.
+fn users_value<'a>(by_hand: &'a [String], path: &str) -> Option<&'a str> {
+    let inside = |value: &str, group: &str| value.strip_prefix(group).is_some_and(|rest| rest.starts_with('.'));
+    by_hand.iter().map(String::as_str).find(|&theirs| theirs == path || inside(theirs, path) || inside(path, theirs))
 }
 
 /* ------------------------------------------------------------ short */
