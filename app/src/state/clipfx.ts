@@ -7,11 +7,11 @@
 // The controls keep reading and writing fin.edits. This module copies the selected clips' effects
 // into fin.edits, and a change back into the clips once per gesture: when the pointer is up and the
 // controls have been still for a moment, before Undo, and before the selection moves on.
-import { createEffect, createMemo, createRoot, createSignal, on } from "solid-js";
+import { batch, createEffect, createMemo, createRoot, createSignal, on } from "solid-js";
 import { unwrap } from "solid-js/store";
 import type { Timeline, TlClip, TlTrack } from "../engine/timeline";
 import { film } from "./film";
-import { commit, committed, ed, edVersion, ph, playerOnEdit, seekEdit, sel, showEditInPlayer, view } from "./edit";
+import { commit, committed, ed, edVersion, heldPastPreview, ph, playerOnEdit, seekEdit, sel, showEditInPlayer, view } from "./edit";
 import * as ops from "./editops";
 import { fin, LOGS, noEdits, setFin, type Edits } from "./finish";
 import { neutralColor, type ColorFx, type Pt } from "./grade";
@@ -39,7 +39,7 @@ export const playerOnFile = () => {
   return !!c && !c.edit && c.film === film.path;
 };
 // The file in the player the user chose to change on its own ("Change only this file"), and the one
-// they chose to leave for the edit's clip ("Apply to the edit's clip"), as player keys.
+// they chose to leave for the edit's clip ("Change <clip> in the film"), as player keys.
 const [fileOnlyFor, setFileOnlyFor] = createSignal("");
 const [editFor, setEditFor] = createSignal("");
 /** The user chose to change the file in the player on its own: Finish's tools, saved as a new version of it. */
@@ -57,18 +57,29 @@ export const onEdit = () => showsEdit() || (editFilm() && !fileOnly());
 export const away = () => onEdit() && playerOnFile() && editFor() !== playerKey();
 export const AWAY = "The player shows a file, not the edit";
 
-/** "Apply to the edit's clip": the tools change the edit's clip, and the player goes to the edit to show it. */
+/** "Change <clip> in the film": the tools change the edit's clip, and the player goes to the edit to show it. */
 export function applyToEdit() {
   setFileOnlyFor("");
   setEditFor(playerKey());
   const c = target().pic ?? target().snd;
   showEditInPlayer(c ? c.at + 0.5 / (view.tl?.fps ?? 30) : null);
 }
-/** "Change only this file": the tools change the file in the player, saved as a new version of it (not in the export). */
+/**
+ * "Change only this file": the tools change the file in the player, saved as a new version of it (not
+ * in the export). While they waited they showed the edit clip's look and sound; the file starts from
+ * its own (state/finishfile.ts reads its settings), so they go back to the original in the same step
+ * as the hand-over. (Left as they were, the edit clip's values were written to the file 350 ms later.)
+ */
 export function changeFileOnly() {
   flush();
-  setFileOnlyFor(playerKey());
-  setEditFor("");
+  batch(() => {
+    last = null;
+    synced = "";
+    loadedFor = "";
+    setFin("edits", noEdits());
+    setFileOnlyFor(playerKey());
+    setEditFor("");
+  });
 }
 
 export const PICK = "Select a clip on the Edit timeline";
@@ -129,6 +140,13 @@ function under(tl: Timeline, t: number): string[] {
   return [];
 }
 
+/**
+ * The edit's playhead. While the player shows the edit's preview it is the player's (up to the edit's
+ * end): the Edit timeline moves its own to follow, but only while that panel is open, and these tools
+ * work with it closed too (0.9.2). A playhead put past a shorter preview's end stays the edit's own.
+ */
+const playheadNow = (tl: Timeline) => (playerOnEdit() && !heldPastPreview() ? Math.min(film.playhead, ops.total(tl)) : ph());
+
 const sameTarget = (a: Target, b: Target) => a.pic === b.pic && a.snd === b.snd && a.picWhy === b.picWhy && a.sndWhy === b.sndWhy && a.name === b.name && a.how === b.how;
 
 /** The clip the tools act on: the selected clip on the Edit timeline, else the one under its playhead (0.9.2). */
@@ -138,7 +156,7 @@ export const target = createRoot(() =>
       if (!onEdit()) return NO_TARGET;
       const tl = view.tl;
       const picked = tl ? sel().filter((id) => ops.find(tl, id)?.item.kind === "clip") : [];
-      const t = picked.length ? { ...pick(tl, picked), how: "selected" as const } : tl ? { ...pick(tl, under(tl, ph())), how: "playhead" as const } : NO_TARGET;
+      const t = picked.length ? { ...pick(tl, picked), how: "selected" as const } : tl ? { ...pick(tl, under(tl, playheadNow(tl))), how: "playhead" as const } : NO_TARGET;
       if (!t.pic && !t.snd) return { ...t, how: undefined };
       // The player shows a file: nothing changes until the user says which (the docks say why).
       return away() ? { ...t, picWhy: t.picWhy ?? AWAY, sndWhy: t.sndWhy ?? AWAY } : t;

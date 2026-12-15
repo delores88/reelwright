@@ -1,7 +1,8 @@
 // The dark (charcoal) theme, the first thing every new user sees, checked on the 0.7.0 and 0.8.0
 // surfaces at 1600x1000 and 1280x800 through the browser preview: the Edit dock (tracks, ruler,
 // clips, the inspector, the track rename box, its menus), the Transcript dock, Look (wheels,
-// curves, LUT, Fix), the Scopes dock (0.9.0), the Audio mixer (Voice, Stems), the view switcher and Back to the
+// curves, LUT, Fix), the Scopes dock (0.9.0), the Audio mixer (Voice, Stems), the panels waiting on the edit's
+// clip with their two choices and Layers on a clip in the edit (0.9.2), the view switcher and Back to the
 // film. In each, every element on screen is measured in the page:
 //   - in dark, no light background (a hard-coded light colour shows as a pale patch);
 //   - text at 4.5:1 or more against what is really behind it (its own background and its
@@ -294,6 +295,10 @@ for (const [width, height] of [
   await check(`${THEME} ${at}: Look (wheels, curves, LUT, Fix), the Scopes dock and the Audio mixer (Voice, Stems)`, async () => {
     const { page, errors } = await open({ width, height, query: "?clip=1&chats=1", docks: ["edit", "look", "scopes", "mixer"] });
     await page.waitForSelector('[data-dock="look"] [data-pro-look]', { timeout: 30000 });
+    // 0.9.2: the film has an edit, so with one of its files in the player the panels wait on the edit's
+    // clip. Their notice is audited below (its own scene); here the file's own tools are, as before.
+    await page.locator("[data-file-only]").first().click({ timeout: 15000 });
+    await page.waitForSelector('[data-edit-away="file"]', { timeout: 10000 });
     for (const g of ["wheels", "curves", "lut", "fix"]) await openGroup(page, g);
     await page.waitForFunction(() => document.querySelector('[data-dock="scopes"] img[data-scope-picture]')?.naturalWidth > 0, null, { timeout: 30000 });
     // "Use the graphics card" sits in Look's save bar (H.264 is the default format).
@@ -314,6 +319,39 @@ for (const [width, height] of [
     await clickClip(page, "clip-1");
     await page.waitForSelector('[data-edit-target="pic"] b', { timeout: 10000 });
     await audit(page, "Look, the scopes and the mixer on a timeline clip", docks, `${at}-look-mixer-edit`);
+    await page.close();
+    assert(!errors.length, errors.join(" | "));
+  });
+
+  // 0.9.2: a film made by its chats that has an edit, with one of its files in the player. Look, the
+  // Audio mixer and Layers wait on the edit's clip and ask which to change; then Layers on that clip.
+  await check(`${THEME} ${at}: the panels waiting on the edit's clip (the two choices), and Layers on a clip in the edit`, async () => {
+    const { page, errors } = await open({ width, height, query: "?clip=1&chats=1&aiclips=off", docks: ["edit", "contents", "mixer", "look"] });
+    const docks = ['[data-dock="contents"]', '[data-dock="mixer"]', '[data-dock="look"]'];
+    await page.waitForSelector("[data-apply-edit]", { timeout: 30000 });
+    for (const d of docks) await page.waitForSelector(`${d} [data-edit-away="edit"]`, { timeout: 10000 });
+    await page.waitForSelector("[data-edit-away-see]", { timeout: 10000 });
+    // The two choices are buttons, one over the other, and shown once.
+    const boxes = await page.evaluate(() => [...document.querySelectorAll("[data-apply-edit], [data-file-only]")].map((b) => b.getBoundingClientRect().toJSON()));
+    assert(boxes.length === 2, `${boxes.length} choice buttons on screen, not 2`);
+    assert(boxes[0].bottom <= boxes[1].top + 0.5 || boxes[1].bottom <= boxes[0].top + 0.5, `the two choices overlap: ${JSON.stringify(boxes)}`);
+    await audit(page, "the panels waiting on the edit's clip", docks, `${at}-edit-away`);
+    await page.locator("[data-edit-away]").first().screenshot({ path: join(SHOTS, `${THEME}-${at}-edit-away-notice.png`) });
+    // The file alone: the notice says so, with the way back to the film's edit.
+    await page.locator("[data-file-only]").click();
+    await page.waitForSelector('[data-edit-away="file"] [data-apply-edit]', { timeout: 10000 });
+    await audit(page, "the panels changing only the file", docks, `${at}-edit-away-file`);
+    // The clip in the film: the edit goes to the player, and Layers lists the titles over the clip.
+    await page.locator("[data-apply-edit]").click();
+    await page.waitForFunction(() => !document.querySelector("[data-edit-away]") && !!document.querySelector('[data-dock="contents"] [data-edit-layer-add]:not(:disabled)'), null, { timeout: 15000 });
+    await page.waitForFunction(() => ![...document.querySelectorAll(".edhb button")].some((b) => /Rendering/.test(b.textContent ?? "")), null, { timeout: 15000 });
+    await page.waitForFunction(() => !document.querySelector('[data-dock="contents"] fieldset.pp-fs')?.disabled, null, { timeout: 10000 });
+    await page.locator('[data-dock="contents"] [data-edit-layer-add]').click();
+    await page.waitForSelector(".pop", { timeout: 5000 });
+    await audit(page, "the Layers panel's Add menu on a clip in the edit", [".pop"], `${at}-edit-layers-menu`);
+    await page.locator("text=A name and role").first().click();
+    await page.waitForSelector('[data-dock="contents"] [data-edit-layer]', { timeout: 10000 });
+    await audit(page, "Layers, the mixer and Look on a clip in the edit", docks, `${at}-edit-layers`);
     await page.close();
     assert(!errors.length, errors.join(" | "));
   });

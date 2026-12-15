@@ -330,7 +330,7 @@ export function bindPlayer(clip: typeof playerClip, play: typeof playIn) {
   playIn = play;
 }
 /**
- * Put the edit in the player (0.9.2, the docks' "Apply to the edit's clip"), at `at` when given: its
+ * Put the edit in the player (0.9.2, the panels' "Change <clip> in the film"), at `at` when given: its
  * newest preview when there is one, else a new preview, which plays when it is made.
  */
 export function showEditInPlayer(at: number | null) {
@@ -471,6 +471,9 @@ function probe(source: string) {
 
 /* ------------------------------------------------------------ wiring */
 
+/** The panels that change a clip in the edit of a film made by its chats (0.9.2). */
+const CLIP_PANELS = ["look", "mixer", "contents"] as const;
+
 createRoot(() => {
   // The Transcript panel shows the words of the selected clip (its picture before its sound), or
   // follows the playhead when nothing selected has words: only footage dropped into the film's assets does.
@@ -482,10 +485,13 @@ createRoot(() => {
       setTranscriptFocus(pick?.item.id ?? null);
     }),
   );
-  // Load the edit while the dock is open, for the film that is open.
+  // Load the edit while the dock is open, for the film that is open. And (0.9.2) while Look, the Audio
+  // mixer or Layers is open on a film made by its chats: when that film has an edit, those panels change
+  // its clips (state/clipfx.ts), so they need it read whether or not the Edit timeline is on screen.
+  // (Read only with the Edit timeline open, they changed the file in the player, which the export doesn't have.)
   createEffect(
     on(
-      () => [film.path, isOpen("edit")] as const,
+      () => [film.path, isOpen("edit") || (!!film.path && !film.scenes.length && CLIP_PANELS.some(isOpen))] as const,
       ([path, open]) => {
         if (!open) return;
         if (path !== ed.path || !ed.loaded) void load(path);

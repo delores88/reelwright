@@ -249,6 +249,10 @@ createRoot(() => {
             // What the user set while it was read stays theirs (the list starts empty for each clip).
             const mine = [...fin.edits.set_by_hand];
             if (settings) apply(settings, new Set(mine), { add: mine, drop: [] });
+            // No file yet: the clip as it was made. The Look and Mixer values the docks hold are another
+            // clip's when they were on a clip in the edit until now, with this file already in the player
+            // (0.9.2: left there, the edit clip's exposure and volume were written to this file as its own).
+            else apply({}, new Set([...mine, "format", "layers"]), { add: mine, drop: [] });
             if (st.unreadable) setTrouble({ kind: "unreadable", why: st.unreadable });
             synced = { key, snap: structuredClone(settings ?? ORIGINAL), hand: [...((settings?.set_by_hand as string[] | undefined) ?? [])] };
             setFin("file", settings ? "loaded" : "absent");

@@ -12,11 +12,11 @@ import { addLayer, anyChange, clearTrim, fin, FORMATS, levelAt, LOGS, lookChange
 import { BlurOverlay, EditHead, EditNote, FileInPlayer, GpuOption, GradeSvg, LookTools, SoundTools } from "./ProPost";
 import { DockPin } from "./Pin";
 import { inClip, liveLook, liveSound, onEdit, renderedLook, renderedTimeline, showsEdit, target, type SoundWhy } from "../state/clipfx";
-import { commit, committed, previewStale, ph, view } from "../state/edit";
+import { commit, committed, previewStale, ph, seekEdit, view } from "../state/edit";
 import * as ops from "../state/editops";
 import { markHand } from "../state/pins";
 import type { Timeline, TlTitle } from "../engine/timeline";
-import { sessionClip } from "./player-state";
+import { playing, sessionClip } from "./player-state";
 import { finishKept, finishTrouble, type FinishPart } from "../state/finishfile";
 import { FirstPassFinish } from "./FirstPass";
 import { finishFileOf } from "../engine/finishfile";
@@ -190,7 +190,7 @@ export function SessionLook() {
   return (
     <div class="fdock" data-session-look ref={box}>
       <Show when={sessionClip() || onEdit()} fallback={<div class="faint fempty">Play one of the film's clips to adjust its look.</div>}>
-        <FileInPlayer />
+        <FileInPlayer panel="look" />
         <Show when={onEdit()}>
           <EditHead part="pic" />
         </Show>
@@ -230,7 +230,7 @@ export function SessionMixer() {
   return (
     <div class="fdock" data-session-mixer>
       <Show when={sessionClip() || onEdit()} fallback={<div class="faint fempty">Play one of the film's clips to adjust its sound.</div>}>
-        <FileInPlayer />
+        <FileInPlayer panel="mixer" />
         <Show when={onEdit()}>
           <EditHead part="snd" />
         </Show>
@@ -527,7 +527,13 @@ function EditLayers() {
     const inside = ph() >= c.at && ph() < ops.endOf(c) - 0.2 ? ph() : c.at;
     const r = ops.addTitle(base, inside, undefined, Math.max(0.5, ops.endOf(c) - inside));
     const words = style === "lower" ? { text: "Name", sub: "Role", pos: "bl", anim: "slide" } : style === "text" ? { text: "Your text", pos: "bc" } : {};
-    commit(ops.setItem(r.tl, r.id, { style, ...words }));
+    const next = ops.setItem(r.tl, r.id, { style, ...words });
+    commit(next);
+    // A title fades in from nothing at its first frame, which is where the playhead is: the new title
+    // was drawn over the player and couldn't be seen. Unless the film is playing, the playhead goes
+    // half a second into it (its middle, when it is shorter than a second), still inside the clip.
+    const made = ops.find(next, r.id)?.item;
+    if (made && made.kind === "title" && !playing()) seekEdit(Math.min(made.at + Math.min(0.5, made.duration / 2), Math.max(made.at, ops.endOf(c) - 1 / (view.tl?.fps ?? 30))));
   };
   const set = (id: string, patch: Record<string, unknown>) => {
     const base = committed();
@@ -602,7 +608,7 @@ export function SessionLayers() {
     );
   return (
     <div class="fdock" data-session-layers>
-      <FileInPlayer />
+      <FileInPlayer panel="contents" />
       <Show
         when={sessionClip() && !onEdit()}
         fallback={<Show when={onEdit()} fallback={<div class="faint fempty">Play one of the film's clips to add titles, text or a logo over it.</div>}><EditLayers /></Show>}
