@@ -45,6 +45,15 @@ export interface LibProject {
   archived: boolean;
   path: string;
 }
+/** A Short cut by hand (rw_studio::timeline::short::Plan): the shape, where the one crop window sits across and
+ *  down the picture (0 left or top, 0.5 centre, 1 right or bottom), and the part of the edit in seconds (`to` null: its end). */
+export interface ShortCut {
+  aspect: "9:16" | "4:5" | "1:1";
+  across: number;
+  down: number;
+  from: number;
+  to: number | null;
+}
 export interface LibFilm {
   id: string;
   /** The folder's native identity when the Library was scanned; Delete is bound to it. */
@@ -819,7 +828,8 @@ export const studio = {
   // Library location (Settings) and operations (rw_studio::library_ops)
   location: () => call<LibLocation>("library_location"),
   locationPick: (reset: boolean) => call<LibLocation | null>("library_location_pick", { reset }),
-  duplicate: (path: string, project: string | null, name: string, short: boolean) => call<string | null>("library_duplicate", { path, project, name, short }),
+  /** `cut` (0.9.2): a Short cut by hand, its shape, its one crop window and its part of the edit. */
+  duplicate: (path: string, project: string | null, name: string, short: boolean, cut: ShortCut | null = null) => call<string | null>("library_duplicate", { path, project, name, short, cut }),
   /** Each film is the row the user selected: its selection_id from the scan and its shown path. */
   rename: (film: Selected, name: string) => call<string | null>("library_rename", { film, name }),
   /** The destination is the project row shown (selection_id and path), or null for the Library's top level. */

@@ -55,8 +55,11 @@ pub fn window(shape: (u32, u32), width: u32, height: u32, across: f64, down: f64
     let have = f64::from(width.max(1)) / f64::from(height.max(1));
     let (w, h) = if want <= have { (want / have, 1.0) } else { (1.0, have / want) };
     let place = |v: f64| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.5 };
+    // Six decimals, and the place worked out from the rounded size, so a window at the right or
+    // bottom edge ends on the picture's edge, not a millionth past it.
     let r = |v: f64| (v * 1e6).round() / 1e6;
-    (r(place(across) * (1.0 - w)), r(place(down) * (1.0 - h)), r(w), r(h))
+    let (w, h) = (r(w), r(h));
+    (r(place(across) * (1.0 - w)), r(place(down) * (1.0 - h)), w, h)
 }
 
 /// The part of a clip between `from` and `to` on the edit, moved so `from` is 0; none when it

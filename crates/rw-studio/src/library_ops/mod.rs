@@ -501,13 +501,15 @@ mod tests {
         let plan = Plan { aspect: "4:5".into(), across: 1.0, down: 0.5, from: 4.0, to: Some(14.0) };
         let (made, cut) = library_make_short_cut(root, "Opening", Some("Documentaries"), "Opening Short", &plan)?;
         let short = made.film.context("the Short is a film")?;
-        assert_eq!(short.path, project.join("Opening Short"));
+        assert!(short.path.ends_with("Documentaries/Opening Short") && short.path.is_dir(), "{}", short.path.display());
         assert_eq!(cut.as_ref().map(|c| c["crop"].clone()), Some(serde_json::json!({ "x": 0.55, "y": 0.0, "w": 0.45, "h": 1.0 })));
         let s = timeline::load(&short.path)?.timeline.context("the Short has an edit")?;
         assert_eq!((s.width, s.height), (1080, 1350));
-        let got: Vec<_> = s.tracks.iter().flat_map(|k| k.items.iter()).filter_map(|i| if let Item::Clip(c) = i { Some((c.id.clone(), c.src_in, c.out, c.at, c.crop())) } else { None }).collect();
-        let window = Some((0.55, 0.0, 0.45, 1.0));
-        assert_eq!(got, [("a".to_owned(), 4.0, 10.0, 0.0, window), ("b".to_owned(), 5.0, 9.0, 6.0, window), ("as".to_owned(), 4.0, 10.0, 0.0, None)]);
+        // The window, to a millionth: 0.55, 0, 0.45, 1 (Right: the last 864 of 1920 pixels), or none.
+        let window = |c: &Clip| c.crop().map(|(x, y, w, h)| [x, y, w, h].map(|v| (v * 1e6).round() as i64));
+        let got: Vec<_> = s.tracks.iter().flat_map(|k| k.items.iter()).filter_map(|i| if let Item::Clip(c) = i { Some((c.id.clone(), c.src_in, c.out, c.at, window(c))) } else { None }).collect();
+        let right = Some([550_000, 0, 450_000, 1_000_000]);
+        assert_eq!(got, [("a".to_owned(), 4.0, 10.0, 0.0, right), ("b".to_owned(), 5.0, 9.0, 6.0, right), ("as".to_owned(), 4.0, 10.0, 0.0, None)]);
         // Undo in the Short brings back the whole copy; the source film's edit never changed.
         assert!(timeline::can_undo(&short.path));
         assert_eq!(timeline::load(&film)?.timeline, Some(t));

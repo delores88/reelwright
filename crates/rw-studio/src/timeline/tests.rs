@@ -2528,7 +2528,7 @@ fn a_short_is_one_part_of_the_edit_through_one_window() {
         assert!(g.filter.contains("crop=w=trunc(iw*0.45/2)*2:h=trunc(ih*1/2)*2:x=trunc(iw*0.275):y=trunc(ih*0)"), "{}", g.filter);
         let (w, h) = render::size(&s, quality);
         assert!(g.filter.contains(&format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}")), "{}", g.filter);
-        assert_eq!(w * 5, h * 4, "{quality:?} is 4:5");
+        assert_eq!(w * 5, h * 4, "{w}x{h} is 4:5");
     }
 
     // A clip at 2x cut at both ends, and a picture that moves with the window or falls outside it.

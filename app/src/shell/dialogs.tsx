@@ -20,6 +20,7 @@ import { RecoverHost } from "../studio/CaptureRecover";
 import { ExportSheet, exportOpen } from "../studio/ExportSheet";
 import { GettingStarted, startOpen } from "./GettingStarted";
 import "../styles/start.css";
+import { ShortDialog } from "./ShortDialog";
 import {
   chooseLocation,
   confirm,
@@ -35,6 +36,7 @@ import {
   setReviewSettingsOpen,
   setSettingsOpen,
   settingsOpen,
+  shortFor,
   shortRoot,
 } from "./actions";
 
@@ -675,6 +677,9 @@ export function Dialogs() {
       </Show>
       <Show when={prompt()} keyed>
         <NameDialog />
+      </Show>
+      <Show when={shortFor()} keyed>
+        <ShortDialog />
       </Show>
       {/* Before the confirmation, so a confirmation asked from the Add sound picker shows above it. */}
       <SoundHost />

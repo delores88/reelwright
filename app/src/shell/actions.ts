@@ -4,7 +4,7 @@
 import { createSignal } from "solid-js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { inTauri, onStub, studio, type AudioLine, type DirectorTurn, type LibFilm, type LibLocation, type StageId, type Take, type Writer } from "../engine";
-import type { RecycleAsk } from "../engine";
+import type { RecycleAsk, ShortCut } from "../engine";
 import { closeFilm, film, openFilm, reloadFilm, sceneAt, seek, selected as selectedScenes, setFilm, setSelected as setSelectedScenes } from "../state/film";
 import { lib, scan, selectedFilms, setLib } from "../state/library";
 import { loadPrefs, stripPreamble } from "../state/prefs";
@@ -879,6 +879,8 @@ export interface Confirm {
 }
 export const [prompt, setPrompt] = createSignal<Prompt | null>(null);
 export const [confirm, setConfirm] = createSignal<Confirm | null>(null);
+/** Make a Short from this (0.9.2, ShortDialog): the film, its project's folder, and what to say once it is made. */
+export const [shortFor, setShortFor] = createSignal<{ film: LibFilm; project: string | null; done: (name: string, cut: ShortCut) => Promise<void> } | null>(null);
 export const [settingsOpen, setSettingsOpen] = createSignal(false);
 export const [location, setLocation] = createSignal<LibLocation | null>(null);
 
@@ -895,6 +897,15 @@ export function duplicateFilms(films: LibFilm[], short: boolean) {
   if (!films.length) return;
   if (short && films.length !== 1) return tell("A Short is made from one film at a time.");
   const first = films[0];
+  // A Short is cut by hand (0.9.2): its shape, one crop frame and the part of the film, in its own dialog.
+  if (short) {
+    setShortFor({
+      film: first,
+      project: projectPath(first.project),
+      done: (name, cut) => afterOp(`Made "${name}", a ${cut.aspect} Short in the same project. Open it to see it and export it.`),
+    });
+    return;
+  }
   const run = async (name: string, f: LibFilm) => {
     try {
       await studio.duplicate(f.path, projectPath(f.project), name, short);

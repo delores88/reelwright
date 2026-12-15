@@ -1,0 +1,290 @@
+// Headless checks of Make a Short from this (0.9.2), on the preview's sample Library.
+// A Short is cut by hand, without the chat: the dialog offers 9:16, 4:5 and 1:1, ONE crop frame for the whole Short
+// (dragged over a still, or Left / Centre / Right), and the part of the film in seconds. Checked here:
+// - the three shapes, the frame's size for each (the largest window of the shape inside the picture) and its place
+//   for Left, Centre and Right;
+// - a drag puts the frame's centre under the pointer and keeps it inside the picture; the arrow keys nudge it;
+// - a part that ends before it starts is explained in plain words, not in red, and nothing is made;
+// - every new control has a tooltip, and the dialog reads in this theme (run once with RW_THEME=dark, once light);
+// - Make the Short asks the host for the shape, the window and the part (studio.duplicate's `cut`), and the Short
+//   shows as its own film in the same project;
+// - the cut the dialog sent, run through ffmpeg with the filter the renderer writes for a clip's crop window
+//   (crates/rw-studio/src/timeline/render.rs, pinned by timeline::tests::a_crop_window_is_cut_before_the_scale and
+//   a_short_is_one_part_of_the_edit_through_one_window), exports a 1080x1350 file showing the chosen window of a
+//   test pattern and only the chosen part. The preview has no renderer, so ffmpeg is run here with that filter; the
+//   app's own export of a Short is checked on a real render by timeline::tests::real::real_short_exports_its_shape_and_the_chosen_window.
+//
+// Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
+// then:                                node tests/short.e2e.mjs
+// Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER, RW_THEME as in tests/library.e2e.mjs;
+// RW_FFMPEG (an ffmpeg.exe with ffprobe.exe beside it; default: ffmpeg on the PATH).
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const pw = process.env.RW_PLAYWRIGHT ? createRequire(join(process.env.RW_PLAYWRIGHT, "x.js"))("playwright") : await import("playwright");
+const URL0 = process.env.RW_PREVIEW_URL ?? "http://localhost:1479/";
+const SHOTS = process.env.RW_SHOTS ?? join(here, "out", "short");
+const THEME = process.env.RW_THEME ?? "dark";
+const FFMPEG = process.env.RW_FFMPEG ?? "ffmpeg";
+const FFPROBE = process.env.RW_FFMPEG ? join(dirname(process.env.RW_FFMPEG), "ffprobe.exe") : "ffprobe";
+mkdirSync(SHOTS, { recursive: true });
+
+const results = [];
+let failed = 0;
+async function check(name, fn) {
+  try {
+    const note = await fn();
+    results.push({ name, ok: true });
+    console.log(`PASS ${name}${note ? ` — ${note}` : ""}`);
+  } catch (e) {
+    failed++;
+    results.push({ name, ok: false });
+    console.log(`FAIL ${name} — ${e?.stack ?? e}`);
+  }
+}
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+const near = (a, b, by = 0.01) => Math.abs(a - b) <= by;
+
+const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
+const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+const errors = [];
+page.on("pageerror", (e) => errors.push(String(e)));
+await page.addInitScript((theme) => {
+  localStorage.setItem("reelwright.window.v1", JSON.stringify({ ...(theme ? { theme } : {}), view: "library", mode: "manual", onboarded: true }));
+}, process.env.RW_THEME ?? null);
+await page.goto(URL0);
+await page.waitForSelector(".pgrid div.pc .nm", { timeout: 30000 });
+
+/* ------------------------------------------------------------ helpers */
+
+const cards = page.locator(".pgrid div.pc");
+const names = () => page.locator(".pgrid div.pc .nm").allInnerTexts();
+const dialog = page.locator('[role="dialog"][aria-label="Make a Short from this"]');
+const still = dialog.locator("[data-short-still]");
+const frame = dialog.locator("[data-short-window]");
+const shape = (id) => dialog.locator(`[data-short-shape="${id}"]`);
+const place = (id) => dialog.locator(`[data-short-place="${id}"]`);
+const asked = () => page.evaluate(() => window.__rwPreview.shorts());
+const notice = () => page.locator("footer.sb .notice").first().innerText({ timeout: 2000 }).catch(() => "");
+/** The frame inside the still, as fractions of the still: left, top, width, height. */
+async function win() {
+  const [s, f] = [await still.boundingBox(), await frame.boundingBox()];
+  return { x: (f.x - s.x) / s.width, y: (f.y - s.y) / s.height, w: f.width / s.width, h: f.height / s.height };
+}
+/** Right-clicks the last film in the grid and picks Make a Short from this; returns the film's name. */
+async function openShort() {
+  await page.locator(".pgrid").click({ position: { x: 2, y: 2 } });
+  const all = await names();
+  await cards.nth(all.length - 1).click({ button: "right" });
+  await page.getByText("Make a Short from this", { exact: true }).first().click();
+  return all.at(-1);
+}
+const rgb = (c) => (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+const lum = (c) => {
+  const [r, g, b] = rgb(c).map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+const isRed = (c) => {
+  const [r, g, b] = rgb(c);
+  return r > 140 && r > g * 1.6 && r > b * 1.6;
+};
+
+/* ------------------------------------------------------------ checks */
+
+let source = "";
+await check("Make a Short opens its own dialog: 9:16, 4:5 and 1:1, one frame over a still, the part of the film", async () => {
+  source = await openShort();
+  await dialog.waitFor({ timeout: 5000 });
+  for (const id of ["9:16", "4:5", "1:1"]) assert((await shape(id).count()) === 1, `no ${id}`);
+  assert((await shape("4:5").getAttribute("aria-checked")) === "true", "4:5 is the shape to start from");
+  assert((await frame.count()) === 1 && (await still.count()) === 1, "no frame over a still");
+  assert((await dialog.locator('input[aria-label="Name"]').inputValue()) === `${source} Short`, "the name");
+  assert((await dialog.locator("[data-short-from]").inputValue()) === "0", "starts at 0");
+  const text = await dialog.innerText();
+  assert(/One frame for the whole Short/.test(text), text);
+  return source;
+});
+
+await check("the frame is the largest window of the shape, and Left, Centre and Right place it", async () => {
+  // The sample film isn't open, so its picture is 16:9: 4:5 keeps 45% of its width, 9:16 31.64%, 1:1 56.25%.
+  const widths = { "4:5": 0.45, "9:16": 0.3164, "1:1": 0.5625 };
+  const seen = [];
+  for (const [id, w] of Object.entries(widths)) {
+    await shape(id).click();
+    await place("left").click();
+    let at = await win();
+    assert(near(at.w, w) && near(at.h, 1) && near(at.x, 0) && near(at.y, 0), `${id} Left: ${JSON.stringify(at)}`);
+    await place("centre").click();
+    at = await win();
+    assert(near(at.x, (1 - w) / 2) && near(at.w, w), `${id} Centre: ${JSON.stringify(at)}`);
+    await place("right").click();
+    at = await win();
+    assert(near(at.x + at.w, 1) && near(at.w, w), `${id} Right: ${JSON.stringify(at)}`);
+    assert((await place("right").getAttribute("class"))?.includes("on"), "Right isn't shown as chosen");
+    seen.push(`${id} ${Math.round(at.w * 1000) / 10}%`);
+  }
+  await shape("4:5").click();
+  return seen.join(", ");
+});
+
+await check("dragging puts the frame's centre under the pointer, kept inside the picture; arrow keys nudge it", async () => {
+  const s = await still.boundingBox();
+  const y = s.y + s.height / 2;
+  await page.mouse.move(s.x + s.width * 0.9, y);
+  await page.mouse.down();
+  await page.mouse.move(s.x + s.width * 0.4, y, { steps: 6 });
+  await page.mouse.up();
+  let at = await win();
+  assert(near(at.x + at.w / 2, 0.4, 0.015), `centre at 40%: ${JSON.stringify(at)}`);
+  for (const p of ["left", "centre", "right"]) assert(!(await place(p).getAttribute("class"))?.includes("on"), `${p} shown as chosen after a drag`);
+  // Past the left edge: the frame stops at the picture's edge.
+  await page.mouse.move(s.x + s.width * 0.4, y);
+  await page.mouse.down();
+  await page.mouse.move(s.x - 80, y, { steps: 4 });
+  await page.mouse.up();
+  at = await win();
+  assert(near(at.x, 0) && near(at.w, 0.45), `kept inside: ${JSON.stringify(at)}`);
+  assert((await place("left").getAttribute("class"))?.includes("on"), "at the left edge is Left");
+  await frame.focus();
+  await page.keyboard.press("ArrowRight");
+  at = await win();
+  assert(at.x > 0.005 && at.x < 0.03, `one nudge right: ${JSON.stringify(at)}`);
+  await page.screenshot({ path: join(SHOTS, `short-dialog-${THEME}.png`) });
+});
+
+await check("every new control has a tooltip", async () => {
+  // The app shows a `title` as its own tooltip: it becomes `data-tip` as the element reaches the page (shell/native.ts).
+  const tips = await dialog.evaluate((d) =>
+    [...d.querySelectorAll("[data-short-shape], [data-short-place], [data-short-window], [data-short-make], .shsec")].map((el) => [el.getAttribute("data-short-shape") ?? el.getAttribute("data-short-place") ?? el.className, (el.getAttribute("data-tip") ?? el.getAttribute("title") ?? "").trim()]),
+  );
+  assert(tips.length === 10, `${tips.length} controls`);
+  for (const [what, tip] of tips) assert(tip.length > 12, `${what} has no tooltip`);
+  assert(new Set(tips.map((t) => t[1])).size === tips.length, "two controls share a tooltip");
+});
+
+await check(`the dialog reads in the ${THEME} theme`, async () => {
+  const c = await dialog.evaluate((d) => {
+    const css = (el, prop) => getComputedStyle(el).getPropertyValue(prop);
+    const solid = (el) => {
+      for (let e = el; e; e = e.parentElement) {
+        const bg = css(e, "background-color");
+        if (!/rgba\(.*,\s*0\)$|transparent/.test(bg)) return bg;
+      }
+      return "rgb(255, 255, 255)";
+    };
+    const hint = d.querySelector(".shhint");
+    const label = d.querySelector(".shl");
+    const on = d.querySelector("[data-short-shape].on");
+    const off = d.querySelector("[data-short-shape]:not(.on)");
+    return { dlg: solid(d), hint: css(hint, "color"), label: css(label, "color"), on: css(on, "color"), onBg: solid(on), off: css(off, "color"), offBg: solid(off), border: css(d.querySelector("[data-short-window]"), "border-top-color"), still: solid(d.querySelector("[data-short-still]")) };
+  });
+  assert(THEME === "light" ? lum(c.dlg) > 0.5 : lum(c.dlg) < 0.2, `the dialog isn't ${THEME}: ${c.dlg}`);
+  assert(contrast(c.hint, c.dlg) >= 3 && contrast(c.label, c.dlg) >= 3, `the hint ${c.hint} or the label ${c.label} is faint on ${c.dlg}`);
+  assert(contrast(c.on, c.onBg) >= 3 && contrast(c.off, c.offBg) >= 3, `a shape's name is faint: ${c.on} on ${c.onBg}, ${c.off} on ${c.offBg}`);
+  assert(c.on !== c.off, "the chosen shape looks like the others");
+  assert(contrast(c.border, c.still) >= 1.5, `the frame ${c.border} is lost on the still ${c.still}`);
+  for (const v of Object.values(c)) assert(!isRed(v), `a red colour: ${v}`);
+  return `${c.dlg}; frame ${c.border}`;
+});
+
+await check("a part that ends before it starts is explained, not in red, and nothing is made", async () => {
+  const before = (await asked()).length;
+  await dialog.locator("[data-short-from]").fill("12");
+  await dialog.locator("[data-short-to]").fill("5");
+  await dialog.locator("[data-short-make]").click();
+  const err = dialog.locator("[data-short-error]");
+  await err.waitFor({ timeout: 3000 });
+  const said = (await err.innerText()).trim();
+  assert(said === "The end comes after the start.", said);
+  const colors = await err.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor, getComputedStyle(el).borderTopColor]);
+  for (const c of colors) assert(!isRed(c), `a red colour: ${c}`);
+  assert((await asked()).length === before && (await dialog.count()) === 1, "something was made");
+  return said;
+});
+
+let cut = null;
+await check("Make the Short asks for the shape, the one window and the part; the Short is a new film in the same project", async () => {
+  await shape("9:16").click();
+  await shape("4:5").click();
+  await place("right").click();
+  await dialog.locator("[data-short-from]").fill("0.5");
+  await dialog.locator("[data-short-to]").fill("1.5");
+  assert(/4:5 · 0:01 long/.test((await dialog.locator("[data-short-summary]").innerText()).replace(/\s+/g, " ")), await dialog.locator("[data-short-summary]").innerText());
+  await dialog.locator('input[aria-label="Name"]').fill(`${source} 4x5`);
+  const before = await names();
+  await dialog.locator("[data-short-make]").click();
+  await dialog.waitFor({ state: "detached", timeout: 10000 });
+  const all = await asked();
+  const last = all.at(-1);
+  assert(all.length === 1, `${all.length} Shorts asked for`);
+  assert(last.name === `${source} 4x5` && last.path.endsWith(`\\${source}`), JSON.stringify(last));
+  assert(JSON.stringify(last.cut) === JSON.stringify({ aspect: "4:5", across: 1, down: 0.5, from: 0.5, to: 1.5 }), JSON.stringify(last.cut));
+  cut = last.cut;
+  // Its own film, next to the source: in the grid, in the source film's project.
+  await page.waitForFunction((n) => [...document.querySelectorAll(".pgrid div.pc .nm")].some((e) => e.textContent.trim() === n), `${source} 4x5`, { timeout: 10000 });
+  const after = await names();
+  assert(after.length === before.length + 1 && after.includes(source), `${before.length} films, then ${after.length}`);
+  const films = await page.evaluate(async () => (await window.__TAURI_INTERNALS__.invoke("library_scan", {}).catch(() => null))?.films ?? null);
+  if (films) {
+    const [src, made] = [films.find((f) => f.name === source), films.find((f) => f.name === `${source} 4x5`)];
+    assert(src && made && made.project === src.project && made.seconds === 1, JSON.stringify([src?.project, made?.project, made?.seconds]));
+  }
+  const said = (await notice()).replace(/\s+/g, " ");
+  assert(said.includes(`Made "${source} 4x5", a 4:5 Short in the same project.`), said);
+  await page.screenshot({ path: join(SHOTS, `short-made-${THEME}.png`) });
+  return JSON.stringify(last.cut);
+});
+
+await check("that cut, through the renderer's filter, exports 1080x1350 showing the chosen window and the chosen part", async () => {
+  assert(cut, "no cut was sent");
+  const dir = mkdtempSync(join(tmpdir(), "rw-short-"));
+  try {
+    const run = (exe, args) => execFileSync(exe, args, { stdio: ["ignore", "pipe", "pipe"] });
+    // The test pattern: 320x180, four bands of 80 px (red, green, blue, white) for 2 s, then grey.
+    const src = join(dir, "bands.mp4");
+    const bands = "color=c=red:s=80x180:r=30:d=4[a];color=c=0x00ff00:s=80x180:r=30:d=4[b];color=c=blue:s=80x180:r=30:d=4[c];color=c=white:s=80x180:r=30:d=4[d];[a][b][c][d]hstack=inputs=4,drawbox=enable='gte(t,2)':color=gray:t=fill";
+    run(FFMPEG, ["-v", "error", "-y", "-f", "lavfi", "-i", bands, "-c:v", "libx264", "-pix_fmt", "yuv420p", src]);
+    // The window, worked out here from the cut alone: the largest 4:5 window of a 16:9 picture, slid `across` it.
+    const [aw, ah] = cut.aspect.split(":").map(Number);
+    const [W, H] = [1080, Math.round((1080 * ah) / aw)];
+    const w = Math.round((aw / ah / (320 / 180)) * 1e6) / 1e6;
+    const x = Math.round(cut.across * (1 - w) * 1e6) / 1e6;
+    // As render.rs writes a clip's crop window and the scale after it.
+    const vf = `crop=w=trunc(iw*${w}/2)*2:h=trunc(ih*1/2)*2:x=trunc(iw*${x}):y=trunc(ih*0),scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1`;
+    const out = join(dir, "short.mp4");
+    run(FFMPEG, ["-v", "error", "-y", "-ss", String(cut.from), "-t", String(cut.to - cut.from), "-i", src, "-vf", vf, "-c:v", "libx264", "-pix_fmt", "yuv420p", out]);
+    const probe = JSON.parse(run(FFPROBE, ["-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=width,height,nb_read_frames", "-of", "json", out]).toString()).streams[0];
+    assert(probe.width === 1080 && probe.height === 1350 && probe.width * 5 === probe.height * 4, `${probe.width}x${probe.height} isn't 4:5`);
+    assert(Number(probe.nb_read_frames) === 30, `${probe.nb_read_frames} frames, not the 1 s asked for`);
+    const color = (n, cx, cy) => [...run(FFMPEG, ["-v", "error", "-i", out, "-vf", `select=eq(n\\,${n}),crop=30:30:${cx}:${cy},scale=1:1:flags=area,format=rgb24`, "-frames:v", "1", "-f", "rawvideo", "pipe:1"])];
+    const blue = (c) => c[2] > 180 && c[0] < 70 && c[1] < 70;
+    const white = (c) => c.every((v) => v > 200);
+    // Right: the last 144 px of the pattern, 64 of blue then 80 of white, 7.5 output px each: the join is at 480.
+    const seen = [];
+    for (const n of [0, 29])
+      for (const y of [0, 660, 1320]) {
+        const row = [0, 430, 520, 1050].map((cx) => color(n, cx, y));
+        assert(blue(row[0]) && blue(row[1]) && white(row[2]) && white(row[3]), `frame ${n}, y ${y}: ${JSON.stringify(row)}`);
+        seen.push(row[1].join("/") + " | " + row[2].join("/"));
+      }
+    return `${probe.width}x${probe.height}, ${probe.nb_read_frames} frames, at the join ${seen[0]}`;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await check("no page errors", async () => {
+  assert(!errors.length, errors.join("\n"));
+});
+
+await browser.close();
+console.log(`${results.length - failed}/${results.length} passed`);
+process.exit(failed ? 1 : 0);
