@@ -285,7 +285,9 @@ export async function fromPhone(key: string, id: string): Promise<number> {
 }
 /** Read a film's chats again (after a message, or a rename). */
 export async function refreshChats(key: string): Promise<HarnessState | null> {
-  if (!inTauri() || key === "library" || key === "none") return null;
+  // The browser preview reads its engine's film history only with ?history=1 (tests/chathistory.e2e.mjs).
+  const previewHistory = isPreview() && new URLSearchParams(location.search).get("history") === "1";
+  if ((!inTauri() && !previewHistory) || key === "library" || key === "none") return null;
   try {
     const st = await studio.harnessState(key);
     if (!chat.archived[key]) loadArchived(key);
@@ -296,15 +298,32 @@ export async function refreshChats(key: string): Promise<HarnessState | null> {
     return null;
   }
 }
-/** One chat's turns as chat parts: each message and how it ended (or what it is doing now). */
+/** A note from the film's history ("Timeline changed outside the chat: ..."), as a chat line. */
+function noteParts(n: { at_ms: number; text: string }): ChatPart[] {
+  const at = n.text.indexOf(": ");
+  const text = at > 0 ? `**${n.text.slice(0, at)}** · ${n.text.slice(at + 2)}` : `**${n.text}**`;
+  return [{ kind: "acts", acts: [{ text }], rid: `note-${n.at_ms}` }];
+}
+/**
+ * One chat's turns as chat parts: each message, the steps it took and how it ended (or what it is doing
+ * now), from the film's history, so a restart or another chat page shows the same (0.9.2). The film's
+ * notes (a change made to the edit outside the chat) come in where they happened.
+ */
 function chatParts(st: HarnessState, id: string): ChatPart[] {
-  return st.turns
-    .filter((t) => (t.chat ?? "") === id)
-    .flatMap((t): ChatPart[] => {
-      const user: ChatPart = { kind: "user", text: stripPreamble(t.text), rid: t.request_id };
-      if (st.active?.request_id === t.request_id) return [user, { kind: "acts", acts: [{ text: `**Working** · ${st.active.activity}`, run: true }], rid: t.request_id }];
-      return [user, ...harnessOutcome(t, aiName(t.provider), t.request_id)];
-    });
+  const notes = [...(st.notes ?? [])].sort((a, b) => a.at_ms - b.at_ms);
+  const out: ChatPart[] = [];
+  for (const t of st.turns.filter((t) => (t.chat ?? "") === id)) {
+    while (notes.length && notes[0].at_ms < t.started_ms) out.push(...noteParts(notes.shift()!));
+    const user: ChatPart = { kind: "user", text: stripPreamble(t.text), rid: t.request_id };
+    if (st.active?.request_id === t.request_id) {
+      out.push(user, { kind: "acts", acts: [{ text: `**Working** · ${st.active.activity}`, run: true }], rid: t.request_id });
+      continue;
+    }
+    const steps = (t.steps ?? []).map((s) => ({ tool: s.tool, cmd: s.action }));
+    out.push(user, ...(steps.length ? [{ kind: "tools" as const, rid: t.request_id, steps }] : []), ...harnessOutcome(t, aiName(t.provider), t.request_id));
+  }
+  for (const n of notes) out.push(...noteParts(n));
+  return out;
 }
 /** Open one of the film's chats: its own conversation, with its own AI. */
 export async function openChat(key: string, id: string) {
@@ -865,6 +884,8 @@ function harnessOutcome(h: HarnessTurn, who: string, rid: string): ChatPart[] {
   const out: ChatPart[] = [];
   const text = (h.reply || "").trim();
   if (text) out.push({ kind: "reply", text, rid });
+  // What the message changed in the edit, in one line (0.9.2).
+  if (h.edit) out.push({ kind: "acts", acts: [{ text: `**Edit** · ${h.edit}` }], rid });
   if (h.artifacts?.length)
     out.push({ kind: "acts", acts: [{ text: `**Made** · ${h.artifacts.map((a) => a.split("/").pop()).join(", ")}. Open them in the Assets panel.` }], rid });
   if (h.status && h.status !== "completed" && h.status !== "done" && h.detail) out.push({ kind: "reply", text: `**${who} stopped** · ${h.detail}`, rid });
@@ -1003,6 +1024,16 @@ export function previewCommandCard(key: string) {
 if (inTauri() || isPreview())
   void import("@tauri-apps/api/event").then(({ listen }) =>
     listen<{ path: string; request_id: string; event: Record<string, unknown> }>("film-harness", ({ payload }) => harnessEvent(payload.path, payload.request_id, payload.event ?? {})),
+  );
+// Another program changed a film's edit (0.9.2): the film's open chat reads its history again, which
+// now says so, unless a message is running there (its outcome comes in when it ends).
+if (inTauri() || isPreview())
+  void import("@tauri-apps/api/event").then(({ listen }) =>
+    listen<{ path: string }>("film-chat-note", ({ payload }) => {
+      const key = String(payload.path ?? "");
+      if (!key || !chat.threads[key] || (chat.working && chat.request?.film === key)) return;
+      void loadThread(key, true);
+    }),
   );
 
 /**

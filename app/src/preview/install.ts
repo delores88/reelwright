@@ -1132,6 +1132,24 @@ export function installPreview() {
             "One Order, Every Loaf": [["", "claude", "Short from the main film", 3, 96], ["c2", "codex", "Captions in Spanish", 2, 98]],
           };
           const chats = (sets[name] ?? []).map(([id, provider, title, turns, ago]) => ({ id, provider, title, turns, last_ms: now - ago * h }));
+          // ?history=1 (0.9.2): Front Desk Tour's chat has a finished message as the engine keeps it, with its
+          // steps and its change to the edit, and then a note that another program changed the edit.
+          if (q.get("history") === "1" && name === "Front Desk Tour") {
+            const turns = [{
+              request_id: "hist-1", chat: "", provider: "codex", text: "Cut the interview: keep sentences 1 and 3.",
+              reply: "Cut 2 passages of assets/talk.wav into V1/A1: 0:03 long from 0:00; 1 join checked, all clean.",
+              status: "done", detail: "", started_ms: now - 2 * h, version: null, artifacts: [],
+              steps: [
+                { tool: "commandExecution", action: "rw timeline sentences . --source assets/talk.wav" },
+                { tool: "commandExecution", action: "rw timeline cut . --source assets/talk.wav --keep s1 --keep s3" },
+                { tool: "commandExecution", action: "rw timeline joins ." },
+                { tool: "fileChange", action: "edit/timeline.json" },
+              ],
+              edit: "Started the edit: 2 clips, 0:03 long",
+            }];
+            const notes = [{ at_ms: now - h, text: "Timeline changed outside the chat: 1 clip removed, look or sound set on 1 clip (color.lut); length 0:03 → 0:01" }];
+            return { turns, active: null, chats, notes };
+          }
           return { turns: [], active: null, chats };
         }
         case "director_history": {
