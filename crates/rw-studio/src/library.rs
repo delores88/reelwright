@@ -141,7 +141,8 @@ pub struct Film {
     /// Clips and pictures on the video tracks of the film's edit (`edit/timeline.json`); none when
     /// the film has no edit. The Library's card says "Edit" for a film cut by hand, not "Writing".
     pub edit_clips: Option<u32>,
-    /// Videos in the film's `out` folder: what Export video made.
+    /// Videos Export video made from the film's edit: the `timeline-N` files in its `out` folder.
+    /// A chat-made film's own clips are in `out` too, and are not counted.
     pub exports: u32,
 }
 
@@ -492,12 +493,14 @@ fn read_film(dir: &Path, id: String, selection_id: String, project: Option<Strin
     Film { id, selection_id, name: file_name(dir), project, path: display(dir), status, seconds, scenes, edited_ms, archived: false, needs_you: false, linkedin_posts: Vec::new(), instagram_posts: Vec::new(), edit_clips, exports }
 }
 
-/// Videos Export video writes into a film's `out` folder.
+/// Videos Export video writes into a film's `out` folder, named `timeline-N` (timeline/render.rs
+/// `output_for`). Everything else there is the chat's own (timeline/mod.rs `chat_clips`).
 const EXPORT_EXT: &[&str] = &["mp4", "mov"];
+const EXPORT_NAME: &str = "timeline-";
 
 /// A film's edit, as its Library card tells it: how many clips and pictures are on the video tracks
 /// of `edit/timeline.json` (none when the film has no edit, or the file can't be read), and how many
-/// videos its `out` folder holds. Titles and sound are not counted as clips.
+/// videos Export video made from it (`out/timeline-N`). Titles and sound are not counted as clips.
 fn edit_state(dir: &Path) -> (Option<u32>, u32) {
     let clips = read_json(&dir.join("edit").join("timeline.json")).filter(Value::is_object).map(|t| {
         let tracks = t.get("tracks").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
@@ -512,7 +515,8 @@ fn edit_state(dir: &Path) -> (Option<u32>, u32) {
         entries
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.is_file() && p.extension().and_then(|x| x.to_str()).is_some_and(|x| EXPORT_EXT.iter().any(|e| x.eq_ignore_ascii_case(e))))
+            .filter(|p| p.is_file() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(EXPORT_NAME)))
+            .filter(|p| p.extension().and_then(|x| x.to_str()).is_some_and(|x| EXPORT_EXT.iter().any(|e| x.eq_ignore_ascii_case(e))))
             .count() as u32
     });
     (clips, exports)
