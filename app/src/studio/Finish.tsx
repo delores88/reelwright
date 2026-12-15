@@ -14,7 +14,7 @@ import { DockPin } from "./Pin";
 import { inClip, liveLook, liveSound, onEdit, renderedLook, target, type SoundWhy } from "../state/clipfx";
 import { previewStale } from "../state/edit";
 import { sessionClip } from "./player-state";
-import { bindSound, finishLive, liveOn, stemsWhy } from "./player-sound";
+import { bindSound, finishLive, finishTarget, liveOn, stemsWhy } from "./player-sound";
 import { finishKept, finishTrouble, type FinishPart } from "../state/finishfile";
 import { FirstPassFinish } from "./FirstPass";
 import { finishFileOf } from "../engine/finishfile";
@@ -174,7 +174,7 @@ function FinishFileNotes(props: { part: FinishPart }) {
 
 /** The Look dock for a film made by its chat. */
 /** Why the Mixer's change to a clip in the edit isn't heard in the player yet (state/clipfx.ts liveSound). */
-const SOUND_WHY: Record<Exclude<SoundWhy, null> | "voice", string> = {
+const SOUND_WHY: Record<Exclude<SoundWhy, null> | "voice" | "leveled" | "target", string> = {
   away: "Heard in the player while it plays this clip.",
   louder: "Turning it up past the preview's level is heard once the edit is rendered.",
   mixed: "Other sound plays with this clip here, so the change is heard once the edit is rendered.",
@@ -182,6 +182,8 @@ const SOUND_WHY: Record<Exclude<SoundWhy, null> | "voice", string> = {
   other: "Fades and the voice tools are heard once the edit is rendered.",
   unmade: "Heard once the edit is rendered.",
   voice: "The voice tools are heard once the edit is rendered; the level and fades are heard now.",
+  leveled: "This clip was rendered with a loudness target, so this change is heard once the edit is rendered.",
+  target: "With a loudness target, the level heard now is close, not exact (quieter inside a fade). It is exact once the edit is rendered.",
 };
 /** Why the Mixer's change to the selected clip in the edit isn't heard yet: with the preview's stems only the voice tools wait (0.9.2), else 0.9.0's reasons. */
 const editWhy = () => {
@@ -261,8 +263,10 @@ export function SessionMixer() {
               <For each={[-60, -48, -36, -24, -12, -6, 0]}>{(db) => <span style={{ left: `${((db + 60) / 60) * 100}%` }}>{db}</span>}</For>
             </div>
             <input class="ffader" type="range" min={-30} max={12} step={0.5} value={fin.edits.gain_db} onInput={(e) => setFin("edits", "gain_db", Number(e.currentTarget.value))} onDblClick={() => setFin("edits", "gain_db", 0)} aria-label="Volume" />
-            <Show when={onEdit() ? editWhy() : fin.edits.gain_db > 0 && !finishLive()}>
-              <div class="faint fask" data-sound-why={onEdit() ? (editWhy() ?? "") : "boost"}>{onEdit() ? SOUND_WHY[editWhy() ?? "other"] : "A boost above 0 dB is heard once it's saved."}</div>
+            <Show when={onEdit() ? editWhy() : finishTarget() || (fin.edits.gain_db > 0 && !finishLive())}>
+              <div class="faint fask" data-sound-why={onEdit() ? (editWhy() ?? "") : finishTarget() ? "target" : "boost"}>
+                {onEdit() ? SOUND_WHY[editWhy() ?? "other"] : finishTarget() ? "With a loudness target, the level heard now is close, not exact (quieter inside a fade). It is exact once it's saved." : "A boost above 0 dB is heard once it's saved."}
+              </div>
             </Show>
           </div>
           <div class="fgrid">

@@ -112,6 +112,8 @@ export interface StemClip {
   /** The timeline volume already in its stem (dB). */
   volume_db: number;
   in_mix: boolean;
+  /** Its stem is its sound as rendered, after its level, fades and loudness target (a clip in the mix with a loudness target); else before them. Absent in a preview without such clips made by an earlier build. */
+  leveled?: boolean;
   effects: Record<string, unknown>;
   /** Its stem's integrated loudness (LUFS), or null for silence. */
   lufs: number | null;

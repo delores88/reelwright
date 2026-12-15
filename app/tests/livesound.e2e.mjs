@@ -10,6 +10,22 @@
 // made before 0.9.2 (0.9.0's behaviour and notes), and Finish's boost, fade and loudness target.
 // Every change is a real click, key press or choice.
 //
+// What this suite proves and doesn't (0.9.2 review):
+// - On a build without the live sound (0.9.1) each check fails on what that build does (the
+//   Mixer's own note, the video's volume) or says "the player has no live sound"; the two checks
+//   about what did not change (a preview made before 0.9.2, no page errors) pass there.
+// - One sound at a time is asserted wherever the player's state is read (`single`): the video's
+//   own sound and a stem are never both up. The browser preview's video is muted, the app's is
+//   not, so its volume is what counts: two sounds at once in the app would be heard twice.
+// - The preview made again (its stems read again), a switch to another film and from a chat's
+//   clip to the edit's preview are covered here; the mock names each preview for its edit, as
+//   the engine does.
+// - A loudness target: these checks prove the player's arithmetic and the Mixer's note against
+//   the loudness the preview's sound file gives (the mock's -20 LUFS). That a clip rendered with
+//   a target plays exactly as rendered, and how close one level is to ffmpeg's leveller, is
+//   measured with real renders in rw-studio's
+//   real_a_clip_rendered_with_a_loudness_target_plays_as_rendered.
+//
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/livesound.e2e.mjs
 // Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER, as tests/edit.e2e.mjs; RW_THEME
@@ -79,10 +95,29 @@ async function open({ layout, query, ready }) {
   return page;
 }
 
-/** What the player's sound graph is doing (studio/player-sound.ts). */
-const state = (p) => p.evaluate(() => window.__rwLiveSound.state());
+const NO_LIVE = "the player has no live sound: it plays the preview's one mix, as 0.9.1 did";
+/** What the player's sound graph is doing (studio/player-sound.ts); null on a build without it. */
+const peek = (p) => p.evaluate(() => window.__rwLiveSound?.state() ?? null);
+/** One sound at a time: the video's own sound and a stem are never both up; live, the video is silent; not live, every stem is. */
+function single(s) {
+  const gains = s.lanes.map((l) => Number(l.gain.toFixed(3)));
+  assert(!s.twice, `two sounds at once: the video's own at volume ${s.video?.volume} and stems at ${JSON.stringify(gains)}`);
+  if (s.live) assert(s.video && s.video.volume === 0, `live, yet the video's own sound is at volume ${s.video?.volume}`);
+  else assert(gains.every((g) => g <= 0.01), `not live, yet stems play at ${JSON.stringify(gains)}`);
+  return s;
+}
+/** The player's sound graph, which must be there and play one sound. */
+async function state(p) {
+  const s = await peek(p);
+  assert(s, NO_LIVE);
+  return single(s);
+}
 /** Each stem's level, measured while the player plays: out over in. */
-const measure = (p, ms = 350) => p.evaluate((ms) => window.__rwLiveSound.measure(ms), ms);
+async function measure(p, ms = 350) {
+  const m = await p.evaluate((ms) => window.__rwLiveSound?.measure(ms) ?? null, ms);
+  assert(m, NO_LIVE);
+  return m;
+}
 const playb = (p, label) => p.locator(`button.playb[aria-label="${label}"]`);
 
 /* ------------------------------------------------------------ on the Edit's preview */
@@ -97,6 +132,8 @@ async function editPage(query = "") {
 }
 const tlOf = (p) => p.evaluate(() => window.__rwPreview.timeline());
 const item = (tl, id) => tl.tracks.flatMap((t) => t.items).find((i) => i.id === id);
+/** The id of a clip's sound: its linked audio clip's, or its own. */
+const soundOf = (tl, id) => item(tl, id).link ?? id;
 async function boxOf(p, sel) {
   const b = await p.locator(sel).first().boundingBox();
   assert(b, `${sel} is not on screen`);
@@ -136,8 +173,9 @@ async function gainsAfter(p, ms = 300) {
 }
 /** Play from where the playhead is, measure each stem's level, and pause. */
 async function heard(p) {
+  assert(await peek(p), NO_LIVE);
   await playb(p, "Play").click();
-  await p.waitForFunction(() => window.__rwLiveSound.state().running, null, { timeout: 5000 });
+  await p.waitForFunction(() => window.__rwLiveSound?.state().running, null, { timeout: 5000 });
   await p.waitForTimeout(400);
   const m = await measure(p);
   const s = await state(p);
@@ -150,6 +188,7 @@ const A1 = 0;
 const MUSIC = 2;
 
 await check("on the Edit's preview the player has the preview's stems (A1, A1 under the dissolve, A2's music), and plays its own sound while nothing differs from the preview", async () => {
+  assert(await peek(ed), NO_LIVE);
   await p_wait(ed, () => window.__rwLiveSound.state().lanes.length === 3 && window.__rwLiveSound.state().lanes.every((l) => l.state === "ok"));
   const s = await state(ed);
   assert(JSON.stringify(s.stems) === JSON.stringify(["A1", "A1", "A2"]), `stems ${JSON.stringify(s.stems)}`);
@@ -164,6 +203,8 @@ await check("a cut on a clip with music under it is heard at once (0.9.1: 'heard
   await seekClip(ed, "clip-2", 0.4);
   await stepVolume(ed, "ArrowLeft", 11);
   await ed.waitForTimeout(300);
+  assert((await soundWhy(ed)) === "none", `the Mixer says "${await soundWhy(ed)}": the cut waits for a render`);
+  assert(await peek(ed), NO_LIVE);
   // The last half dB: how long until the player's gain has it.
   const t0 = Date.now();
   await ed.keyboard.press("ArrowLeft");
@@ -184,11 +225,12 @@ await check("a cut on a clip with music under it is heard at once (0.9.1: 'heard
 
 await check("a boost past 0 dB is heard at once: +6 dB on clip-2's sound measured at twice the level", async () => {
   await stepVolume(ed, "ArrowRight", 24);
+  await ed.waitForTimeout(200);
+  assert((await soundWhy(ed)) === "none", `the Mixer says "${await soundWhy(ed)}": the boost waits for a render`);
   const g = await gainsAfter(ed);
   const { m } = await heard(ed);
   assert(near(g[A1], db(6), 0.02), `gain ${g[A1]} (${db(6).toFixed(3)} wanted)`);
   assert(near(m[A1].ratio, db(6), 0.06), `measured ${m[A1].ratio} (${db(6).toFixed(3)} wanted)`);
-  assert((await soundWhy(ed)) === "none", `the Mixer says "${await soundWhy(ed)}"`);
   return `gain ${g[A1].toFixed(3)}, measured ${m[A1].ratio.toFixed(3)}`;
 });
 
@@ -196,6 +238,8 @@ await check("the music under the clip turned down is heard at once: music-1 at -
   await selectClip(ed, "music-1", "morning-bed");
   await seekClip(ed, "clip-2", 0.4);
   await stepVolume(ed, "ArrowLeft", 24);
+  await ed.waitForTimeout(200);
+  assert((await soundWhy(ed)) === "none", `the Mixer says "${await soundWhy(ed)}": the music's level waits for a render`);
   const g = await gainsAfter(ed);
   const { m } = await heard(ed);
   assert(near(g[MUSIC], db(-12), 0.01), `music gain ${g[MUSIC]}`);
@@ -225,6 +269,8 @@ await check("a fade is heard at once: a 2 s fade-in on clip-2 plays it at a quar
   const c2 = item(tl, "clip-2");
   const fadeIn = ed.locator('[data-session-mixer] label:has-text("Fade in") input');
   await fadeIn.fill("2");
+  await ed.waitForTimeout(200);
+  assert((await soundWhy(ed)) === "none", `the Mixer says "${await soundWhy(ed)}": the fade waits for a render`);
   const at = async (u) => {
     await seekTo(ed, c2.at + u);
     return (await gainsAfter(ed))[A1];
@@ -239,17 +285,71 @@ await check("a fade is heard at once: a 2 s fade-in on clip-2 plays it at a quar
   return `0.5 s: ${g05.toFixed(3)}, 1 s: ${g1.toFixed(3)}, 3 s: ${g3.toFixed(3)}; measured from 0.2 s: ${m[A1].ratio.toFixed(3)}`;
 });
 
-await check("a loudness target is heard at once: -14 LUFS on clip-2 (its stem measured at -20 LUFS) plays it 6 dB up, whatever its gain", async () => {
+const loudness = (p) => p.locator('[data-session-mixer] label:has-text("Loudness") select');
+const whyText = async (p) => ((await p.locator("[data-session-mixer] [data-sound-why]").count()) ? p.locator("[data-session-mixer] [data-sound-why]").innerText() : "");
+
+await check("a loudness target set since the render is heard at once at one level, the target minus the clip's loudness in the preview's sound file, whatever its gain, and the Mixer says in one line that it is close, not exact", async () => {
   await ed.locator('[data-session-mixer] label:has-text("Fade in") input').fill("0");
-  await ed.locator('[data-session-mixer] label:has-text("Loudness") select').selectOption("-14");
+  await loudness(ed).selectOption("-14");
+  await ed.waitForTimeout(300);
+  const why = await soundWhy(ed);
+  const text = await whyText(ed);
+  assert(why === "target", `the Mixer says "${why}"`);
+  assert(/close, not exact/.test(text) && text.split("\n").length === 1, `the note: "${text}"`);
+  const tl = await tlOf(ed);
+  await seekTo(ed, item(tl, "clip-2").at + 1);
+  const s = await state(ed);
+  const c2 = s.clips.find((c) => c.id === soundOf(tl, "clip-2"));
+  assert(c2 && typeof c2.lufs === "number" && !c2.leveled && c2.lane === A1, `clip-2's sound in the preview's sound file: ${JSON.stringify(c2)} of ${JSON.stringify(s.clips)}`);
+  const want = db(-14 - c2.lufs);
+  const g = await gainsAfter(ed);
+  const { m } = await heard(ed);
+  assert(near(g[A1], want, 0.02) && near(m[A1].ratio, want, 0.06), `gain ${g[A1]}, measured ${m[A1].ratio} (${want.toFixed(3)} wanted: -14 LUFS on ${c2.lufs} LUFS)`);
+  await ed.locator("[data-session-mixer]").screenshot({ path: join(SHOTS, `livesound-${THEME}-target.png`) });
+  return `"${text}"; gain ${g[A1].toFixed(3)}, measured ${m[A1].ratio.toFixed(3)} (${want.toFixed(3)} wanted)`;
+});
+
+await check("the preview made again: its stems are read again (other files), the player plays its own sound, and clip-2, rendered with its loudness target, then plays exactly as rendered (its stem as it is, not at one level) while another clip's change is heard", async () => {
+  const before = await state(ed);
+  assert(before.live && before.changed, `before the render: ${JSON.stringify(before)}`);
+  await ed.locator(".edhb button", { hasText: "Preview" }).click();
+  await ed.waitForFunction((was) => window.__rwLiveSound.state().preview && window.__rwLiveSound.state().preview !== was, before.preview, { timeout: 15000 });
+  await ed.waitForFunction(() => window.__rwLiveSound.state().lanes.length === 3 && window.__rwLiveSound.state().lanes.every((l) => l.state === "ok"), null, { timeout: 10000 });
+  await ed.waitForTimeout(400);
+  const made = await state(ed);
+  assert(made.lanes.every((l, i) => l.url !== before.lanes[i].url), `the stems are still the last preview's: ${JSON.stringify(made.lanes.map((l) => l.url))}`);
+  assert(!made.changed && !made.live && made.video.volume === 1, `made again, nothing differs, yet ${JSON.stringify(made)}`);
+  const sound2 = soundOf(await tlOf(ed), "clip-2");
+  const c2 = made.clips.find((c) => c.id === sound2);
+  assert(c2?.leveled, `clip-2 was rendered with a loudness target: ${JSON.stringify(c2)} of ${JSON.stringify(made.clips)}`);
+  // The music a little up: the stems play, clip-2's as rendered.
+  await selectClip(ed, "music-1", "morning-bed");
+  await stepVolume(ed, "ArrowRight", 2);
   const tl = await tlOf(ed);
   await seekTo(ed, item(tl, "clip-2").at + 1);
   const g = await gainsAfter(ed);
-  const { m } = await heard(ed);
-  assert(near(g[A1], db(6), 0.02) && near(m[A1].ratio, db(6), 0.06), `gain ${g[A1]}, measured ${m[A1].ratio}`);
-  assert((await soundWhy(ed)) === "none", `the Mixer says "${await soundWhy(ed)}"`);
-  await ed.locator('[data-session-mixer] label:has-text("Loudness") select').selectOption("");
-  return `gain ${g[A1].toFixed(3)}, measured ${m[A1].ratio.toFixed(3)}`;
+  const { m, s } = await heard(ed);
+  assert(s.live, `the music's change isn't live: ${JSON.stringify(s)}`);
+  assert(near(g[MUSIC], db(-11), 0.01), `the music's gain ${g[MUSIC]} (${db(-11).toFixed(3)} wanted)`);
+  assert(near(g[A1], 1, 0.005) && near(m[A1].ratio, 1, 0.03), `clip-2 as rendered: gain ${g[A1]}, measured ${m[A1].ratio} (1 wanted, not ${db(-14 - c2.lufs).toFixed(3)})`);
+  // Its own target and nothing else: no note. A new target moves it by the difference, and the
+  // Mixer says it is close; its target taken off waits for a render, and the Mixer says so.
+  await selectClip(ed, "clip-2");
+  const same = await soundWhy(ed);
+  await loudness(ed).selectOption("-16");
+  const moved = (await gainsAfter(ed))[A1];
+  const movedWhy = await soundWhy(ed);
+  await loudness(ed).selectOption("");
+  const off = (await gainsAfter(ed))[A1];
+  const offWhy = await soundWhy(ed);
+  const offText = await whyText(ed);
+  await loudness(ed).selectOption("-14");
+  const back = (await gainsAfter(ed))[A1];
+  assert(same === "none", `as rendered, the Mixer says "${same}"`);
+  assert(near(moved, db(-2), 0.01) && movedWhy === "target", `-16 on a clip rendered at -14: gain ${moved}, note "${movedWhy}"`);
+  assert(near(off, 1, 0.005) && offWhy === "leveled" && offText.split("\n").length === 1, `the target taken off: gain ${off}, note "${offWhy}": "${offText}"`);
+  assert(near(back, 1, 0.005) && (await soundWhy(ed)) === "none", `-14 again: gain ${back}, note "${await soundWhy(ed)}"`);
+  return `${before.preview} then ${made.preview}; clip-2 as rendered ${g[A1].toFixed(3)} (measured ${m[A1].ratio.toFixed(3)}), -16: ${moved.toFixed(3)} "${movedWhy}", off: ${off.toFixed(3)} "${offText}"`;
 });
 
 await check("the voice tools are the one change that waits for a render, and the Mixer says so in one line", async () => {
@@ -276,9 +376,25 @@ await check("the stems stay on the picture's time while it plays and after a see
   const b = await state(ed);
   await pause(ed);
   const off = (s) => Math.max(...s.lanes.map((l) => Math.abs(l.t - s.video.t)));
-  assert(!a.video.paused && a.lanes.every((l) => !l.paused) && off(a) < 0.08, `playing: ${JSON.stringify(a)}`);
-  assert(off(b) < 0.08, `after a seek while playing: ${JSON.stringify(b)}`);
+  // 60 ms: where player-sound.ts follow() puts a playing stem back on the picture's time.
+  assert(!a.video.paused && a.lanes.every((l) => !l.paused) && off(a) <= 0.06, `playing: ${JSON.stringify(a)}`);
+  assert(off(b) <= 0.06, `after a seek while playing: ${JSON.stringify(b)}`);
   return `${(off(a) * 1000).toFixed(0)} ms apart playing, ${(off(b) * 1000).toFixed(0)} ms after the seek`;
+});
+
+await check("another film opened: the last film's stems are gone (not played over the open film's picture), and back in the first film they are read again", async () => {
+  const before = await state(ed);
+  assert(before.lanes.length === 3 && before.changed, `before the switch: ${JSON.stringify(before)}`);
+  const other = ed.locator(".nv2-name", { hasText: "Front Desk Tour" }).first();
+  assert(await other.count(), "no other film in the films list");
+  await other.click();
+  await ed.waitForTimeout(1200);
+  const away = await state(ed);
+  assert(away.lanes.length === 0 && !away.live && away.stems === null, `in the other film: ${JSON.stringify(away)}`);
+  await ed.locator(".nv2-name", { hasText: "Shelf Reset Basics" }).first().click();
+  await ed.waitForFunction(() => window.__rwLiveSound.state().lanes.length === 3 && window.__rwLiveSound.state().lanes.every((l) => l.state === "ok"), null, { timeout: 10000 });
+  const again = await state(ed);
+  return `away: ${away.lanes.length} stems; back: ${again.lanes.length}`;
 });
 await ed.context().close();
 
@@ -288,11 +404,14 @@ await check("a preview made before 0.9.2 (no stems): 0.9.0's live volume and its
   await seekClip(p, "clip-2", 0.4);
   await stepVolume(p, "ArrowLeft", 12);
   await p.waitForTimeout(300);
-  const s = await state(p);
+  // 0.9.1 has no sound graph to ask: there too, the video's own sound at full and the note.
+  const s = await peek(p);
+  if (s) single(s);
+  const vol = await p.evaluate(() => document.querySelector("video")?.volume);
   const why = await soundWhy(p);
   await p.context().close();
-  assert(s.lanes.length === 0 && !s.live && s.video.volume === 1 && why === "mixed", `${JSON.stringify(s)}, note "${why}"`);
-  return `no stems; note "${why}"`;
+  assert((!s || (s.lanes.length === 0 && !s.live)) && vol === 1 && why === "mixed", `${JSON.stringify(s)}, the video at ${vol}, note "${why}"`);
+  return `no stems; the video's own sound at ${vol}; note "${why}"`;
 });
 
 /* ------------------------------------------------------------ in Finish */
@@ -307,6 +426,9 @@ await check("in Finish, a boost, a fade and a loudness target on the chat's clip
   for (let i = 0; i < 12; i++) await p.keyboard.press("ArrowRight");
   await p.waitForTimeout(300);
   const note = await p.locator("[data-session-mixer] [data-sound-why]").count();
+  if (note) await p.context().close();
+  assert(note === 0, `the Mixer still says a boost is heard once saved`);
+  assert(await peek(p), NO_LIVE);
   await playb(p, "Play").click();
   await p.waitForFunction(() => window.__rwLiveSound.state().live, null, { timeout: 5000 });
   await p.waitForTimeout(400);
@@ -324,13 +446,39 @@ await check("in Finish, a boost, a fade and a loudness target on the chat's clip
   await p.locator('[data-session-mixer] label:has-text("Loudness") select').selectOption("-14");
   await p.waitForTimeout(300);
   const loud = (await state(p)).lanes[0]?.gain;
+  const why = await soundWhy(p);
+  const text = await whyText(p);
+  await p.locator("[data-session-mixer]").screenshot({ path: join(SHOTS, `livesound-${THEME}-finish-target.png`) });
   await p.context().close();
   assert(s.live && s.video.volume === 0 && s.lanes.length === 1, `not live: ${JSON.stringify(s)}`);
-  assert(note === 0, `the Mixer still says a boost is heard once saved`);
   assert(near(up[0].ratio, db(6), 0.06), `+6 dB measured at ${up[0].ratio}`);
   assert(near(fade, db(6) * 0.25, 0.03), `1 s into a 4 s fade-in: ${fade}`);
   assert(near(loud, db(6), 0.02), `-14 LUFS on a -20 LUFS clip: ${loud}`);
-  return `+6 dB measured ${up[0].ratio.toFixed(3)}; fade ${fade.toFixed(3)}; loudness ${loud.toFixed(3)}`;
+  assert(why === "target" && /close, not exact/.test(text) && text.split("\n").length === 1, `with a loudness target the Mixer says "${why}": "${text}"`);
+  return `+6 dB measured ${up[0].ratio.toFixed(3)}; fade ${fade.toFixed(3)}; loudness ${loud.toFixed(3)}, "${text}"`;
+});
+
+await check("from a chat's clip to the edit's preview: the clip's own live sound gives way to the preview's stems, one sound at a time", async () => {
+  const layout = { ...EDIT_LAYOUT, open: { auto: ["director", "edit"], manual: ["edit", "mixer"] } };
+  const p = await open({ layout, query: "?clip=1&chats=1", ready: '[data-item="clip-1"]' });
+  await p.waitForFunction(() => document.querySelector("video")?.readyState >= 2, null, { timeout: 10000 });
+  assert(await peek(p), NO_LIVE);
+  const vol = p.locator('[data-session-mixer] input[aria-label="Volume"]');
+  await vol.focus();
+  for (let i = 0; i < 12; i++) await p.keyboard.press("ArrowRight");
+  await playb(p, "Play").click();
+  await p.waitForFunction(() => window.__rwLiveSound.state().live, null, { timeout: 5000 });
+  await p.waitForTimeout(300);
+  const clip = await state(p);
+  await pause(p);
+  await p.locator(".edhb button", { hasText: "Preview" }).click();
+  await p.waitForFunction(() => window.__rwLiveSound.state().lanes.length === 3 && window.__rwLiveSound.state().lanes.every((l) => l.state === "ok"), null, { timeout: 15000 });
+  await p.waitForTimeout(400);
+  const edit = await state(p);
+  await p.context().close();
+  assert(clip.lanes.length === 1 && clip.live && /preview-clip\.mp4/.test(clip.lanes[0].url), `the chat's clip: ${JSON.stringify(clip)}`);
+  assert(edit.lanes.every((l) => /preview-stem-\d/.test(l.url)) && !edit.live && edit.video.volume === 1, `the edit's preview: ${JSON.stringify(edit)}`);
+  return `the clip: 1 lane, live; the edit's preview: ${edit.lanes.length} stems, its own sound`;
 });
 
 await check("no page errors", async () => {

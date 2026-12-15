@@ -232,15 +232,30 @@ function levelsFor(source: string): number[] {
 }
 const isShot = (file: string) => SHOTS.includes(file) || /^out\/edit\//.test(file) || /^out\/[^/]+-edit\.(mp4|mov)$/.test(file);
 
-/** The stems each film's newest preview was made with (timeline_preview_sound). */
+/** The stems each preview was made with, by film and preview file (timeline_preview_sound). */
 const previewSounds = new Map<string, PreviewSound>();
+/**
+ * Each film's previews, named for the edit they were made from, as the engine names them
+ * (edit/previews/preview-<revision>.mp4: the same edit is the same file, a changed edit another):
+ * the first is out/edit/preview.mp4, the next out/edit/preview-2.mp4. One name for every render
+ * hid what the player does when a preview is made again (0.9.2: its stems are read again).
+ */
+const previewNames = new Map<string, Map<string, string>>();
+function previewName(path: string, rev: unknown): string {
+  const names = previewNames.get(path) ?? new Map<string, string>();
+  previewNames.set(path, names);
+  const key = JSON.stringify(rev);
+  if (!names.has(key)) names.set(key, names.size ? `out/edit/preview-${names.size + 1}.mp4` : "out/edit/preview.mp4");
+  return names.get(key)!;
+}
 /**
  * The stems a preview render leaves (rw_studio::timeline::render::sound_with_stems), from the edit
  * as rendered: each audio clip, muted ones too, on its track's stem, or another where it overlaps
  * the one before (a dissolve), with the dissolves' fades. Every stem plays /preview-stem-<k>.m4a,
- * which tests serve (a steady tone); each clip's loudness is -20 LUFS.
+ * which tests serve (a steady tone), named for its preview (`of`) as the engine's files are, so a
+ * new preview's stems are other files; each clip's loudness is -20 LUFS.
  */
-function stemsOf(tl: Timeline): PreviewSound {
+function stemsOf(tl: Timeline, of: string): PreviewSound {
   const clips: StemClip[] = [];
   const lanes: { track: string; end: number }[] = [];
   for (const tr of tl.tracks.filter((t) => t.kind === "audio")) {
@@ -255,10 +270,11 @@ function stemsOf(tl: Timeline): PreviewSound {
       let lane = lanes.findIndex((l) => l.track === tr.id && l.end <= c.at + 1e-9);
       if (lane < 0) lane = lanes.push({ track: tr.id, end: 0 }) - 1;
       lanes[lane].end = c.at + len;
-      clips.push({ id: c.id, track: tr.id, lane, at: c.at, len, xfade_in: Math.min(xin, len), xfade_out: Math.min(xout, len), volume_db: c.volume_db ?? 0, in_mix: !c.muted && !tr.muted, effects: clone(c.effects ?? {}), lufs: -20 });
+      const inMix = !c.muted && !tr.muted;
+      clips.push({ id: c.id, track: tr.id, lane, at: c.at, len, xfade_in: Math.min(xin, len), xfade_out: Math.min(xout, len), volume_db: c.volume_db ?? 0, in_mix: inMix, leveled: inMix && typeof c.effects?.loudness === "number", effects: clone(c.effects ?? {}), lufs: -20 });
     });
   }
-  return { sample_rate: tl.sample_rate || 48000, stems: lanes.map((l, k) => ({ track: l.track, media: { path: `/preview-stem-${k}.m4a`, bytes: 0, modified_ms: 1 } })), clips };
+  return { sample_rate: tl.sample_rate || 48000, stems: lanes.map((l, k) => ({ track: l.track, media: { path: `/preview-stem-${k}.m4a?of=${encodeURIComponent(of)}`, bytes: 0, modified_ms: 1 } })), clips };
 }
 
 export async function answer(cmd: string, args: Record<string, unknown>): Promise<unknown> {
@@ -313,12 +329,16 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
         void emit("timeline-progress", { pct });
       }
       const master = args.format !== "h264" && args.format !== "hevc10";
-      if (args.quality === "preview") previewSounds.set(path, stemsOf(filmOf(path).tl!));
-      return args.quality === "preview" ? "out/edit/preview.mp4" : `out/${slug(path)}-edit.${master ? "mov" : "mp4"}`;
+      if (args.quality === "preview") {
+        const rel = previewName(path, filmOf(path).rev);
+        previewSounds.set(`${path}|${rel}`, stemsOf(filmOf(path).tl!, rel));
+        return rel;
+      }
+      return `out/${slug(path)}-edit.${master ? "mov" : "mp4"}`;
     }
     case "timeline_preview_sound":
       // ?stems=0: a preview made before 0.9.2, with no stems beside it.
-      return new URLSearchParams(location.search).get("stems") === "0" ? null : clone(previewSounds.get(path) ?? null);
+      return new URLSearchParams(location.search).get("stems") === "0" ? null : clone(previewSounds.get(`${path}|${String(args.preview)}`) ?? null);
     case "timeline_export": {
       calls.push({ cmd, args: clone(args) });
       const f = filmOf(path);
