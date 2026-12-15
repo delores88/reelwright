@@ -31,3 +31,8 @@ harness = false
 name = "native_harness"
 path = "tests/native_harness.rs"
 harness = false
+
+[[test]]
+name = "codex_start"
+path = "tests/codex_start.rs"
+harness = false

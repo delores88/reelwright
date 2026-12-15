@@ -254,6 +254,127 @@ fn sandbox(start: &Value) -> Result<Option<Value>> {
     }
 }
 
+/// The models the signed-in account can use, as Codex lists them (`model/list`, the same list the
+/// app's model menu shows). None when this Codex has no list, or didn't give one.
+struct Models(Vec<Value>);
+
+impl Models {
+    fn read(s: &Session, check: &mut dyn FnMut() -> Result<()>) -> Result<Option<Self>> {
+        let mut rows = Vec::new();
+        let mut cursor = Value::Null;
+        for id in 10..30 {
+            let page = match s.rpc_reply_checked(id, "model/list", json!({"limit":100,"includeHidden":true,"cursor":cursor}), check) {
+                Ok(Ok(page)) => page,
+                // An older Codex, or a list it couldn't give: the chat goes on, unchecked.
+                Ok(Err(_)) => return Ok(None),
+                Err(e) if e.downcast_ref::<Refusal>().is_some() || e.is::<NeedsSignIn>() || e.is::<ProviderLimit>() => return Err(e),
+                Err(_) => return Ok(None),
+            };
+            let Some(data) = page["data"].as_array() else { return Ok(None) };
+            rows.extend(data.iter().filter(|m| m["id"].is_string()).cloned());
+            match page["nextCursor"].as_str().filter(|c| !c.is_empty()) {
+                Some(next) => cursor = json!(next),
+                None => return Ok((!rows.is_empty()).then_some(Self(rows))),
+            }
+        }
+        Ok(None)
+    }
+    fn has(&self, id: &str) -> bool {
+        self.0.iter().any(|m| m["id"] == id || m["model"] == id)
+    }
+    /// The model's name as Codex shows it ("GPT-6.2-Astra"), or one made from its id.
+    fn name(&self, id: &str) -> String {
+        self.0
+            .iter()
+            .find(|m| m["id"] == id || m["model"] == id)
+            .and_then(|m| m["displayName"].as_str())
+            .filter(|n| !n.trim().is_empty())
+            .map_or_else(|| spoken_model(id), str::to_owned)
+    }
+    /// A model to offer instead of `not`: the account's default, or else the first it lists.
+    fn other(&self, not: &str) -> Option<String> {
+        let shown = |m: &&Value| m["hidden"] != true && m["id"] != not && m["model"] != not;
+        let pick = self.0.iter().filter(shown).find(|m| m["isDefault"] == true).or_else(|| self.0.iter().find(shown))?;
+        Some(self.name(pick["id"].as_str()?))
+    }
+    fn instead(models: Option<&Self>, not: &str) -> String {
+        match models.and_then(|m| m.other(not)) {
+            Some(other) => format!("Choose {other} or another model in the model menu"),
+            None => "Choose another model in the model menu".to_owned(),
+        }
+    }
+}
+
+/// A model id in words when Codex gives no name for it: "gpt-6.2-astra" is "GPT-6.2-Astra".
+fn spoken_model(id: &str) -> String {
+    id.split('-')
+        .map(|part| match part {
+            "gpt" => "GPT".to_owned(),
+            p => {
+                let mut c = p.chars();
+                c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// A refusal from Codex about the model itself, in plain words: busy (at capacity), or not one the
+/// account can use. None for anything else.
+fn model_refusal(error: &Value, model: &str, models: Option<&Models>) -> Option<anyhow::Error> {
+    let said = error["message"].as_str().unwrap_or("").to_lowercase();
+    let info = &error["codexErrorInfo"];
+    let name = models.map_or_else(|| spoken_model(model), |m| m.name(model));
+    let instead = Models::instead(models, model);
+    if info == "serverOverloaded" || said.contains("at capacity") {
+        return Some(Refusal::says("model_at_capacity", format!("Codex says {name} is at capacity right now, so this reply stopped. {instead}, and send your message again; files it already finished are kept.")));
+    }
+    let refused = ["not supported", "not available", "does not exist", "not found", "no access", "do not have access", "don't have access"];
+    if said.contains("model") && refused.iter().any(|r| said.contains(r)) {
+        return Some(Refusal::says("model_unavailable", format!("Codex can't use {name} on your ChatGPT account right now, so this reply stopped. {instead}, and send your message again.")));
+    }
+    None
+}
+
+/// What start-up gives the turn: the conversation, the account's models, the model Codex answers
+/// with, and the sandbox for the reply.
+struct Begun {
+    thread: String,
+    models: Option<Models>,
+    model: Option<String>,
+    policy: Option<Value>,
+}
+
+/// Codex has this long to start (answer, and open the chat's conversation) before the chat says so.
+fn starting(ui: &Turn, since: Instant, limit: Duration) -> Result<()> {
+    ui.check()?;
+    if since.elapsed() >= limit {
+        return Err(Refusal::says("codex_not_starting", format!("Codex didn't start: nothing came back from it for {} after Reelwright launched it, so nothing was sent. Send your message again; if this happens again, check that Codex opens and is signed in on this computer.", spoken(limit))));
+    }
+    Ok(())
+}
+
+/// Why Codex didn't start, in plain words, when it closed as it started.
+fn start_failure(s: &mut Session, e: anyhow::Error) -> anyhow::Error {
+    if e.downcast_ref::<Refusal>().is_some() || e.is::<NeedsSignIn>() || e.is::<ProviderLimit>() {
+        return e;
+    }
+    match s.exited() {
+        Some(code) => {
+            if let Some(state) = s.stderr_auth.lock().ok().and_then(|v| *v) {
+                return NeedsSignIn { provider: "codex".into(), state }.into();
+            }
+            let hint = if code == 2 {
+                "This Codex didn't accept how Reelwright starts it: it may be older or newer than this Reelwright works with."
+            } else {
+                "Send your message again; if this happens again, check that Codex opens and is signed in on this computer."
+            };
+            Refusal::says("codex_exited", format!("Codex closed as it started (exit code {code}), so nothing was sent. {hint}"))
+        }
+        None => e,
+    }
+}
+
 pub(super) fn run(ui: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
     let mut args: Vec<OsString> = [
         "app-server",
@@ -291,34 +412,76 @@ pub(super) fn run(ui: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
         }
     }
     let mut s = ui.spawn(exe, &args)?;
-    s.rpc_checked(
-        1,
-        "initialize",
-        json!({"clientInfo":{"name":"reelwright","version":env!("CARGO_PKG_VERSION")}}),
-        &mut || ui.check(),
-    )?;
-    s.message(json!({"method":"initialized"}))?;
-    super::super::check_codex_checked(&s, &mut || ui.check())?;
-    let mut setup = json!({});
-    if let Some(model) = &ui.model {
-        setup["model"] = json!(model);
-    }
-    let method = if let Some(id) = &ui.resume {
-        setup["threadId"] = json!(id);
-        "thread/resume"
-    } else {
-        setup["cwd"] = json!(ui.film);
-        "thread/start"
+    // Start-up (Dec 12: a chat sat idle with nothing started): Codex answers, opens the chat's
+    // conversation and takes the chosen model within the start-up time, or the chat says why not.
+    let since = Instant::now();
+    let within = start_limit(120);
+    let begun = (|| -> Result<Begun> {
+        s.rpc_checked(
+            1,
+            "initialize",
+            json!({"clientInfo":{"name":"reelwright","version":env!("CARGO_PKG_VERSION")}}),
+            &mut || starting(ui, since, within),
+        )?;
+        s.message(json!({"method":"initialized"}))?;
+        super::super::check_codex_checked(&s, &mut || starting(ui, since, within))?;
+        // The models this account can use now: a chosen one that isn't among them is said so in
+        // the chat, with one that is, and never swapped for another without a word.
+        let models = Models::read(&s, &mut || starting(ui, since, within))?;
+        if let (Some(model), Some(list)) = (&ui.model, &models)
+            && !list.has(model)
+        {
+            return Err(Refusal::says("model_unavailable", format!("Codex can't use {} on your ChatGPT account right now: it isn't in the account's model list, so nothing was sent. {}, and send your message again.", list.name(model), Models::instead(Some(list), model))));
+        }
+        let mut setup = json!({});
+        if let Some(model) = &ui.model {
+            setup["model"] = json!(model);
+        }
+        let method = if let Some(id) = &ui.resume {
+            setup["threadId"] = json!(id);
+            "thread/resume"
+        } else {
+            setup["cwd"] = json!(ui.film);
+            "thread/start"
+        };
+        let start = match s.rpc_reply_checked(3, method, setup, &mut || starting(ui, since, within))? {
+            Ok(start) => start,
+            Err(error) => {
+                if let Some(model) = &ui.model
+                    && let Some(refusal) = model_refusal(&error, model, models.as_ref())
+                {
+                    return Err(refusal);
+                }
+                let said = error["message"].as_str().filter(|m| !m.trim().is_empty()).unwrap_or("no reason given");
+                bail!("Codex didn't open this chat's conversation ({said}), so nothing was sent. Send your message again.");
+            }
+        };
+        let thread = start["thread"]["id"].as_str().context(UNREADABLE)?.to_owned();
+        let dir = start["cwd"].as_str().context(UNREADABLE)?;
+        ensure!(
+            std::fs::canonicalize(dir)? == std::fs::canonicalize(&ui.film)?,
+            "This chat's Codex conversation was started in another folder (was the film moved?), so it can't go on here. Start a new chat in this film."
+        );
+        // The model Codex will answer with (from the chosen one, or the user's own Codex settings).
+        let used = start["model"].as_str().filter(|m| !m.is_empty()).map(str::to_owned);
+        let name = |id: &str| models.as_ref().map_or_else(|| spoken_model(id), |m| m.name(id));
+        match (&ui.model, &used) {
+            (Some(chosen), Some(used)) if chosen != used => {
+                return Err(Refusal::says("model_changed", format!("Codex would have answered with {} instead of {}, the model chosen for this chat, so nothing was sent. Choose {} or another model in the model menu, and send your message again.", name(used), name(chosen), name(used))));
+            }
+            (None, Some(used)) if models.as_ref().is_some_and(|m| !m.has(used)) => {
+                return Err(Refusal::says("model_unavailable", format!("Your Codex settings choose {}, which your ChatGPT account can't use right now, so nothing was sent. {}, and send your message again.", name(used), Models::instead(models.as_ref(), used))));
+            }
+            _ => (),
+        }
+        // Bypass (the user's choice): full access and no approval requests, as Codex itself allows.
+        let policy = if ui.bypass { Some(json!({"type":"dangerFullAccess"})) } else { sandbox(&start)? };
+        Ok(Begun { thread, models, model: used.or_else(|| ui.model.clone()), policy })
+    })();
+    let Begun { thread, models, model, policy } = match begun {
+        Ok(begun) => begun,
+        Err(e) => return Err(start_failure(&mut s, e)),
     };
-    let start = s.rpc_checked(3, method, setup, &mut || ui.check())?;
-    let thread = start["thread"]["id"].as_str().context(UNREADABLE)?.to_owned();
-    let dir = start["cwd"].as_str().context(UNREADABLE)?;
-    ensure!(
-        std::fs::canonicalize(dir)? == std::fs::canonicalize(&ui.film)?,
-        "This chat's Codex conversation was started in another folder (was the film moved?), so it can't go on here. Start a new chat in this film."
-    );
-    // Bypass (the user's choice): full access and no approval requests, as Codex itself allows.
-    let policy = if ui.bypass { Some(json!({"type":"dangerFullAccess"})) } else { sandbox(&start)? };
     ui.started(&thread)?;
     // Name the thread after the Reelwright chat: Codex's own apps (the phone included) list it so.
     if let Some(title) = &ui.title {
@@ -343,6 +506,7 @@ pub(super) fn run(ui: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
     s.message(json!({"id":4,"method":"turn/start","params":params}))?;
     let mut active = None;
     let mut limit = None;
+    let mut refused: Option<anyhow::Error> = None;
     let mut helpers = Helpers::default();
     // Held frames whose thread turned out to be a helper, handled before new ones.
     let mut queue = VecDeque::new();
@@ -370,6 +534,9 @@ pub(super) fn run(ui: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
             if e["id"] == 4 {
                 if let Some(error) = e.get("error") {
                     super::super::codex_error(error)?;
+                    if let Some(refusal) = model.as_deref().and_then(|m| model_refusal(error, m, models.as_ref())) {
+                        return Err(refusal);
+                    }
                     bail!("Codex refused this reply's settings. Choose another model or effort and send your message again.");
                 }
                 let id = e["result"]["turn"]["id"].as_str().context(UNREADABLE)?;
@@ -414,6 +581,8 @@ pub(super) fn run(ui: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
             Some("error") if p["threadId"] == thread => {
                 if let Some(found) = ProviderLimit::error("codex", &p["error"]) {
                     limit = Some(found);
+                } else if p["willRetry"] != true && let Some(m) = &model {
+                    refused = model_refusal(&p["error"], m, models.as_ref()).or(refused);
                 }
             }
             Some("turn/completed") => {
@@ -424,6 +593,11 @@ pub(super) fn run(ui: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
                 if p["turn"]["status"] != "completed" {
                     if let Some(l) = ProviderLimit::error("codex", &p["turn"]["error"]).or(limit) {
                         return Err(l.into());
+                    }
+                    // The model itself was refused (busy, or not one the account can use): say so,
+                    // with one to choose instead.
+                    if let Some(refusal) = model.as_deref().and_then(|m| model_refusal(&p["turn"]["error"], m, models.as_ref())).or(refused) {
+                        return Err(refusal);
                     }
                     bail!("Codex ended this reply before finishing it. Send your message again to carry on; files it already finished are kept.");
                 }

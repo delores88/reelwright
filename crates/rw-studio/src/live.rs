@@ -781,6 +781,10 @@ pub fn turn(s: &Start, prompt: &str, stopped: &dyn Fn() -> bool, ask: &mut Ask, 
                     let t = m["content"][0]["text"].as_str().unwrap_or("Claude reported an error.").to_owned();
                     if t.to_lowercase().contains("limit") {
                         event(json!({"event":"provider_limit","reset_hint":t}))?;
+                    } else if let Some((code, words)) = rw_agents::harness::claude_model_refusal(&t, s.model) {
+                        // The model itself refused (not one the account can use, or overloaded): said plainly,
+                        // and the chat marks it unavailable for now (app/src/state/chat.ts).
+                        event(json!({"event":"error","code":code,"message":words}))?;
                     } else {
                         event(json!({"event":"error","code":"provider","message":t}))?;
                     }

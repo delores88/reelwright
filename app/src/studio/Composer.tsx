@@ -7,7 +7,7 @@
 // picks (Claude whenever it is signed in, chat.ts autoProvider).
 import { createEffect, For, on, Show } from "solid-js";
 import { inTauri, pending, studio, type Model } from "../engine";
-import { attach, attachPicked, choiceOnly, pickHint, autoProvider, chat, chatProvider, chooseModel, isHarness, chosenModel, chosenProvider, focusTick, KIND_ICON, KIND_WORD, openQuestion, WRITE_MINUTES, providers, send, setChat, sizeText, stopDirector, unattach } from "../state/chat";
+import { attach, attachPicked, choiceOnly, pickHint, autoModel, autoProvider, chat, chatProvider, chooseModel, isHarness, chosenModel, chosenProvider, focusTick, KIND_ICON, KIND_WORD, openQuestion, refreshProviders, refusedNow, WRITE_MINUTES, providers, send, setChat, sizeText, stopDirector, unattach } from "../state/chat";
 import { film } from "../state/film";
 import { bothSignedIn, nameOf, otherOf } from "../state/opinion";
 import { setUi, ui } from "../state/ui";
@@ -28,12 +28,15 @@ export function modelMenu(): MenuItem[] {
   // A film's chat keeps one AI (0.4.2): its menu offers only that AI's models.
   const lock = chatProvider(film.path ?? "none");
   const auto = nameOf(lock ?? autoProvider());
+  // In a film chat Auto sends the newest model the account can use (Codex lists them newest first): named here.
+  const picked = isHarness(film.path ?? "none") ? autoModel(lock ?? autoProvider()) : null;
+  const pick = picked ? `; Auto uses ${picked.label} now, the newest your account can use` : "";
   const items: MenuItem[] = [
     {
       label: `Auto · ${auto}`,
       detail: lock
-        ? `${auto} answers in this chat; Reelwright picks the model`
-        : signed.some((p) => p.id === "claude") ? "Claude writes and answers; Reelwright picks the model" : `${auto} writes and answers until Claude is signed in`,
+        ? `${auto} answers in this chat; Reelwright picks the model${pick}`
+        : signed.some((p) => p.id === "claude") ? `Claude writes and answers; Reelwright picks the model${pick}` : `${auto} writes and answers until Claude is signed in${pick}`,
       icon: "finish",
       checked: chat.model === "auto",
       run: () => chooseModel("auto"),
@@ -42,7 +45,8 @@ export function modelMenu(): MenuItem[] {
   const shown = signed.filter((p) => !lock || p.id === lock);
   for (const p of shown) {
     items.push({ head: `${p.name} · signed in` });
-    const row = (model: Model): MenuItem => ({ label: model.label, detail: undefined, checked: chat.model === `${p.id}:${model.id}`, run: () => chooseModel(`${p.id}:${model.id}`) });
+    // A model the provider refused this session stays selectable, marked (it may work again later).
+    const row = (model: Model): MenuItem => ({ label: model.label, detail: refusedNow(p.id, model.id) ? `Unavailable right now: ${p.name} refused it this session` : undefined, checked: chat.model === `${p.id}:${model.id}`, run: () => chooseModel(`${p.id}:${model.id}`) });
     // The provider's first models (its own order); the rest behind one row, so the list stays short.
     const first = p.models.length > 5 ? p.models.slice(0, 3) : p.models;
     items.push(...first.map(row));
@@ -345,7 +349,11 @@ export default function Composer(props: { thread: string; width: number }) {
               <I n="cd" s="xs" />
             </button>
           </Show>
-          <button type="button" class="selb mdl" data-owner="composer" data-picker="model" data-provider={chosenProvider()} title={chosenModel() ? `Which AI answers in this chat: ${modelLabel()}` : `Which AI answers in this chat: Auto picks the model; ${nameOf(chosenProvider())} answers now. Click to choose one.`} onClick={(e) => menuAt(e.currentTarget, modelMenu, { up: true, right: true, width: 300, owner: "composer", class: "mpop" })}>
+          <button type="button" class="selb mdl" data-owner="composer" data-picker="model" data-provider={chosenProvider()} title={chosenModel() ? `Which AI answers in this chat: ${modelLabel()}` : `Which AI answers in this chat: Auto picks the model; ${nameOf(chosenProvider())} answers now. Click to choose one.`} onClick={(e) => {
+            // The providers' own model lists, read again when older than a few minutes: new models appear as they come.
+            void refreshProviders();
+            menuAt(e.currentTarget, modelMenu, { up: true, right: true, width: 300, owner: "composer", class: "mpop" });
+          }}>
             <I n="finish" s="s" />
             <b>{modelLabel()}</b>
             <I n="cd" s="xs" />

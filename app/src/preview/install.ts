@@ -15,7 +15,7 @@
 // ?scriptgate=draft: the sample film's script review is a pending 0.3 first draft (preview/draft.ts).
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { DirectorTurn, JobView, LoginView, Note, OpinionJob, OpinionReport, PreparedReport, ReportClient, ReviewPolicies, ScopeSize, ScriptReview, StageId, Writer } from "../engine";
+import type { DirectorTurn, JobView, LoginView, Note, OpinionJob, OpinionReport, PreparedReport, Provider, ReportClient, ReviewPolicies, ScopeSize, ScriptReview, StageId, Writer } from "../engine";
 import { details, issuesChat, library, LIBRARY_CHAT, NOTES, PROVIDERS, REVIEW_CHAT, ROOT, sampleJob, sampleReview, sampleScenes, sampleSelectionId, shortScenes, START_CHAT, TYPED_QID, WRITER_QID } from "./sample";
 import * as s3 from "./slice3";
 import * as s4p from "./slice4";
@@ -50,8 +50,8 @@ const stageBusy = <T extends { name: string }>(scenes: T[]): T[] =>
     : scenes;
 const busyNotes = (): Note[] => (busy() ? [{ n: 5, t: 3, text: "Use https://example.com/footage/OpeningShotTakeThreeTheLongVersion.mp4 for the opening, and hold it a beat longer before the title and the music come in", state: "act" }] : []);
 
-/** The film chats' turns the preview was sent (harness_send). */
-const harnessSends: { path: string; text: string; at: number }[] = [];
+/** The film chats' turns the preview was sent (harness_send), with the model and effort they went with. */
+const harnessSends: { path: string; text: string; at: number; provider: string; model: string | null; effort: string | null }[] = [];
 /** Answers to questions Claude Code showed (harness_live_answer), and the turn waiting for one. */
 const liveAnswers: { question: string; choice: number | null }[] = [];
 let liveWait: ((choice: number | null) => void) | undefined;
@@ -60,6 +60,14 @@ const LIVEQ = {
   trust: { kind: "trust", options: ["No, exit", "Yes, I trust this folder"], text: ["Accessing workspace:", "", "D:/Library/New project/Film A", "", "Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first.", "", "> No, exit", "  Yes, I trust this folder", "", "Enter to confirm · Esc to cancel"].join("\n") },
   other: { kind: "other", options: ["Yes, continue", "No, stop"], text: ["A new setting needs your answer:", "", "  Keep going with the     change?", "", "❯ 1. Yes, continue", "  2. No, stop", "", "Enter to confirm · Esc to cancel"].join("\n") },
 } as const;
+/**
+ * The models each provider lists for the account now (Codex's model/list, Claude Code's own list), as the
+ * checks set them with __rwPreview.providerModels(); a provider not set keeps the sample list. A model in
+ * `refusing` is refused when a film chat sends it, as the harness says it (its code and words).
+ */
+const listed = new Map<string, Provider["models"]>();
+const refusing = new Map<string, { code: string; message: string }>();
+let modelReads = 0;
 /** The film last opened (film_open), for the checks. */
 let filmOpened = "";
 /**
@@ -672,10 +680,16 @@ export function installPreview() {
     },
     /** Every music and mix call (preview/sound.ts). */
     soundCalls: () => snd.previewSoundCalls(),
-    /** The film chats' turns sent (harness_send), oldest first: the text and when. */
+    /** The film chats' turns sent (harness_send), oldest first: the text, when, and the model and effort. */
     harnessSends: () => structuredClone(harnessSends),
     /** Answers sent to questions Claude Code showed (harness_live_answer): the question and the choice. */
     liveAnswers: () => structuredClone(liveAnswers),
+    /** A provider's model list changes (a new model, say): the app sees it at its next read of providers_list. */
+    providerModels: (id: string, models: Provider["models"] | null) => void (models ? listed.set(id, structuredClone(models)) : listed.delete(id)),
+    /** Codex refuses this model when a film chat sends it (null: no longer). */
+    refuseModel: (id: string, refusal: { code: string; message: string } | null) => void (refusal ? refusing.set(id, refusal) : refusing.delete(id)),
+    /** How many times the app has read the model lists (providers_list). */
+    modelReads: () => modelReads,
     /** The film last opened. */
     filmOpened: () => filmOpened,
     /** The chat sets the film mix's narration level (preview/sound.ts), as `rw film mix` would. */
@@ -983,7 +997,9 @@ export function installPreview() {
           const claude = signedInNow.has("claude") ? null : q.get("claude");
           const out = (p: (typeof PROVIDERS)[number]) => ({ ...p, signed_in: false, models: [], source: claude === "expired" ? "Sign-in expired" : claude === "missing" ? "Model catalog unavailable" : "Sign-in required" });
           // With both, neither is signed in (Auto then names Claude, the default).
-          let list = claude && claude !== "ok" ? PROVIDERS.map((p) => (p.id === "claude" ? out(p) : p)) : PROVIDERS;
+          modelReads++;
+          const sample = PROVIDERS.map((p) => (listed.has(p.id) ? { ...p, models: structuredClone(listed.get(p.id)!) } : p));
+          let list = claude && claude !== "ok" ? sample.map((p) => (p.id === "claude" ? out(p) : p)) : sample;
           if (q.get("providers") === "one" && !signedInNow.has("codex")) list = list.map((p) => (p.id === "codex" ? { ...p, signed_in: false, models: [], source: "Sign-in required" } : p));
           return list;
         }
@@ -1147,7 +1163,11 @@ export function installPreview() {
           const path = String(args.path);
           const rid = String(args.requestId);
           const began = Date.now();
-          harnessSends.push({ path, text: String(args.text), at: began });
+          const model = (args.model as string | null) ?? null;
+          harnessSends.push({ path, text: String(args.text), at: began, provider: String(args.provider), model, effort: (args.effort as string | null) ?? null });
+          const refused = model ? refusing.get(model) : undefined;
+          if (refused)
+            return { request_id: rid, chat: String(args.chat ?? ""), provider: String(args.provider), text: String(args.text), reply: "", status: refused.code, detail: refused.message, started_ms: Date.now(), version: null, artifacts: [] };
           const steps: [string, string][] = [
             ["commandExecution", "Read brief.md"],
             ["commandExecution", "Listed the files in assets"],
