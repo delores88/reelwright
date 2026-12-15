@@ -91,6 +91,8 @@ Before the graphs are built, each clip whose effects need it goes through `finis
 
 A preview is named for the edit and for the LUT files its clips use as they are now, so changing a LUT file makes a new preview.
 
+**Each clip's own look (0.9.2).** A clip's `color.lut`, `log` and grade values are that clip's alone, in the preview and in every saved file: an interview's camera clips can each carry their camera's LUT while a finished graphic beside them carries none, and the graphic's frames come out the same, bit for bit, as with no LUT anywhere in the edit (`crates/rw-studio/tests/clip_lut.rs`). The chat sets them, never baked, with `rw timeline look <film> --items all|<clip ids>|source:<path> [--lut <a .cube in the film>|none] [--log slog3_cine|slog3|none] [--set path=value]`, and reads them with the same command and nothing to set: it lists each video clip's LUT, log conversion and look values, and which of them are the user's (`set_by_hand`). A value the user set by hand is left as it is and named in the answer; a `.cube` with no 3D table is refused when it is set.
+
 That is the first 30% of the progress when any clip needs it.
 
 ## 5. Interchange
