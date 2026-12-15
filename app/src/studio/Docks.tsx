@@ -5,7 +5,7 @@
 import { clips, SessionClips } from "./SessionClips";
 import { SessionLayers, SessionLook, SessionMixer } from "./Finish";
 import { exportBlocked, ExportForm, startExport } from "./ExportSheet";
-import { onEdit } from "../state/clipfx";
+import { onEdit, target } from "../state/clipfx";
 import { TimelineDock } from "./Timeline";
 import { createEffect, createRoot, createSignal, For, type JSX, on, Show } from "solid-js";
 import { createStore } from "solid-js/store";
@@ -165,6 +165,8 @@ function sceneState(i: number): "ok" | "run" | "wait" | "none" {
 const sessionFilm = () => !!film.path && !film.scenes.length && isHarness(film.path);
 /** The Look and Mixer docks show the clip tools: a session film's clip, or (0.8.0) the selected timeline clip while the player shows the Edit dock's preview. */
 const clipTools = () => sessionFilm() || (!!film.path && onEdit());
+/** The panel header's words for a clip in the edit (0.9.2): which clip the tools change. */
+const editSub = () => (target().name ? `${target().name} in the edit` : "A clip in the edit");
 
 /** Scenes: a session film's clips (0.5), else the script's scenes. */
 export function ScenesDock(props: { width: number }) {
@@ -250,8 +252,8 @@ const [locked, setLocked] = createStore<Record<string, boolean>>({});
 /** Layers: a session film's titles, text and logos over the clip (0.5.3); a scene's elements otherwise. */
 export function ContentsDock(props: { width: number }) {
   return (
-    <Show when={sessionFilm()} fallback={<ClassicContentsDock width={props.width} />}>
-      <DockFrame id="contents" sub="Titles, text and logos over the clip" width={props.width} row>
+    <Show when={clipTools()} fallback={<ClassicContentsDock width={props.width} />}>
+      <DockFrame id="contents" sub={onEdit() ? editSub() : "Titles, text and logos over the clip"} width={props.width} row>
         <SessionLayers />
       </DockFrame>
     </Show>
@@ -313,7 +315,7 @@ function ClassicContentsDock(props: { width: number }) {
 // music track with its level and credit (studio/Sound.tsx).
 export function MixerDock(props: { width: number }) {
   return (
-    <DockFrame id="mixer" sub={onEdit() ? "The selected clip in the edit" : sessionFilm() ? "The clip in the player" : mixerSub()} width={props.width} row>
+    <DockFrame id="mixer" sub={onEdit() ? editSub() : sessionFilm() ? "The clip in the player" : mixerSub()} width={props.width} row>
       <Show when={!clipTools()} fallback={<SessionMixer />}>
         <MixerBody />
       </Show>
@@ -353,7 +355,7 @@ createRoot(() =>
 
 export function LookDock(props: { width: number }) {
   return (
-    <DockFrame id="look" width={props.width} row>
+    <DockFrame id="look" sub={onEdit() ? editSub() : undefined} width={props.width} row>
       <Show when={!clipTools()} fallback={<SessionLook />}>
       <div class="form">
         {/* 0.9.0: Look, Cuts, Type and Colors were shown here but kept nowhere; they are gone until the film engine has them. */}

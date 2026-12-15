@@ -168,6 +168,8 @@ function wanted(): Want | null {
   const c = here();
   if (!c) return null;
   const look = () => ({ ...fin.edits, format: fin.format }) as unknown as Record<string, unknown>;
+  // The tools are on the edit's clip, the player on a file (0.9.2): the file as it is.
+  if (onEdit() && !c.edit) return { film: c.film, file: c.path, at: film.playhead, edits: {}, what: "The clip in the player" };
   if (onEdit()) {
     // The Look dock's clip, from its own file, while the playhead is in it: its time in the file
     // is its In plus the time into the clip at its speed, as the edit is rendered.

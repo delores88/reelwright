@@ -11,7 +11,7 @@ import { createEffect, createMemo, createRoot, createSignal, on } from "solid-js
 import { unwrap } from "solid-js/store";
 import type { Timeline, TlClip, TlTrack } from "../engine/timeline";
 import { film } from "./film";
-import { commit, committed, ed, edVersion, playerOnEdit, seekEdit, sel, view } from "./edit";
+import { commit, committed, ed, edVersion, ph, playerOnEdit, seekEdit, sel, showEditInPlayer, view } from "./edit";
 import * as ops from "./editops";
 import { fin, LOGS, noEdits, setFin, type Edits } from "./finish";
 import { neutralColor, type ColorFx, type Pt } from "./grade";
@@ -19,7 +19,57 @@ import { changedPaths, spot, withHand } from "./byhand";
 import { playing, sessionClip } from "../studio/player-state";
 
 /** The player shows the Edit dock's preview render. */
-export const onEdit = () => !!sessionClip()?.edit;
+export const showsEdit = () => !!sessionClip()?.edit;
+
+/**
+ * The open film is made by its chats and has an edit with clips on it (0.9.2): the edit is what its
+ * export is made from. (A film with a Reelwright script keeps its own Look and Mixer until the player
+ * shows the edit's preview.)
+ */
+export const editFilm = () => !!film.path && !film.scenes.length && ed.path === film.path && !!view.tl && view.tl.tracks.some((t) => t.items.some((i) => i.kind === "clip"));
+
+/** The player's clip as a key: its film and file. */
+const playerKey = () => {
+  const c = sessionClip();
+  return c ? `${c.film}|${c.path}` : "";
+};
+/** The player shows one of the open film's files (an asset, a clip the chat made), not the edit. */
+export const playerOnFile = () => {
+  const c = sessionClip();
+  return !!c && !c.edit && c.film === film.path;
+};
+// The file in the player the user chose to change on its own ("Change only this file"), and the one
+// they chose to leave for the edit's clip ("Apply to the edit's clip"), as player keys.
+const [fileOnlyFor, setFileOnlyFor] = createSignal("");
+const [editFor, setEditFor] = createSignal("");
+/** The user chose to change the file in the player on its own: Finish's tools, saved as a new version of it. */
+export const fileOnly = () => playerOnFile() && fileOnlyFor() === playerKey();
+
+/**
+ * The Look, Mixer, Fix and Layers tools act on a clip in the edit: the player shows the edit's
+ * preview, or (0.9.2) the film has an edit, which is what its export is made from. In the newcomer
+ * test of 0.9.1 the player showed one of the film's files, so exposure, volume and a title went to
+ * that file's own settings, showed in the player, and were missing from the export.
+ */
+export const onEdit = () => showsEdit() || (editFilm() && !fileOnly());
+
+/** The tools are on the edit's clip, but the player shows a file the user hasn't chosen to leave: they wait (0.9.2). */
+export const away = () => onEdit() && playerOnFile() && editFor() !== playerKey();
+export const AWAY = "The player shows a file, not the edit";
+
+/** "Apply to the edit's clip": the tools change the edit's clip, and the player goes to the edit to show it. */
+export function applyToEdit() {
+  setFileOnlyFor("");
+  setEditFor(playerKey());
+  const c = target().pic ?? target().snd;
+  showEditInPlayer(c ? c.at + 0.5 / (view.tl?.fps ?? 30) : null);
+}
+/** "Change only this file": the tools change the file in the player, saved as a new version of it (not in the export). */
+export function changeFileOnly() {
+  flush();
+  setFileOnlyFor(playerKey());
+  setEditFor("");
+}
 
 export const PICK = "Select a clip on the Edit timeline";
 
@@ -31,6 +81,8 @@ export interface Target {
   sndWhy: string | null;
   /** The clip's file name, for the docks' headers. */
   name: string;
+  /** How the clip was found: selected on the timeline, or under the edit's playhead (0.9.2). */
+  how?: "selected" | "playhead";
 }
 const NO_TARGET: Target = { pic: null, snd: null, picWhy: PICK, sndWhy: PICK, name: "" };
 
@@ -66,7 +118,35 @@ function pick(tl: Timeline | null, ids: string[]): Target {
   };
 }
 
-export const target = createRoot(() => createMemo<Target>(() => (onEdit() ? pick(view.tl, sel()) : NO_TARGET)));
+/** The clip under the edit's playhead: the top shown video track's, else the first audio track's. */
+function under(tl: Timeline, t: number): string[] {
+  const at = (tr: TlTrack) => tr.items.find((i) => i.kind === "clip" && t >= i.at - 1e-6 && t < ops.endOf(i));
+  for (const tr of ops.shownTracks(tl)) {
+    if (tr.kind === "video" && tr.muted) continue;
+    const hit = at(tr);
+    if (hit) return [hit.id];
+  }
+  return [];
+}
+
+const sameTarget = (a: Target, b: Target) => a.pic === b.pic && a.snd === b.snd && a.picWhy === b.picWhy && a.sndWhy === b.sndWhy && a.name === b.name && a.how === b.how;
+
+/** The clip the tools act on: the selected clip on the Edit timeline, else the one under its playhead (0.9.2). */
+export const target = createRoot(() =>
+  createMemo<Target>(
+    () => {
+      if (!onEdit()) return NO_TARGET;
+      const tl = view.tl;
+      const picked = tl ? sel().filter((id) => ops.find(tl, id)?.item.kind === "clip") : [];
+      const t = picked.length ? { ...pick(tl, picked), how: "selected" as const } : tl ? { ...pick(tl, under(tl, ph())), how: "playhead" as const } : NO_TARGET;
+      if (!t.pic && !t.snd) return { ...t, how: undefined };
+      // The player shows a file: nothing changes until the user says which (the docks say why).
+      return away() ? { ...t, picWhy: t.picWhy ?? AWAY, sndWhy: t.sndWhy ?? AWAY } : t;
+    },
+    NO_TARGET,
+    { equals: sameTarget },
+  ),
+);
 
 /** The timeline time is within a clip. */
 export const inClip = (c: TlClip | null, t = film.playhead) => !!c && t >= c.at - 1e-6 && t < ops.endOf(c);
@@ -183,6 +263,8 @@ const lookOn = (e: Edits) => LOOK_KEYS.some((k) => !off(e[k])) || canon(e.color)
 const starting = new Map<string, Timeline | null>();
 const made = new Map<string, Timeline | null>();
 const [rendered, setRendered] = createSignal<Timeline | null>(null);
+/** The timeline the newest preview render in the player was made from (null: none, or not known). */
+export const renderedTimeline = rendered;
 
 /**
  * The player may show the selected clip's look live: the playhead is in the clip, and the preview
@@ -190,6 +272,7 @@ const [rendered, setRendered] = createSignal<Timeline | null>(null);
  */
 export function liveLook(): boolean {
   if (!onEdit()) return true;
+  if (!showsEdit()) return false;
   const c = target().pic;
   return !!c && inClip(c) && !renderedLook(c);
 }
@@ -361,6 +444,8 @@ export type SoundWhy = "away" | "louder" | "mixed" | "loudness" | "other" | "unm
 export function liveSound(): { volume: number; why: SoundWhy } {
   const c = target().snd;
   if (!onEdit() || !c || target().sndWhy) return { volume: 1, why: null };
+  // The player shows a file, not the edit (0.9.2): the change is heard once the edit is in the player.
+  if (!showsEdit()) return { volume: 1, why: soundOff(fin.edits) ? null : "unmade" };
   const r = rendered();
   const hit = r ? ops.find(r, c.id) : null;
   const was = hit && hit.item.kind === "clip" ? (hit.item as TlClip) : null;

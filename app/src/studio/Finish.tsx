@@ -9,10 +9,13 @@ import { animAt, anchor, layerPng } from "./layerDraw";
 import { film } from "../state/film";
 import type { LogProfile } from "../engine";
 import { addLayer, anyChange, clearTrim, fin, FORMATS, levelAt, LOGS, lookChanged, lookFilter, previewRate, previewVolume, removeLayer, resetLook, resetSound, saveVersion, selLayer, setFin, setIn, setOut, soundChanged, trimmed, updateLayer, warmScale, type Format, type UiLayer } from "../state/finish";
-import { BlurOverlay, EditHead, EditNote, GpuOption, GradeSvg, LookTools, SoundTools } from "./ProPost";
+import { BlurOverlay, EditHead, EditNote, FileInPlayer, GpuOption, GradeSvg, LookTools, SoundTools } from "./ProPost";
 import { DockPin } from "./Pin";
-import { inClip, liveLook, liveSound, onEdit, renderedLook, target, type SoundWhy } from "../state/clipfx";
-import { previewStale } from "../state/edit";
+import { inClip, liveLook, liveSound, onEdit, renderedLook, renderedTimeline, showsEdit, target, type SoundWhy } from "../state/clipfx";
+import { commit, committed, previewStale, ph, view } from "../state/edit";
+import * as ops from "../state/editops";
+import { markHand } from "../state/pins";
+import type { Timeline, TlTitle } from "../engine/timeline";
 import { sessionClip } from "./player-state";
 import { finishKept, finishTrouble, type FinishPart } from "../state/finishfile";
 import { FirstPassFinish } from "./FirstPass";
@@ -85,6 +88,7 @@ const signed = (v: number) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}`;
 function lookNote(): string {
   if (!lookChanged()) return "The original look";
   if (!onEdit()) return "Previewing in the player";
+  if (!showsEdit()) return "Saved in the edit; shown when the edit is in the player";
   const c = target().pic;
   if (c && renderedLook(c)) return previewStale() ? "Preview the edit again to see it" : "As the edit's preview shows it";
   return c && inClip(c) ? "Previewing in the player" : "Shown in the player on this clip";
@@ -185,7 +189,8 @@ export function SessionLook() {
   createEffect(on(() => [sessionClip()?.path, target().pic?.id] as const, () => box && (box.scrollTop = 0), { defer: true }));
   return (
     <div class="fdock" data-session-look ref={box}>
-      <Show when={sessionClip()} fallback={<div class="faint fempty">Play one of the film's clips to adjust its look.</div>}>
+      <Show when={sessionClip() || onEdit()} fallback={<div class="faint fempty">Play one of the film's clips to adjust its look.</div>}>
+        <FileInPlayer />
         <Show when={onEdit()}>
           <EditHead part="pic" />
         </Show>
@@ -224,7 +229,8 @@ export function SessionMixer() {
   const level = () => levelAt(film.playhead);
   return (
     <div class="fdock" data-session-mixer>
-      <Show when={sessionClip()} fallback={<div class="faint fempty">Play one of the film's clips to adjust its sound.</div>}>
+      <Show when={sessionClip() || onEdit()} fallback={<div class="faint fempty">Play one of the film's clips to adjust its sound.</div>}>
+        <FileInPlayer />
         <Show when={onEdit()}>
           <EditHead part="snd" />
         </Show>
@@ -409,7 +415,8 @@ export function LayerPreview() {
   return (
     <>
     <BlurOverlay />
-    <Show when={sessionClip() && fin.layers.length}>
+    <EditTitlesLive />
+    <Show when={sessionClip() && !onEdit() && fin.layers.length}>
       <div class="lyrs" aria-hidden="true">
         <div class="lyrs-box" style={{ "aspect-ratio": `${fin.size.w} / ${fin.size.h}`, "--ar": String(fin.size.w / Math.max(1, fin.size.h)) }}>
           <For each={fin.layers}>
@@ -471,6 +478,109 @@ export function Lanes(props: { pct: (t: number) => string }) {
 
 const POS: UiLayer["pos"][] = ["tl", "tc", "tr", "ml", "mc", "mr", "bl", "bc", "br"];
 
+/* ------------------------------------------------------------ the edit's titles (0.9.2) */
+
+const titleLayer = (t: TlTitle): UiLayer => ({ id: t.id, kind: t.style, text: t.text, sub: t.sub, file: null, pos: t.pos as UiLayer["pos"], size: 1, start: t.at, end: t.at + t.duration, anim: t.anim, opacity: 1, hidden: false });
+const titlesOf = (tl: Timeline | null): TlTitle[] => (tl ? tl.tracks.filter((tr) => tr.kind === "video" && !tr.muted).flatMap((tr) => tr.items.filter((i): i is TlTitle => i.kind === "title")) : []);
+
+/**
+ * The edit's titles drawn live over its preview in the player, where the preview render doesn't have
+ * them as they are now (a title added or changed since): the change shows at once, as the render will.
+ */
+function EditTitlesLive() {
+  const shown = () => {
+    if (!showsEdit()) return [];
+    const r = renderedTimeline();
+    const before = new Map(titlesOf(r).map((t) => [t.id, JSON.stringify(t)]));
+    return titlesOf(view.tl).filter((t) => before.get(t.id) !== JSON.stringify(t));
+  };
+  return (
+    <Show when={shown().length}>
+      <div class="lyrs" aria-hidden="true" data-edit-titles-live>
+        <div class="lyrs-box" style={{ "aspect-ratio": `${fin.size.w} / ${fin.size.h}`, "--ar": String(fin.size.w / Math.max(1, fin.size.h)) }}>
+          <For each={shown()}>
+            {(t) => {
+              const l = () => titleLayer(t);
+              const at = () => animAt(l(), film.playhead);
+              return <img class="lyr" src={previewPng(l())} style={{ opacity: at().a, transform: `translateY(${(at().rise * 100).toFixed(2)}%)` }} alt="" />;
+            }}
+          </For>
+        </div>
+      </div>
+    </Show>
+  );
+}
+
+/** The Layers dock on a clip in the edit (0.9.2): the titles over it, as items on the Edit timeline that the export renders. */
+function EditLayers() {
+  const clip = () => target().pic;
+  const over = () => {
+    const c = clip();
+    if (!c) return [];
+    const end = ops.endOf(c);
+    return titlesOf(view.tl).filter((t) => t.at < end - 1e-6 && t.at + t.duration > c.at + 1e-6);
+  };
+  const addTitle = (style: TlTitle["style"]) => {
+    const base = committed();
+    const c = clip();
+    if (!base || !c || target().picWhy) return;
+    const inside = ph() >= c.at && ph() < ops.endOf(c) - 0.2 ? ph() : c.at;
+    const r = ops.addTitle(base, inside, undefined, Math.max(0.5, ops.endOf(c) - inside));
+    const words = style === "lower" ? { text: "Name", sub: "Role", pos: "bl", anim: "slide" } : style === "text" ? { text: "Your text", pos: "bc" } : {};
+    commit(ops.setItem(r.tl, r.id, { style, ...words }));
+  };
+  const set = (id: string, patch: Record<string, unknown>) => {
+    const base = committed();
+    const was = base && (ops.find(base, id)?.item as unknown as Record<string, unknown> | undefined);
+    if (!base || !was) return;
+    const paths = Object.keys(patch).filter((k) => JSON.stringify(was[k]) !== JSON.stringify(patch[k])).map((k) => `item.${k}`);
+    const next = ops.setItem(base, id, patch);
+    if (next !== base) commit(markHand(next, id, paths));
+  };
+  const add = (e: MouseEvent) =>
+    menuAt(
+      e.currentTarget as Element,
+      () => [
+        { label: "Name title", detail: "A name and role, like an interview's lower third", icon: "text", run: () => addTitle("lower") },
+        { label: "Title", detail: "A big line across the picture", icon: "text", run: () => addTitle("title") },
+        { label: "Text", detail: "A caption or note anywhere", icon: "text", run: () => addTitle("text") },
+      ],
+      { width: 300 },
+    );
+  return (
+    <>
+      <EditHead part="pic" />
+      <fieldset class="pp-fs" disabled={!!target().picWhy}>
+        <div class="frow">
+          <span class="faint">{over().length ? `${over().length} title${over().length === 1 ? "" : "s"} over this clip, on the Edit timeline` : "Nothing over this clip yet"}</span>
+          <span class="grow" />
+          <button type="button" class="tbn sm" onClick={add} data-edit-layer-add>
+            <I n="plus" s="xs" />
+            Add
+          </button>
+        </div>
+        <div class="lyl">
+          <For each={over()}>
+            {(t) => (
+              <div class="lyl-row" data-edit-layer={t.id}>
+                <I n="text" s="xs" />
+                <input class="ell" value={t.text} aria-label="Title text" onChange={(e) => set(t.id, { text: e.currentTarget.value })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+                <span class="faint lyl-t">
+                  {t1(t.at)}–{t1(t.at + t.duration)}
+                </span>
+                <button type="button" class="tgb" title="Remove" onClick={() => commit(ops.remove(committed()!, [t.id]))}>
+                  <I n="trash" s="xs" />
+                </button>
+              </div>
+            )}
+          </For>
+        </div>
+      </fieldset>
+      <EditNote />
+    </>
+  );
+}
+
 /** The Layers dock for a film made by its chat: titles, name titles, text and logos over the clip. */
 export function SessionLayers() {
   const add = (e: MouseEvent) =>
@@ -492,9 +602,10 @@ export function SessionLayers() {
     );
   return (
     <div class="fdock" data-session-layers>
+      <FileInPlayer />
       <Show
         when={sessionClip() && !onEdit()}
-        fallback={<div class="faint fempty">{onEdit() ? "The player shows the edit: put titles and logos on the Edit timeline." : "Play one of the film's clips to add titles, text or a logo over it."}</div>}
+        fallback={<Show when={onEdit()} fallback={<div class="faint fempty">Play one of the film's clips to add titles, text or a logo over it.</div>}><EditLayers /></Show>}
       >
         <FinishFileNotes part="layers" />
         <div class="frow">

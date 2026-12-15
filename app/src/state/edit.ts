@@ -329,6 +329,17 @@ export function bindPlayer(clip: typeof playerClip, play: typeof playIn) {
   playerClip = clip;
   playIn = play;
 }
+/**
+ * Put the edit in the player (0.9.2, the docks' "Apply to the edit's clip"), at `at` when given: its
+ * newest preview when there is one, else a new preview, which plays when it is made.
+ */
+export function showEditInPlayer(at: number | null) {
+  const path = ed.path;
+  if (!path) return;
+  if (at !== null) setPh(Math.max(0, at));
+  if (ed.preview) void playIn(path, ed.preview, ph());
+  else void renderEdit("preview");
+}
 /** The preview render is older than the edit. */
 export const previewStale = () => !!ed.preview && ed.previewRev !== ed.revision;
 /** Where the Edit dock last put its playhead past the end of a shorter preview in the player, if it is still there. */
