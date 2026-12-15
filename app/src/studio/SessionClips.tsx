@@ -5,6 +5,7 @@ import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { mediaUrl, studio, type HarnessArtifact } from "../engine";
 import { film } from "../state/film";
 import { loadMade, made } from "../state/assets";
+import { placeClip } from "../state/places";
 import { isHarness } from "../state/chat";
 import { pickStart, refreshSource, sessionClip, setSessionClip } from "./player-state";
 import { kindOfFile, previewFile } from "./Preview";
@@ -53,6 +54,9 @@ export function autoClip() {
         const first = clips().find(isVideo) ?? workClips().find(isVideo);
         const cur = sessionClip();
         if (!first) return;
+        // Back in a film the window left with a clip in the player: that clip returns at its time
+        // (state/places.ts), not the newest one from its start.
+        if (cur?.film !== film.path && placeClip(film.path)) return;
         if (!cur || cur.film !== film.path || !media().some((a) => a.path === cur.path)) void playClip(first);
       },
     ),

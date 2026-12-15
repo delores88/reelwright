@@ -86,13 +86,13 @@ export default function Tray(props: { thread: string; width: number }) {
       }}
     >
       <div class="trh">
-        <button type="button" class="trt" classList={{ on: tab() === "start" }} data-tray-tab="start" onClick={() => toggle("start")}>
+        <button type="button" class="trt" classList={{ on: tab() === "start" }} data-tray-tab="start" title="Ready-made requests to start from: pick one and fill in its blanks" onClick={() => toggle("start")}>
           Quick starts
         </button>
-        <button type="button" class="trt" classList={{ on: tab() === "ask" }} data-tray-tab="ask" onClick={() => toggle("ask")}>
+        <button type="button" class="trt" classList={{ on: tab() === "ask" }} data-tray-tab="ask" title="Have the chat ask you a few short questions, with answers to click" onClick={() => toggle("ask")}>
           Ask me
         </button>
-        <button type="button" class="trt" classList={{ on: tab() === "always" }} data-tray-tab="always" onClick={() => toggle("always")}>
+        <button type="button" class="trt" classList={{ on: tab() === "always" }} data-tray-tab="always" title="Things the chat should do every time in this film, like a pace, a mood or a shape" onClick={() => toggle("always")}>
           Always
           <Show when={chips().length}>
             <em>{chips().length}</em>

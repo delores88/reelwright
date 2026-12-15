@@ -383,7 +383,7 @@ export function ExportDock(props: { width: number; grow?: boolean }) {
         <ExportForm />
         <div class="xgo">
           <span class="faint">{exportBlocked() ?? ""}</span>
-          <button type="button" class="pbn" data-export-start disabled={!!exportBlocked()} onClick={startExport}>
+          <button type="button" class="pbn" data-export-start title="Make the video file with the choices above, in the folder shown" disabled={!!exportBlocked()} onClick={startExport}>
             <I n="playc" s="xs" />
             Export video
           </button>

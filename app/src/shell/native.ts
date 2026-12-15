@@ -7,6 +7,7 @@
 // so the browser has nothing to show; an icon-only control keeps an accessible name through
 // aria-label. The tooltip opens 500 ms after the pointer rests on the element, sits below it (above
 // near the window's bottom edge), and closes on leave, press, key, wheel, or a scroll that moves the element.
+// After a press it opens again once the pointer moves on the element and rests (0.9.2).
 
 const DELAY_MS = 500;
 
@@ -89,6 +90,23 @@ function installTooltips() {
       if (el === owner) return;
       hide();
       if (!el) return;
+      owner = el;
+      timer = window.setTimeout(() => owner === el && show(el), DELAY_MS);
+    },
+    true,
+  );
+  // A press closes the tooltip, and the pointer is still on the button, so no pointerover comes
+  // again: a move on it afterwards, then a rest, shows the tooltip again (0.9.2: Undo, clicked and
+  // then rested on, said nothing until the pointer left and came back). Not while a button is held
+  // (a drag), and not on a button whose menu is open under it.
+  document.addEventListener(
+    "pointermove",
+    (e) => {
+      if (owner || e.buttons) return;
+      const el = (e.target as Element | null)?.closest?.("[data-tip]") ?? null;
+      if (!el || el.getAttribute("aria-expanded") === "true") return;
+      const menu = document.querySelector(".pop");
+      if (menu && !menu.contains(el)) return;
       owner = el;
       timer = window.setTimeout(() => owner === el && show(el), DELAY_MS);
     },

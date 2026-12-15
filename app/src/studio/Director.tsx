@@ -941,12 +941,12 @@ export default function DirectorDock(props: { width: number }) {
             Director
           </button>
           <Show when={isOpen("notes")}>
-            <button type="button" class="t" classList={{ on: ui.directorTab === "notes" }} onClick={() => setUi("directorTab", "notes")}>
+            <button type="button" class="t" title="Notes you left on the film, each at its time" classList={{ on: ui.directorTab === "notes" }} onClick={() => setUi("directorTab", "notes")}>
               Notes <em>{film.notes.length}</em>
             </button>
           </Show>
           <Show when={isOpen("issues")}>
-            <button type="button" class="t" classList={{ on: ui.directorTab === "issues" }} onClick={() => setUi("directorTab", "issues")}>
+            <button type="button" class="t" title="Questions from the chat that still wait for your answer" classList={{ on: ui.directorTab === "issues" }} onClick={() => setUi("directorTab", "issues")}>
               Issues <em data-issues-count>{openIssues().length}</em>
             </button>
           </Show>

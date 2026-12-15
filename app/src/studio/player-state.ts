@@ -103,7 +103,11 @@ export function attachVideo(el: HTMLVideoElement | null) {
     el.addEventListener("loadedmetadata", () => {
       const s = source();
       // A session video sets the film's length, so the time strip and the transport work on it.
-      if (s?.kind === "session" && Number.isFinite(el.duration)) setFilm("total", el.duration);
+      if (s?.kind === "session" && Number.isFinite(el.duration)) {
+        setFilm("total", el.duration);
+        // A place kept from before the length was known (comeBack) can't lie past the end.
+        if (film.playhead > el.duration) setFilm("playhead", el.duration);
+      }
       if (s) el.currentTime = Math.max(0, film.playhead - s.offset);
       if (playing() && speed() > 0) void el.play().catch(() => setPlaying(false));
     });
@@ -220,6 +224,25 @@ export function shuttle(key: "J" | "K" | "L") {
   const cur = playing() ? speed() : 0;
   const next = Math.sign(cur) === dir ? Math.min(4, Math.abs(cur) * 2) * dir : dir;
   play(next);
+}
+
+/**
+ * Back in a film the window left (state/places.ts): the player returns to the time it was at. A film
+ * with no scenes has no length until its video is read (loadedmetadata sets it, then seeks to the
+ * playhead), so its time is kept as it is instead of being cut to a length of 0 (0.9.2: the player
+ * came back at the start while the Edit timeline came back where it was).
+ */
+export function comeBack(t: number) {
+  if (film.total > 0) return seek(Math.min(t, film.total));
+  cancelStart();
+  const to = Math.max(0, t);
+  setFilm("playhead", to);
+  pickSource(to);
+  const s = source();
+  if (!video || !s || video.readyState < HTMLMediaElement.HAVE_METADATA) return;
+  // The same video is still in the player: it is read already, so no loadedmetadata will come.
+  if (s.kind === "session" && Number.isFinite(video.duration)) setFilm("total", video.duration);
+  video.currentTime = Math.max(0, Math.min(to, film.total || to) - s.offset);
 }
 
 export { seek };

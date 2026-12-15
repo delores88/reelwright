@@ -167,7 +167,7 @@ export function ExportForm() {
         <div class="xrow xwhere" data-export-where>
           <span class="xl">Saved in</span>
           <span class="xpath" title={`${film.path}\\out`}>{outFolder()}</span>
-          <button type="button" class="lnk" onClick={() => void revealFilm()}>
+          <button type="button" class="lnk" title="Open the folder the exported video is saved in" onClick={() => void revealFilm()}>
             Show the folder
           </button>
         </div>

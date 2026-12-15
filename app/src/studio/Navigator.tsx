@@ -178,7 +178,7 @@ function FilmNode(props: { f: LibFilm }) {
   return (
     <div class="nv2-film" classList={{ open: expanded() }}>
       <div class="nv2-row nv2-f" classList={{ on: isOpen() }}>
-        <button type="button" class="nv2-tw" aria-label={expanded() ? "Fold" : "Unfold"} onClick={() => toggle(f().path)}>
+        <button type="button" class="nv2-tw" title={expanded() ? "Hide this film's chats and clips" : "Show this film's chats and clips"} aria-label={expanded() ? "Hide this film's chats and clips" : "Show this film's chats and clips"} onClick={() => toggle(f().path)}>
           <I n={expanded() ? "cd" : "cr"} s="xs" />
         </button>
         <button type="button" class="nv2-name" title={`${f().name}
@@ -307,7 +307,11 @@ export default function Navigator() {
       when={navOpen()}
       fallback={
         <div class="nvrail">
-          <IB n="list" title="Show the project panel (Ctrl+B)" onClick={toggleNav} />
+          {/* 0.9.2: a word beside the icon, so the hidden list says what the button brings back. */}
+          <button type="button" class="nvshow" title="Show the films list: this project's films and their chats (Ctrl+B)" aria-label="Show the films list" onClick={toggleNav}>
+            <I n="list" s="s" />
+            <span>Films</span>
+          </button>
         </div>
       }
     >
@@ -318,7 +322,7 @@ export default function Navigator() {
             <span class="ell">{project()?.name ?? "Not in a project"}</span>
             <I n="cd" s="xs" />
           </button>
-          <IB n="collapse" title="Hide the project panel (Ctrl+B)" onClick={toggleNav} />
+          <IB n="collapse" title="Hide the films list (Ctrl+B). The Films button at the left edge brings it back." onClick={toggleNav} />
         </div>
         <div class="nv2-label">
           <span>Films</span>

@@ -91,7 +91,7 @@ export const COMMANDS: Record<string, Command> = {
   // File
   "film.new": { label: "New film", accel: "Ctrl+N", icon: "plus", run: () => void newFilm() },
   "view.library": { label: "Library", accel: "Ctrl+L", icon: "library", run: () => goView("library") },
-  "view.navigator": { label: "Projects and chats panel", accel: "Ctrl+B", icon: "list", run: toggleNav, checked: () => navOpen() },
+  "view.navigator": { label: "Films list", accel: "Ctrl+B", icon: "list", run: toggleNav, checked: () => navOpen() },
   "film.projects": { label: "Manage projects and films…", icon: "library", run: () => goView("library") },
   "film.chats": { label: "Manage chats…", icon: "newchat", run: () => void openChatsManager() },
   "film.phone": { label: "Use chats on your phone…", icon: "phone", run: () => void import("../studio/Phone").then((m) => m.phoneHelp()) },
