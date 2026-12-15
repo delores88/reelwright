@@ -144,6 +144,9 @@ pub struct Film {
     pub approval: Option<String>,
     /// What needs changing, with `changes` (film.json `approval_note`).
     pub approval_note: Option<String>,
+    /// When the film was reviewed, in milliseconds since 1970 (film.json `approval_log`): a preview
+    /// made after it is one the review didn't see.
+    pub approval_ms: Option<u64>,
     /// A Short made from another film: that film's `selection_id` (film.json `short.source_film_id`).
     pub short_of: Option<String>,
 }
@@ -235,11 +238,12 @@ pub(crate) fn scan_index(root: &Path, created: bool, index: &mut studio_library:
                 "script" => Status::Script,
                 _ => Status::Writing,
             };
-            let (aspect_ratio, approval, approval_note, short_of) = own_values(&f.path);
+            let (aspect_ratio, approval, approval_note, approval_ms, short_of) = own_values(&f.path);
             films.push(Film {
                 aspect_ratio,
                 approval,
                 approval_note,
+                approval_ms,
                 short_of,
                 id: legacy_id(&canonical_root, &f.path, &f.id),
                 selection_id: f.id,
@@ -468,13 +472,14 @@ fn is_film(dir: &Path) -> bool {
 
 /// The film's own values the Library shows (0.9.2), from its film.json: its shape, its review and
 /// note, and the film a Short was made from.
-fn own_values(dir: &Path) -> (String, Option<String>, Option<String>, Option<String>) {
+fn own_values(dir: &Path) -> (String, Option<String>, Option<String>, Option<u64>, Option<String>) {
     let meta = crate::film02::metadata(dir);
     let (approval, note) = crate::film02::approval_of(&meta);
     (
         crate::film02::format_of(&meta).aspect_ratio.to_owned(),
         (!approval.is_empty()).then_some(approval),
         (!note.is_empty()).then_some(note),
+        Some(crate::film02::approval_ms_of(&meta)).filter(|ms| *ms > 0),
         meta.pointer("/short/source_film_id").and_then(Value::as_str).map(str::to_owned),
     )
 }
@@ -506,8 +511,8 @@ fn read_film(dir: &Path, id: String, selection_id: String, project: Option<Strin
             edited_ms = edited_ms.max(modified_ms(&entry.path()));
         }
     }
-    let (aspect_ratio, approval, approval_note, short_of) = own_values(dir);
-    Film { id, selection_id, name: file_name(dir), project, path: display(dir), status, seconds, scenes, edited_ms, archived: false, needs_you: false, linkedin_posts: Vec::new(), instagram_posts: Vec::new(), aspect_ratio, approval, approval_note, short_of }
+    let (aspect_ratio, approval, approval_note, approval_ms, short_of) = own_values(dir);
+    Film { id, selection_id, name: file_name(dir), project, path: display(dir), status, seconds, scenes, edited_ms, archived: false, needs_you: false, linkedin_posts: Vec::new(), instagram_posts: Vec::new(), aspect_ratio, approval, approval_note, approval_ms, short_of }
 }
 
 /// The films a Library search finds (name and project name), as the folders

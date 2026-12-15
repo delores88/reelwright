@@ -74,6 +74,10 @@ pub struct FilmLook {
     pub approval: String,
     /// What needs changing, with `changes` (`approval_note`); empty otherwise.
     pub approval_note: String,
+    /// When that review was made, in milliseconds since 1970: the time of its line in
+    /// `approval_log`; 0 when the log has no line for it. A preview made after it is one the
+    /// review didn't see.
+    pub approval_ms: u64,
 }
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Subtitle {
@@ -132,6 +136,17 @@ pub fn approval_of(meta: &Value) -> (String, String) {
     (state.to_owned(), note.to_owned())
 }
 
+/// When the film's review was made: `at_ms` of the last line of `approval_log`, when that line is
+/// of the review film.json has now; 0 otherwise (no review, or a review written without its line).
+pub fn approval_ms_of(meta: &Value) -> u64 {
+    let (state, _) = approval_of(meta);
+    let last = meta.get("approval_log").and_then(Value::as_array).and_then(|log| log.last());
+    match last {
+        Some(line) if !state.is_empty() && line.get("approval").and_then(Value::as_str) == Some(state.as_str()) => line.get("at_ms").and_then(Value::as_u64).unwrap_or(0),
+        _ => 0,
+    }
+}
+
 /// The values set by hand: film.json's `set_by_hand`, or (a film from before 0.9.0) the choices
 /// that aren't the default.
 fn hand_of(meta: &Value) -> Vec<String> {
@@ -175,6 +190,7 @@ pub fn look(dir: &Path) -> FilmLook {
         ai_sets_new_clips: meta.get("ai_sets_new_clips").and_then(Value::as_bool).unwrap_or(true),
         approval: approval_of(&meta).0,
         approval_note: approval_of(&meta).1,
+        approval_ms: approval_ms_of(&meta),
     }
 }
 
@@ -254,6 +270,10 @@ fn note_text(s: &str) -> String {
 /// of what to change. Kept in film.json as `approval` and `approval_note`, listed as set by hand
 /// (the film's chat leaves it as it is), and added to `approval_log` with the time, so the film
 /// keeps every review it had. Written under the film's lock, the rest of film.json as it was.
+///
+/// A review is not an edit of the film: film.json and the film's folder keep the times they had, so
+/// the Library's "last edited" (the newest time in the folder) stays where it was and reviewing a
+/// row of films doesn't reorder them. The review's own time is in `approval_log`.
 pub fn set_approval(dir: &Path, approval: &str, note: &str) -> Result<FilmLook> {
     if !APPROVALS.contains(&approval) {
         return Err(not_offered(format!("\"{approval}\" isn't a review: approved or changes.")));
@@ -263,7 +283,7 @@ pub fn set_approval(dir: &Path, approval: &str, note: &str) -> Result<FilmLook> 
         return Err(StudioError::new("refused", "Say what needs changing", "A film marked Needs changes takes a note of what to change.", "Write the note, then mark it again."));
     }
     let at_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    update_meta(dir, |object| {
+    update_meta_at(dir, true, |object| {
         let before = Value::Object(object.clone());
         object.insert("approval".into(), json!(approval));
         if note.is_empty() {
@@ -288,15 +308,43 @@ pub fn set_approval(dir: &Path, approval: &str, note: &str) -> Result<FilmLook> 
 /// Read film.json, let `change` change it, and write it back if it says it changed: under the
 /// film's lock (the engine takes the same lock), a missing or empty file as `{}`.
 fn update_meta(dir: &Path, change: impl FnOnce(&mut Map<String, Value>) -> Result<bool>) -> Result<bool> {
+    update_meta_at(dir, false, change)
+}
+
+/// Give a file or a folder a modified time.
+fn set_modified(path: &Path, time: std::time::SystemTime) -> std::io::Result<()> {
+    let mut open = fs::OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_BACKUP_SEMANTICS: Windows opens a folder only with it.
+        open.write(true).custom_flags(0x0200_0000);
+    }
+    #[cfg(not(windows))]
+    {
+        if path.is_dir() { open.read(true) } else { open.write(true) };
+    }
+    open.open(path)?.set_modified(time)
+}
+
+/// [`update_meta`]; with `keep_times`, film.json and the film's folder keep the modified times they
+/// had (a write that isn't an edit of the film: its review).
+fn update_meta_at(dir: &Path, keep_times: bool, change: impl FnOnce(&mut Map<String, Value>) -> Result<bool>) -> Result<bool> {
+    let modified = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+    let lock_path = dir.join(".rw-film.lock");
+    // Before the lock: making it the first time is a change in the folder too.
+    let folder_was = modified(dir).filter(|_| keep_times);
+    let lock_was_there = lock_path.exists();
     let lock = fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(dir.join(".rw-film.lock"))
+        .open(&lock_path)
         .map_err(|e| StudioError::io("Opening the film's lock", &e))?;
     lock.try_lock().map_err(|_| busy())?;
     let path = dir.join("film.json");
+    let file_was = modified(&path).filter(|_| keep_times);
     let mut meta = match fs::read(&path) {
         Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => json!({}),
         Ok(bytes) => serde_json::from_slice::<Value>(strip_bom(&bytes)).map_err(|_| unreadable())?,
@@ -314,6 +362,16 @@ fn update_meta(dir: &Path, change: impl FnOnce(&mut Map<String, Value>) -> Resul
     let body = serde_json::to_vec_pretty(&meta).unwrap_or_default();
     tmp.write_all(&body).and_then(|_| tmp.write_all(b"\n")).and_then(|_| tmp.as_file().sync_all()).map_err(|e| StudioError::io("Saving the film's settings", &e))?;
     tmp.persist(&path).map_err(|e| StudioError::io("Saving the film's settings", &e.error))?;
+    // The times as they were (film.json made just now takes the folder's): best effort, the write stands either way.
+    if let Some(time) = file_was.or(folder_was) {
+        let _ = set_modified(&path, time);
+    }
+    if let Some(time) = folder_was {
+        if !lock_was_there {
+            let _ = set_modified(&lock_path, time);
+        }
+        let _ = set_modified(dir, time);
+    }
     Ok(true)
 }
 fn unreadable() -> StudioError {
@@ -454,7 +512,7 @@ mod tests {
     fn captions_choice_is_kept_in_film_json_beside_the_format() {
         let dir = tempfile::tempdir().unwrap();
         let film = dir.path();
-        assert_eq!(look(film), FilmLook { aspect_ratio: "16:9".into(), width: 1920, height: 1080, captions: "off".into(), subtitles: vec![], set_by_hand: vec![], hand_listed: false, ai_sets_new_clips: true, approval: String::new(), approval_note: String::new() });
+        assert_eq!(look(film), FilmLook { aspect_ratio: "16:9".into(), width: 1920, height: 1080, captions: "off".into(), subtitles: vec![], set_by_hand: vec![], hand_listed: false, ai_sets_new_clips: true, approval: String::new(), approval_note: String::new(), approval_ms: 0 });
         fs::write(film.join("film.json"), r#"{"short":{"aspect_ratio":"9:16"},"archived":false}"#).unwrap();
         let l = set_captions(film, "both").unwrap();
         assert_eq!((l.width, l.height, l.captions.as_str()), (1080, 1920, "both"));
@@ -529,10 +587,20 @@ mod tests {
         assert_eq!((log[0]["approval"].as_str(), log[0]["note"].as_str(), log[0]["by"].as_str()), (Some("changes"), Some("Trim the first two seconds"), Some("you")));
         assert_eq!(log[1]["approval"], "approved");
         assert!(log[1]["at_ms"].as_u64().unwrap() >= log[0]["at_ms"].as_u64().unwrap());
+        // When the review was made is the time of its own line in the log.
+        assert_eq!(l.approval_ms, log[1]["at_ms"].as_u64().unwrap());
+        assert!(l.approval_ms > 0);
         assert_eq!(set_approval(film, "maybe", "").unwrap_err().kind, "refused");
         // The chat writes another value; the app puts the user's back (and the note with it) with set_film.
         fs::write(film.join("film.json"), serde_json::to_vec(&json!({"approval":"bogus","approval_note":"x"})).unwrap()).unwrap();
         assert_eq!(look(film).approval, "", "an unknown review reads as none");
+        assert_eq!(look(film).approval_ms, 0, "no review has no time");
+        // A review written without its line in the log (the chat's, or the app's put-back) has no time of its own.
+        fs::write(film.join("film.json"), serde_json::to_vec(&json!({"approval":"approved","approval_log":[{"approval":"changes","note":"x","at_ms":5,"by":"you"}]})).unwrap()).unwrap();
+        assert_eq!(look(film).approval_ms, 0, "the log's last line is of another review");
+        fs::write(film.join("film.json"), serde_json::to_vec(&json!({"approval":"approved","approval_log":[{"approval":"approved","note":"","at_ms":7,"by":"chat"}]})).unwrap()).unwrap();
+        assert_eq!(look(film).approval_ms, 7);
+        fs::write(film.join("film.json"), serde_json::to_vec(&json!({"approval":"bogus","approval_note":"x"})).unwrap()).unwrap();
         let changes = |v: Value| v.as_object().unwrap().clone();
         let l = set_film(film, &changes(json!({"approval": "changes", "approval_note": "Louder music"})), &["approval".to_owned()], &[]).unwrap();
         assert_eq!((l.approval.as_str(), l.approval_note.as_str()), ("changes", "Louder music"));
@@ -541,6 +609,44 @@ mod tests {
         let kept: Value = serde_json::from_slice(&fs::read(film.join("film.json")).unwrap()).unwrap();
         assert!(kept.get("approval").is_none() && kept.get("approval_note").is_none(), "none is no key: {kept}");
         assert_eq!(set_film(film, &changes(json!({"approval": "great"})), &[], &[]).unwrap_err().kind, "refused");
+    }
+
+    /// 0.9.2 review: a review is not an edit of the film. The Library's "last edited" is the newest
+    /// modified time in the film's folder, so a review that moved film.json's time (or the folder's)
+    /// reordered the Library as films were reviewed. An edit of the film (its captions) still moves it.
+    #[test]
+    fn a_review_keeps_the_modified_times_of_the_film() {
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path().join("Film");
+        fs::create_dir(&film).unwrap();
+        fs::write(film.join("film.json"), r#"{"title":"Kept"}"#).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        set_modified(&film.join("film.json"), old).unwrap();
+        set_modified(&film, old).unwrap();
+        let times = || (fs::metadata(film.join("film.json")).unwrap().modified().unwrap(), fs::metadata(&film).unwrap().modified().unwrap());
+        let before = times();
+        assert!(before.0 < std::time::SystemTime::now() - std::time::Duration::from_secs(3000), "the test's own times took");
+        let l = set_approval(&film, "changes", "Trim the start").unwrap();
+        assert_eq!(l.approval, "changes");
+        assert_eq!(times(), before, "Needs changes moved the film's times");
+        set_approval(&film, "approved", "").unwrap();
+        assert_eq!(times(), before, "Approve moved the film's times");
+        // Nothing in the folder is newer (the lock made by the first review too).
+        for entry in fs::read_dir(&film).unwrap().flatten() {
+            assert!(entry.metadata().unwrap().modified().unwrap() <= before.1, "{} is newer than the film was", entry.path().display());
+        }
+        // A film with no film.json yet: the review makes it, with the folder's time.
+        let bare = dir.path().join("Bare");
+        fs::create_dir(&bare).unwrap();
+        set_modified(&bare, old).unwrap();
+        let was = fs::metadata(&bare).unwrap().modified().unwrap();
+        set_approval(&bare, "approved", "").unwrap();
+        assert_eq!(look(&bare).approval, "approved");
+        assert_eq!(fs::metadata(&bare).unwrap().modified().unwrap(), was);
+        assert_eq!(fs::metadata(bare.join("film.json")).unwrap().modified().unwrap(), was);
+        // An edit of the film is an edit: its time moves.
+        set_captions(&film, "both").unwrap();
+        assert!(times().0 > before.0 + std::time::Duration::from_secs(3000), "an edit of the film kept the old time");
     }
 
     #[test]
