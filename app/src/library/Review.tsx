@@ -163,11 +163,14 @@ function Stage() {
     else if (k === "ArrowUp") previous();
     else if (k === "Escape") closeReview();
     else return;
+    // These keys are the Review player's here: the open film's player (the app's own J K L and Space) stays as it is.
     e.preventDefault();
+    e.stopPropagation();
   };
-  onMount(() => window.addEventListener("keydown", onKey));
+  // Before the app's shortcuts, which drive the open film's player with the same keys.
+  onMount(() => window.addEventListener("keydown", onKey, true));
   onCleanup(() => {
-    window.removeEventListener("keydown", onKey);
+    window.removeEventListener("keydown", onKey, true);
     stopRewind();
     if (video && f() && loadedFor === f()!.path) keepPosition(f()!.path, video.currentTime);
   });

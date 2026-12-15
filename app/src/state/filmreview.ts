@@ -87,10 +87,7 @@ export function keepPosition(path: string, seconds: number) {
 export function startReview(films: LibFilm[]) {
   const paths = [...new Set(films.map((f) => f.path))];
   if (!paths.length) return;
-  batch(() => {
-    setRv({ open: true, paths, at: 0, kept: {}, errors: {} });
-    setLib("selected", []);
-  });
+  setRv({ open: true, paths, at: 0, kept: {}, errors: {} });
   for (const p of paths) void findSource(p);
 }
 export function closeReview() {

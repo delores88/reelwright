@@ -300,6 +300,13 @@ await check("a film with its Shorts: Review with its shorts", async () => {
   await review().waitFor({ timeout: 5000 });
   const names = await page.locator(".rvf").evaluateAll((els) => els.map((e) => e.dataset.film));
   assert(JSON.stringify(names) === JSON.stringify(["Long cut", "Short one"]), `the review has ${names}`);
+  // A film is open in the Edit view (Short one, from the check before): the keys still drive the Review player.
+  assert(await page.locator("[data-back]").count(), "no film is open behind the Library");
+  await srcIs("long");
+  await page.keyboard.press("Space");
+  await waitFor(async () => !(await state()).paused, "Space plays the Review player with a film open");
+  await page.keyboard.press("k");
+  await waitFor(async () => (await state()).paused, "K pauses it");
 });
 
 await check("Play back to back: when a film ends, the next one plays", async () => {
