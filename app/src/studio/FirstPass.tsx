@@ -1,7 +1,7 @@
 // "AI sets the look and sound of new clips" (state/firstpass.ts, 0.9.0): the switch, what the AI
 // was asked to set, and when it's off, the one click that asks it.
 import { createEffect, on, Show } from "solid-js";
-import { askNow, aiSetsNewClips, fp } from "../state/firstpass";
+import { askNow, aiSetsNewClips, fp, retry } from "../state/firstpass";
 import { lookNote, setAiSetsNewClips } from "../state/film02";
 import { film, loading } from "../state/film";
 import { ed, say } from "../state/edit";
@@ -32,7 +32,16 @@ export function FirstPass() {
         <span class="fpass-long">AI sets each clip</span>
         <span class="fpass-short">AI</span>
       </button>
-      <Show when={waiting()}>
+      <Show when={fp.failed}>
+        {(f) => (
+          <button type="button" class="tbn ol edrb fpass-ask" data-firstpass-retry title={`Colour and sound weren't set: ${f().why}`} aria-label="Retry setting colour and sound" onClick={() => void retry()}>
+            <I n="finish" s="xs" />
+            <span class="fpass-long">Not set · Retry</span>
+            <span class="fpass-short">Retry</span>
+          </button>
+        )}
+      </Show>
+      <Show when={waiting() && !fp.failed}>
         <Show when={!aiSetsNewClips()} fallback={<span class="faint fpass-st">{n(waiting())} {waiting() === 1 ? "waits" : "wait"} for the chat</span>}>
           <button type="button" class="tbn ol edrb fpass-ask" data-firstpass-ask aria-label={`Let the AI set ${n(waiting())}`} onClick={() => void askNow()}>
             <I n="finish" s="xs" />

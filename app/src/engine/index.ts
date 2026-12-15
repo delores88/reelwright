@@ -960,6 +960,8 @@ export interface KeptFile {
 export interface SentMessage {
   /** The text as sent, with the standing preferences on top. */
   text: string;
+  /** A request the app prepared (AI sets each clip): the plain line the chat shows for it instead of its text. */
+  shown?: string;
   /** The files as first sent, by path, and their chips. */
   attach: string[];
   /**

@@ -1140,6 +1140,9 @@ export function installPreview() {
           const turn = Number(q.get("turnms") ?? 0);
           if (turn > Date.now() - began) await new Promise((go) => setTimeout(go, turn - (Date.now() - began)));
           if (q.get("hold") === "1") await new Promise<void>((done) => (releaseChat = done));
+          // ?turnfail=1: every turn ends as Claude Code closing mid-message (the newcomer's garbled "Claude stopped").
+          if (q.get("turnfail") === "1")
+            return { request_id: rid, chat: String(args.chat ?? ""), provider: String(args.provider), text: String(args.text), reply: "", status: "failed", detail: "Claude Code closed during the message: ──────── Accessingworkspace", started_ms: Date.now(), version: null, artifacts: [] };
           return { request_id: rid, chat: String(args.chat ?? ""), provider: String(args.provider), text: String(args.text), reply: "The first clip is a little brighter now.", status: "completed", detail: "", started_ms: Date.now(), version: null, artifacts: [] };
         }
         case "harness_state": {
