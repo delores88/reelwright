@@ -7,6 +7,13 @@
 // - A file in Assets drags onto a track of the timeline: a video with its sound linked on an audio
 //   track, a picture as a still.
 // - The film's settings no longer say music "comes in a later release".
+// - Every way the picker brings a sound into a film with an edit lands on the timeline (0.9.2 review): a second
+//   and third track in one picker session, Get from Pixabay, From the Recorder, Import a file, and a track the
+//   film already has ("Put on the timeline"). Nothing ends "added to the mix" with no clip.
+// - The credit follows the timeline: the film's mix keeps a placed sound muted, for its credit only; deleting
+//   its last clip (or undoing the add) takes the credit out, and Undo or Put on the timeline brings it back.
+// - Removing a track from the film says its clip comes off the timeline, and takes it off.
+// - An Assets row drags onto a track with a real pointer where the row can be reached.
 // Each check reads the timeline the preview's engine mock saved (preview/timeline.ts, window.__rwPreview).
 //
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
@@ -44,17 +51,16 @@ function assert(cond, msg) {
 
 const browser = await pw.chromium.launch({ channel: process.env.RW_BROWSER ?? "msedge", headless: true });
 
-async function open() {
-  const page = await browser.newPage({ viewport: { width: W, height: H } });
+async function open({ query = "?jobs=none", docks = ["director", "edit", "assets", "mixer"], size = { width: W, height: H } } = {}) {
+  const page = await browser.newPage({ viewport: size });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.route("**/preview-clip.mp4", (route) => route.fulfill({ path: CLIP, contentType: "video/mp4" }).catch(() => {}));
-  await page.addInitScript((theme) => {
-    const open = ["director", "edit", "assets", "mixer"];
+  await page.addInitScript(([theme, open]) => {
     localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme, view: "studio", mode: "auto", open: { auto: open, manual: open }, onboarded: true }));
-  }, THEME);
+  }, [THEME, docks]);
   // No make running on the sample film: the picker's Add waits while one does.
-  await page.goto(URL0 + "?jobs=none");
+  await page.goto(URL0 + query);
   await page.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
   return { page, errors };
 }
@@ -117,6 +123,34 @@ async function placed(dlg, before, credit, title) {
   await dlg.getByRole("button", { name: "Done" }).click();
   await page.locator(".dscrim").waitFor({ state: "detached", timeout: 5000 });
   return { tl, credit };
+}
+
+const musicOf = (tl) => allItems(tl).filter((i) => i.source?.startsWith("music/"));
+/** A music file's id in the film: the first 16 of its hash, as the engine names it. */
+const assetId = (source) => source.split("/").pop().slice(0, 16);
+/** The film's mix as the engine keeps it: the tracks it credits. */
+const mixOf = (page) =>
+  page.evaluate(() => {
+    const path = window.__rwPreview.soundCalls().findLast((c) => c.args.path)?.args.path;
+    return path ? window.__rwPreview.mixNow(path).tracks.map((t) => ({ id: t.asset_id, mute: !!t.mute, kind: t.kind ?? "music" })) : [];
+  });
+/** Wait until the mix does (or doesn't) credit the sound, and say what it holds. */
+async function mixHas(page, id, want, what) {
+  const until = Date.now() + 8000;
+  let now = [];
+  while (Date.now() < until) {
+    now = await mixOf(page);
+    if (now.some((t) => t.id === id) === want) return now;
+    await page.waitForTimeout(100);
+  }
+  throw new Error(`${what}: the mix holds ${JSON.stringify(now)}`);
+}
+const picker = (page) => page.locator(".modal, [role=dialog]").filter({ hasText: "Add sound" }).first();
+/** What the status line said last about a sound going somewhere: never "to the mix" in a film with an edit. */
+async function saidPut(page, title) {
+  await page.getByText(`Put “${title}” on `).first().waitFor({ timeout: 10000 });
+  const mix = await page.getByText(`“${title}”`).filter({ hasText: /to the mix/ }).count();
+  assert(!mix, `the app says “${title}” was added to the mix`);
 }
 
 /* ------------------------------------------------------------ the checks */
@@ -191,6 +225,213 @@ async function placed(dlg, before, credit, title) {
 
   await check("no page errors", async () => {
     assert(!errors.length, errors.join("\n"));
+  });
+  await page.close();
+}
+
+/* Every way in lands on the timeline; the credit follows the timeline (0.9.2 review). */
+{
+  // ?clips=one: the film has one Recorder clip (a door knock).
+  const { page, errors } = await open({ query: "?jobs=none&clips=one" });
+  let lane = null;
+  const titles = [];
+
+  await check("a second track added in the same picker lands on the timeline too, after the first", async () => {
+    await page.getByRole("button", { name: "Audio track" }).click();
+    await page.waitForFunction(() => window.__rwPreview.timeline().tracks.filter((t) => t.kind === "audio").length === 3, null, { timeout: 5000 });
+    lane = (await disk(page)).tracks.find((t) => t.kind === "audio" && !t.items.length).id;
+    await page.locator(`.edlane[data-track="${lane}"] [data-action="add-music-track"]`).click();
+    const dlg = picker(page);
+    await dlg.waitFor({ timeout: 5000 });
+    await dlg.locator('input[aria-label="Search music"]').fill("music");
+    await dlg.locator('[data-action="search-music"]').click();
+    await dlg.locator(".sresr").first().waitFor({ timeout: 5000 });
+    for (let n = 1; n <= 2; n++) {
+      const row = dlg.locator(".sres[data-results] .sresr").filter({ has: page.locator('[data-action="get-music"]:not([disabled])') }).first();
+      const title = (await row.locator(".srest b").first().innerText()).trim();
+      titles.push(title);
+      const before = await rev(page);
+      await row.locator('[data-action="get-music"]').click();
+      const tl = await saved(page, before);
+      await saidPut(page, title);
+      assert(musicOf(tl).length === n, `after adding track ${n} (“${title}”) the timeline holds ${musicOf(tl).length} music clip(s)`);
+    }
+    await shot(page, "picker-two-adds");
+    const m = musicOf(await disk(page)).sort((a, b) => a.at - b.at);
+    assert(m.every((c) => c.track === lane), `the tracks are on ${m.map((c) => c.track)}, not both on ${lane}`);
+    assert(Math.abs(m[1].at - (m[0].at + (m[0].out - m[0].in))) < 0.05, `the second starts at ${m[1].at}, the first ends at ${m[0].at + m[0].out - m[0].in}`);
+    // The picker says where each track is: on the timeline, not "in the mix".
+    const rows = await dlg.locator("[data-film-tracks] .sresr").allInnerTexts();
+    assert(rows.length === 2 && rows.every((r) => /On the Edit timeline/.test(r) && !/In the mix/.test(r)), `the picker's own list reads ${JSON.stringify(rows)}`);
+    // The mix credits both, muted: they play from the timeline, once.
+    for (const c of m) {
+      const mix = await mixHas(page, assetId(c.source), true, `no credit for ${c.source}`);
+      assert(mix.find((t) => t.id === assetId(c.source)).mute, `${c.source} also sounds in the mix: ${JSON.stringify(mix)}`);
+    }
+    return `${titles.join(" then ")} on ${lane} at ${m.map((c) => c.at.toFixed(1)).join(" and ")} s`;
+  });
+
+  await check("Get from Pixabay puts its track on the timeline, and says so", async () => {
+    const dlg = picker(page);
+    const n0 = musicOf(await disk(page)).length;
+    await dlg.locator('[data-tab="pixabay"]').click();
+    await dlg.locator('[data-field="pixabay-query"]').fill("calm piano");
+    const before = await rev(page);
+    await dlg.locator('[data-action="start-pixabay"]').click();
+    const tl = await saved(page, before);
+    const said = (await dlg.locator('[data-result="added"]').innerText({ timeout: 8000 })).trim();
+    await shot(page, "picker-pixabay");
+    assert(/Put “Calm Horizons” on .* of the Edit timeline/.test(said) && !/to the mix/.test(said), `the Pixabay tab says: ${said}`);
+    await saidPut(page, "Calm Horizons");
+    const m = musicOf(tl);
+    assert(m.length === n0 + 1, `music clips on the edit: ${n0} before Pixabay, ${m.length} after`);
+    const mine = m.find((c) => c.source.endsWith(".mp3"));
+    await mixHas(page, assetId(mine.source), true, "no credit for the Pixabay track");
+    return `${mine.id} on ${mine.track} at ${mine.at.toFixed(1)} s`;
+  });
+
+  await check("a Recorder clip goes on the timeline, at its own length and an effect's level", async () => {
+    const dlg = picker(page);
+    const n0 = musicOf(await disk(page)).length;
+    await dlg.locator('[data-tab="recorder"]').click();
+    await dlg.locator("[data-clip]").first().click();
+    await dlg.locator('[data-field="clip-artist"]').fill("The film's maker");
+    const btn = dlg.locator('[data-action="add-clip"]');
+    assert(/Add the clip to the timeline/.test(await btn.innerText()), `the Recorder tab's button says: ${await btn.innerText()}`);
+    const title = await dlg.locator('[data-field="clip-title"]').inputValue();
+    const before = await rev(page);
+    await btn.click();
+    const tl = await saved(page, before);
+    await saidPut(page, title);
+    const m = musicOf(tl);
+    const mine = m.find((c) => c.source.endsWith(".wav"));
+    assert(m.length === n0 + 1 && mine, `music clips on the edit: ${n0} before the Recorder clip, ${m.length} after`);
+    assert(Math.abs(mine.out - mine.in - 2.4) < 0.05 && mine.volume_db === -6, `the clip is ${mine.out - mine.in} s at ${mine.volume_db} dB`);
+    return `“${title}” ${(mine.out - mine.in).toFixed(1)} s at ${mine.volume_db} dB on ${mine.track}`;
+  });
+
+  await check("a file imported with its credit goes on the timeline", async () => {
+    const dlg = picker(page);
+    const n0 = musicOf(await disk(page)).length;
+    await dlg.locator('[data-tab="import"]').click();
+    await dlg.locator('[data-field="title"]').fill("House Theme");
+    await dlg.locator('[data-field="artist"]').fill("The film's maker");
+    const before = await rev(page);
+    await dlg.locator('[data-action="import-music"]').click();
+    const tl = await saved(page, before);
+    await saidPut(page, "House Theme");
+    assert(musicOf(tl).length === n0 + 1, `music clips on the edit: ${n0} before the import, ${musicOf(tl).length} after`);
+    await dlg.getByRole("button", { name: "Done" }).click();
+    await page.locator(".dscrim").waitFor({ state: "detached", timeout: 5000 });
+    return `${musicOf(tl).length} sounds on the edit`;
+  });
+
+  let gone = null;
+  await check("deleting a track's clip takes its credit out of the film, and Undo brings both back", async () => {
+    const tl0 = await disk(page);
+    gone = musicOf(tl0).sort((a, b) => a.at - b.at)[0];
+    const id = assetId(gone.source);
+    await mixHas(page, id, true, "the track had no credit to begin with");
+    const del = async () => {
+      const it = page.locator(`[data-item="${gone.id}"]`);
+      await it.scrollIntoViewIfNeeded();
+      await it.click({ position: { x: 20, y: 8 } });
+      const before = await rev(page);
+      await page.keyboard.press("Delete");
+      const tl = await saved(page, before);
+      assert(!musicOf(tl).some((c) => c.source === gone.source), "Delete left the clip on the timeline");
+    };
+    await del();
+    const after = await mixHas(page, id, false, "the clip is deleted but its credit is still in the film");
+    const undo = page.locator('button[aria-label^="Undo (Ctrl+Z)"]').first();
+    let before = await rev(page);
+    await undo.click();
+    assert(musicOf(await saved(page, before)).some((c) => c.source === gone.source), "Undo didn't bring the clip back");
+    const back = await mixHas(page, id, true, "Undo brought the clip back without its credit");
+    assert(back.find((t) => t.id === id).mute, "the credit came back sounding in the mix");
+    // Undoing the add itself (the newest change of this track) is the same as deleting its clip.
+    await del();
+    await mixHas(page, id, false, "deleted again, the credit stayed");
+    return `mix tracks ${after.length} without it, ${back.length} with it`;
+  });
+
+  await check("a track with no clip left can be put back on the timeline from the picker", async () => {
+    await page.locator('[data-dock="mixer"] [data-action="add-music"]').first().click();
+    const dlg = picker(page);
+    await dlg.waitFor({ timeout: 5000 });
+    const id = assetId(gone.source);
+    const row = dlg.locator(`[data-film-tracks] .sresr[data-asset="${id}"]`);
+    const text = await row.innerText();
+    assert(!/In the mix|On the Edit timeline/.test(text), `the row of a track that is not on the timeline reads: ${text}`);
+    // The search offers the same for a result the film already has.
+    await dlg.locator('input[aria-label="Search music"]').fill("music");
+    await dlg.locator('[data-action="search-music"]').click();
+    await dlg.locator(".sres[data-results] .sresr").first().waitFor({ timeout: 5000 });
+    assert(await dlg.locator('.sres[data-results] [data-action="put-on-timeline"]').count(), "the search has no Put on the timeline for a track the film has");
+    await shot(page, "picker-put-back");
+    const before = await rev(page);
+    await row.locator('[data-action="put-on-timeline"]').click();
+    const tl = await saved(page, before);
+    await saidPut(page, titles[0]);
+    assert(musicOf(tl).some((c) => c.source === gone.source), "Put on the timeline put no clip there");
+    await mixHas(page, id, true, "back on the timeline without its credit");
+    assert(/On the Edit timeline/.test(await row.innerText()), `the row now reads: ${await row.innerText()}`);
+    return (await row.innerText()).replace(/\s+/g, " ").slice(0, 80);
+  });
+
+  await check("removing a track from the film says its clip comes off the timeline, and takes it off", async () => {
+    const dlg = picker(page);
+    const id = assetId(gone.source);
+    await dlg.locator(`[data-film-tracks] .sresr[data-asset="${id}"] [data-action="remove-track"]`).click();
+    const ask = page.locator(".dlg").filter({ hasText: "Remove this track from the film?" }).first();
+    await ask.waitFor({ timeout: 5000 });
+    const words = await ask.innerText();
+    await shot(page, "remove-asks");
+    assert(/its clip comes off the Edit timeline/.test(words) && !/out of the mix/.test(words), `the question reads: ${words}`);
+    const before = await rev(page);
+    await ask.getByRole("button", { name: "Remove", exact: true }).click();
+    const tl = await saved(page, before);
+    assert(!musicOf(tl).some((c) => c.source === gone.source), "the track's file is gone but its clip is still on the timeline (the next export would be refused)");
+    await page.getByText("off the Edit timeline").first().waitFor({ timeout: 5000 });
+    await mixHas(page, id, false, "the removed track is still credited");
+    await dlg.getByRole("button", { name: "Done" }).click();
+    return `${musicOf(tl).length} sounds left on the edit`;
+  });
+
+  await check("no page errors in the picker's ways in", async () => {
+    assert(!errors.length, errors.join("\n"));
+  });
+  await page.close();
+}
+
+/* A real pointer, where the Assets rows can be reached (at 1600x1000 with four panels open they sit under the window's edge). */
+{
+  const { page, errors } = await open({ docks: ["edit", "assets"], size: { width: 1700, height: 1500 } });
+  await check("a video dragged from Assets with the mouse lands on the track it is dropped on", async () => {
+    const tl0 = await disk(page);
+    const row = page.locator('.arow[data-asset="assets/shop/arrival.mp4"]');
+    await row.scrollIntoViewIfNeeded();
+    const rb = await row.boundingBox();
+    const V = tl0.tracks.find((t) => t.kind === "video").id;
+    const lb = await page.locator(`.edlane[data-track="${V}"]`).boundingBox();
+    const from = { x: rb.x + 40, y: rb.y + rb.height / 2 };
+    const hit = await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest(".arow"), [from.x, from.y]);
+    assert(hit, `the Assets row is not under the pointer at ${Math.round(from.x)},${Math.round(from.y)}`);
+    const before = await rev(page);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 20, from.y + 10, { steps: 4 });
+    await page.mouse.move(lb.x + 500, lb.y + lb.height / 2, { steps: 12 });
+    await page.mouse.move(lb.x + 506, lb.y + lb.height / 2, { steps: 3 });
+    await page.locator(".edlane.drop").first().waitFor({ timeout: 2000 }).catch(() => {});
+    const lit = await page.locator(".edlane.drop").evaluateAll((els) => els.map((e) => e.dataset.track));
+    await page.mouse.up();
+    const tl = await saved(page, before);
+    const added = allItems(tl).filter((i) => !allItems(tl0).some((o) => o.id === i.id));
+    assert(lit.includes(V), `the track under the pointer was not marked as the drop target: ${JSON.stringify(lit)}`);
+    assert(added.some((i) => i.source === "assets/shop/arrival.mp4" && i.trackKind === "video") && added.some((i) => i.trackKind === "audio"), `the drop added ${JSON.stringify(added)}`);
+    assert(!errors.length, errors.join("\n"));
+    return added.map((i) => `${i.id} on ${i.track}`).join(", ");
   });
   await page.close();
 }

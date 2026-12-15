@@ -14,7 +14,7 @@ import type { MixKeyframe, MusicAsset, MusicCandidate, MusicRights, MusicSearch,
 import { sound as engine } from "../engine/sound";
 import { s4, type ClipView } from "../engine/slice4";
 import { film } from "../state/film";
-import { addMusic, forgetMusicPlace, placeMusic } from "../state/addmusic";
+import { addMusic, clipsOf, editFilm, forCredit, forgetMusicPlace, onTimeline, placeSound, takeOffTimeline } from "../state/addmusic";
 import { review, setReview } from "../state/review";
 import {
   addToMix,
@@ -220,15 +220,24 @@ function Keyframes(props: { frames: MixKeyframe[]; onSave: (frames: MixKeyframe[
 export function askRemove(assetId: string) {
   const a = assetOf(assetId);
   const name = a ? `“${a.title}”` : "This track";
+  // In a film with an edit its clips go with it: a clip whose file is gone stops the next export.
+  const clips = a ? clipsOf(a.path).length : 0;
+  const clipWords = (n: number) => (n === 1 ? "its clip" : `its ${n} clips`);
   setConfirm({
     title: "Remove this track from the film?",
-    text: `${name} comes out of the mix and out of this film, and its credit leaves the post text.`,
-    detail: "Its file is deleted, unless another film uses it.",
+    text: clips
+      ? `${name} comes out of this film, ${clips === 1 ? "its clip comes" : `its ${clips} clips come`} off the Edit timeline, and its credit leaves the post text.`
+      : editFilm()
+        ? `${name} comes out of this film, and its credit leaves the post text.`
+        : `${name} comes out of the mix and out of this film, and its credit leaves the post text.`,
+    detail: clips ? "Its file is deleted, unless another film uses it. Undo brings the clip back, but not a deleted file." : "Its file is deleted, unless another film uses it.",
     ok: "Remove",
     run: async () => {
       const r = await removeFromFilm(assetId);
       if (!r) return;
-      tell(!r.removed ? `${name} was already gone from this film.` : r.shared_file ? `Removed ${name}. Its file stays because another film uses it.` : `Removed ${name} and deleted its file.`);
+      const went = a ? takeOffTimeline(a) : 0;
+      const off = went ? ` and took ${clipWords(went)} off the Edit timeline` : "";
+      tell(!r.removed ? `${name} was already gone from this film${off}.` : r.shared_file ? `Removed ${name}${off}. Its file stays because another film uses it.` : `Removed ${name}${off} and deleted its file.`);
     },
   });
 }
@@ -283,6 +292,11 @@ function TrackRow(props: { i: number }) {
       <Show when={a()}>
         <div class="scred ell" title={a()!.credit}>
           {a()!.credit}
+        </div>
+      </Show>
+      <Show when={forCredit(t().asset_id)}>
+        <div class="faint" data-on-timeline>
+          On the Edit timeline: it plays from its clip there, and the clip's own level sets how loud. It is listed here, muted, for its credit.
         </div>
       </Show>
       <Level gain={t().gain} label={`${a()?.title ?? "Track"} level`} disabled={off()} onSave={(g) => void setTrack(props.i, { gain: g })} />
@@ -486,7 +500,8 @@ function SearchTab() {
   const [searching, setSearching] = createSignal(false);
   const [why, setWhy] = createSignal<string | null>(null);
   const [adding, setAdding] = createSignal<string | null>(null);
-  const added = (c: MusicCandidate) => snd.assets.some((a) => a.provider === "openverse" && a.source_url === c.source_url);
+  const had = (c: MusicCandidate) => snd.assets.find((a) => a.provider === "openverse" && a.source_url === c.source_url);
+  const added = (c: MusicCandidate) => !!had(c);
   const go = async (e?: Event) => {
     e?.preventDefault();
     if (!q().trim()) return;
@@ -502,9 +517,22 @@ function SearchTab() {
   };
   const add = async (c: MusicCandidate) => {
     setAdding(c.id);
-    const a = await getTrack(c.id);
+    const forEdit = editFilm();
+    const a = await getTrack(c.id, !forEdit);
     setAdding(null);
-    if (a) tell((await placeMusic(a, c.duration_ms ? c.duration_ms / 1000 : null)) ?? `Added “${a.title}” by ${a.artist} to the mix.`);
+    if (!a) return;
+    const put = await placeSound(a, c.duration_ms ? c.duration_ms / 1000 : null);
+    // No edit after all (the film changed under the picker): the track is in the film, and the row offers the rest.
+    tell(put ?? (forEdit ? `“${a.title}” by ${a.artist} is in the film.` : `Added “${a.title}” by ${a.artist} to the mix.`));
+  };
+  /** A track the film already has goes on the edit (again): its clip was deleted, or the add was undone. */
+  const put = async (c: MusicCandidate) => {
+    const a = had(c);
+    if (!a) return;
+    setAdding(c.id);
+    const said = await placeSound(a, c.duration_ms ? c.duration_ms / 1000 : null);
+    setAdding(null);
+    if (said) tell(said);
   };
   return (
     <>
@@ -550,10 +578,20 @@ function SearchTab() {
                 <Show
                   when={!added(c)}
                   fallback={
-                    <span class="faint sin">
-                      <I n="check" s="s" />
-                      In the film
-                    </span>
+                    <Show
+                      when={editFilm() && !onTimeline(had(c)!)}
+                      fallback={
+                        <span class="faint sin">
+                          <I n="check" s="s" />
+                          {editFilm() ? "On the Edit timeline" : "In the film"}
+                        </span>
+                      }
+                    >
+                      <button type="button" class="tbn" data-action="put-on-timeline" title="It is in the film but not on the Edit timeline" disabled={!!adding() || snd.busy || busyFilm()} onClick={() => void put(c)}>
+                        <I n="plus" s="s" />
+                        Put on the timeline
+                      </button>
+                    </Show>
                   }
                 >
                   <button type="button" class="tbn" data-action="get-music" disabled={!!adding() || snd.busy || busyFilm()} onClick={() => void add(c)}>
@@ -588,6 +626,8 @@ function PixabayTab() {
   const [page, setPage] = createSignal("");
   const [why, setWhy] = createSignal<string | null>(null);
   const [done, setDone] = createSignal<MusicAsset | "cancelled" | null>(null);
+  /** Where the track went, in a film with an edit. */
+  const [where, setWhere] = createSignal<string | null>(null);
   const running = () => pixabayRunning();
   const ask = (): PixabayAsk | string => {
     const u = page().trim();
@@ -602,12 +642,16 @@ function PixabayTab() {
     if (typeof a === "string") return setWhy(a);
     setWhy(null);
     setDone(null);
+    setWhere(null);
     try {
-      const r = await pixabayTrack(a);
+      const r = await pixabayTrack(a, () => !editFilm());
       if (!r) return;
+      // In a film with an edit the track goes on the timeline, also when this window was closed meanwhile.
+      const put = r === "cancelled" ? null : await placeSound(r, null);
+      setWhere(put);
       setDone(r);
       if (r === "cancelled") tell("Cancelled. Nothing was imported.");
-      else tell(`Added “${r.title}” by ${r.artist} from Pixabay to the mix.`);
+      else tell(put ?? `Added “${r.title}” by ${r.artist} from Pixabay to the mix.`);
     } catch (err) {
       setWhy(errText(err, "The Pixabay session did not bring a track."));
     }
@@ -669,7 +713,7 @@ function PixabayTab() {
               <div class="callout" data-result="added">
                 <I n="check" s="s" />
                 <span>
-                  <b>Added “{a().title}” by {a().artist} to the mix.</b>
+                  <b>{where() ?? `Added “${a().title}” by ${a().artist} to the mix.`}</b>
                   <div class="scred" data-credit>
                     {a().credit}
                   </div>
@@ -728,6 +772,7 @@ function ImportTab() {
     setWorking(true);
     const o = (s: string) => (s.trim() ? s.trim() : null);
     const pix = provider() === "pixabay";
+    const forEdit = editFilm();
     try {
       const a = await importTrack(
         {
@@ -740,9 +785,10 @@ function ImportTab() {
           content_id_note: o(f().content_id_note),
         },
         kind(),
+        !forEdit,
       );
       if (a) {
-        tell((await placeMusic(a, null)) ?? `Added “${a.title}” by ${a.artist} to the mix as ${KIND_WORDS[kind()].toLowerCase()}.`);
+        tell((await placeSound(a, null, kind())) ?? (forEdit ? `“${a.title}” by ${a.artist} is in the film.` : `Added “${a.title}” by ${a.artist} to the mix as ${KIND_WORDS[kind()].toLowerCase()}.`));
         setF({ title: "", artist: "", source_url: "", license: "", license_url: "", content_id_note: "" });
       }
     } catch (e) {
@@ -865,9 +911,11 @@ function RecorderTab() {
     setWhy(null);
     setWorking(true);
     try {
-      const a = await importClip(id, { provider: "own", title: title().trim(), artist: artist().trim(), source_url: null, license: null, license_url: null, content_id_note: null }, kind());
+      const forEdit = editFilm();
+      const seconds = clips()?.find((c) => c.id === id)?.kept_seconds ?? null;
+      const a = await importClip(id, { provider: "own", title: title().trim(), artist: artist().trim(), source_url: null, license: null, license_url: null, content_id_note: null }, kind(), !forEdit);
       if (a) {
-        tell(`Added “${a.title}” to the mix as ${KIND_WORDS[kind()].toLowerCase()}.`);
+        tell((await placeSound(a, seconds, kind())) ?? (forEdit ? `“${a.title}” is in the film.` : `Added “${a.title}” to the mix as ${KIND_WORDS[kind()].toLowerCase()}.`));
         setChosen(null);
       }
     } catch (e) {
@@ -926,7 +974,7 @@ function RecorderTab() {
           <Show when={working()} fallback={<I n="plus" s="s" />}>
             <I n="spin" s="s" />
           </Show>
-          Add the clip to the mix
+          {editFilm() ? "Add the clip to the timeline" : "Add the clip to the mix"}
         </button>
       </div>
     </div>
@@ -935,6 +983,14 @@ function RecorderTab() {
 
 function FilmTracks() {
   const inMix = (a: MusicAsset) => snd.settings.tracks.find((t) => t.asset_id === a.id);
+  const [putting, setPutting] = createSignal<string | null>(null);
+  /** A track of the film goes on its edit (again): its clip was deleted, or the add was undone. */
+  const put = async (a: MusicAsset) => {
+    setPutting(a.id);
+    const said = await placeSound(a, null, inMix(a)?.kind ?? "music");
+    setPutting(null);
+    if (said) tell(said);
+  };
   return (
     <Show when={snd.assets.length}>
       <div class="sech2">
@@ -956,18 +1012,39 @@ function FilmTracks() {
                   <div class="faint ell">Content ID: {a.content_id_note}</div>
                 </Show>
               </div>
+              {/* A film with an edit plays its timeline: the row says whether the track is there, and puts it there. */}
               <Show
-                when={!inMix(a)}
+                when={!editFilm()}
                 fallback={
-                  <span class="faint sin">
-                    <I n="check" s="s" />
-                    In the mix as {KIND_WORDS[inMix(a)!.kind].toLowerCase()}
-                  </span>
+                  <Show
+                    when={!onTimeline(a)}
+                    fallback={
+                      <span class="faint sin" data-where="timeline">
+                        <I n="check" s="s" />
+                        On the Edit timeline
+                      </span>
+                    }
+                  >
+                    <button type="button" class="tbn" data-action="put-on-timeline" title="It is in the film but not on the Edit timeline, so it is not in the export" disabled={!!putting() || snd.busy || busyFilm()} onClick={() => void put(a)}>
+                      <I n="plus" s="s" />
+                      Put on the timeline
+                    </button>
+                  </Show>
                 }
               >
-                <button type="button" class="tbn" disabled={snd.busy || busyFilm()} onClick={() => void addToMix(a)}>
-                  Add to the mix
-                </button>
+                <Show
+                  when={!inMix(a)}
+                  fallback={
+                    <span class="faint sin">
+                      <I n="check" s="s" />
+                      In the mix as {KIND_WORDS[inMix(a)!.kind].toLowerCase()}
+                    </span>
+                  }
+                >
+                  <button type="button" class="tbn" disabled={snd.busy || busyFilm()} onClick={() => void addToMix(a)}>
+                    Add to the mix
+                  </button>
+                </Show>
               </Show>
               <RemoveButton assetId={a.id} disabled={snd.busy || busyFilm()} />
             </div>
@@ -1000,7 +1077,7 @@ function MusicPicker() {
   return (
     <Modal
       title="Add sound"
-      sub="music, effects, ambience and recordings; each credit goes in the post text"
+      sub={editFilm() ? "each one goes on an audio track of the Edit timeline; each credit goes in the post text" : "music, effects, ambience and recordings; each credit goes in the post text"}
       width={780}
       onClose={close}
       foot={
@@ -1058,7 +1135,10 @@ export function SoundHost() {
 
 /** The dock's header: the mode and how many tracks of each kind. */
 export const mixerSub = () => {
-  const counts = KIND_CHOICES.map((k) => [k, snd.settings.tracks.filter((t) => t.kind === k).length] as const).filter(([, n]) => n);
-  return (snd.settings.mode === "manual" ? "Manual" : "Auto") + (counts.length ? ` · ${counts.map(([k, n]) => `${n} ${KIND_WORDS[k].toLowerCase()}`).join(", ")}` : "");
+  // A sound on the Edit timeline is in the mix only for its credit: it is counted as what it is.
+  const mixed = snd.settings.tracks.filter((t) => !forCredit(t.asset_id));
+  const onEdit = snd.settings.tracks.length - mixed.length;
+  const counts = KIND_CHOICES.map((k) => [k, mixed.filter((t) => t.kind === k).length] as const).filter(([, n]) => n);
+  return (snd.settings.mode === "manual" ? "Manual" : "Auto") + (counts.length ? ` · ${counts.map(([k, n]) => `${n} ${KIND_WORDS[k].toLowerCase()}`).join(", ")}` : "") + (onEdit ? ` · ${onEdit} on the Edit timeline` : "");
 };
 export { CAPS };

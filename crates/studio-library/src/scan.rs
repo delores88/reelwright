@@ -107,17 +107,30 @@ struct Media {
     has_render: bool,
 }
 /// What the app derives from a film's files rather than the user's edits: the asset reader's cache (posters,
-/// receipts) and its index. Reading a film's assets can write these, so they never count as the film's last edit.
+/// receipts) and its index, and the Edit panel's preview renders (`edit/previews/`, made when Preview is pressed
+/// and named for the edit they show). Reading or previewing a film writes these, so they never count as its last edit.
 fn derived(relative: &str) -> bool {
     let lower = relative.to_ascii_lowercase();
-    lower == "asset-cache" || lower.starts_with("asset-cache/") || lower == "asset-index.json"
+    ["asset-cache", "edit/previews"]
+        .iter()
+        .any(|d| lower.strip_prefix(d).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+        || lower == "asset-index.json"
+}
+/// The folders whose own time counts as an edit: the film's media (`assets/` and its bins). Adding a clip there
+/// keeps the clip's old file time and taking one out leaves no file behind, so only the folder says it happened.
+/// The app makes no scratch files there (the asset reader works in `asset-cache/` and the film's own folder).
+/// No other folder's time counts: `edit/`, `out/` and the film's own folder change whenever the app makes a
+/// preview folder, a cache or a scratch file in them, and their files' own times already say what was edited.
+fn counted_folder(relative: &str) -> bool {
+    let lower = relative.to_ascii_lowercase();
+    lower == "assets" || lower.starts_with("assets/")
 }
 fn inspect_media(root: &Path) -> Result<Media> {
     let folder = modified(&fs::metadata(root)?);
     let mut found = Media {
         size: 0,
         // The film's own folder time changes whenever anything is made in it (a cache folder, a temporary file), so
-        // it counts only for a film with nothing else in it; the times of its files and inner folders count.
+        // it counts only for a film with nothing else in it; the times of its files and of its media folders count.
         modified: 0,
         has_render: false,
         files: BTreeMap::new(),
@@ -143,7 +156,7 @@ fn inspect_media(root: &Path) -> Result<Media> {
                 .to_string_lossy()
                 .replace('\\', "/");
             if meta.is_dir() {
-                if !derived(&relative) {
+                if counted_folder(&relative) {
                     found.modified = found.modified.max(modified(&meta));
                 }
                 stack.push(path);
@@ -363,6 +376,85 @@ mod edited_tests {
         fs::write(film_dir.join("script.json"), "{}")?;
         let now = ms(fs::metadata(film_dir.join("script.json"))?.modified()?);
         assert_eq!(super::film(&film_dir, None)?.edited_ms, now);
+        Ok(())
+    }
+
+    fn age_folder(path: &Path, days: u64) -> Result<()> {
+        let dir = fs::File::options().write(true).custom_flags(0x0200_0000).open(path)?;
+        dir.set_modified(SystemTime::now() - Duration::from_secs(days * 86_400))?;
+        Ok(())
+    }
+    /// A film last edited nine days ago, with an edit, a preview of it, a clip and an export, every time set back.
+    fn old_film(root: &Path) -> Result<(PathBuf, u64)> {
+        let dir = root.join("Film");
+        for sub in ["assets", "edit/previews", "out", "asset-cache/abc"] {
+            fs::create_dir_all(dir.join(sub))?;
+        }
+        let files = ["brief.md", "assets/clip.mp4", "edit/timeline.json", "edit/previews/preview-old.mp4", "out/timeline-1.mp4", "asset-cache/abc/poster.jpg", "asset-index.json"];
+        for (i, file) in files.iter().enumerate() {
+            fs::write(dir.join(file), "x")?;
+            age(&dir.join(file), Duration::from_secs((10 + i as u64) * 86_400))?;
+        }
+        let edited = age(&dir.join("edit/timeline.json"), Duration::from_secs(9 * 86_400))?;
+        for sub in ["assets", "edit/previews", "edit", "out", "asset-cache/abc", "asset-cache"] {
+            age_folder(&dir.join(sub), 12)?;
+        }
+        age_folder(&dir, 12)?;
+        Ok((dir, ms(edited)))
+    }
+    fn moved(change: impl Fn(&Path) -> Result<()>) -> Result<bool> {
+        let temp = tempfile::tempdir()?;
+        let (dir, edited) = old_film(temp.path())?;
+        assert_eq!(film(&dir, None)?.edited_ms, edited, "the fixture's own last edit");
+        change(&dir)?;
+        Ok(film(&dir, None)?.edited_ms != edited)
+    }
+
+    /// Pressing Preview renders `edit/previews/preview-<edit>.mp4` and clears the earlier one. The edit is the
+    /// same edit, so an old film that is only previewed keeps its "last edited" (0.9.2 review).
+    #[test]
+    fn a_preview_render_is_not_an_edit() -> Result<()> {
+        assert!(!moved(|d| {
+            fs::write(d.join("edit/previews/preview-new.mp4"), "new")?;
+            Ok(fs::remove_file(d.join("edit/previews/preview-old.mp4"))?)
+        })?, "a second preview render counted as an edit");
+        assert!(!moved(|d| {
+            fs::remove_dir_all(d.join("edit/previews"))?;
+            age_folder(&d.join("edit"), 12)?;
+            fs::create_dir_all(d.join("edit/previews"))?;
+            Ok(fs::write(d.join("edit/previews/preview-new.mp4"), "new")?)
+        })?, "a first preview render (edit/previews made) counted as an edit");
+        // A file beside the previews folder that only looks like it still counts.
+        assert!(moved(|d| Ok(fs::write(d.join("edit/previews.json"), "{}")?))?);
+        Ok(())
+    }
+
+    /// A scratch file made and removed in the film's own folder, in `edit/` or in `out/` leaves only a folder
+    /// time behind, and that is not an edit.
+    #[test]
+    fn a_scratch_file_made_and_removed_is_not_an_edit() -> Result<()> {
+        for folder in ["", "edit", "out"] {
+            assert!(!moved(|d| {
+                fs::write(d.join(folder).join("x.tmp"), "t")?;
+                Ok(fs::remove_file(d.join(folder).join("x.tmp"))?)
+            })?, "a scratch file in {folder:?} counted as an edit");
+        }
+        Ok(())
+    }
+
+    /// What the user does to the film still counts: a saved edit, a setting, an export, and media added (even
+    /// with an old file time, as a copy keeps it) or taken out.
+    #[test]
+    fn the_users_own_changes_still_count() -> Result<()> {
+        assert!(moved(|d| Ok(fs::write(d.join("edit/timeline.json"), "{\"a\":1}")?))?, "a saved edit");
+        assert!(moved(|d| Ok(fs::write(d.join("film.json"), "{}")?))?, "a setting");
+        assert!(moved(|d| Ok(fs::write(d.join("out/timeline-2.mp4"), "v")?))?, "an export");
+        assert!(moved(|d| {
+            fs::write(d.join("assets/new.mp4"), "n")?;
+            age(&d.join("assets/new.mp4"), Duration::from_secs(30 * 86_400))?;
+            Ok(())
+        })?, "a clip added with an old file time");
+        assert!(moved(|d| Ok(fs::remove_file(d.join("assets/clip.mp4"))?))?, "a clip taken out");
         Ok(())
     }
 }

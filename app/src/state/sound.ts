@@ -168,6 +168,20 @@ export function addToMix(asset: MusicAsset, kind: SoundKind = "music") {
   });
 }
 
+/**
+ * A film with an edit plays its timeline, so a sound placed there is kept in the mix muted, only for its credit
+ * (the engine credits the mix's tracks, and the sound would play twice if it also sounded in the mix). `add`
+ * brings such entries in; `drop` takes out the ones whose last clip left the edit, and their credits with them.
+ * An entry that sounds in the mix (not muted) is never dropped here.
+ */
+export function creditOnly(add: { asset: MusicAsset; kind: SoundKind }[], drop: string[]) {
+  return changeMix((m) => {
+    m.tracks = m.tracks.filter((t) => !(t.mute && drop.includes(t.asset_id)));
+    for (const { asset, kind } of add)
+      if (!m.tracks.some((t) => t.asset_id === asset.id)) m.tracks.push({ asset_id: asset.id, kind, gain: START_GAIN[kind], mute: true, solo: false, pan: 0, start_seconds: 0, trim_seconds: 0, duration_seconds: null, keyframes: [] });
+  });
+}
+
 function kept(asset: MusicAsset) {
   setSnd(
     produce((s) => {
@@ -178,8 +192,11 @@ function kept(asset: MusicAsset) {
   );
 }
 
-/** Get an Openverse result into the film (its license is checked at the source) and into the mix. */
-export async function getTrack(id: string): Promise<MusicAsset | null> {
+/**
+ * Get an Openverse result into the film (its license is checked at the source) and into the mix. `mix` false
+ * leaves it out of the mix: in a film with an edit the caller puts it on the timeline (state/addmusic.ts).
+ */
+export async function getTrack(id: string, mix = true): Promise<MusicAsset | null> {
   const path = film.path;
   if (!path) return null;
   setSnd("busy", true);
@@ -187,7 +204,7 @@ export async function getTrack(id: string): Promise<MusicAsset | null> {
     const r = await sound.get(path, id);
     kept(r.asset);
     setSnd("busy", false);
-    await addToMix(r.asset);
+    if (mix) await addToMix(r.asset);
     return r.asset;
   } catch (e) {
     setSnd("error", why(e, "The track could not be added."));
@@ -198,7 +215,7 @@ export async function getTrack(id: string): Promise<MusicAsset | null> {
 }
 
 /** Import a file the user picks with its credit, then put it in the mix as `kind`. Null when the picker was cancelled. */
-export async function importTrack(rights: MusicRights, kind: SoundKind = "music"): Promise<MusicAsset | null> {
+export async function importTrack(rights: MusicRights, kind: SoundKind = "music", mix = true): Promise<MusicAsset | null> {
   const path = film.path;
   if (!path) return null;
   setSnd("busy", true);
@@ -207,7 +224,7 @@ export async function importTrack(rights: MusicRights, kind: SoundKind = "music"
     if (!r) return null;
     kept(r.asset);
     setSnd("busy", false);
-    await addToMix(r.asset, kind);
+    if (mix) await addToMix(r.asset, kind);
     return r.asset;
   } catch (e) {
     setSnd("error", why(e, "The music could not be imported."));
@@ -218,7 +235,7 @@ export async function importTrack(rights: MusicRights, kind: SoundKind = "music"
 }
 
 /** One of the film's Recorder clips into its sound (your own audio, with its credit), then into the mix as `kind`. */
-export async function importClip(clipId: string, rights: MusicRights, kind: SoundKind): Promise<MusicAsset | null> {
+export async function importClip(clipId: string, rights: MusicRights, kind: SoundKind, mix = true): Promise<MusicAsset | null> {
   const path = film.path;
   if (!path) return null;
   setSnd("busy", true);
@@ -226,7 +243,7 @@ export async function importClip(clipId: string, rights: MusicRights, kind: Soun
     const r = await sound.importClip(path, clipId, rights);
     kept(r.asset);
     setSnd("busy", false);
-    await addToMix(r.asset, kind);
+    if (mix) await addToMix(r.asset, kind);
     return r.asset;
   } finally {
     setSnd("busy", false);
@@ -266,7 +283,7 @@ export const [pixabayRunning, setPixabayRunning] = createSignal<null | PixabayAs
  * for them in the session's window; the track comes back with its credit and
  * Content ID note and goes in the mix as music. "cancelled" imports nothing.
  */
-export async function pixabayTrack(ask: PixabayAsk): Promise<MusicAsset | "cancelled" | null> {
+export async function pixabayTrack(ask: PixabayAsk, mix: () => boolean = () => true): Promise<MusicAsset | "cancelled" | null> {
   const path = film.path;
   if (!path || pixabayRunning()) return null;
   setPixabayRunning(ask.session);
@@ -275,7 +292,8 @@ export async function pixabayTrack(ask: PixabayAsk): Promise<MusicAsset | "cance
     if (r.cancelled || !r.asset) return "cancelled";
     if (film.path !== path) return null;
     kept(r.asset);
-    await addToMix(r.asset, "music");
+    // Asked when the track arrives: the session can take minutes, and the film's edit may have been made meanwhile.
+    if (mix()) await addToMix(r.asset, "music");
     return r.asset;
   } catch (e) {
     if ((e as { kind?: string })?.kind === "cancelled") return "cancelled";
