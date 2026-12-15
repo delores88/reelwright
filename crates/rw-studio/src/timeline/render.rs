@@ -1574,13 +1574,30 @@ pub(crate) fn render_cut(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timelin
     render_windows(scratch, ffmpeg, film, t, quality, format, false, cuts, progress)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests only: this thread's preview renders leave the stems out, as 0.9.1 made a preview,
+    /// to time what the stems cost.
+    pub(crate) static NO_STEMS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A preview render makes the stems (always, outside the tests).
+fn stems_wanted() -> bool {
+    #[cfg(test)]
+    if NO_STEMS.with(|c| c.get()) {
+        return false;
+    }
+    true
+}
+
 /// `render_in` (`gpu` as in `render_on`), cut at `cuts` when given (`render_cut`).
 #[allow(clippy::too_many_arguments)]
 fn render_windows(scratch: &Path, ffmpeg: &Path, film: &Path, t: &Timeline, quality: Quality, format: Format, gpu: bool, cuts: Option<&[i64]>, mut progress: impl FnMut(u8)) -> Result<String, StudioError> {
     validate(t)?;
     let rel = output_for(film, t, quality, format)?;
     let output = film.join(&rel);
-    let preview = quality == Quality::Preview;
+    // With the stems (0.9.2), which every preview has.
+    let preview = quality == Quality::Preview && stems_wanted();
     // A preview made before 0.9.2 has no stems: it is made again, once.
     if preview && output.is_file() && film.join(sound_for(&rel)).is_file() {
         progress(100);

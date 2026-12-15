@@ -3479,6 +3479,64 @@ mod real {
         assert_eq!(again, rel);
     }
 
+    /// 0.9.2: what the preview's stems cost a preview render. A 150 s edit of five 30 s clips
+    /// from a 1080p file with sound, music under all of it, rendered as a preview three times with
+    /// the stems and three times without (as 0.9.1 made it): with them it may take a quarter
+    /// longer, no more. Run alone, in a release build, on a machine doing nothing else:
+    ///   cargo test --release -p rw-studio --lib real_preview_stems_cost_a_quarter_at_most -- --ignored --nocapture --test-threads=1
+    #[test]
+    #[ignore = "timing: run alone"]
+    fn real_preview_stems_cost_a_quarter_at_most() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        make(&ff, &film.join("assets/talk.mp4"), &["-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=40", "-f", "lavfi", "-i", "anoisesrc=d=40:c=pink:r=48000:a=0.2:s=7", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-shortest"]);
+        make(&ff, &film.join("assets/music.wav"), &["-f", "lavfi", "-i", "sine=f=220:r=48000:d=150", "-ac", "2"]);
+        let mut t = Timeline { fps: 30.0, width: 1920, height: 1080, ..Timeline::default() };
+        let (mut pictures, mut sounds) = (Vec::new(), Vec::new());
+        for k in 0..5 {
+            let (from, at) = (2.0 + k as f64, 30.0 * k as f64);
+            pictures.push(Item::Clip(clip(&format!("v{k}"), "assets/talk.mp4", from, from + 30.0, at)));
+            let mut a = clip(&format!("a{k}"), "assets/talk.mp4", from, from + 30.0, at);
+            a.effects = json!({ "gain_db": k as f64 - 2.0 }).as_object().unwrap().clone();
+            sounds.push(Item::Clip(a));
+        }
+        t.tracks[0].items = pictures;
+        t.tracks[1].items = sounds;
+        let mut m = clip("m", "assets/music.wav", 0.0, 150.0, 0.0);
+        m.volume_db = -12.0;
+        let mut a2 = Track::new("A2", TrackKind::Audio);
+        a2.items = vec![Item::Clip(m)];
+        t.tracks.push(a2);
+        validate(&t).unwrap();
+        let time = |stems: bool| -> f64 {
+            let _ = std::fs::remove_dir_all(film.join("edit"));
+            render::NO_STEMS.with(|c| c.set(!stems));
+            let from = std::time::Instant::now();
+            let made = render::render(&ff, film, &t, Quality::Preview, Format::H264, |_| {});
+            let took = from.elapsed().as_secs_f64();
+            render::NO_STEMS.with(|c| c.set(false));
+            let rel = made.unwrap();
+            assert_eq!(render::preview_sound(film, &rel).is_some_and(|d| d.stems.len() == 2), stems, "stems beside {rel}");
+            took
+        };
+        // Once first, unmeasured: the files read into the disk's cache.
+        time(false);
+        let (mut plain, mut with) = (Vec::new(), Vec::new());
+        for _ in 0..3 {
+            plain.push(time(false));
+            with.push(time(true));
+        }
+        let middle = |v: &[f64]| {
+            let mut v = v.to_vec();
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        let (p, w) = (middle(&plain), middle(&with));
+        println!("STEMS TIME without {plain:.2?} s, with {with:.2?} s: {:+.0}% ({:+.2} s)", (w / p - 1.0) * 100.0, w - p);
+        assert!(w <= p * 1.25, "a preview with stems took {w:.2} s, without {p:.2} s: {:+.0}%", (w / p - 1.0) * 100.0);
+    }
+
     /// The sound pass in batches makes the mix one ffmpeg with every clip makes, to the sample,
     /// and holds what a batch holds however many clips there are: 150 and 600 audio clips with
     /// crossfades, double speed, a level change, a loudness target and a 44.1 kHz source, against
