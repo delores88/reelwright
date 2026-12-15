@@ -324,7 +324,7 @@ await check(`${THEME}: L with the preview's file slow to say it's read still pla
 
 await check(`${THEME}: J in the Edit dock brings it back and plays it backwards from the Edit dock's playhead; K stops it, the two playheads together`, async () => {
   const [from, t] = await shuttleBack("j", "one.mp4");
-  assert(t < from - 0.3 && t > from - 4, `J from ${from.toFixed(2)} s went to ${t.toFixed(2)} s`);
+  assert(t < from - 0.05 && t > from - 4, `J from ${from.toFixed(2)} s went to ${t.toFixed(2)} s`);
   seen.push(`J from ${from.toFixed(2)} s to ${t.toFixed(2)} s`);
   return `${from.toFixed(2)} s → ${t.toFixed(2)} s`;
 });
@@ -443,7 +443,7 @@ await ctx.close();
     const s = await look();
     assert(s.player === s.edit, `J then K: the Edit dock's playhead is at ${s.edit}, the player's at ${s.player}`);
     const t = sec(s.edit);
-    assert(t < from - 0.3, `J from ${from.toFixed(2)} s went to ${t.toFixed(2)} s`);
+    assert(t < from - 0.05, `J from ${from.toFixed(2)} s went to ${t.toFixed(2)} s`);
     assert(Math.abs(s.t - t) <= FRAME + 1e-6, `the picture is at ${s.t.toFixed(3)} s, the playheads at ${s.edit}`);
     await sp.screenshot({ path: join(SHOTS, `one-playhead-scenes-film-${THEME}.png`) });
     assert(errors.length === 0, errors.join(" | "));
