@@ -165,8 +165,9 @@ fn moved_into(root: &Path, film_id: &str, film: &Path, project: &Path) -> Studio
     change.film.map(|f| f.path).ok_or_else(|| StudioError::refused("The film moved, but the Library could not find it after. Refresh the Library."))
 }
 
-/// Move a film into a project named after it: the project of that name when there is one, else a
-/// new one. When the film's own folder has that name (a film at the top of the Library), the new
+/// Move a film into a project named after it: the project that shows that name when there is one
+/// (whatever its folder is called: Rename keeps the folder), else a new one. When the film's own
+/// folder has that name (a film at the top of the Library), the new
 /// project is made beside it under another name, the film moves in, and the project then takes the
 /// name the film's folder left free. A project this made is taken away again, empty, when the move
 /// fails. Returns the film's new folder and the project's folder name.
@@ -179,29 +180,39 @@ fn into_own_project(root: &Path, film_id: &str, film: &Path) -> StudioResult<(Pa
         library::plain_name(short.trim_end_matches([' ', '.']))
     })?;
     let own = fs::canonicalize(film).ok();
-    for n in 1..=100 {
-        let folder = if n == 1 { want.clone() } else { library::plain_name(&format!("{want} {n}"))? };
+    // A new project in the folder `folder`, shown as `shown`, with the film moved in.
+    let made = |folder: String, shown: &str| -> StudioResult<(PathBuf, String)> {
+        library::new_project_named(root, &folder, shown)?;
         let dir = root.join(&folder);
+        match moved_into(root, film_id, film, &dir) {
+            Ok(to) => Ok((to, folder)),
+            Err(e) => {
+                library::remove_empty_project(&dir);
+                Err(e)
+            }
+        }
+    };
+    for n in 1..=100 {
+        let shown = if n == 1 { want.clone() } else { library::plain_name(&format!("{want} {n}"))? };
+        // The project that shows this name, whatever its folder is called (Rename keeps the folder),
+        // unless it holds a folder of the film's name already.
+        if let Some(folder) = library::project_showing(root, &shown, None) {
+            let dir = root.join(&folder);
+            if fs::symlink_metadata(dir.join(&name)).is_err() {
+                return moved_into(root, film_id, film, &dir).map(|to| (to, folder));
+            }
+            continue;
+        }
+        let dir = root.join(&shown);
         if own.is_some() && fs::canonicalize(&dir).ok() == own {
             return beside(root, film_id, film, &want);
         }
         match fs::symlink_metadata(&dir) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                library::new_project_named(root, &folder, &folder)?;
-                return match moved_into(root, film_id, film, &dir) {
-                    Ok(to) => Ok((to, folder)),
-                    Err(e) => {
-                        library::remove_empty_project(&dir);
-                        Err(e)
-                    }
-                };
-            }
-            // A project of that name, unless it holds a folder of the film's name already.
-            Ok(meta) if library::is_project_folder(&dir, &meta) && fs::symlink_metadata(dir.join(&name)).is_err() => {
-                return moved_into(root, film_id, film, &dir).map(|to| (to, folder));
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return made(shown.clone(), &shown),
+            // A project renamed away from this name: no project shows it now, so a new one does, in the next free folder.
+            Ok(meta) if library::is_project_folder(&dir, &meta) => return made(library::free_folder(root, &shown)?, &shown),
             Ok(_) => continue,
-            Err(e) => return Err(StudioError::io(&format!("Looking at \"{folder}\" in the Library"), &e)),
+            Err(e) => return Err(StudioError::io(&format!("Looking at \"{shown}\" in the Library"), &e)),
         }
     }
     Err(StudioError::refused(format!("There are too many folders called \"{want}\" in the Library already.")))
@@ -785,6 +796,43 @@ mod tests {
         let was: Vec<_> = before.iter().filter(|s| !own(&s.0)).cloned().collect();
         let changed: Vec<_> = left.iter().filter(|s| !was.contains(s)).map(|s| s.0.clone()).chain(was.iter().filter(|s| !left.contains(s)).map(|s| format!("was: {}", s.0))).collect();
         ensure!(changed.is_empty(), "the Library's read changed: {changed:?}");
+        Ok(())
+    }
+
+    /// From review: Rename keeps a project's folder, so "a project named after the film" is the one
+    /// that shows the film's name. A film at the top called as a renamed project now shows goes into
+    /// that project at the start (as first built, a second project showing the same name was made);
+    /// a film called as the folder the renamed project kept gets a new project that shows its name,
+    /// in the next free folder (as first built it went into the renamed project).
+    #[test]
+    fn a_renamed_project_is_the_one_that_shows_the_name() -> Result<()> {
+        if isolated("library_ops::gather::tests::a_renamed_project_is_the_one_that_shows_the_name")? {
+            return Ok(());
+        }
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path().join("Library");
+        // "Spring campaign" renamed to "Summer campaign" (its folder stays), holding a film called "Spring campaign".
+        film(&root.join("Spring campaign").join("Teaser"), "In the renamed project.")?;
+        fs::write(root.join("Spring campaign").join("project.json"), r#"{"name":"Summer campaign","color":"c3","archived":false}"#)?;
+        film(&root.join("Retail").join("Spring campaign"), "A film called as the folder the renamed project kept.")?;
+        fs::write(root.join("Retail").join("project.json"), r#"{"name":"Retail"}"#)?;
+        film(&root.join("Summer campaign"), "At the top, called as the renamed project shows.")?;
+
+        let done = library_gather(&root)?;
+        ensure!(done.kept.is_empty(), "kept: {:?}", done.kept);
+        assert_eq!(done.moved.iter().map(|m| (m.name.as_str(), m.project.as_str())).collect::<Vec<_>>(), vec![("Summer campaign", "Spring campaign")]);
+        assert_eq!(fs::read_to_string(root.join("Spring campaign").join("Summer campaign").join("brief.md"))?, "At the top, called as the renamed project shows.");
+        assert_eq!(top(&root), vec!["Retail", "Spring campaign"], "no second project showing \"Summer campaign\"");
+
+        let lib = library::scan(&root)?;
+        let row = lib.films.iter().find(|f| f.name == "Spring campaign" && f.project.as_deref() == Some("Retail")).cloned().unwrap();
+        let to = library_move_into_own_project(&root, &row.selection_id, Path::new(&row.path))?;
+        assert_eq!(fs::canonicalize(&to)?, fs::canonicalize(root.join("Spring campaign 2").join("Spring campaign"))?);
+        let lib = library::scan(&root)?;
+        let mut shown: Vec<_> = lib.projects.iter().map(|p| (p.id.as_str(), p.name.as_str())).collect();
+        shown.sort();
+        assert_eq!(shown, vec![("Retail", "Retail"), ("Spring campaign", "Summer campaign"), ("Spring campaign 2", "Spring campaign")]);
+        ensure!(root.join("Spring campaign").join("Teaser").join("brief.md").is_file() && !root.join("Spring campaign").join("Spring campaign").exists());
         Ok(())
     }
 }
