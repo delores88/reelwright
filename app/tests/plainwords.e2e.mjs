@@ -1,12 +1,13 @@
 // Headless checks for plain words and no internal files (0.9.2, the newcomer test's fix 10), driven
 // through the browser preview in the light and the dark theme (RW_THEME, default dark):
 //   - the Assets panel's "Made in this film" lists what the film's chat made (a video, notes) and none of
-//     Reelwright's own record files (asset-cache/, .json, .lock); the Scenes dock doesn't either
+//     Reelwright's own record files (asset-cache/, edit/previews/, .json, .lock); the Scenes dock doesn't either
 //     (?ownfiles=1 lists them as the host does);
 //   - a clip with a word or two written on a tone or on music shows no words heard; a clip where
 //     someone speaks shows its first words (?tones=1);
 //   - the Edit header's button says "New edit", and with an edit already there a choice from it asks
-//     "Replace this edit?" first: Keep it keeps the edit, Replace the edit replaces it;
+//     "Replace this edit?" first: Keep it keeps the edit, Replace the edit replaces it, and the way back the
+//     question names (the Undo arrow in the Edit panel) brings every clip back;
 //   - Settings says nothing about an update to a version older than the one running (?receipt=old), says
 //     "installed" about an update to the version running (?receipt=same), and still tells of an update
 //     that didn't install (?receipt=cancelled);
@@ -131,12 +132,12 @@ await check(`Assets (${THEME}): Made in this film lists what the chat made, none
   await page.waitForSelector("[data-asset-bin] .arow[data-asset]", { timeout: 30000 });
   await page.waitForSelector('[data-made] [data-made-file="out/timeline-1.mp4"]', { timeout: 10000 });
   const made = await page.locator("[data-made] [data-made-file]").evaluateAll((els) => els.map((e) => e.getAttribute("data-made-file")));
-  const own = made.filter((f) => /\.(json|lock)$/i.test(f) || /^asset-cache\//.test(f));
+  const own = made.filter((f) => /\.(json|lock)$/i.test(f) || /^asset-cache\//.test(f) || /^edit\/previews\//.test(f));
   assert(!own.length, `Made in this film lists Reelwright's own files: ${own.join(", ")}`);
   assert(made.includes("notes/shot-list.md"), `the chat's notes are not listed: ${made.join(", ")}`);
   // Nowhere on the page: the Scenes dock's work files listed the asset posters too.
   const text = await page.evaluate(() => document.body.innerText);
-  for (const word of ["analysis-video.json", "history.lock", "turn.lock", "poster.jpg", "clip3.mp4.json"]) assert(!text.includes(word), `"${word}" is on the page`);
+  for (const word of ["analysis-video.json", "history.lock", "turn.lock", "poster.jpg", "clip3.mp4.json", "preview-3f9a1c2b4d5e6f70"]) assert(!text.includes(word), `"${word}" is on the page`);
   const kinds = await page.locator("[data-made] [data-made-file] small").allInnerTexts();
   assert(kinds.some((k) => /^Video · /.test(k)) && kinds.some((k) => /^Notes · /.test(k)), `the made files' kinds read ${JSON.stringify(kinds)}`);
   assert(!kinds.some((k) => /^(json|file|markdown|video|image)\b/.test(k)), `a made file's kind is the host's word: ${JSON.stringify(kinds)}`);
@@ -162,6 +163,7 @@ await check(`Assets (${THEME}): words heard show for speech only, not for a word
 await check(`Edit (${THEME}): the button says New edit, and replacing an edit asks first`, async () => {
   const { page, ctx, errors } = await open("");
   await page.waitForSelector('[data-item="clip-1"]', { timeout: 30000 });
+  const clipsBefore = await page.locator("[data-item]").count();
   const names = await page.locator(".edhb > button").evaluateAll((bs) => bs.filter((b) => b.checkVisibility()).map((b) => b.textContent.trim()));
   assert(names.includes("New edit"), `the Edit header's buttons: ${names.join(" | ")}`);
   assert(!names.includes("New"), `a button still says only "New"`);
@@ -175,6 +177,11 @@ await check(`Edit (${THEME}): the button says New edit, and replacing an edit as
   assert(await dlg.count(), `no question was asked; the edit ${(await page.locator('[data-item="clip-1"]').count()) ? "is still there" : "was replaced at once"}`);
   assert(await page.locator('[data-item="clip-1"]').count(), "the edit was replaced before the answer");
   const c = await readable(page, ".dlg p", "the question's text");
+  // The way back the question names must be one that brings the edit back: the Edit panel's own Undo button does.
+  // The menu bar's Edit > Undo and a plain Ctrl+Z go to the film's script history, so the question must not name them.
+  const asked = (await dlg.innerText()).replace(/\s+/g, " ");
+  assert(/Undo arrow in the Edit panel/.test(asked), `the question doesn't name the Edit panel's Undo: ${asked}`);
+  assert(!/Ctrl\+Z|Edit > Undo/.test(asked), `the question sends the reader to a control that doesn't bring the edit back: ${asked}`);
   await page.screenshot({ path: join(SHOTS, `new-edit-${THEME}.png`) });
   await dlg.locator("[data-confirm-keep]").click();
   await page.waitForFunction(() => !document.querySelector(".dlg"), null, { timeout: 3000 });
@@ -183,9 +190,16 @@ await check(`Edit (${THEME}): the button says New edit, and replacing an edit as
   await page.locator(".pop .pr", { hasText: "Empty edit" }).first().click();
   await page.locator(".dlg button", { hasText: "Replace the edit" }).click();
   await page.waitForFunction(() => !document.querySelector('[data-item="clip-1"]') && !document.querySelector(".dlg"), null, { timeout: 8000 });
+  // What the question promised: the Edit panel's Undo arrow brings the old edit back, every clip of it.
+  const undo = page.locator('button.edtb[aria-label^="Undo"]');
+  assert((await undo.count()) === 1 && (await undo.isVisible()) && !(await undo.isDisabled()), "the Edit panel's Undo arrow can't be pressed after the edit was replaced");
+  await undo.click();
+  await page.waitForSelector('[data-item="clip-1"]', { timeout: 8000 }).catch(() => {});
+  const back = await page.locator("[data-item]").count();
+  assert(back === clipsBefore, `the Undo arrow brought back ${back} of ${clipsBefore} clips`);
   assert(!errors.length, errors.join("; "));
   await ctx.close();
-  return `asked, Keep it kept the edit, Replace the edit replaced it; question ${c}`;
+  return `asked, Keep it kept the edit, Replace the edit replaced it, the Undo arrow brought all ${back} clips back; question ${c}`;
 });
 
 /* ------------------------------------------------------------ Settings: the last update */

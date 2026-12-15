@@ -130,12 +130,13 @@ export const [made, setMade] = createStore<Record<string, HarnessArtifact[]>>({}
 /**
  * Reelwright's own record files in a film's folder (0.9.2): what it read from each asset
  * (asset-cache/, with a poster picture per file), the edit and its settings as it saves them
- * (.json), and the marks that keep two programs from writing at once (.lock). They are not
+ * (.json), the quick videos the Edit panel's Preview makes (edit/previews/, named by a hash),
+ * and the marks that keep two programs from writing at once (.lock). They are not
  * something the film's chat made for the user, so no panel lists them.
  */
 export const ownFile = (file: string) => {
   const f = file.split("\\").join("/");
-  return /(^|\/)asset-cache\//i.test(f) || /\.(json|jsonl|lock|tmp|part)$/i.test(f) || /(^|\/)\./.test(f);
+  return /(^|\/)asset-cache\//i.test(f) || /^(\.\/)?edit\/previews\//i.test(f) || /\.(json|jsonl|lock|tmp|part)$/i.test(f) || /(^|\/)\./.test(f);
 };
 export async function loadMade(path: string | null) {
   // The browser preview answers harness_artifacts too (preview/tray.ts).

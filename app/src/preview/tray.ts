@@ -204,6 +204,8 @@ function artifacts(path: string): HarnessArtifact[] {
     for (const [file, bytes] of [
       ["asset-cache/3f9a/analysis-video.json", 812], ["asset-cache/3f9a/poster.jpg", 19_300], ["asset-cache/77c1/analysis-audio.json", 640],
       ["edit/timeline.json", 3_100], ["edit/finish/assets/clip3.mp4.json", 900], ["history.lock", 0], ["turn.lock", 0],
+      // What pressing Preview in the Edit panel leaves in the film's folder: a quick video named by a hash.
+      ["edit/previews/preview-3f9a1c2b4d5e6f70.mp4", 900_000],
       ["out/timeline-1.mp4", 67_000_000], ["notes/shot-list.md", 2_400],
     ] as [string, number][])
       out.push({ ...artifact(file, bytes, opened - 1000), kind: /\.json$/.test(file) ? "json" : /\.md$/.test(file) ? "markdown" : artifact(file, bytes, opened).kind });

@@ -739,7 +739,8 @@ function startNew(from: NewFrom) {
   setConfirm({
     title: "Replace this edit?",
     text: `The edit you have now goes, and a new one starts from ${NEW_FROM[from]}.`,
-    detail: "Edit > Undo (Ctrl+Z) brings the old edit back.",
+    // The Edit panel's own Undo: the menu bar's Edit > Undo and a plain Ctrl+Z go to the film's script history.
+    detail: "The Undo arrow in the Edit panel's toolbar brings the old edit back.",
     ok: "Replace the edit",
     working: "Starting the new edit…",
     run: () => createEdit(from),
