@@ -1987,7 +1987,7 @@ fn the_settings_reference_covers_every_control_and_names_real_fields() {
             has(&view, path)
         } else if section.starts_with("The film") {
             // film.json's own keys (0.9.0): those the app keeps as set by hand, and their list.
-            crate::film02::FILM_KEYS.contains(path) || *path == "set_by_hand"
+            crate::film02::FILM_KEYS.contains(path) || crate::film02::REVIEW_KEYS.contains(path) || *path == "set_by_hand"
         } else {
             has(&edits, path)
         };

@@ -78,6 +78,9 @@ async function newEdit(page, label) {
     await page.locator(".pop .pr", { hasText: "New edit…" }).first().click();
   }
   await page.locator(".pop .pr", { hasText: label }).first().click();
+  // 0.9.2: with an edit already there, Reelwright asks before it replaces it (as tests/firstpass.e2e.mjs answers it).
+  const replaceOk = page.locator(".dlg button", { hasText: "Replace the edit" });
+  if (await replaceOk.waitFor({ timeout: 700 }).then(() => true, () => false)) await replaceOk.click();
 }
 const thread = (page) => page.evaluate(() => document.querySelector(".director, .dir, [data-dock='director']")?.innerText ?? document.body.innerText);
 

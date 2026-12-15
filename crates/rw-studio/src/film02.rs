@@ -117,6 +117,9 @@ pub fn stored_captions(dir: &Path) -> Captions {
 
 /// The film.json values the app shows and keeps for the user, by their names there (docs/SETTINGS.md, "The film").
 pub const FILM_KEYS: [&str; 4] = ["aspect_ratio", "ai_sets_new_clips", "captions", "approval"];
+/// What film.json keeps beside `approval` for a review (docs/SETTINGS.md lists them with it): the note and
+/// the list of every review. They follow `approval`, and are never listed in `set_by_hand` themselves.
+pub const REVIEW_KEYS: [&str; 2] = ["approval_note", "approval_log"];
 
 /// A film's review (0.9.2): approved, or needs changes.
 pub const APPROVALS: [&str; 2] = ["approved", "changes"];
