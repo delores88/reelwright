@@ -336,6 +336,26 @@ fn model_refusal(error: &Value, model: &str, models: Option<&Models>) -> Option<
     None
 }
 
+/// The model the user's own Codex settings name (`config/read`), which Codex answers with when
+/// the chat chose none. None when the settings name none, or this Codex doesn't say.
+fn configured_model(s: &Session, check: &mut dyn FnMut() -> Result<()>) -> Result<Option<String>> {
+    match s.rpc_reply_checked(6, "config/read", json!({"includeLayers":false}), check) {
+        Ok(Ok(read)) => Ok(read["config"]["model"].as_str().filter(|m| !m.trim().is_empty()).map(str::to_owned)),
+        Ok(Err(_)) => Ok(None),
+        Err(e) if e.downcast_ref::<Refusal>().is_some() || e.is::<NeedsSignIn>() || e.is::<ProviderLimit>() => Err(e),
+        Err(_) => Ok(None),
+    }
+}
+
+/// A conversation Codex has just opened, when the reply is then not sent in it (Codex would answer
+/// with another model than the chat's): archived, so each such try doesn't leave an empty
+/// conversation in the user's own Codex history that Reelwright never goes back to. Never asked
+/// for a conversation the chat already had. A Codex that can't (it has no `thread/archive`, or
+/// hadn't written the conversation down yet) says no, and that is all.
+fn discard(s: &Session, thread: &str, check: &mut dyn FnMut() -> Result<()>) {
+    let _ = s.rpc_reply_checked(8, "thread/archive", json!({"threadId":thread}), check);
+}
+
 /// What start-up gives the turn: the conversation, the account's models, the model Codex answers
 /// with, and the sandbox for the reply.
 struct Begun {
@@ -433,6 +453,17 @@ pub(super) fn run(ui: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
         {
             return Err(Refusal::says("model_unavailable", format!("Codex can't use {} on your ChatGPT account right now: it isn't in the account's model list, so nothing was sent. {}, and send your message again.", list.name(model), Models::instead(Some(list), model))));
         }
+        // A new conversation with no model chosen: Codex would answer with the model its own
+        // settings name. One the account can't use is said now, before a conversation is opened.
+        let fresh = ui.resume.is_none();
+        if fresh
+            && ui.model.is_none()
+            && let Some(list) = &models
+            && let Some(own) = configured_model(&s, &mut || starting(ui, since, within))?
+            && !list.has(&own)
+        {
+            return Err(Refusal::says("model_unavailable", format!("Your Codex settings choose {}, which your ChatGPT account can't use right now, so nothing was sent. {}, and send your message again.", list.name(&own), Models::instead(Some(list), &own))));
+        }
         let mut setup = json!({});
         if let Some(model) = &ui.model {
             setup["model"] = json!(model);
@@ -457,25 +488,37 @@ pub(super) fn run(ui: &mut Turn, exe: &Path, prompt: &str) -> Result<String> {
             }
         };
         let thread = start["thread"]["id"].as_str().context(UNREADABLE)?.to_owned();
-        let dir = start["cwd"].as_str().context(UNREADABLE)?;
-        ensure!(
-            std::fs::canonicalize(dir)? == std::fs::canonicalize(&ui.film)?,
-            "This chat's Codex conversation was started in another folder (was the film moved?), so it can't go on here. Start a new chat in this film."
-        );
         // The model Codex will answer with (from the chosen one, or the user's own Codex settings).
         let used = start["model"].as_str().filter(|m| !m.is_empty()).map(str::to_owned);
-        let name = |id: &str| models.as_ref().map_or_else(|| spoken_model(id), |m| m.name(id));
-        match (&ui.model, &used) {
-            (Some(chosen), Some(used)) if chosen != used => {
-                return Err(Refusal::says("model_changed", format!("Codex would have answered with {} instead of {}, the model chosen for this chat, so nothing was sent. Choose {} or another model in the model menu, and send your message again.", name(used), name(chosen), name(used))));
+        let checked = (|| -> Result<Option<Value>> {
+            let dir = start["cwd"].as_str().context(UNREADABLE)?;
+            ensure!(
+                std::fs::canonicalize(dir)? == std::fs::canonicalize(&ui.film)?,
+                "This chat's Codex conversation was started in another folder (was the film moved?), so it can't go on here. Start a new chat in this film."
+            );
+            let name = |id: &str| models.as_ref().map_or_else(|| spoken_model(id), |m| m.name(id));
+            match (&ui.model, &used) {
+                (Some(chosen), Some(used)) if chosen != used => {
+                    return Err(Refusal::says("model_changed", format!("Codex would have answered with {} instead of {}, the model chosen for this chat, so nothing was sent. Choose {} or another model in the model menu, and send your message again.", name(used), name(chosen), name(used))));
+                }
+                (None, Some(used)) if models.as_ref().is_some_and(|m| !m.has(used)) => {
+                    return Err(Refusal::says("model_unavailable", format!("Your Codex settings choose {}, which your ChatGPT account can't use right now, so nothing was sent. {}, and send your message again.", name(used), Models::instead(models.as_ref(), used))));
+                }
+                _ => (),
             }
-            (None, Some(used)) if models.as_ref().is_some_and(|m| !m.has(used)) => {
-                return Err(Refusal::says("model_unavailable", format!("Your Codex settings choose {}, which your ChatGPT account can't use right now, so nothing was sent. {}, and send your message again.", name(used), Models::instead(models.as_ref(), used))));
+            // Bypass (the user's choice): full access and no approval requests, as Codex itself allows.
+            if ui.bypass { Ok(Some(json!({"type":"dangerFullAccess"}))) } else { sandbox(&start) }
+        })();
+        let policy = match checked {
+            Ok(policy) => policy,
+            Err(e) => {
+                // Nothing is sent in this conversation: one opened just now is not left behind.
+                if fresh {
+                    discard(&s, &thread, &mut || starting(ui, since, within));
+                }
+                return Err(e);
             }
-            _ => (),
-        }
-        // Bypass (the user's choice): full access and no approval requests, as Codex itself allows.
-        let policy = if ui.bypass { Some(json!({"type":"dangerFullAccess"})) } else { sandbox(&start)? };
+        };
         Ok(Begun { thread, models, model: used.or_else(|| ui.model.clone()), policy })
     })();
     let Begun { thread, models, model, policy } = match begun {

@@ -563,6 +563,52 @@ fn check_claude_status(mut probe: Session, check: &mut dyn FnMut() -> Result<()>
     probe.wait_success_checked(check)
 }
 
+/// How Reelwright starts Codex's `app-server` for the writer, the Director, the second opinion,
+/// the sign-in check and the model menu: one routine, so they all start it the same way. (A film
+/// chat starts it without `--no-daemon` and with its own start-up limits, harness/codex.rs.)
+pub(crate) struct CodexStart<'a> {
+    pub(crate) exe: &'a Path,
+    /// Codex's arguments, `--no-daemon` first: the app-server alone, never a shared background Codex.
+    pub(crate) args: &'a [OsString],
+    pub(crate) cwd: &'a Path,
+    pub(crate) deadline: Instant,
+    pub(crate) visual_tools: bool,
+}
+
+impl CodexStart<'_> {
+    pub(crate) fn spawn(&self) -> Result<Session> {
+        Session::spawn_bounded(self.exe, self.args, self.cwd, self.deadline, self.visual_tools)
+    }
+    /// Codex's answer to `initialize`, in the session `spawn` gave. Codex 0.153 has no
+    /// `--no-daemon` (its app-server never uses the shared daemon unless asked): it refuses the
+    /// option and closes with exit code 2. It is then started again without the option, in
+    /// `session`'s place, so the writer and the checks work on that Codex as the film chat does.
+    pub(crate) fn initialize(
+        &self,
+        session: &mut Session,
+        check: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<()> {
+        let init = json!({"clientInfo":{"name":"reelwright","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}});
+        if let Err(e) = session.rpc_checked(1, "initialize", init.clone(), check) {
+            let Some(plain) = self
+                .args
+                .split_first()
+                .filter(|(first, _)| first.as_os_str() == "--no-daemon")
+                .map(|(_, rest)| rest)
+            else {
+                return Err(e);
+            };
+            if session.exited() != Some(2) {
+                return Err(e);
+            }
+            *session =
+                Session::spawn_bounded(self.exe, plain, self.cwd, self.deadline, self.visual_tools)?;
+            session.rpc_checked(1, "initialize", init, check)?;
+        }
+        session.message_checked(json!({"method":"initialized"}), check)
+    }
+}
+
 pub(crate) fn check_codex(session: &Session) -> Result<()> {
     check_codex_checked(session, &mut || Ok(()))
 }
@@ -585,7 +631,7 @@ fn check_codex_checked(session: &Session, check: &mut dyn FnMut() -> Result<()>)
 
 /// Check the writer subscription without sending it a model turn. The other
 /// subscription is checked by the reviewer's normal session startup.
-pub(crate) fn check_writer(
+pub fn check_writer(
     provider: &str,
     exe: &Path,
     check: &mut dyn FnMut() -> Result<()>,
@@ -606,9 +652,9 @@ pub(crate) fn check_writer(
         "model_provider=\"openai\"",
     ]
     .map(OsString::from);
-    let session = Session::spawn(exe, &args, cwd.path(), end)?;
-    session.rpc_checked(1, "initialize", json!({"clientInfo":{"name":"reelwright","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}}), check)?;
-    session.message_checked(json!({"method":"initialized"}), check)?;
+    let start = CodexStart { exe, args: &args, cwd: cwd.path(), deadline: end, visual_tools: false };
+    let mut session = start.spawn()?;
+    start.initialize(&mut session, check)?;
     check_codex_checked(&session, check)
 }
 
@@ -1086,12 +1132,10 @@ impl Codex {
         }
         input_check(&mut input)?;
         let visual_tools = input.as_ref().is_some_and(|i| i.permitted().contains(&"asset_poster"));
-        let mut session = Session::spawn_bounded(&self.executable, &args, &cwd, deadline, visual_tools)?;
+        let start = CodexStart { exe: &self.executable, args: &args, cwd: &cwd, deadline, visual_tools };
+        let mut session = start.spawn()?;
         let result = (|| -> Result<WrittenScript> {
-            session.rpc_checked(1,"initialize",json!({"clientInfo":{"name":"reelwright","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}}),&mut ||input_check(&mut input))?;
-            session.message_checked(json!({"method":"initialized"}), &mut || {
-                input_check(&mut input)
-            })?;
+            start.initialize(&mut session, &mut || input_check(&mut input))?;
             check_codex_checked(&session, &mut || input_check(&mut input))?;
             // Local user/server configuration may declare extra MCP services. Override each one for
             // this thread without touching user configuration or inspecting endpoint credentials.

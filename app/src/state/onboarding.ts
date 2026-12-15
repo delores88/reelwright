@@ -17,7 +17,7 @@
 import { createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
 import { studio, type AiProgram, type LoginView, type Provider } from "../engine";
-import { loadProviders, providers } from "./chat";
+import { listsKept, loadProviders, providers } from "./chat";
 
 /** The first-run step (a dialog) is open. */
 export const [onboardingOpen, setOnboardingOpen] = createSignal(false);
@@ -53,8 +53,10 @@ export function aiState(id: "claude" | "codex"): { state: AiState; program: AiPr
   const row = providers().find((p) => p.id === id) ?? null;
   if (aiCheck.checking && !aiCheck.checked) return { state: "checking", program, row };
   if (program && !program.found) return { state: "missing", program, row };
-  if (row?.signed_in) return { state: "signed_in", program, row };
-  const source = row?.source ?? "";
+  // A row kept from an earlier read (the last one could not read this provider) is not a sign-in seen now.
+  const kept = listsKept(id);
+  if (row?.signed_in && !kept) return { state: "signed_in", program, row };
+  const source = kept ? "" : (row?.source ?? "");
   if (/expired/i.test(source)) return { state: "expired", program, row };
   if (/subscription/i.test(source)) return { state: "subscription_required", program, row };
   if (/sign-in required/i.test(source)) return { state: "not_signed_in", program, row };

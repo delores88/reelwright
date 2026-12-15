@@ -17,6 +17,15 @@ const THREAD: &str = "01a26c89-0000-7000-8000-00000000c0de";
 const AT_CAPACITY: &str = "Selected model is at capacity. Please try a different model.";
 const NOT_SUPPORTED: &str = "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.";
 
+/// One line for each start of the fake Codex, in the file RW_FAKE_STARTS names (when it names one).
+fn note_start(what: &str) {
+    if let Some(path) = env::var_os("RW_FAKE_STARTS")
+        && let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path)
+    {
+        let _ = writeln!(f, "{what}");
+    }
+}
+
 fn emit(v: Value) -> Result<()> {
     let mut out = io::stdout().lock();
     writeln!(out, "{v}")?;
@@ -63,6 +72,13 @@ fn codex() -> Result<()> {
             "initialize" => emit(json!({"id":id,"result":{"userAgent":"codex/0.153.4"}}))?,
             "initialized" => (),
             "account/read" => emit(json!({"id":id,"result":{"account":{"type":"chatgpt"}}}))?,
+            // The user's own Codex settings (config.toml) name gpt-6.2-astra. An older Codex doesn't say.
+            "config/read" if scenario != "only-6-default-old" => {
+                emit(json!({"id":id,"result":{"config":{"model":"gpt-6.2-astra","model_reasoning_effort":"high"},"origins":{}}}))?
+            }
+            "thread/archive" => emit(json!({"id":id,"result":{}}))?,
+            // The writer asks which MCP servers Codex has, before and after it opens the conversation.
+            "mcpServerStatus/list" => emit(json!({"id":id,"result":{"data":[],"nextCursor":null}}))?,
             "model/list" if scenario == "old" => {
                 emit(json!({"id":id,"error":{"code":-32601,"message":"method not found"}}))?
             }
@@ -106,7 +122,9 @@ fn codex() -> Result<()> {
                     emit(json!({"method":"turn/completed","params":{"threadId":THREAD,"turn":{"id":turn,"status":"failed","items":[],"error":error}}}))?;
                 } else {
                     emit(json!({"method":"item/started","params":{"threadId":THREAD,"turnId":turn,"item":{"type":"agentMessage","id":"m1","text":""}}}))?;
-                    emit(json!({"method":"item/completed","params":{"threadId":THREAD,"turnId":turn,"item":{"type":"agentMessage","id":"m1","text":"OK"}}}))?;
+                    // RW_FAKE_REPLY: what this Codex answers (the writer wants a film, not "OK").
+                    let text = env::var("RW_FAKE_REPLY").unwrap_or_else(|_| "OK".into());
+                    emit(json!({"method":"item/completed","params":{"threadId":THREAD,"turnId":turn,"item":{"type":"agentMessage","id":"m1","text":text}}}))?;
                     emit(json!({"method":"turn/completed","params":{"threadId":THREAD,"turn":{"id":turn,"status":"completed","items":[]}}}))?;
                 }
             }
@@ -195,11 +213,24 @@ fn prompt(text: &str) -> Vec<u8> {
 
 fn main() -> Result<()> {
     match env::args().nth(1).as_deref() {
-        Some("app-server") => return codex(),
+        Some("app-server") => {
+            note_start("app-server");
+            return codex();
+        }
         // As Codex 0.153 does: it has no --no-daemon option.
         Some("--no-daemon") => {
+            note_start("refused --no-daemon");
             eprintln!("error: unexpected argument '--no-daemon' found");
             std::process::exit(2);
+        }
+        // The sign-in check before a script is written, a second opinion asked or Pixabay visited.
+        Some("--sign-in-check") => return rw_agents::session::check_writer("codex", &env::current_exe()?, &mut || Ok(())),
+        // The Codex writer (and the Director with Codex): one tool-free film reply.
+        Some("--writer") => {
+            let me = env::current_exe()?;
+            let written = rw_agents::session::Codex { executable: me.clone(), engine: me }.write_script("A lamp.", Instant::now() + Duration::from_secs(15), true)?;
+            println!("{}", written.artifact);
+            return Ok(());
         }
         _ => (),
     }
@@ -270,7 +301,20 @@ fn main() -> Result<()> {
     check(
         "no model chosen, and Codex's own settings name one the account can't use: said before sending",
         &run,
-        !run.hung && says(&run, "model_unavailable", &["GPT-6.2-Astra", "GPT-6-Astra", "Codex settings"]) && !run.asked("turn/start"),
+        !run.hung && says(&run, "model_unavailable", &["GPT-6.2-Astra", "GPT-6-Astra", "Codex settings"]) && !run.asked("thread/start") && !run.asked("turn/start"),
+    );
+
+    // A Codex that doesn't say what its settings name: the refusal comes once the conversation is
+    // open, and that conversation is archived, so a retry doesn't leave another one behind.
+    let run = harness(film, "only-6-default-old", &["--effort", "xhigh"], &prompt("reply OK"), wait)?;
+    check(
+        "the same from a Codex that doesn't say what its settings name: the conversation it opened is archived",
+        &run,
+        !run.hung
+            && says(&run, "model_unavailable", &["GPT-6.2-Astra", "GPT-6-Astra", "Codex settings"])
+            && run.asked("thread/start")
+            && run.asked("thread/archive")
+            && !run.asked("turn/start"),
     );
 
     let run = harness(film, "capacity", &pick, &prompt("reply OK"), wait)?;
@@ -291,7 +335,15 @@ fn main() -> Result<()> {
     check(
         "Codex would answer with another model than the one chosen: nothing is sent, and the chat says so",
         &run,
-        !run.hung && says(&run, "model_changed", &["GPT-6.2-Astra", "GPT-6-Astra"]) && !run.asked("turn/start"),
+        !run.hung && says(&run, "model_changed", &["GPT-6.2-Astra", "GPT-6-Astra"]) && !run.asked("turn/start") && run.asked("thread/archive"),
+    );
+
+    // The same refusal in a chat that already has its conversation: that one is the user's, and stays.
+    let run = harness(film, "swap", &["--model", "gpt-6.2-astra", "--resume", THREAD], &prompt("reply OK"), wait)?;
+    check(
+        "the same in a chat that already had its conversation: nothing is sent, and the conversation is not archived",
+        &run,
+        !run.hung && says(&run, "model_changed", &["GPT-6.2-Astra", "GPT-6-Astra"]) && run.asked("thread/resume") && !run.asked("turn/start") && !run.asked("thread/archive"),
     );
 
     let run = harness(film, "ok", &pick, &prompt("reply OK"), wait)?;
@@ -336,6 +388,34 @@ fn main() -> Result<()> {
         "the model menu lists Codex's models live, a new one included, from a Codex with no --no-daemon",
         &run,
         list["source"] == "codex.app-server.model/list" && nova.is_some_and(|m| m["display_name"] == "GPT-7-Nova" && m["effort_levels"] == json!(["low"])),
+    );
+
+    // Codex 0.153 refuses --no-daemon (exit code 2). The sign-in check and the Codex writer start
+    // it again without the option, as the model menu does; 0.9.1 gave up at the refusal.
+    let starts = film.join("starts.log");
+    let started = |mode: &str, reply: Option<&str>| -> Result<(bool, String, Vec<String>)> {
+        let _ = fs::remove_file(&starts);
+        let mut cmd = Command::new(env::current_exe()?);
+        cmd.arg(mode).env("RW_FAKE_STARTS", &starts).stdin(Stdio::null()).stderr(Stdio::piped());
+        if let Some(reply) = reply {
+            cmd.env("RW_FAKE_REPLY", reply);
+        }
+        let out = cmd.output()?;
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        Ok((out.status.success(), said, fs::read_to_string(&starts).unwrap_or_default().lines().map(str::to_owned).collect()))
+    };
+    let refused_then_started = ["refused --no-daemon", "app-server"];
+    let (ok, said, log) = started("--sign-in-check", None)?;
+    let run = Run { events: vec![json!({"ok": ok, "said": said.trim()})], hung: false, took: Duration::ZERO, codex: log.clone() };
+    check("the sign-in check passes on a Codex with no --no-daemon: refused once, then started without it", &run, ok && log == refused_then_started);
+
+    let film_reply = json!({"title":"A lamp","scenes":[{"id":"s01","template":"title","params":{"title":"Lamp"},"narration":["The lamp shines."]}]}).to_string();
+    let (ok, said, log) = started("--writer", Some(&film_reply))?;
+    let run = Run { events: vec![json!({"ok": ok, "said": said.trim()})], hung: false, took: Duration::ZERO, codex: log.clone() };
+    check(
+        "the Codex writer writes its film on a Codex with no --no-daemon: refused once, then started without it",
+        &run,
+        ok && log == refused_then_started && serde_json::from_str::<Value>(said.trim()).is_ok_and(|v| v["title"] == "A lamp"),
     );
 
     println!("{} failed", failed.len());

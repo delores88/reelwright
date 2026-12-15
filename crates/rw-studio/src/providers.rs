@@ -30,6 +30,10 @@ pub struct Effort {
     pub description: Option<String>,
 }
 
+/// One provider's row. A read that failed or ran out of time gives it as not signed in, with no
+/// models and the source "Model catalog unavailable"; a sign-out names the sign-in in its source.
+/// The app tells the two apart by those words (app/src/state/chat.ts `unreadable`): after a failed
+/// read it keeps the provider's last good lists and the chosen model, after a sign-out it doesn't.
 fn row(id: &'static str, name: &'static str, result: Option<Value>) -> Provider {
     let mut provider = Provider {
         id,
