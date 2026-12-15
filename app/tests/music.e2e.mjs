@@ -143,6 +143,9 @@ async function placed(dlg, before, credit, title) {
     assert(on[0].out - on[0].in > 1, `the clip is ${on[0].out - on[0].in} s long`);
     assert(credit.length > 5, "the search result showed no credit line");
     assert(!(await page.locator(`.edlane[data-track="${empty.id}"] [data-action="add-music-track"]`).count()), "the filled track still offers Add music…");
+    // The timeline names it by its title, not by the hash its file is stored under.
+    const shown = await page.locator(`[data-item="${on[0].id}"]`).innerText();
+    assert(credit.includes(shown.split(" · ")[0].trim()) && !/[0-9a-f]{40}/.test(shown), `the clip is labelled "${shown}"`);
     return `${on[0].source} on ${empty.id}, ${(on[0].out - on[0].in).toFixed(1)} s; credit "${credit.slice(0, 50)}"`;
   });
 
