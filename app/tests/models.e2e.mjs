@@ -112,6 +112,21 @@ async function pick(page, label) {
   await page.locator(".pop .pr").nth(at).click();
 }
 
+/** Open the effort menu and give its rows' labels: the composer's own button, or, in a Director too narrow
+ *  for it (an undragged Director on a window under about 1540 px), the model menu's "Set the effort". */
+async function effortMenu(page) {
+  const own = page.locator('.comp [data-picker="effort"]');
+  if (await own.isVisible()) {
+    await own.click();
+    await page.waitForSelector(".pop .pr", WAIT);
+    return (await rows(page)).map((r) => r.label);
+  }
+  await modelMenu(page, "Set the effort");
+  await page.locator(".pop.mpop .pr", { hasText: "Set the effort" }).first().hover();
+  await page.waitForSelector(".pop.sub .pr", WAIT);
+  return page.evaluate(() => [...document.querySelectorAll(".pop.sub .pr .ml-l")].map((r) => r.textContent.trim().slice(0, r.textContent.trim().length - (r.querySelector("small")?.textContent?.trim() ?? "").length).trim()));
+}
+
 const sends = (page) => page.evaluate(() => window.__rwPreview.harnessSends());
 /** Send a message and wait for its turn to end; the turn as the preview's harness_send got it. */
 async function send(page, text) {
@@ -137,9 +152,7 @@ for (const theme of ["light", "dark"]) {
     assert(menu.some((r) => r.label === "GPT-6.2-Sol"), `the menu: ${JSON.stringify(menu)}`);
     await pick(page, "GPT-7-Nova");
     await page.waitForFunction(() => document.querySelector(".comp .mdl b")?.textContent === "GPT-7-Nova", null, WAIT);
-    await page.click('.comp [data-picker="effort"]');
-    await page.waitForSelector(".pop .pr", WAIT);
-    const efforts = (await rows(page)).map((r) => r.label);
+    const efforts = await effortMenu(page);
     assert(JSON.stringify(efforts) === JSON.stringify(LEVELS), `the effort menu: ${JSON.stringify(efforts)}`);
     await pick(page, "xhigh");
     const sent = await send(page, "make the opening shorter");
@@ -184,9 +197,7 @@ for (const theme of ["light", "dark"]) {
     await page.screenshot({ path: join(SHOTS, `models-claude-menu-${theme}.png`) });
     await pick(page, "Zephyr 6");
     await page.waitForFunction(() => document.querySelector(".comp .mdl b")?.textContent === "Zephyr 6", null, WAIT);
-    await page.click('.comp [data-picker="effort"]');
-    await page.waitForSelector(".pop .pr", WAIT);
-    const efforts = (await rows(page)).map((r) => r.label);
+    const efforts = await effortMenu(page);
     assert(JSON.stringify(efforts) === JSON.stringify(["low", "high", "max"]), `the effort menu: ${JSON.stringify(efforts)}`);
     await pick(page, "max");
     const sent = await send(page, "make the recap shorter");

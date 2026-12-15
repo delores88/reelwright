@@ -66,6 +66,9 @@ export function modelMenu(): MenuItem[] {
       const cur = chosen?.provider.id === p.id || (!chosen && p.id === "claude") ? chat.effort : "";
       items.push({ label: `${p.name}: ${levels.map((l) => (l === cur ? `**${l}**` : l)).join(" · ")}`, still: true });
     }
+    // The effort is set here too: a Director under 400 px has no room for the composer's effort button, and an
+    // undragged Director follows the window (0.9.2), so it is that narrow on a window under about 1540 px.
+    if (chosen) items.push({ label: "Set the effort", hint: chat.effort, sub: effortMenu });
   }
   // A second opinion on each script, from the provider that did not write it: off by default, and only
   // offered while both are signed in, because it spends the other subscription's usage.
