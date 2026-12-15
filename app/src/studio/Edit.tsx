@@ -71,6 +71,8 @@ const AH = 44;
  */
 const SHORT_BAND = 340;
 const SOUND_TOP = 12;
+/** How much of the track under the first audio track a newly opened short band scrolls to show: its top, no more. */
+const SOUND_PEEK = 10;
 /** What a full-size band has around its tracks: the toolbar (36), the ruler (36), the scrollbar (12), the selection's line (40) and the foot (4). */
 const FULL_AROUND = 128;
 const [compact, setCompact] = createSignal(false);
@@ -1572,8 +1574,9 @@ function Body() {
       const list = tracks();
       const a = list.findIndex((t) => t.kind === "audio");
       if (a < 1 || !compact() || scroller.scrollHeight <= scroller.clientHeight + 1) return;
-      // The first audio track whole, and the top of what is under it; the first video track stays when it all fits.
-      const want = rowTop(a) + hOf(list[a]) + (a + 1 < list.length ? SOUND_TOP : 0);
+      // The first audio track whole, and the top of what is under it (SOUND_PEEK: a glimpse is enough, so no more
+      // than that is scrolled and the video tracks above stay whole when they fit); the first video track stays when it all fits.
+      const want = rowTop(a) + hOf(list[a]) + (a + 1 < list.length ? SOUND_PEEK : 0);
       scroller.scrollTop = Math.max(0, Math.min(rowTop(a) - RULER(), want - scroller.clientHeight));
     });
   };
