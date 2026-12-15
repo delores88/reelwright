@@ -62,7 +62,7 @@ pub fn library_gather(root: &Path) -> StudioResult<Gathered> {
         };
         match moved {
             Ok((to, project)) => out.moved.push(GatheredFilm { selection_id: f.id.clone(), name: f.name.clone(), from: library::display(&f.path), to: library::display(&to), project }),
-            Err(e) => out.kept.push(KeptFilm { name: f.name.clone(), path: library::display(&f.path), why: e.detail }),
+            Err(e) => out.kept.push(KeptFilm { name: f.name.clone(), path: library::display(&f.path), why: plain_why(e.detail) }),
         }
     }
     // Each new folder as the Library's scan will name it, so what the app keeps by path follows.
@@ -77,6 +77,18 @@ pub fn library_gather(root: &Path) -> StudioResult<Gathered> {
         }
     }
     Ok(out)
+}
+
+/// Why a film stayed, in words for the user. Windows refuses a folder's move while a file in it is
+/// open without leave to delete (a video player, FFmpeg, Explorer's preview) or a process works in
+/// it (a chat); the Library's own words for that name the stand-in project folder and an error code.
+fn plain_why(detail: String) -> String {
+    let refused = ["Access is denied", "being used by another process", "0x80070005", "0x80070020"];
+    if refused.iter().any(|r| detail.contains(r)) {
+        "A file in it is open in another program, or a chat is working in it, so Windows won't move its folder. Close that first.".to_owned()
+    } else {
+        detail
+    }
 }
 
 /// Move one film the user selected (its row's identity and shown path) into a project named after
@@ -151,7 +163,12 @@ fn moved_into(root: &Path, film_id: &str, film: &Path, project: &Path) -> Studio
 /// fails. Returns the film's new folder and the project's folder name.
 fn into_own_project(root: &Path, film_id: &str, film: &Path) -> StudioResult<(PathBuf, String)> {
     let name = film.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or_else(|| StudioError::refused("That film has no folder name."))?;
-    let want = library::plain_name(&name)?;
+    // A film's folder may be longer than a project's name can be (Rename allows 180 characters, Explorer more):
+    // its project takes the first 100 characters.
+    let want = library::plain_name(&name).or_else(|_| {
+        let short: String = name.chars().take(100).collect();
+        library::plain_name(short.trim_end_matches([' ', '.']))
+    })?;
     let own = fs::canonicalize(film).ok();
     for n in 1..=100 {
         let folder = if n == 1 { want.clone() } else { library::plain_name(&format!("{want} {n}"))? };
@@ -420,6 +437,203 @@ mod tests {
         assert_eq!(fs::canonicalize(&to)?, fs::canonicalize(root.join("Counter 2").join("Counter"))?);
         assert_eq!(fs::read_to_string(root.join("Counter").join("Counter").join("brief.md"))?, "Its own project already.");
         assert_eq!(fs::read_to_string(to.join("brief.md"))?, "Another Counter.");
+        Ok(())
+    }
+
+    /// The folders at the top of the Library (not the Library's own hidden ones).
+    fn top(root: &Path) -> Vec<String> {
+        let mut v: Vec<_> = fs::read_dir(root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.') && n != "!directory-anchor").collect();
+        v.sort();
+        v
+    }
+
+    /// A film the player or FFmpeg is reading (a file in it open without leave to delete, as a
+    /// video player opens it), or one a chat's process is working in (its current folder): Windows
+    /// refuses the folder's move, so the film stays where it is, whole, with no project left behind,
+    /// and the next start moves it once it is free.
+    #[test]
+    fn a_film_with_a_file_open_or_a_process_in_it_stays_whole() -> Result<()> {
+        if isolated("library_ops::gather::tests::a_film_with_a_file_open_or_a_process_in_it_stays_whole")? {
+            return Ok(());
+        }
+        use std::os::windows::fs::OpenOptionsExt;
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path().join("Library");
+        let playing = root.join("Playing film");
+        let chatting = root.join("Chatting film");
+        film(&playing, "Its footage is in the player.")?;
+        film(&chatting, "A chat works in it.")?;
+        fs::create_dir_all(chatting.join("work"))?;
+        let (files_p, files_c) = (tree(&playing), tree(&chatting));
+        // FILE_SHARE_READ only.
+        let reader = fs::OpenOptions::new().read(true).share_mode(1).open(playing.join("assets/take.mp4"))?;
+        let mut process = Command::new("ping").args(["-n", "30", "127.0.0.1"]).current_dir(chatting.join("work")).stdout(std::process::Stdio::null()).spawn()?;
+        std::thread::sleep(std::time::Duration::from_millis(500));
+
+        let done = library_gather(&root);
+        let _ = process.kill();
+        let _ = process.wait();
+        let done = done?;
+        let mut kept: Vec<_> = done.kept.iter().map(|k| k.name.as_str()).collect();
+        kept.sort();
+        ensure!(done.moved.is_empty(), "moved while in use: {:?}", done.moved);
+        assert_eq!(kept, vec!["Chatting film", "Playing film"]);
+        for k in &done.kept {
+            ensure!(k.why.contains("open in another program") && !k.why.contains("(project)") && !k.why.contains("0x8007"), "the reason is for the user: {}", k.why);
+        }
+        assert_eq!(top(&root), vec!["Chatting film", "Playing film"], "no project left behind");
+        assert_eq!(tree(&playing), files_p);
+        assert_eq!(tree(&chatting), files_c);
+
+        drop(reader);
+        let again = library_gather(&root)?;
+        ensure!(again.kept.is_empty(), "kept once free: {:?}", again.kept);
+        assert_eq!(again.moved.len(), 2);
+        assert_eq!(top(&root), vec!["Chatting film", "Playing film"]);
+        assert_eq!(tree(&root.join("Playing film").join("Playing film")), files_p);
+        assert_eq!(tree(&root.join("Chatting film").join("Chatting film")), files_c);
+        Ok(())
+    }
+
+    /// A film kept where it is (in use) at several starts in a row: each start leaves the Library
+    /// exactly as it was, with no "(project)" or "2" folders piling up, and says the same each time.
+    #[test]
+    fn starts_while_a_film_is_in_use_add_nothing() -> Result<()> {
+        if isolated("library_ops::gather::tests::starts_while_a_film_is_in_use_add_nothing")? {
+            return Ok(());
+        }
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path().join("Library");
+        let busy = root.join("Busy film");
+        film(&busy, "Being made.")?;
+        fs::create_dir_all(root.join("Retail"))?;
+        fs::write(root.join("Retail").join("project.json"), r#"{"name":"Retail"}"#)?;
+        film(&root.join("Retail").join("Shelf"), "In Retail.")?;
+        let lock = fs::File::options().read(true).write(true).create(true).truncate(false).open(busy.join(".rw-stage.lock"))?;
+        lock.lock()?;
+        let before = top(&root);
+        for start in 1..=3 {
+            let done = library_gather(&root)?;
+            ensure!(done.moved.is_empty() && done.kept.len() == 1, "start {start}: {done:?}");
+            assert_eq!(top(&root), before, "start {start}");
+        }
+        drop(lock);
+        let done = library_gather(&root)?;
+        assert_eq!(done.moved.len(), 1);
+        assert_eq!(top(&root), vec!["Busy film", "Retail"]);
+        let again = library_gather(&root)?;
+        ensure!(again.moved.is_empty() && again.kept.is_empty());
+        assert_eq!(top(&root), vec!["Busy film", "Retail"]);
+        Ok(())
+    }
+
+    /// Long paths: a film whose deepest file is near Windows' 260-character limit before the move
+    /// (past it after, one folder deeper) moves whole and its files still read; a film whose name is
+    /// longer than a project's can be (140 characters) moves into a project named with its first 100,
+    /// its new folder past 260 characters. (As first built, that film stayed at the top at every
+    /// start: "cannot be a folder name: it is longer than 120 characters", then, with the name cut,
+    /// "The filename or extension is too long".)
+    #[test]
+    fn films_with_long_paths_move_whole() -> Result<()> {
+        if isolated("library_ops::gather::tests::films_with_long_paths_move_whole")? {
+            return Ok(());
+        }
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path().join("Library");
+        let deep = root.join("Deep film");
+        film(&deep, "Deep assets.")?;
+        let base = deep.join("assets");
+        let room = 256usize.saturating_sub(base.as_os_str().len() + 1 + "take-near-the-limit.mp4".len() + 1);
+        let mut dir = base.clone();
+        let mut left = room;
+        while left > 0 {
+            let n = left.min(40);
+            let part = "d".repeat(n.saturating_sub(1).max(1));
+            dir = dir.join(&part);
+            left = left.saturating_sub(part.len() + 1);
+        }
+        fs::create_dir_all(&dir)?;
+        let deepest = dir.join("take-near-the-limit.mp4");
+        fs::write(&deepest, b"deep footage")?;
+        ensure!(deepest.as_os_str().len() < 260 && deepest.as_os_str().len() > 251, "deepest file: {} characters", deepest.as_os_str().len());
+        let rel = deepest.strip_prefix(&deep)?.to_path_buf();
+        let long_name = "L".repeat(140);
+        let long = root.join(&long_name);
+        film(&long, "A long name.")?;
+        let (files_deep, files_long) = (tree(&deep), tree(&long));
+
+        let done = library_gather(&root)?;
+        let moved_deep = root.join("Deep film").join("Deep film");
+        ensure!(done.moved.iter().any(|m| m.name == "Deep film"), "the deep film: {done:?}");
+        let after = moved_deep.join(&rel);
+        ensure!(after.as_os_str().len() > 260, "{} characters after the move", after.as_os_str().len());
+        assert_eq!(fs::read(&after)?, b"deep footage");
+        assert_eq!(tree(&moved_deep), files_deep);
+        // Its project takes the first 100 characters of its name (a project's name is at most 120).
+        let project = "L".repeat(100);
+        let moved_long = root.join(&project).join(&long_name);
+        ensure!(done.moved.iter().any(|m| m.name == long_name && m.project == project), "the long-named film: {done:?}");
+        ensure!(moved_long.as_os_str().len() > 260, "{} characters", moved_long.as_os_str().len());
+        assert_eq!(tree(&moved_long), files_long);
+        assert_eq!(top(&root), vec!["Deep film".to_owned(), project], "the projects at the top of the Library");
+        Ok(())
+    }
+
+    /// A Short an older version left at the top whose film is already in a project joins that
+    /// project; a Short whose film is gone goes into a project named after itself.
+    #[test]
+    fn a_short_joins_its_films_project_or_its_own() -> Result<()> {
+        if isolated("library_ops::gather::tests::a_short_joins_its_films_project_or_its_own")? {
+            return Ok(());
+        }
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path().join("Library");
+        let shelf = root.join("Retail").join("Shelf");
+        film(&shelf, "In Retail.")?;
+        fs::write(root.join("Retail").join("project.json"), r#"{"name":"Retail"}"#)?;
+        let shelf_id = win::folder_id(&shelf)?;
+        let short = root.join("Shelf Short");
+        film(&short, "Shelf, as a Short.")?;
+        fs::write(short.join("film.json"), format!(r#"{{"short":{{"source_film_id":"{shelf_id}"}}}}"#))?;
+        let orphan = root.join("Orphan Short");
+        film(&orphan, "Its film was deleted.")?;
+        fs::write(orphan.join("film.json"), r#"{"short":{"source_film_id":"0-0-gone"}}"#)?;
+        let done = library_gather(&root)?;
+        ensure!(done.kept.is_empty(), "{done:?}");
+        let mut moved: Vec<_> = done.moved.iter().map(|m| (m.name.as_str(), m.project.as_str())).collect();
+        moved.sort();
+        assert_eq!(moved, vec![("Orphan Short", "Orphan Short"), ("Shelf Short", "Retail")]);
+        ensure!(root.join("Retail").join("Shelf Short").join("brief.md").is_file());
+        ensure!(root.join("Orphan Short").join("Orphan Short").join("brief.md").is_file());
+        Ok(())
+    }
+
+    /// A Library at a place the user chose on another drive (Settings > Library location, such as
+    /// D:\Reelwright; its index stays under LOCALAPPDATA on C:), named with another case and a
+    /// trailing backslash: the films at its top move into projects inside it, and a film registered
+    /// from elsewhere stays where it is. Needs RW_LIBRARY_TEST_SECOND_VOLUME, a scratch folder on
+    /// another NTFS volume; skipped without it.
+    #[test]
+    fn a_library_chosen_on_another_drive() -> Result<()> {
+        let Some(other) = std::env::var_os("RW_LIBRARY_TEST_SECOND_VOLUME") else { return Ok(()) };
+        if isolated("library_ops::gather::tests::a_library_chosen_on_another_drive")? {
+            return Ok(());
+        }
+        let scratch = tempfile::tempdir_in(PathBuf::from(other))?;
+        let real = scratch.path().join("Reelwright");
+        film(&real.join("Loose"), "At the top.")?;
+        let elsewhere = scratch.path().join("Kept elsewhere");
+        film(&elsewhere, "Registered from elsewhere.")?;
+        let root = PathBuf::from(format!("{}\\", real.to_string_lossy().to_uppercase()));
+        library::index_for(&root)?.add_folder(&elsewhere)?;
+        let done = library_gather(&root)?;
+        ensure!(done.kept.is_empty() && done.moved.len() == 1, "{done:?}");
+        ensure!(real.join("Loose").join("Loose").join("brief.md").is_file(), "moved inside the Library itself");
+        ensure!(elsewhere.join("brief.md").is_file() && !real.join("Kept elsewhere").exists());
+        let lib = library::scan(&root)?;
+        ensure!(lib.films.iter().any(|f| f.name == "Loose" && f.project.as_deref() == Some("Loose")), "{:?}", lib.films.iter().map(|f| (&f.name, &f.project)).collect::<Vec<_>>());
+        let again = library_gather(&root)?;
+        ensure!(again.moved.is_empty() && again.kept.is_empty());
         Ok(())
     }
 }
