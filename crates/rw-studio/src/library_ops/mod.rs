@@ -262,6 +262,25 @@ pub fn library_make_short(
         },
     )
 }
+/// Make a Short by hand (0.9.2): the copy `library_make_short` makes, its edit then cut to the
+/// plan's part of the source film's edit in the plan's shape, every shot through the plan's one
+/// crop window (`timeline::short`). A film with no edit gets the shape in its brief instead.
+/// The plan is checked before anything is copied; the answer is the new film, with what its edit's
+/// `short` key holds (none when there was no edit to cut).
+pub fn library_make_short_cut(
+    root: &Path,
+    film: &str,
+    project: Option<&str>,
+    name: &str,
+    plan: &crate::timeline::short::Plan,
+) -> StudioResult<(FilmChange, Option<serde_json::Value>)> {
+    crate::timeline::short::frame(&plan.aspect)?;
+    let made = library_make_short(root, film, project, name)?;
+    let Some(new) = &made.film else { return Ok((made, None)) };
+    let cut = crate::timeline::short::apply(&new.path, plan)?;
+    operations::short_made(&new.path, plan, cut.as_ref()).map_err(studio_error)?;
+    Ok((made, cut))
+}
 fn change_selected(root: &Path, id: &str, path: &Path, edit: Edit<'_>) -> StudioResult<FilmChange> {
     let mut index = super::library::index_for(root)?;
     apply_indexed(&mut index, root, id, Some(path), edit).map_err(studio_error)
@@ -443,6 +462,72 @@ mod tests {
         println!(
             "PASS native cross-volume move used two NTFS identities, retired only the original, and reopened with the original external registration and recent time on the destination"
         );
+        Ok(())
+    }
+
+    /// Make a Short by hand (0.9.2): the Short is its own film in the source film's project, its
+    /// edit the chosen part of the source's through one crop window; the source film is untouched,
+    /// and a shape that isn't a Short's makes nothing.
+    #[test]
+    fn a_short_cut_by_hand_is_its_own_film_through_one_window() -> Result<()> {
+        use crate::timeline::{self, Clip, Item, Timeline, short::Plan};
+        use std::os::windows::process::CommandExt;
+        if std::env::var_os("RW_LIBRARY_WRAPPER_FIXTURE").is_none() {
+            let appdata = tempfile::tempdir()?;
+            let out = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", "library_ops::tests::a_short_cut_by_hand_is_its_own_film_through_one_window", "--nocapture"])
+                .env("LOCALAPPDATA", appdata.path())
+                .env("RW_LIBRARY_WRAPPER_FIXTURE", "1")
+                .creation_flags(0x0800_0000)
+                .output()?;
+            ensure!(out.status.success(), "{} {}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            ensure!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+            return Ok(());
+        }
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path();
+        let project = root.join("Documentaries");
+        let film = root.join("Opening");
+        fs::create_dir(&project)?;
+        fs::write(project.join("project.json"), "{}")?;
+        fs::create_dir(&film)?;
+        fs::write(film.join("brief.md"), "An interview, cut by hand.")?;
+        let clip = |id: &str, source: &str, src_in: f64, out: f64, at: f64| Clip { id: id.into(), source: source.into(), src_in, out, at, speed: 1.0, volume_db: 0.0, muted: false, link: None, transition_in: None, effects: Default::default(), extra: Default::default() };
+        let mut t = Timeline::default();
+        t.tracks[0].items = vec![Item::Clip(clip("a", "assets/a.mp4", 0.0, 10.0, 0.0)), Item::Clip(clip("b", "assets/b.mp4", 5.0, 15.0, 10.0))];
+        t.tracks[1].items = vec![Item::Clip(clip("as", "assets/a.mp4", 0.0, 10.0, 0.0))];
+        timeline::replace(&film, t.clone())?;
+        crate::library::scan(root)?;
+        let plan = Plan { aspect: "4:5".into(), across: 1.0, down: 0.5, from: 4.0, to: Some(14.0) };
+        let (made, cut) = library_make_short_cut(root, "Opening", Some("Documentaries"), "Opening Short", &plan)?;
+        let short = made.film.context("the Short is a film")?;
+        assert_eq!(short.path, project.join("Opening Short"));
+        assert_eq!(cut.as_ref().map(|c| c["crop"].clone()), Some(serde_json::json!({ "x": 0.55, "y": 0.0, "w": 0.45, "h": 1.0 })));
+        let s = timeline::load(&short.path)?.timeline.context("the Short has an edit")?;
+        assert_eq!((s.width, s.height), (1080, 1350));
+        let got: Vec<_> = s.tracks.iter().flat_map(|k| k.items.iter()).filter_map(|i| if let Item::Clip(c) = i { Some((c.id.clone(), c.src_in, c.out, c.at, c.crop())) } else { None }).collect();
+        let window = Some((0.55, 0.0, 0.45, 1.0));
+        assert_eq!(got, [("a".to_owned(), 4.0, 10.0, 0.0, window), ("b".to_owned(), 5.0, 9.0, 6.0, window), ("as".to_owned(), 4.0, 10.0, 0.0, None)]);
+        // Undo in the Short brings back the whole copy; the source film's edit never changed.
+        assert!(timeline::can_undo(&short.path));
+        assert_eq!(timeline::load(&film)?.timeline, Some(t));
+        let meta: serde_json::Value = serde_json::from_slice(&fs::read(short.path.join("film.json"))?)?;
+        assert_eq!((meta["aspect_ratio"].as_str(), meta["short"]["aspect_ratio"].as_str(), meta["short"]["target_duration_seconds"].as_f64()), (Some("4:5"), Some("4:5"), Some(10.0)));
+        assert_eq!(meta["short"]["crop"]["x"], 0.55);
+        let brief = fs::read_to_string(short.path.join("brief.md"))?;
+        assert!(brief.starts_with("An interview, cut by hand.") && brief.contains("4:5 Short: 4.0 s to 14.0 s") && brief.contains("one crop window") && !brief.contains("60-second") && !brief.contains("9:16"), "{brief}");
+        // A shape that isn't a Short's is refused before anything is copied.
+        assert!(library_make_short_cut(root, "Opening", Some("Documentaries"), "Wide", &Plan { aspect: "16:9".into(), ..plan.clone() }).is_err());
+        assert!(!project.join("Wide").exists());
+        // A film with no edit: the copy's brief asks for the shape instead.
+        let plain = root.join("Plain");
+        fs::create_dir(&plain)?;
+        fs::write(plain.join("brief.md"), "A film the chat writes.")?;
+        crate::library::scan(root)?;
+        let (made, cut) = library_make_short_cut(root, "Plain", Some("Documentaries"), "Plain Short", &Plan { aspect: "1:1".into(), ..plan })?;
+        assert!(cut.is_none());
+        let brief = fs::read_to_string(made.film.context("a film")?.path.join("brief.md"))?;
+        assert!(brief.contains("Make this film a 60-second Short with a 1:1 aspect ratio.") && !brief.contains("9:16"), "{brief}");
         Ok(())
     }
 
