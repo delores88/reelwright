@@ -65,9 +65,18 @@ pub struct Step {
     pub action: String,
 }
 
-/// The most steps one message keeps, and the longest a step's words are kept.
-const MAX_STEPS: usize = 1000;
-const MAX_STEP_CHARS: usize = 4000;
+/// The most steps one message keeps, and the longest a step's words are kept: a history line
+/// says what ran, it is not a copy of it (r1: 1000 steps of 4000 characters made one chatty
+/// message 4 MB of history, and every later message and every read of the chat slower).
+const MAX_STEPS: usize = 300;
+const MAX_STEP_CHARS: usize = 300;
+/// The most the film's whole history keeps of steps, in characters: past it the oldest
+/// messages' steps go, each leaving one line that says so.
+const MAX_STEPS_TOTAL: usize = 1_000_000;
+/// The tool name of the line that stands for steps not kept.
+const MORE: &str = "More";
+/// What a key-like value becomes in a kept step.
+const HIDDEN: &str = "[hidden]";
 
 /// Something that happened in the film outside its chats, kept in its chat history (0.9.2):
 /// "Timeline changed outside the chat" when another program wrote the edit.
@@ -78,6 +87,16 @@ pub struct Note {
 }
 /// The most notes a film keeps (the oldest go).
 const MAX_NOTES: usize = 200;
+/// A chat whose own session wrote its transcript this recently is taken to be working (on a
+/// message sent from the phone or the web when none is running in Reelwright).
+const OUTSIDE_WORK: std::time::Duration = std::time::Duration::from_secs(90);
+/// A transcript written no later than this after a message sent in Reelwright ended still
+/// counts as that message's own (the clocks of two files a moment apart).
+const OUTSIDE_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+/// Written (empty) in the film's chat folder each time a message sent in Reelwright ends.
+const MESSAGE_ENDED: &str = "message-ended";
+/// How the note starts for a change to the edit made while such a chat was working.
+pub const OUTSIDE_CHAT_NOTE: &str = "Timeline changed while this film's chat was working on a message sent outside Reelwright (your phone or the web)";
 
 #[derive(Serialize, Deserialize)]
 struct Record {
@@ -300,6 +319,8 @@ pub struct Outside {
     pub text: String,
     pub reply: String,
     pub at_ms: u64,
+    /// What the AI did for the message, in order, as its transcript has it: (tool, command or file).
+    pub steps: Vec<(String, String)>,
 }
 
 /// Keep a chat's outside messages as its own turns, in time order; a reply that grew since is updated.
@@ -314,9 +335,18 @@ pub fn import_outside(dir: &Path, chat: &str, session: &str, items: Vec<Outside>
     let (mut added, mut changed) = (0, false);
     for it in items {
         let id = format!("phone-{}", it.key);
+        // The same record of its steps as a message sent in Reelwright gets (r1: they were dropped).
+        let mut steps = Vec::new();
+        for (tool, action) in &it.steps {
+            keep_step(&mut steps, tool, action);
+        }
         if let Some(r) = records.iter_mut().find(|r| r.turn.request_id == id) {
             if r.turn.reply != it.reply {
                 r.turn.reply = it.reply;
+                changed = true;
+            }
+            if r.turn.steps != steps {
+                r.turn.steps = steps;
                 changed = true;
             }
             continue;
@@ -334,7 +364,7 @@ pub fn import_outside(dir: &Path, chat: &str, session: &str, items: Vec<Outside>
                 started_ms: it.at_ms,
                 version: None,
                 artifacts: Vec::new(),
-                steps: Vec::new(),
+                steps,
                 edit: None,
             },
             signature: String::new(),
@@ -348,14 +378,158 @@ pub fn import_outside(dir: &Path, chat: &str, session: &str, items: Vec<Outside>
     Ok(added)
 }
 
+/// Whether a setting's or option's name says its value is a secret (`API_KEY`, `--token`,
+/// `password`, `Authorization`). Names that only hold "key" as part of a word (ffmpeg's
+/// `keyint`, `colorkey`, `-force_key_frames`) are not.
+fn secret_name(name: &str) -> bool {
+    let n = name.trim_matches(|c: char| !c.is_ascii_alphanumeric()).to_ascii_lowercase();
+    ["token", "secret", "password", "passwd", "credential", "authorization", "apikey"].iter().any(|w| n.contains(w))
+        || n == "key"
+        || n == "auth"
+        || ["_key", "-key", "_auth", "-auth"].iter().any(|e| n.ends_with(e))
+}
+
+/// Whether a word is a key by its shape: a known key prefix, or 40 or more letters and digits
+/// with nothing between them, in both cases, four digits or more (a file's hash, all one case,
+/// is not; nor is a path or a name with dots, dashes or underscores).
+fn looks_like_key(w: &str) -> bool {
+    let n = w.len();
+    let of = |ok: fn(char) -> bool| w.chars().all(ok);
+    let known = ["sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "xoxa-"].iter().any(|p| w.starts_with(p)) && n >= 12
+        || (w.starts_with("AKIA") && n >= 20 && of(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
+        || (w.starts_with("AIza") && n >= 30)
+        || (w.starts_with("eyJ") && n >= 40 && w.matches('.').count() >= 2);
+    known
+        || (n >= 40
+            && of(|c| c.is_ascii_alphanumeric())
+            && w.chars().filter(char::is_ascii_digit).count() >= 4
+            && w.chars().any(|c| c.is_ascii_lowercase())
+            && w.chars().any(|c| c.is_ascii_uppercase()))
+}
+
+/// One line with its key-like values hidden: the value of a setting or option whose name says
+/// secret (`API_KEY=...`, `--token ...`, `Authorization: Bearer ...`), and any word shaped like
+/// a key. The names stay, so the history still says what ran.
+fn hide_keys(line: &str) -> String {
+    let quote = |c: char| matches!(c, '"' | '\'');
+    let scheme = |w: &str| w.eq_ignore_ascii_case("bearer") || w.eq_ignore_ascii_case("basic");
+    let mut out = String::with_capacity(line.len());
+    let mut hide_next = false;
+    for part in line.split_inclusive(char::is_whitespace) {
+        let word = part.trim_end();
+        let space = &part[word.len()..];
+        let bare = word.trim_matches(quote);
+        if word.is_empty() {
+            out.push_str(part);
+            continue;
+        }
+        if hide_next {
+            if scheme(bare) {
+                out.push_str(part);
+                continue;
+            }
+            hide_next = false;
+            if !bare.starts_with("--") {
+                out.push_str(HIDDEN);
+                out.push_str(space);
+                continue;
+            }
+        }
+        match word.find(['=', ':']) {
+            Some(at) if secret_name(&word[..at]) => {
+                let value = &word[at + 1..];
+                out.push_str(&word[..=at]);
+                if value.trim_matches(quote).is_empty() || scheme(value.trim_matches(quote)) {
+                    out.push_str(value);
+                    hide_next = true;
+                } else {
+                    out.push_str(HIDDEN);
+                }
+                out.push_str(space);
+                continue;
+            }
+            None if (bare.starts_with('-') && secret_name(bare)) || scheme(bare) => {
+                hide_next = true;
+                out.push_str(part);
+                continue;
+            }
+            _ => {}
+        }
+        // A key by its shape, wherever it sits in the word.
+        let mut piece = String::new();
+        for c in word.chars() {
+            if matches!(c, '=' | ':' | ',' | ';' | '"' | '\'' | '(' | ')') {
+                out.push_str(if looks_like_key(&piece) { HIDDEN } else { &piece });
+                piece.clear();
+                out.push(c);
+            } else {
+                piece.push(c);
+            }
+        }
+        out.push_str(if looks_like_key(&piece) { HIDDEN } else { &piece });
+        out.push_str(space);
+    }
+    out
+}
+
+/// A step's words as the history keeps them: its first line (a heredoc's file text and the rest
+/// of a long script are counted, not copied), key-like values hidden, MAX_STEP_CHARS at most.
+fn step_words(action: &str) -> String {
+    let clean: String = action.chars().filter(|c| !c.is_control() || *c == '\n').collect();
+    let mut lines = clean.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first = hide_keys(lines.next().unwrap_or(""));
+    let more = lines.count();
+    let mut out: String = first.chars().take(MAX_STEP_CHARS).collect();
+    if first.chars().count() > MAX_STEP_CHARS {
+        out.push('…');
+    }
+    if more > 0 {
+        out.push_str(&format!(" (+{more} more line{})", if more == 1 { "" } else { "s" }));
+    }
+    out
+}
+
+fn more_words(n: usize) -> String {
+    format!("{n} more step{} not kept in the history", if n == 1 { "" } else { "s" })
+}
+
 /// Keep a step in the message's history; the same step again (a provider repeating it) is none.
+/// Past MAX_STEPS the last line counts the steps that came after.
 fn keep_step(steps: &mut Vec<Step>, tool: &str, action: &str) {
-    let action: String = action.chars().filter(|c| !c.is_control() || *c == '\n').take(MAX_STEP_CHARS).collect();
+    let action = step_words(action);
     let tool: String = tool.chars().filter(|c| !c.is_control()).take(80).collect();
-    if steps.len() >= MAX_STEPS || steps.last().is_some_and(|s| s.tool == tool && s.action == action) {
+    if steps.last().is_some_and(|s| s.tool == tool && s.action == action) {
         return;
     }
-    steps.push(Step { tool, action });
+    if steps.len() > MAX_STEPS {
+        let last = steps.last_mut().expect("the line that counts");
+        let n = last.action.split(' ').next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+        last.action = more_words(n + 1);
+    } else if steps.len() == MAX_STEPS {
+        steps.push(Step { tool: MORE.into(), action: more_words(1) });
+    } else {
+        steps.push(Step { tool, action });
+    }
+}
+
+/// Keep the film's whole history of steps under MAX_STEPS_TOTAL: the oldest messages' steps go
+/// first, each leaving one line that says so. The newest message keeps its own.
+fn trim_steps(records: &mut [Record]) {
+    let size = |t: &Turn| t.steps.iter().map(|s| s.tool.len() + s.action.len() + 24).sum::<usize>();
+    let mut total: usize = records.iter().map(|r| size(&r.turn)).sum();
+    let older = records.len().saturating_sub(1);
+    for r in &mut records[..older] {
+        if total <= MAX_STEPS_TOTAL {
+            break;
+        }
+        let n = r.turn.steps.len();
+        if n <= 1 {
+            continue;
+        }
+        total -= size(&r.turn);
+        r.turn.steps = vec![Step { tool: MORE.into(), action: format!("{n} steps of this older message are no longer kept in the history") }];
+        total += size(&r.turn);
+    }
 }
 
 fn running(dir: &Path) -> Option<Live> {
@@ -471,7 +645,18 @@ fn outside_edit(dir: &Path, film: &Path) -> Option<String> {
         return None;
     }
     let what = crate::timeline::describe::describe_bytes(was.text.as_deref().map(str::as_bytes), now.as_deref());
-    let line = format!("Timeline changed outside the chat: {what}");
+    // No message sent in Reelwright is running, but one of the film's chats may be working on a
+    // message sent to it from the phone or the web: its own session's transcript was just written.
+    // That change is the chat's, as far as can be told, and the note says so (r1: it said "outside
+    // the chat" for the chat's own phone-driven work).
+    // Written since the last message sent in Reelwright ended, that is: the lines that message
+    // left in the transcript are its own, not outside work.
+    let since = fs::metadata(dir.join(MESSAGE_ENDED)).and_then(|m| m.modified()).ok().map(|t| t + OUTSIDE_AFTER);
+    let line = if crate::phone::working_outside(dir, film, OUTSIDE_WORK, since) {
+        format!("{OUTSIDE_CHAT_NOTE}: {what}")
+    } else {
+        format!("Timeline changed outside the chat: {what}")
+    };
     add_note(dir, line.clone()).ok()?;
     let _ = remember_edit(dir, now.as_deref());
     Some(line)
@@ -773,6 +958,7 @@ impl Place for FilmPlace<'_> {
             t.edit = Some(crate::timeline::describe::describe_bytes(self.edit_before.as_deref(), after.as_deref()));
         }
         let _ = remember_edit(self.dir, after.as_deref());
+        let _ = fs::write(self.dir.join(MESSAGE_ENDED), b"");
         let Some(before) = self.before.take() else { return };
         match creative_artifacts::list(film, &before) {
             Ok(items) => {
@@ -1029,6 +1215,7 @@ pub(crate) fn run(
     place.finish(t);
     place.redact_turn(t);
     let result = t.clone();
+    trim_steps(&mut records);
     save(dir, &records)?;
     drop(_lease);
     emit(json!({"event":"finished","provider":req.provider,"turn":result}));
@@ -1096,7 +1283,7 @@ mod tests {
         let rec = |t: Turn| Record { turn: t, signature: String::new(), session: Some("s1".into()) };
         save(dir.path(), &[rec(turn("c1", "claude", "Make the ad", 100)), rec(turn("c1", "claude", "Shorter", 300))]).unwrap();
         assert_eq!(chat_sessions(dir.path()), vec![("c1".to_owned(), "claude".to_owned(), "s1".to_owned())]);
-        let out = |reply: &str| vec![Outside { key: "claude-u1".into(), text: "Is it done?".into(), reply: reply.into(), at_ms: 200 }];
+        let out = |reply: &str| vec![Outside { key: "claude-u1".into(), text: "Is it done?".into(), reply: reply.into(), at_ms: 200, steps: vec![] }];
         assert_eq!(import_outside(dir.path(), "c1", "s1", out("Rendering")).unwrap(), 1);
         // Read again: nothing new, and the answer that grew is kept.
         assert_eq!(import_outside(dir.path(), "c1", "s1", out("Yes: out/ad.mp4")).unwrap(), 0);
@@ -1106,5 +1293,74 @@ mod tests {
         assert_eq!((h[1].turn.reply.as_str(), h[1].turn.provider.as_str(), h[1].turn.chat.as_str()), ("Yes: out/ad.mp4", "claude", "c1"));
         // A chat with no turns of its own takes none.
         assert_eq!(import_outside(dir.path(), "c9", "s9", out("x")).unwrap(), 0);
+    }
+
+    /// r1: a message sent from the phone keeps its steps as one sent in Reelwright does, and
+    /// steps that came since the last read join it.
+    #[test]
+    fn a_phone_message_keeps_its_steps() {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = |t: Turn| Record { turn: t, signature: String::new(), session: Some("s1".into()) };
+        save(dir.path(), &[rec(turn("c1", "claude", "Make the ad", 100))]).unwrap();
+        let out = |steps: &[(&str, &str)]| vec![Outside { key: "claude-u1".into(), text: "Drop passage 2".into(), reply: "Done".into(), at_ms: 200, steps: steps.iter().map(|(t, a)| (t.to_string(), a.to_string())).collect() }];
+        assert_eq!(import_outside(dir.path(), "c1", "s1", out(&[("Bash", "rw timeline cut . --source a.mp4 --keep s1 --replace")])).unwrap(), 1);
+        assert_eq!(import_outside(dir.path(), "c1", "s1", out(&[("Bash", "rw timeline cut . --source a.mp4 --keep s1 --replace"), ("Bash", "API_TOKEN=sk-live-abcdef012345 rw timeline joins .")])).unwrap(), 0);
+        let h = history(dir.path()).unwrap();
+        let steps: Vec<_> = h[1].turn.steps.iter().map(|s| (s.tool.as_str(), s.action.as_str())).collect();
+        assert_eq!(steps, [("Bash", "rw timeline cut . --source a.mp4 --keep s1 --replace"), ("Bash", "API_TOKEN=[hidden] rw timeline joins .")]);
+    }
+
+    /// r1: a history line says what ran; it is not a copy of it. One line of a command, a few
+    /// hundred characters, a few hundred steps a message, and no key kept.
+    #[test]
+    fn a_step_is_kept_short_and_without_keys() {
+        let script = "print('a line of a script written through a heredoc')\n".repeat(120);
+        let mut steps = Vec::new();
+        for i in 0..1500 {
+            keep_step(&mut steps, "Bash", &format!("export SERVICE_API_TOKEN=sk-live-PROBE{i:04} && cat > work/step{i}.py <<'EOF'\n{script}EOF"));
+        }
+        assert_eq!(steps.len(), MAX_STEPS + 1);
+        assert_eq!(steps[0].action, "export SERVICE_API_TOKEN=[hidden] && cat > work/step0.py <<'EOF' (+121 more lines)");
+        assert_eq!(steps[MAX_STEPS], Step { tool: MORE.into(), action: "1200 more steps not kept in the history".into() });
+        let kept: usize = steps.iter().map(|s| s.action.len()).sum();
+        assert!(kept < 40_000, "{kept} characters of steps kept for one message");
+        assert!(!steps.iter().any(|s| s.action.contains("sk-live") || s.action.contains("print(")), "a key or a file's text was kept");
+        // A long single line is cut.
+        let mut one = Vec::new();
+        keep_step(&mut one, "Bash", &"x".repeat(6000));
+        assert_eq!(one[0].action.chars().count(), MAX_STEP_CHARS + 1);
+        // Keys by name and by shape; what a film's commands really hold is left alone.
+        for (said, kept) in [
+            ("curl -H \"Authorization: Bearer abc.def.ghi\" https://example.com", "curl -H \"Authorization: Bearer [hidden] https://example.com"),
+            ("tool --api-key abcd1234 --out x.json", "tool --api-key [hidden] --out x.json"),
+            ("tool --password=hunter2secret", "tool --password=[hidden]"),
+            ("gh auth login --with-token ghp_abcdefghijklmnopqrstuvwxyz0123456789", "gh auth login --with-token [hidden]"),
+            ("echo sk-ant-api03-abcdefghij", "echo [hidden]"),
+            ("echo aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6kL9nP2r", "echo [hidden]"),
+            ("ffmpeg -i assets/raw/A001.mp4 -force_key_frames expr:gte(t,2) -x264-params keyint=48 -vf colorkey=0x00FF00:0.1 -metadata author=Someone out/cut.mp4", "ffmpeg -i assets/raw/A001.mp4 -force_key_frames expr:gte(t,2) -x264-params keyint=48 -vf colorkey=0x00FF00:0.1 -metadata author=Someone out/cut.mp4"),
+            ("rw timeline cut . --source assets/talk.wav --keep \"text:So the first ... the end.\" --replace", "rw timeline cut . --source assets/talk.wav --keep \"text:So the first ... the end.\" --replace"),
+            ("sha256sum 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 C:\\Users\\x\\Films\\One\\out\\cut.mp4", "sha256sum 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 C:\\Users\\x\\Films\\One\\out\\cut.mp4"),
+        ] {
+            assert_eq!(step_words(said), kept);
+        }
+    }
+
+    /// r1: the whole history's steps stay under a cap, the oldest messages giving theirs up first.
+    #[test]
+    fn the_oldest_messages_give_up_their_steps_first() {
+        let rec = |ms: u64| {
+            let mut t = turn("c1", "claude", "Go", ms);
+            for i in 0..MAX_STEPS {
+                keep_step(&mut t.steps, "Bash", &format!("{i} {}", "y".repeat(MAX_STEP_CHARS)));
+            }
+            Record { turn: t, signature: String::new(), session: None }
+        };
+        let mut records: Vec<Record> = (0..20).map(rec).collect();
+        let size = |r: &[Record]| r.iter().flat_map(|r| &r.turn.steps).map(|s| s.action.len()).sum::<usize>();
+        assert!(size(&records) > MAX_STEPS_TOTAL);
+        trim_steps(&mut records);
+        assert!(size(&records) <= MAX_STEPS_TOTAL, "{}", size(&records));
+        assert_eq!(records[0].turn.steps, [Step { tool: MORE.into(), action: format!("{MAX_STEPS} steps of this older message are no longer kept in the history") }]);
+        assert_eq!(records[19].turn.steps.len(), MAX_STEPS, "the newest message lost steps");
     }
 }

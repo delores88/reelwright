@@ -626,3 +626,55 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A command line as a shell splits it: spaces, with "double quotes" holding a part together.
+    fn split(line: &str) -> Vec<String> {
+        let (mut out, mut part, mut quoted) = (Vec::new(), String::new(), false);
+        for c in line.chars() {
+            match c {
+                '"' => quoted = !quoted,
+                ' ' if !quoted => {
+                    if !part.is_empty() {
+                        out.push(std::mem::take(&mut part));
+                    }
+                }
+                c => part.push(c),
+            }
+        }
+        if !part.is_empty() {
+            out.push(part);
+        }
+        out
+    }
+
+    /// Every command the interview recipe gives the film's chat is one this program takes, with
+    /// those options (0.9.2 r1: the recipe named its look and short tools by two git branches,
+    /// which nothing can run).
+    #[test]
+    fn the_interview_recipes_commands_are_real() {
+        let recipe = include_str!("../../../docs/INTERVIEW.md");
+        let mut seen = Vec::new();
+        for row in recipe.lines().filter(|l| l.starts_with("| `rw ")) {
+            let cell = row.trim_start_matches("| `").split('`').next().unwrap();
+            // [--replace] marks an option that may be left out: with them all, the line must still parse.
+            let line: String = cell.chars().filter(|c| *c != '[' && *c != ']').collect();
+            let args = split(&line);
+            if let Err(e) = Cli::try_parse_from(&args) {
+                panic!("INTERVIEW.md gives `{line}`, which rw doesn't take: {e}");
+            }
+            seen.push(args[2].clone());
+        }
+        // 0.9.2 has no `rw timeline short`: a Short is made in the Library (docs/SHORTS.md).
+        assert_eq!(seen, ["sentences", "cut", "joins", "look"], "the recipe's table of commands");
+        // Wherever the recipe says `rw timeline <something>`, that something is one of them.
+        for said in recipe.split("`rw timeline ").skip(1) {
+            let sub: String = said.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+            assert!(seen.contains(&sub), "INTERVIEW.md names `rw timeline {sub}`, which is not a command");
+        }
+        assert!(!recipe.contains("feat/") && !recipe.contains("the per-clip LUT tool") && !recipe.contains("the portrait-short tool"), "the recipe names a tool that is not a command");
+    }
+}

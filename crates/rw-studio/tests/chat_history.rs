@@ -64,6 +64,19 @@ fn scripted_chat() {
     let film = std::env::current_dir().unwrap();
     let step = |action: &str| emit(json!({"event": "activity", "provider": "codex", "tool": "commandExecution", "action": action}));
     emit(json!({"event": "session_started", "provider": "codex", "session_id": "scripted-1"}));
+    // A chatty message (the film holds work/chatty): 1500 steps, each a long command that sets a
+    // made-up key and writes a script through a heredoc.
+    if film.join("work/chatty").exists() {
+        let script = "print('a line of a script written through a heredoc')
+".repeat(120);
+        for i in 0..1500 {
+            step(&format!("export SERVICE_API_TOKEN=sk-live-PROBE{i:04} && cat > work/step{i}.py <<'EOF'
+{script}EOF"));
+        }
+        emit(json!({"event": "message", "provider": "codex", "text": "Done."}));
+        emit(json!({"event": "completed", "provider": "codex", "session_id": "scripted-1"}));
+        return;
+    }
     step("rw timeline sentences . --source assets/talk.wav --words words.json");
     let mut f = rw_core::cut::Film::open(&film, None).unwrap();
     rw_core::cut::list_sentences(&mut f, "assets/talk.wav", Some(Path::new("words.json"))).unwrap();
@@ -161,6 +174,61 @@ fn main() {
     t.tracks[0].items.clear();
     rw_studio::timeline::save(&film, &t, &opened.revision).unwrap();
     all &= check("a save in the Studio is not noted as outside", harness::note_outside_edit(&dir, &film).is_none() && harness::state(&dir).unwrap().notes.len() == 1, ());
+
+    // r1: a chatty message leaves a short history: a line a step, no key, no file's text.
+    std::fs::create_dir_all(film.join("work")).unwrap();
+    std::fs::write(film.join("work/chatty"), "").unwrap();
+    let req = harness::Request { request_id: "m2".into(), chat: String::new(), provider: "codex".into(), text: "Write the helper scripts.".into(), mode: "auto".into(), model: None, effort: None, behavior: None, attachments: vec![] };
+    let turn = harness::send(&dir, &film, &me, &kit, req, |_| {});
+    std::fs::remove_file(film.join("work/chatty")).unwrap();
+    let kept = std::fs::read_to_string(dir.join("turns.json")).unwrap_or_default();
+    let steps = turn.as_ref().map(|t| t.steps.len()).unwrap_or(0);
+    all &= check(
+        "a chatty message's 1500 long steps are kept as short lines, without its key or its files' text",
+        turn.as_ref().is_ok_and(|t| t.status == "done") && steps > 0 && steps <= 301 && kept.len() < 300_000 && !kept.contains("sk-live") && !kept.contains("print("),
+        (steps, kept.len(), kept.contains("sk-live"), kept.contains("print(")),
+    );
+    let _ = harness::note_outside_edit(&dir, &film);
+
+    // r1: a message sent to the chat from the phone, read from the AI's own transcript (here in a
+    // scratch home folder), keeps its steps; and what its session then does to the edit, with no
+    // message running in Reelwright, is not called a change outside the chat.
+    let home = base.join("home");
+    let day = home.join(".codex").join("sessions").join("2026").join("12").join("15");
+    std::fs::create_dir_all(&day).unwrap();
+    // This process has one thread here, and only this test reads the variable after this.
+    unsafe { std::env::set_var("USERPROFILE", &home) };
+    let lines = [
+        r#"{"timestamp":"2026-12-15T10:00:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Keep only the middle sentence"}]}}"#,
+        r#"{"timestamp":"2026-12-15T10:00:01.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"rw timeline cut . --source assets/talk.wav --keep s2 --replace\"]}"}}"#,
+        r#"{"timestamp":"2026-12-15T10:00:05.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Kept sentence 2."}]}}"#,
+    ];
+    std::fs::write(day.join("rollout-2026-12-15T10-00-00-scripted-1.jsonl"), lines.join("\n")).unwrap();
+    let added = rw_studio::phone::sync(&dir, &film);
+    let st = harness::state(&dir).unwrap();
+    let phone: Vec<Vec<&str>> = st.turns.iter().filter(|t| t.request_id.starts_with("phone-")).map(|t| t.steps.iter().map(|s| s.action.as_str()).collect()).collect();
+    all &= check("a message sent from the phone joins the chat with its steps", added == 1 && phone == [["rw timeline cut . --source assets/talk.wav --keep s2 --replace"]], (added, &phone));
+    // The transcript as it stood when the last message sent in Reelwright ended is that message's
+    // own: another program's change to the edit then is still "outside the chat".
+    let path = film.join("edit/timeline.json");
+    let mut edit: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    edit["markers"] = json!([{"at": 1.0, "name": "Here"}]);
+    std::fs::write(&path, serde_json::to_string_pretty(&edit).unwrap()).unwrap();
+    let noted = harness::note_outside_edit(&dir, &film);
+    all &= check("another program's change just after a message is still outside the chat", noted.as_deref().is_some_and(|n| n.starts_with("Timeline changed outside the chat")), &noted);
+    // Later the phone's message has the session working again: its transcript grows.
+    std::thread::sleep(std::time::Duration::from_millis(2600));
+    let transcript = day.join("rollout-2026-12-15T10-00-00-scripted-1.jsonl");
+    std::fs::write(&transcript, format!("{}\n", lines.join("\n"))).unwrap();
+    let mut f = rw_core::cut::Film::open(&film, None).unwrap();
+    let keep = ["s2".to_owned()];
+    rw_core::cut::cut(&mut f, &rw_core::cut::CutPlan { source: "assets/talk.wav", keep: &keep, words: Some(Path::new("words.json")), video_track: "V1", audio_track: "A1", crossfade_frames: 3, replace: true, dry_run: false }).unwrap();
+    let noted = harness::note_outside_edit(&dir, &film);
+    all &= check(
+        "the edit change its session makes is noted as the chat working outside Reelwright, not as outside the chat",
+        noted.as_deref().is_some_and(|n| n.starts_with("Timeline changed while this film's chat was working on a message sent outside Reelwright")),
+        &noted,
+    );
 
     let _ = std::fs::remove_dir_all(&base);
     if !all {

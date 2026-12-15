@@ -120,7 +120,65 @@ fn texts(content: &Value, kinds: &[&str]) -> String {
     }
 }
 
-/// Messages sent from outside Reelwright, each with the AI's last answer to it.
+/// A Claude tool call as a history step: the command it ran, the file it read or wrote, the
+/// pattern it searched for; the tool's name when there is nothing more to say (as the app's own
+/// messages record them, rw-agents harness/claude.rs).
+fn claude_step(part: &Value) -> (String, String) {
+    let tool = part["name"].as_str().unwrap_or("Tool");
+    let input = &part["input"];
+    let what = match tool {
+        "Read" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => input["file_path"].as_str().or(input["notebook_path"].as_str()),
+        "Glob" | "Grep" => input["pattern"].as_str(),
+        _ => input["command"].as_str(),
+    };
+    (tool.to_owned(), what.filter(|s| !s.trim().is_empty()).unwrap_or(tool).to_owned())
+}
+
+/// A Codex tool call as a history step: a shell call's command (the script of `bash -lc`), or
+/// the tool's name.
+fn codex_step(p: &Value) -> Option<(String, String)> {
+    let command = |c: &Value| match c {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(a) => {
+            let parts: Vec<&str> = a.iter().filter_map(Value::as_str).collect();
+            // ["bash", "-lc", "<script>"]: the script is what ran.
+            match parts.as_slice() {
+                [_, flag, script] if flag.starts_with('-') => Some((*script).to_owned()),
+                [] => None,
+                _ => Some(parts.join(" ")),
+            }
+        }
+        _ => None,
+    };
+    match p["type"].as_str()? {
+        "function_call" => {
+            let name = p["name"].as_str().unwrap_or("Tool");
+            let args: Value = p["arguments"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or(Value::Null);
+            Some((name.to_owned(), command(&args["command"]).or_else(|| command(&args["cmd"])).unwrap_or_else(|| name.to_owned())))
+        }
+        "local_shell_call" => Some(("commandExecution".to_owned(), command(&p["action"]["command"]).unwrap_or_else(|| "shell".to_owned()))),
+        "custom_tool_call" => {
+            let name = p["name"].as_str().unwrap_or("Tool");
+            Some((name.to_owned(), name.to_owned()))
+        }
+        _ => None,
+    }
+}
+
+/// Whether one of the film's chats is working outside Reelwright right now: its AI session's
+/// own transcript was written within `within`, and after `since` when that is given (the end of
+/// the last message sent in Reelwright, whose own last lines are not outside work). With no
+/// message running in Reelwright, that is a message sent to the chat from the phone or the web.
+pub fn working_outside(dir: &Path, film: &Path, within: Duration, since: Option<SystemTime>) -> bool {
+    harness::chat_sessions(dir).into_iter().any(|(_, provider, session)| {
+        let path = if provider == "codex" { codex_transcript(&session) } else { claude_transcript(&folder(film), &session) };
+        let written = path.and_then(|p| fs::metadata(p).ok()).and_then(|m| m.modified().ok());
+        written.is_some_and(|t| t.elapsed().is_ok_and(|age| age <= within) && since.is_none_or(|s| t > s))
+    })
+}
+
+/// Messages sent from outside Reelwright, each with the AI's last answer to it and the steps
+/// it took for it.
 fn outside(provider: &str, path: &Path) -> Vec<Outside> {
     let Ok(f) = File::open(path) else { return Vec::new() };
     let mut out: Vec<Outside> = Vec::new();
@@ -130,6 +188,13 @@ fn outside(provider: &str, path: &Path) -> Vec<Outside> {
         let at = v["timestamp"].as_str().and_then(iso_ms).unwrap_or(0);
         let (role, text, key) = if provider == "codex" {
             let p = &v["payload"];
+            if v["type"] == "response_item"
+                && open
+                && let Some(step) = codex_step(p)
+                && let Some(last) = out.last_mut()
+            {
+                last.steps.push(step);
+            }
             if v["type"] != "response_item" || p["type"] != "message" {
                 continue;
             }
@@ -141,6 +206,12 @@ fn outside(provider: &str, path: &Path) -> Vec<Outside> {
         } else {
             if v["isMeta"] == true || v["isSidechain"] == true || v["isCompactSummary"] == true {
                 continue;
+            }
+            if v["type"] == "assistant"
+                && open
+                && let Some(last) = out.last_mut()
+            {
+                last.steps.extend(v["message"]["content"].as_array().into_iter().flatten().filter(|p| p["type"] == "tool_use").map(claude_step));
             }
             match v["type"].as_str() {
                 // A tool result is a "user" line too; it has no text part, so it is skipped below.
@@ -155,7 +226,7 @@ fn outside(provider: &str, path: &Path) -> Vec<Outside> {
         if role == "user" {
             open = !ours(&text);
             if open {
-                out.push(Outside { key, text, reply: String::new(), at_ms: at });
+                out.push(Outside { key, text, reply: String::new(), at_ms: at, steps: Vec::new() });
             }
         } else if open && let Some(last) = out.last_mut() {
             // The AI's latest words to the message are its answer (earlier ones were progress notes).
@@ -253,6 +324,7 @@ mod tests {
         assert_eq!(got[0].key, "claude-b");
         assert_eq!(got[0].text, "Make the music quieter");
         assert_eq!(got[0].reply, "Done: music at -18 dB.");
+        assert!(got[0].steps.is_empty());
         let q = dir.path().join("x.jsonl");
         let lines = [
             r#"{"timestamp":"2026-11-27T10:00:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"You are directing this film in its project folder. Go."}]}}"#,
@@ -263,6 +335,41 @@ mod tests {
         let got = outside("codex", &q);
         assert_eq!(got.len(), 1);
         assert_eq!((got[0].text.as_str(), got[0].reply.as_str()), ("Is the render done?", "Yes, out/cut.mp4."));
+    }
+
+    /// r1: a message sent to the film's chat from the phone keeps its steps too (the commands it
+    /// ran, the files it wrote), read from the AI's own transcript; Reelwright's own messages
+    /// and their steps are not taken twice.
+    #[test]
+    fn an_outside_message_keeps_its_steps() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("c.jsonl");
+        let lines = [
+            r#"{"type":"user","uuid":"a","timestamp":"2026-11-27T10:00:00.000Z","message":{"content":"Film tools and example argument lists: {}"}}"#,
+            r#"{"type":"assistant","timestamp":"2026-11-27T10:00:05.000Z","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"rw assets index ."}}]}}"#,
+            r#"{"type":"user","uuid":"b","timestamp":"2026-11-27T11:00:00.000Z","message":{"content":"Drop the second passage"}}"#,
+            r#"{"type":"assistant","timestamp":"2026-11-27T11:00:02.000Z","message":{"content":[{"type":"text","text":"Cutting."},{"type":"tool_use","name":"Bash","input":{"command":"rw timeline cut . --source assets/talk.wav --keep s1 --keep s3 --replace"}}]}}"#,
+            r#"{"type":"user","uuid":"t","timestamp":"2026-11-27T11:00:03.000Z","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-11-27T11:00:04.000Z","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"edit/timeline.json","old_string":"a","new_string":"b"}}]}}"#,
+            r#"{"type":"assistant","timestamp":"2026-11-27T11:00:09.000Z","message":{"content":[{"type":"text","text":"Done."}]}}"#,
+        ];
+        fs::write(&p, lines.join("\n")).unwrap();
+        let got = outside("claude", &p);
+        assert_eq!(got.len(), 1);
+        let steps: Vec<(&str, &str)> = got[0].steps.iter().map(|(t, a)| (t.as_str(), a.as_str())).collect();
+        assert_eq!(steps, [("Bash", "rw timeline cut . --source assets/talk.wav --keep s1 --keep s3 --replace"), ("Edit", "edit/timeline.json")]);
+        let q = dir.path().join("x.jsonl");
+        let lines = [
+            r#"{"timestamp":"2026-11-27T12:00:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Check the joins"}]}}"#,
+            r#"{"timestamp":"2026-11-27T12:00:01.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"rw timeline joins .\"]}"}}"#,
+            r#"{"timestamp":"2026-11-27T12:00:02.000Z","type":"response_item","payload":{"type":"function_call_output","output":"{}"}}"#,
+            r#"{"timestamp":"2026-11-27T12:00:03.000Z","type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","input":"*** Begin Patch"}}"#,
+            r#"{"timestamp":"2026-11-27T12:00:04.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"All clean."}]}}"#,
+        ];
+        fs::write(&q, lines.join("\n")).unwrap();
+        let got = outside("codex", &q);
+        let steps: Vec<(&str, &str)> = got[0].steps.iter().map(|(t, a)| (t.as_str(), a.as_str())).collect();
+        assert_eq!(steps, [("shell", "rw timeline joins ."), ("apply_patch", "apply_patch")]);
     }
 }
 

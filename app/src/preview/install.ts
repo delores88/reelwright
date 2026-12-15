@@ -1277,7 +1277,7 @@ export function installPreview() {
           if (q.get("history") === "1" && name === "Front Desk Tour") {
             const turns = [{
               request_id: "hist-1", chat: "", provider: "codex", text: "Cut the interview: keep sentences 1 and 3.",
-              reply: "Cut 2 passages of assets/talk.wav into V1/A1: 0:03 long from 0:00; 1 join checked, all clean.",
+              reply: "Cut 2 passages of assets/talk.wav into V1/A1: 0:03 long from 0:00; 1 join and each clip's start and end checked, all clean. 2 warnings (read `warnings`).",
               status: "done", detail: "", started_ms: now - 2 * h, version: null, artifacts: [],
               steps: [
                 { tool: "commandExecution", action: "rw timeline sentences . --source assets/talk.wav" },
