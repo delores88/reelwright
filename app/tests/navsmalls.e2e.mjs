@@ -186,6 +186,58 @@ await check("two films with no scenes, each with its own clip: each comes back o
   return `A back at ${backA.clock} on "${backA.shows}"; B back at ${backB.clock} on "${backB.shows}"`;
 });
 
+/** Drop one more video on the open film's Assets panel, and wait until the film lists it as a clip. */
+async function dropClip(p, file) {
+  await p.evaluate((file) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(4096)], file, { type: "video/mp4" }));
+    const bin = document.querySelector("[data-asset-bin]");
+    for (const type of ["dragenter", "dragover", "drop"]) bin.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
+  }, file);
+  // Dropped files are listed under the Scenes panel's "Work files": open that list, then look for the file.
+  await p.waitForFunction(() => /Work files \(2\)|Hide work files/.test(document.querySelector(".sclips .sclip.work")?.textContent ?? ""), null, { timeout: 8000 });
+  if (await p.evaluate(() => /Work files \(/.test(document.querySelector(".sclips .sclip.work")?.textContent ?? ""))) await p.locator(".sclips .sclip.work").click();
+  await p.waitForFunction((file) => [...document.querySelectorAll(".sclips .sclip:not(.work)")].some((b) => (b.textContent ?? "").includes(file)), file, { timeout: 8000 });
+}
+
+await check("a film with two clips, left on the older one for a film with its own clip: it comes back on that clip at its time, not on the newest from the start, when a clip's file takes as long to read as in the app", async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1&edit=none", docks: DOCKS_A });
+  await clipFilm(p, "Clip film A", "take-a.mp4");
+  // A newer clip in the same film: the film's newest is no longer the one in the player.
+  await dropClip(p, "take-a2.mp4");
+  await p.waitForTimeout(500);
+  await p.locator(".sclips .sclip:not(.work)", { hasText: "take-a.mp4" }).first().click();
+  await p.waitForFunction(() => (document.querySelector(".srcov")?.textContent ?? "").includes("take-a.mp4"), null, { timeout: 8000 });
+  await p.waitForTimeout(900);
+  if (await p.evaluate(() => !document.querySelector(".stage video")?.paused)) await p.keyboard.press("k");
+  await scrubTo(p, 0.6);
+  const leftA = await player(p);
+  const listed = await p.evaluate(() => [...document.querySelectorAll(".sclips .sclip:not(.work) .sc-t > .ell:not(.sc-m)")].map((s) => s.textContent));
+  assert(/take-a\.mp4/.test(leftA.shows ?? "") && leftA.video > 5 && leftA.video < 9, `film A's player was not moved into its older clip: ${JSON.stringify(leftA)}`);
+  assert(listed[0] === "take-a2.mp4" && listed.includes("take-a.mp4"), `film A's clips, newest first: ${JSON.stringify(listed)}`);
+  await clipFilm(p, "Clip film B", "take-b.mp4");
+  await scrubTo(p, 0.25);
+  const leftB = await player(p);
+  assert(/take-b\.mp4/.test(leftB.shows ?? "") && leftB.video > 2 && leftB.video < 4, `film B's player was not moved into its clip: ${JSON.stringify(leftB)}`);
+  // From here a clip's file takes 1.5 s to read before it can play, longer than a film takes to open.
+  await p.evaluate(() => window.__rwPreview.assetLock({ holdMediaMs: 1500 }));
+  await toFilm(p, "Clip film A");
+  await p.waitForTimeout(1800);
+  const backA = await player(p);
+  await p.screenshot({ path: join(SHOTS, `place-slow-a-${THEME}.png`) });
+  await toFilm(p, "Clip film B");
+  await p.waitForTimeout(1800);
+  const backB = await player(p);
+  await c.close();
+  for (const [name, left, back] of [["A", leftA, backA], ["B", leftB, backB]]) {
+    assert(back.shows === left.shows, `film ${name} was left showing "${left.shows}" and came back showing "${back.shows}"`);
+    assert(back.clock === left.clock, `film ${name}'s clock was left at ${left.clock} and came back at ${back.clock}`);
+    assert(back.video !== null && Math.abs(back.video - left.video) <= 0.1, `film ${name}'s picture was left at ${left.video} s and came back at ${back.video} s`);
+  }
+  assert(e.length === 0, e.join(" | "));
+  return `A (clips ${listed.join(", ")}) back at ${backA.clock} on "${backA.shows}"; B back at ${backB.clock} on "${backB.shows}"`;
+});
+
 /* ------------------------------------------------------------ tooltips */
 
 await check("Undo: resting on it shows its tooltip, and again after it is clicked, once the pointer moves on it and rests", async () => {
@@ -324,6 +376,52 @@ await check("every button in the edit view's toolbars, panel headers and panels 
   assert(seen > 150, `only ${seen} buttons were looked at`);
   assert(!bad.length, `${bad.length} with no tooltip: ${[...new Set(bad)].join("; ")}`);
   return `${seen} buttons and pickers with ${[...new Set(PANELS.flat())].join(", ")} open, each with a tooltip`;
+});
+
+await check("every button in the Library has a tooltip: its toolbar, the films as posters and as a list, the Projects and Details panels with one film and with two picked", async () => {
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1", docks: ["director", "edit", "projects", "details"], width: 1707, height: 1066 });
+  await p.keyboard.press("Control+l");
+  await p.waitForSelector(".pc.new", { timeout: 8000 });
+  await p.waitForTimeout(800);
+  const panes = await p.evaluate(() => [...document.querySelectorAll("[data-pane]")].map((d) => d.getAttribute("data-pane")));
+  assert(panes.includes("projects") && panes.includes("details"), `the Projects and Details panels are not both on screen: ${panes.join(", ")}`);
+  // The chat's own answer buttons (.arow: "Show them", "Undo") are the chat's words, not the app's controls.
+  const libNoTip = async () => (await noTip(p)).filter((t) => !/^(Show them|Open the script|Undo) /.test(t));
+  const bad = [];
+  let seen = 0;
+  const look = async (what) => {
+    await p.waitForTimeout(400);
+    seen += await p.evaluate(() => [...document.querySelectorAll("button, select, [role=button]")].filter((b) => b.checkVisibility()).length);
+    bad.push(...(await libNoTip()).map((t) => `${t} [${what}]`));
+  };
+  const chips = await p.evaluate(() => [...document.querySelectorAll(".chipf")].map((b) => `${b.textContent.trim().split(/\s+/)[0]}: ${b.getAttribute("data-tip") ?? ""}`));
+  const tile = await p.evaluate(() => document.querySelector(".pc.new")?.getAttribute("data-tip") ?? "");
+  await look("posters");
+  await p.screenshot({ path: join(SHOTS, `tips-library-${THEME}.png`) });
+  // One film picked: the Details panel's buttons.
+  const cards = p.locator(".pc:not(.new)");
+  assert((await cards.count()) >= 2, "the preview's Library has fewer than two films");
+  await cards.nth(0).click();
+  await p.waitForSelector('[data-pane="details"] .foot button', { timeout: 3000 });
+  const one = await p.evaluate(() => [...document.querySelectorAll('[data-pane="details"] .foot button')].map((b) => `${b.textContent.trim() || b.getAttribute("aria-label")}: ${b.getAttribute("data-tip") ?? ""}`));
+  await look("one film picked");
+  await cards.nth(1).click({ modifiers: ["Control"] });
+  await p.waitForFunction(() => /Open 2/.test(document.querySelector('[data-pane="details"] .foot')?.textContent ?? ""), null, { timeout: 3000 });
+  const two = await p.evaluate(() => [...document.querySelectorAll('[data-pane="details"] .foot button')].map((b) => `${b.textContent.trim()}: ${b.getAttribute("data-tip") ?? ""}`));
+  await look("two films picked");
+  await p.screenshot({ path: join(SHOTS, `tips-library-two-${THEME}.png`) });
+  // As a list: the column headings sort.
+  await p.locator('button[role="radio"][data-tip="List"]').click();
+  await p.waitForSelector(".lrs", { timeout: 3000 });
+  await look("list");
+  await c.close();
+  assert(seen > 100, `only ${seen} buttons were looked at`);
+  assert(!bad.length, `${new Set(bad).size} with no tooltip: ${[...new Set(bad)].join("; ")}`);
+  for (const name of ["Status", "Project", "Date", "Sort"]) assert(chips.some((t) => t.startsWith(`${name}: `) && t.length > name.length + 12), `the toolbar's ${name} has no tooltip in words: ${JSON.stringify(chips)}`);
+  for (const [name, list] of [["Open", one], ["Open folder", one], ["Open 2", two], ["Move to project", two]]) assert(list.some((t) => t.startsWith(`${name}: `) && t.length > name.length + 12), `the Details panel's ${name} has no tooltip in words: ${JSON.stringify(list)}`);
+  assert(/new film/i.test(tile) && /drop/i.test(tile), `the New film tile's tooltip: ${JSON.stringify(tile)}`);
+  assert(e.length === 0, e.join(" | "));
+  return `${seen} buttons and pickers over four looks, each with a tooltip; ${chips.join(" | ")}`;
 });
 
 await browser.close();

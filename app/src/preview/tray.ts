@@ -34,10 +34,12 @@ const busyLeft = { n: 0 };
  * with `stopLanded`, a stopped add's copy had reached the film first (the file is in the folder, not yet read).
  */
 type PreviewStep = { doing: string; limit_ms: number | null };
-const lock = { holdReadMs: 0, holdAddMs: 0, refuseAdds: 0, held: new Set<string>(), refused: 0, steps: [] as PreviewStep[], stopReads: 0, stopAdds: 0, stopLanded: false };
-export function assetLock(o: { holdReadMs?: number; holdAddMs?: number; refuseAdds?: number; steps?: PreviewStep[]; stopReads?: number; stopAdds?: number; stopLanded?: boolean }) {
+const lock = { holdMediaMs: 0, holdReadMs: 0, holdAddMs: 0, refuseAdds: 0, held: new Set<string>(), refused: 0, steps: [] as PreviewStep[], stopReads: 0, stopAdds: 0, stopLanded: false };
+export function assetLock(o: { holdMediaMs?: number; holdReadMs?: number; holdAddMs?: number; refuseAdds?: number; steps?: PreviewStep[]; stopReads?: number; stopAdds?: number; stopLanded?: boolean }) {
   if (o.stopLanded != null) lock.stopLanded = o.stopLanded;
   if (o.holdReadMs != null) lock.holdReadMs = o.holdReadMs;
+  // The app reads a clip's file before it plays (harness_media): a check can make that take as long as it does there.
+  if (o.holdMediaMs != null) lock.holdMediaMs = o.holdMediaMs;
   if (o.holdAddMs != null) lock.holdAddMs = o.holdAddMs;
   if (o.refuseAdds != null) lock.refuseAdds = o.refuseAdds;
   if (o.steps != null) lock.steps = o.steps;
@@ -298,7 +300,8 @@ export function answer(cmd: string, args: Record<string, unknown>): unknown {
     const at = addedAt[String(args.path ?? "")]?.get(file);
     if (at && kindOf(file) === "video") {
       const own = new URLSearchParams(location.search).get("madeurls") === "1";
-      return { path: own ? `/preview-clip.mp4?made=${encodeURIComponent(file)}` : "/preview-clip.mp4", modified_ms: at };
+      const media = { path: own ? `/preview-clip.mp4?made=${encodeURIComponent(file)}` : "/preview-clip.mp4", modified_ms: at };
+      return lock.holdMediaMs > 0 ? new Promise((done) => setTimeout(() => done(media), lock.holdMediaMs)) : media;
     }
     return undefined;
   }

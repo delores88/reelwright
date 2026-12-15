@@ -121,10 +121,22 @@ function ProjectsDock() {
   const is = (s: Scope) => lib.scope.kind === s.kind && (s.kind !== "project" || (lib.scope.kind === "project" && lib.scope.id === s.id));
   // Films dragged onto a project move there.
   const dropTo = (s: Scope) => (s.kind === "project" ? s.id : undefined);
+  /** What a click on a row shows, in words. */
+  const rowTip = (s: Scope, name: string) =>
+    s.kind === "all"
+      ? "Show every film"
+      : s.kind === "recent"
+        ? "Show the films from the last two weeks"
+        : s.kind === "needs"
+          ? "Show the films that wait on you: a review or a question"
+          : s.kind === "archived"
+            ? "Show the films you archived"
+            : `Show the films in ${name}. Drag films here to move them into it.`;
   const Row = (p: { s: Scope; icon?: string; swatch?: string; name: string; n: number; badge?: boolean }) => (
     <button
       type="button"
       class="pj"
+      title={rowTip(p.s, p.name)}
       classList={{ on: is(p.s) }}
       onClick={() => setLib("scope", p.s)}
       onContextMenu={(e) => {
@@ -230,13 +242,14 @@ function Head() {
         <I n="search" s="s" />
         <input placeholder="Search films" value={lib.search} onInput={(e) => search(e.currentTarget.value)} aria-label="Search films" />
       </label>
-      <button type="button" class="chipf" onClick={(e) => menuAt(e.currentTarget, () => [{ label: "Every status", checked: true, run: () => {} }, { label: "Filtering by status arrives with rw-core's film states", disabled: true }])}>
+      <button type="button" class="chipf" title="Show films by their status. Not built yet: every film shows for now." onClick={(e) => menuAt(e.currentTarget, () => [{ label: "Every status", checked: true, run: () => {} }, { label: "Filtering by status arrives with rw-core's film states", disabled: true }])}>
         Status
         <I n="cd" s="xs" />
       </button>
       <button
         type="button"
         class="chipf"
+        title="Show every film, or only the films in one project"
         onClick={(e) =>
           menuAt(e.currentTarget, () => [
             { label: "Every project", checked: lib.scope.kind === "all", run: () => setLib("scope", { kind: "all" }) },
@@ -247,7 +260,7 @@ function Head() {
         Project
         <I n="cd" s="xs" />
       </button>
-      <button type="button" class="chipf" onClick={(e) => menuAt(e.currentTarget, () => [{ label: "Any time", checked: lib.scope.kind !== "recent", run: () => setLib("scope", { kind: "all" }) }, { label: "Last two weeks", checked: lib.scope.kind === "recent", run: () => setLib("scope", { kind: "recent" }) }])}>
+      <button type="button" class="chipf" title="Show films from any time, or only those from the last two weeks" onClick={(e) => menuAt(e.currentTarget, () => [{ label: "Any time", checked: lib.scope.kind !== "recent", run: () => setLib("scope", { kind: "all" }) }, { label: "Last two weeks", checked: lib.scope.kind === "recent", run: () => setLib("scope", { kind: "recent" }) }])}>
         Date
         <I n="cd" s="xs" />
       </button>
@@ -258,7 +271,7 @@ function Head() {
           Review all films
         </button>
       </Show>
-      <button type="button" class="chipf" onClick={(e) => sortMenu(e.currentTarget)}>
+      <button type="button" class="chipf" title="Choose the order the films are shown in" onClick={(e) => sortMenu(e.currentTarget)}>
         Sort <b>{sortName[lib.sort]}</b>
         <I n="cd" s="xs" />
       </button>
@@ -334,7 +347,7 @@ function Grid() {
           );
         }}
       </For>
-      <button type="button" class="pc new" onClick={() => void newFilm()}>
+      <button type="button" class="pc new" title="Start a new film (Ctrl+N). You can also drop a folder or files here." onClick={() => void newFilm()}>
         <I n="plus" />
         <span>New film</span>
         <small>or drop a folder or files here</small>
@@ -345,7 +358,7 @@ function Grid() {
 
 function List() {
   const col = (k: SortKey, label: string) => (
-    <button type="button" classList={{ s: lib.sort === k }} onClick={() => setLib({ sort: k, desc: lib.sort === k ? !lib.desc : k === "edited" || k === "length" })}>
+    <button type="button" classList={{ s: lib.sort === k }} title={`Put the films in order by ${label.toLowerCase()}. Click again to turn the order around.`} onClick={() => setLib({ sort: k, desc: lib.sort === k ? !lib.desc : k === "edited" || k === "length" })}>
       {label}
       <Show when={lib.sort === k}>
         <I n={lib.desc ? "down" : "up"} s="xs" />
@@ -423,11 +436,11 @@ function Empty() {
       </span>
       <Show when={!lib.search}>
         <div class="row" style={{ gap: "8px", "margin-top": "6px" }}>
-          <button type="button" class="pbn" onClick={() => void newFilm()}>
+          <button type="button" class="pbn" title="Start a new film (Ctrl+N)" onClick={() => void newFilm()}>
             <I n="plus" s="s" />
             New film
           </button>
-          <button type="button" class="tbn ol" onClick={() => void addExistingFolder()}>
+          <button type="button" class="tbn ol" title="Pick a film folder kept elsewhere; it is copied into the Library" onClick={() => void addExistingFolder()}>
             <I n="folder" s="s" />
             Add existing folder
           </button>
@@ -619,11 +632,11 @@ function Details() {
                   {f().path.split("\\").slice(-3).join("\\")}
                 </div>
                 <div class="foot">
-                  <button type="button" class="pbn" onClick={() => void openFromLibrary()}>
+                  <button type="button" class="pbn" title="Open this film to work on it" onClick={() => void openFromLibrary()}>
                     <I n="studio" s="s" />
                     Open
                   </button>
-                  <button type="button" class="tbn ol" onClick={() => void revealFilm(f().path)}>
+                  <button type="button" class="tbn ol" title="Show this film's folder in Explorer (Ctrl+Shift+E)" onClick={() => void revealFilm(f().path)}>
                     <I n="folder" s="s" />
                     Open folder
                   </button>
@@ -664,7 +677,7 @@ function Details() {
                   <I n="play" s="s" />
                   Review {sel().length} films
                 </button>
-                <button type="button" class="tbn ol" onClick={(e) => menuAt(e.currentTarget, () => filmMenu().find((m) => m.label === "Move to project")!.sub!(), { up: true, width: 218 })}>
+                <button type="button" class="tbn ol" title="Move the picked films into a project" onClick={(e) => menuAt(e.currentTarget, () => filmMenu().find((m) => m.label === "Move to project")!.sub!(), { up: true, width: 218 })}>
                   <I n="folder" s="s" />
                   Move to project
                 </button>
@@ -713,10 +726,10 @@ function RestoreConflicts() {
                   </span>
                 </Show>
               </div>
-              <button type="button" class="tbn" onClick={() => revealFilm(c.restored)}>
+              <button type="button" class="tbn" title="Show where the film is kept, in Explorer" onClick={() => revealFilm(c.restored)}>
                 Show it
               </button>
-              <button type="button" class="tbn" onClick={() => void scan()}>
+              <button type="button" class="tbn" title="Read the Library's folder again" onClick={() => void scan()}>
                 Refresh
               </button>
             </div>
@@ -761,7 +774,7 @@ export default function LibraryView() {
               <div class="libempty">
                 <b>The Library could not be read</b>
                 <span>{lib.error}</span>
-                <button type="button" class="tbn" onClick={() => void scan()}>
+                <button type="button" class="tbn" title="Read the Library's folder again" onClick={() => void scan()}>
                   Try again
                 </button>
               </div>
