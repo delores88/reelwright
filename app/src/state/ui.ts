@@ -72,6 +72,13 @@ interface UiState {
   locked: boolean;
   /** The Director dock's width in each workspace. */
   directorWidth: Record<View, number>;
+  /**
+   * The window's width when the Director was last dragged in each workspace (0.9.2). None, with the
+   * default width saved: the Director was never dragged and follows the window (directorFor). A dragged
+   * width is shown as it is on that window and on wider ones; on a narrower one it keeps its share of
+   * the window, and the saved width stays for when the window is wide again.
+   */
+  directorAt: Partial<Record<View, number>>;
   directorSide: "right" | "left";
   /** Before 0.9.0, the row's height, saved whether dragged or not; now ui.panes.studio.row (this stays at its default). */
   rowHeight: number;
@@ -125,6 +132,7 @@ const DEFAULTS: UiState = {
   rowOrder: [...ROW_DOCKS],
   locked: false,
   directorWidth: { studio: 440, library: 366, machines: 440, socials: 440 },
+  directorAt: {},
   directorSide: "right",
   rowHeight: 246,
   editHeight: 380,
@@ -147,6 +155,7 @@ function load(): UiState {
       const merged = { ...DEFAULTS, ...saved };
       merged.reviews = { ...DEFAULTS.reviews, ...(typeof saved.reviews === "object" ? saved.reviews : {}) };
       if (typeof merged.directorWidth !== "object") merged.directorWidth = { ...DEFAULTS.directorWidth };
+      if (!saved.directorAt || typeof saved.directorAt !== "object") merged.directorAt = {};
       if (!saved.panes || typeof saved.panes !== "object") merged.panes = {};
       // Before 0.9.0 the Edit band's and the row's heights were saved whether dragged or not. One that isn't
       // the old default was dragged, and is kept; the rest follow the window from now on.
@@ -198,6 +207,43 @@ createRoot(() => {
 
 /** The Director's default widths, which a double-click on its bar puts back (Studio.tsx). */
 export const SIZE_DEFAULTS = { directorWidth: DEFAULTS.directorWidth };
+
+/** The window's width, followed as it changes: the Director's width depends on it (directorFor). */
+const [winWidth, setWinWidth] = createSignal(typeof window === "undefined" ? 1920 : window.innerWidth);
+if (typeof window !== "undefined") window.addEventListener("resize", () => setWinWidth(window.innerWidth));
+export { winWidth };
+/** The Director's least and greatest widths. */
+export const DIRECTOR = { min: 320, max: 760 };
+/** The Director's share of the window's width until it is dragged, and the most a width saved before 0.9.2 takes of a window. */
+const DIRECTOR_SHARE = 0.26;
+const DIRECTOR_LEGACY_SHARE = 0.4;
+/**
+ * The Director's width in a window `win` px wide (0.9.2; a newcomer on 1280x800: the chat took half the
+ * window and the player was a thumbnail). Never dragged (`saved` is the workspace's default, `def`, and
+ * there is no `at`): about a quarter of the window, from 320 px up to the default, so the player and the
+ * timeline get the room on a small window. Dragged on a window `at` px wide: the saved width on that
+ * window and on wider ones; on a narrower one the same share of the window, never under what it would
+ * have by default. A width saved before 0.9.2 has no window of its own: it is kept wherever it is at
+ * most 40% of the window. The saved width itself is never changed here.
+ */
+export function directorFor(win: number, saved: number, def: number, at?: number) {
+  const auto = Math.round(Math.max(DIRECTOR.min, Math.min(def, win * DIRECTOR_SHARE)));
+  if (at == null && saved === def) return auto;
+  const w = Math.max(DIRECTOR.min, Math.min(DIRECTOR.max, saved));
+  if (at != null && win >= at - 0.5) return w;
+  const share = at != null ? (w * win) / at : win * DIRECTOR_LEGACY_SHARE;
+  return Math.max(Math.min(w, auto), Math.min(w, Math.round(share)));
+}
+/** Keeps the Director's width as dragged on this window; null puts its default back (it follows the window again). */
+export function setDirector(view: View, px: number | null) {
+  setUi(
+    produce((s) => {
+      s.directorWidth[view] = px ?? DEFAULTS.directorWidth[view];
+      if (px == null) delete s.directorAt[view];
+      else s.directorAt[view] = window.innerWidth;
+    }),
+  );
+}
 /** A panel's size set by dragging its bar in this workspace, or undefined for its default. */
 export const paneSize = (view: View, id: string): number | undefined => ui.panes[view]?.[id];
 /** Keeps a panel's size for this workspace; null forgets it, so the panel has its default again. */
@@ -283,6 +329,7 @@ export function resetDocks() {
       s.collapsed = [];
       s.rowOrder = [...ROW_DOCKS];
       s.directorWidth = { ...DEFAULTS.directorWidth };
+      s.directorAt = {};
       s.directorSide = "right";
       s.rowHeight = DEFAULTS.rowHeight;
       s.editHeight = DEFAULTS.editHeight;

@@ -50,7 +50,8 @@ export function DockFrame(props: { id: DockId; sub?: string; width?: number; min
     >
       <div
         class="surf dock"
-        classList={{ over: over(), maxed: maxDock() === props.id && canMax(props.id) }}
+        // A row dock nobody dragged gives way with the others, down to its least width, before the row scrolls sideways (0.9.2: shell.css .dock.fit).
+        classList={{ over: over(), maxed: maxDock() === props.id && canMax(props.id), fit: ROW_DOCKS.includes(props.id) && set() == null && !props.grow }}
         style={{ width: w() ? `${w()}px` : undefined, "min-width": props.minWidth ? `${props.minWidth}px` : undefined, flex: props.grow && set() == null ? "1 1 0" : undefined }}
         data-dock={props.id}
         onDragOver={(e) => {
