@@ -53,6 +53,12 @@ enum Command {
         #[command(subcommand)]
         action: Film,
     },
+    /// Cut an interview into the film's edit (edit/timeline.json) and check it: sentences, cut,
+    /// joins, look, short. Each prints JSON with a one-line `summary`.
+    Timeline {
+        #[command(subcommand)]
+        action: TimelineCmd,
+    },
     Edit {
         command: String,
         #[arg(long)]
@@ -61,6 +67,127 @@ enum Command {
         args: String,
     },
 }
+#[derive(Subcommand)]
+enum TimelineCmd {
+    /// The source's words as numbered sentences with their times (for `cut --keep s3-7`).
+    Sentences {
+        film: PathBuf,
+        #[arg(long)]
+        source: String,
+        /// A transcript to use instead of the asset index's (Whisper's JSON is read as it is).
+        #[arg(long)]
+        words: Option<PathBuf>,
+    },
+    /// Keep passages of a source as clips on a video track and its linked audio track, each end
+    /// snapped to the speaker's pause on the waveform, the sound joined with a room-tone crossfade.
+    Cut {
+        film: PathBuf,
+        #[arg(long)]
+        source: String,
+        /// A passage to keep, in the speaker's order: `12.5-40.2` (seconds), `s3` or `s3-7`
+        /// (sentences), or `text:First words ... last words`. Repeat for each passage.
+        #[arg(long, required = true)]
+        keep: Vec<String>,
+        #[arg(long)]
+        words: Option<PathBuf>,
+        #[arg(long, default_value = "V1")]
+        video_track: String,
+        #[arg(long, default_value = "A1")]
+        audio_track: String,
+        /// Frames of room-tone crossfade at each join (2-4 for speech).
+        #[arg(long, default_value_t = rw_core::cut::CROSSFADE_FRAMES)]
+        crossfade_frames: u32,
+        /// Take everything off the two tracks first (a new cut); otherwise the passages go after what is there.
+        #[arg(long)]
+        replace: bool,
+        /// Report the snapped passages and their joins without writing the edit.
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        ffmpeg: Option<PathBuf>,
+    },
+    /// Check every join in the edit's sound for dead air (over 0.35 s) and words cut in half.
+    Joins {
+        film: PathBuf,
+        #[arg(long)]
+        ffmpeg: Option<PathBuf>,
+    },
+    /// Set a LUT, a log conversion or any look value (SETTINGS.md) on video clips, never baked.
+    Look {
+        film: PathBuf,
+        /// `all`, clip ids (`cut1-v,cut2-v`), or `source:assets/raw/A001.mp4`.
+        #[arg(long, default_value = "all")]
+        items: String,
+        /// A .cube LUT in the film (sets `color.lut`).
+        #[arg(long)]
+        lut: Option<String>,
+        /// `slog3_cine`, `slog3` or `none` (sets `log`).
+        #[arg(long)]
+        log: Option<String>,
+        /// Any other setting as path=value (`exposure=0.2`, `color.temperature=-0.1`).
+        #[arg(long)]
+        set: Vec<String>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// A portrait short of a range of the edit, every clip in one fixed crop window, written to
+    /// edit/shorts/<name>.json (and rendered to out/shorts/<name>.mp4 with --render).
+    Short {
+        film: PathBuf,
+        #[arg(long)]
+        name: String,
+        /// Start on the edit, in seconds.
+        #[arg(long)]
+        from: f64,
+        /// End on the edit, in seconds.
+        #[arg(long)]
+        to: f64,
+        #[arg(long, default_value = "4:5")]
+        aspect: String,
+        #[arg(long, default_value_t = 1080)]
+        width: u32,
+        /// Where the crop window's centre sits across the source: 0 (left edge) to 1 (right edge).
+        #[arg(long, default_value_t = 0.5)]
+        center: f64,
+        #[arg(long)]
+        render: bool,
+        #[arg(long)]
+        ffmpeg: Option<PathBuf>,
+    },
+}
+impl TimelineCmd {
+    fn run(self) -> Result<Value> {
+        use rw_core::cut;
+        child::contain_this_run()?;
+        match self {
+            Self::Sentences { film, source, words } => cut::list_sentences(&cut::Film::open(&film, None)?, &source, words.as_deref()),
+            Self::Cut { film, source, keep, words, video_track, audio_track, crossfade_frames, replace, dry_run, ffmpeg } => {
+                let mut f = cut::Film::open(&film, ffmpeg)?;
+                cut::cut(&mut f, &cut::CutPlan { source: &source, keep: &keep, words: words.as_deref(), video_track: &video_track, audio_track: &audio_track, crossfade_frames, replace, dry_run })
+            }
+            Self::Joins { film, ffmpeg } => cut::joins(&mut cut::Film::open(&film, ffmpeg)?),
+            Self::Look { film, items, lut, log, set, dry_run } => {
+                let mut values = Vec::new();
+                if let Some(l) = lut {
+                    values.push(("color.lut".to_owned(), json!(l)));
+                }
+                if let Some(l) = log {
+                    anyhow::ensure!(matches!(l.as_str(), "slog3_cine" | "slog3" | "none"), "--log is slog3_cine, slog3 or none.");
+                    values.push(("log".to_owned(), if l == "none" { Value::Null } else { json!(l) }));
+                }
+                for s in &set {
+                    values.push(cut::setting(s)?);
+                }
+                cut::look(&cut::Film::open(&film, None)?, &items, &values, dry_run)
+            }
+            Self::Short { film, name, from, to, aspect, width, center, render, ffmpeg } => {
+                let mut f = cut::Film::open(&film, ffmpeg)?;
+                cut::short(&mut f, &cut::ShortPlan { name: &name, from, to, aspect: &aspect, width, center, render })
+            }
+        }
+    }
+}
+
 #[derive(clap::Args)]
 struct AssetProject {
     project: PathBuf,
@@ -340,6 +467,7 @@ fn run(cli: Cli) -> Result<Value> {
         Command::Brands { action } => action.run(rw_core::design::Kind::Brand),
         Command::Film { action: Film::Style { action } } => action.run(),
         Command::Assets { action } => action.run(),
+        Command::Timeline { action } => action.run(),
         Command::Film { action: Film::Scenes { action: Scenes::Validate { project, input } } } => {
             rw_core::scenes::validate(&project, input.as_deref())
         }
