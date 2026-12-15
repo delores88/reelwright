@@ -48,6 +48,14 @@ pub async fn film_settings_set(app: tauri::AppHandle, path: String, changes: ser
     admitted(work::EDIT, move || film02::set_film(&intake::film_dir(&root, &path)?, &changes, &add, &drop)).await
 }
 
+/// The user's review of a film (0.9.2, the Review screen): `approved`, or `changes` with a note.
+/// Kept in the film's film.json, listed as set by hand, and added to its `approval_log`.
+#[tauri::command]
+pub async fn film_approval_set(app: tauri::AppHandle, path: String, approval: String, note: String) -> StudioResult<FilmLook> {
+    let root = library_root(&app)?;
+    admitted(work::EDIT, move || film02::set_approval(&intake::film_dir(&root, &path)?, &approval, &note)).await
+}
+
 /// Draft the chosen parts of a post for each chosen destination (`rw film post-text`).
 /// Nothing is posted: the drafts fill the Publish dock's boxes for the user to edit and review.
 #[tauri::command]

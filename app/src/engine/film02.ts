@@ -31,10 +31,16 @@ export interface FilmLook {
   hand_listed: boolean;
   /** The film's chat sets the look and sound of each clip the user adds (film.json `ai_sets_new_clips`). */
   ai_sets_new_clips: boolean;
+  /** The film's review (0.9.2, film.json `approval`): approved, needs changes, or "" (not reviewed yet). */
+  approval: Approval | "";
+  /** What needs changing (film.json `approval_note`), with "changes"; "" otherwise. */
+  approval_note: string;
 }
+/** A film's review: approved, or needs changes (with a note). */
+export type Approval = "approved" | "changes";
 /** film.json's own values the app shows and keeps (rw_studio::film02::FILM_KEYS). */
-export type FilmKey = "aspect_ratio" | "ai_sets_new_clips" | "captions";
-export const FILM_KEYS: FilmKey[] = ["aspect_ratio", "ai_sets_new_clips", "captions"];
+export type FilmKey = "aspect_ratio" | "ai_sets_new_clips" | "captions" | "approval";
+export const FILM_KEYS: FilmKey[] = ["aspect_ratio", "ai_sets_new_clips", "captions", "approval"];
 
 /** The four film shapes rw-core makes (crates/film-format.rs), named plainly. */
 export const FORMATS: { ratio: AspectRatio; width: number; height: number; name: string }[] = [
@@ -97,6 +103,8 @@ export const film02 = {
   setFormat: (path: string, aspectRatio: AspectRatio) => call<FilmLook>("film_format_set", { path, aspectRatio }),
   setCaptions: (path: string, captions: CaptionsChoice) => call<FilmLook>("film_captions_set", { path, captions }),
   /** Change film.json's own values (`captions`, `ai_sets_new_clips`) and its list of values set by hand. */
-  setFilm: (path: string, changes: { captions?: CaptionsChoice; ai_sets_new_clips?: boolean }, add: FilmKey[], drop: FilmKey[]) => call<FilmLook>("film_settings_set", { path, changes, add, drop }),
+  setFilm: (path: string, changes: { captions?: CaptionsChoice; ai_sets_new_clips?: boolean; approval?: Approval | ""; approval_note?: string }, add: FilmKey[], drop: FilmKey[]) => call<FilmLook>("film_settings_set", { path, changes, add, drop }),
+  /** The user's review (0.9.2): kept in film.json, listed as set by hand, added to its approval_log. */
+  setApproval: (path: string, approval: Approval, note: string) => call<FilmLook>("film_approval_set", { path, approval, note }),
   postText: (path: string, destinations: Partial<Record<Platform, PostField[]>>) => call<PostText>("film_post_text", { path, destinations }),
 };

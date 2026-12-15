@@ -141,6 +141,14 @@ pub struct Film {
     pub linkedin_posts: Vec<String>,
     /// Permalinks from this film's confirmed Instagram publication receipts.
     pub instagram_posts: Vec<String>,
+    /// The film's shape, as film.json says it (`16:9` unless it says otherwise).
+    pub aspect_ratio: String,
+    /// The film's review (0.9.2): `approved`, `changes`, or none (film.json `approval`).
+    pub approval: Option<String>,
+    /// What needs changing, with `changes` (film.json `approval_note`).
+    pub approval_note: Option<String>,
+    /// A Short made from another film: that film's `selection_id` (film.json `short.source_film_id`).
+    pub short_of: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -230,7 +238,12 @@ pub(crate) fn scan_index(root: &Path, created: bool, index: &mut studio_library:
                 "script" => Status::Script,
                 _ => Status::Writing,
             };
+            let (aspect_ratio, approval, approval_note, short_of) = own_values(&f.path);
             films.push(Film {
+                aspect_ratio,
+                approval,
+                approval_note,
+                short_of,
                 id: legacy_id(&canonical_root, &f.path, &f.id),
                 selection_id: f.id,
                 project: f.project_id.as_ref().and_then(|id| ids.get(id)).cloned(),
@@ -588,6 +601,19 @@ fn is_film(dir: &Path) -> bool {
     studio_library::is_film(dir)
 }
 
+/// The film's own values the Library shows (0.9.2), from its film.json: its shape, its review and
+/// note, and the film a Short was made from.
+fn own_values(dir: &Path) -> (String, Option<String>, Option<String>, Option<String>) {
+    let meta = crate::film02::metadata(dir);
+    let (approval, note) = crate::film02::approval_of(&meta);
+    (
+        crate::film02::format_of(&meta).aspect_ratio.to_owned(),
+        (!approval.is_empty()).then_some(approval),
+        (!note.is_empty()).then_some(note),
+        meta.pointer("/short/source_film_id").and_then(Value::as_str).map(str::to_owned),
+    )
+}
+
 fn read_film(dir: &Path, id: String, selection_id: String, project: Option<String>) -> Film {
     let script = read_json(&dir.join("script.json"));
     let timeline = read_json(&dir.join("voice").join("timeline.json"));
@@ -615,7 +641,8 @@ fn read_film(dir: &Path, id: String, selection_id: String, project: Option<Strin
             edited_ms = edited_ms.max(modified_ms(&entry.path()));
         }
     }
-    Film { id, selection_id, name: file_name(dir), project, path: display(dir), status, seconds, scenes, edited_ms, archived: false, needs_you: false, linkedin_posts: Vec::new(), instagram_posts: Vec::new() }
+    let (aspect_ratio, approval, approval_note, short_of) = own_values(dir);
+    Film { id, selection_id, name: file_name(dir), project, path: display(dir), status, seconds, scenes, edited_ms, archived: false, needs_you: false, linkedin_posts: Vec::new(), instagram_posts: Vec::new(), aspect_ratio, approval, approval_note, short_of }
 }
 
 /// The films a Library search finds (name and project name), as the folders

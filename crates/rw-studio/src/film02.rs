@@ -69,6 +69,11 @@ pub struct FilmLook {
     /// The film's chat sets the look and sound of each clip the user adds (`ai_sets_new_clips`; on
     /// unless it is `false`).
     pub ai_sets_new_clips: bool,
+    /// The film's review (0.9.2, `approval`): `approved`, `changes` (needs changes), or empty when
+    /// nobody has reviewed it yet.
+    pub approval: String,
+    /// What needs changing, with `changes` (`approval_note`); empty otherwise.
+    pub approval_note: String,
 }
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Subtitle {
@@ -80,7 +85,7 @@ pub struct Subtitle {
 
 const JSON_LIMIT: u64 = 1024 * 1024;
 
-fn metadata(dir: &Path) -> Value {
+pub(crate) fn metadata(dir: &Path) -> Value {
     let path = dir.join("film.json");
     let Ok(meta) = fs::symlink_metadata(&path) else { return json!({}) };
     if !meta.is_file() || meta.len() > JSON_LIMIT {
@@ -111,7 +116,21 @@ pub fn stored_captions(dir: &Path) -> Captions {
 }
 
 /// The film.json values the app shows and keeps for the user, by their names there (docs/SETTINGS.md, "The film").
-pub const FILM_KEYS: [&str; 3] = ["aspect_ratio", "ai_sets_new_clips", "captions"];
+pub const FILM_KEYS: [&str; 4] = ["aspect_ratio", "ai_sets_new_clips", "captions", "approval"];
+
+/// A film's review (0.9.2): approved, or needs changes.
+pub const APPROVALS: [&str; 2] = ["approved", "changes"];
+/// The longest note kept with a review, in characters.
+const NOTE_LIMIT: usize = 4000;
+/// How many reviews `approval_log` keeps, newest last.
+const LOG_LIMIT: usize = 200;
+
+/// The film's review as film.json has it: (`approval`, `approval_note`); an unknown value reads as none.
+pub fn approval_of(meta: &Value) -> (String, String) {
+    let state = meta.get("approval").and_then(Value::as_str).filter(|s| APPROVALS.contains(s)).unwrap_or_default();
+    let note = if state != "changes" { "" } else { meta.get("approval_note").and_then(Value::as_str).unwrap_or_default() };
+    (state.to_owned(), note.to_owned())
+}
 
 /// The values set by hand: film.json's `set_by_hand`, or (a film from before 0.9.0) the choices
 /// that aren't the default.
@@ -154,6 +173,8 @@ pub fn look(dir: &Path) -> FilmLook {
         set_by_hand: hand_of(&meta),
         hand_listed: meta.get("set_by_hand").is_some_and(Value::is_array),
         ai_sets_new_clips: meta.get("ai_sets_new_clips").and_then(Value::as_bool).unwrap_or(true),
+        approval: approval_of(&meta).0,
+        approval_note: approval_of(&meta).1,
     }
 }
 
@@ -195,6 +216,9 @@ pub fn set_film(dir: &Path, changes: &Map<String, Value>, add: &[String], drop: 
             "captions" => value.as_str().and_then(Captions::parse).map(|c| json!(c.id())).ok_or_else(|| not_offered(format!("{value} is not a captions choice.")))?,
             "ai_sets_new_clips" => value.as_bool().map(Value::Bool).ok_or_else(|| not_offered("ai_sets_new_clips is true or false."))?,
             "aspect_ratio" => return Err(not_offered("The film's shape changes with its own command, so the engine sizes the film to it.")),
+            // The review (0.9.2): put back as it was after a chat's turn; "" is none.
+            "approval" => value.as_str().filter(|s| s.is_empty() || APPROVALS.contains(s)).map(|s| json!(s)).ok_or_else(|| not_offered("approval is \"approved\", \"changes\" or \"\"."))?,
+            "approval_note" => value.as_str().map(|s| json!(note_text(s))).ok_or_else(|| not_offered("approval_note is text."))?,
             _ => return Err(not_offered(format!("\"{key}\" isn't one of the film's settings."))),
         };
         checked.push((key.clone(), v));
@@ -205,7 +229,11 @@ pub fn set_film(dir: &Path, changes: &Map<String, Value>, add: &[String], drop: 
     update_meta(dir, |object| {
         let before = Value::Object(object.clone());
         for (k, v) in &checked {
-            object.insert(k.clone(), v.clone());
+            if v.as_str() == Some("") {
+                object.remove(k);
+            } else {
+                object.insert(k.clone(), v.clone());
+            }
         }
         let mut list = hand_of(&before);
         list.extend(add.iter().cloned());
@@ -214,6 +242,45 @@ pub fn set_film(dir: &Path, changes: &Map<String, Value>, add: &[String], drop: 
         list.dedup();
         object.insert("set_by_hand".into(), json!(list));
         Ok(Value::Object(object.clone()) != before)
+    })?;
+    Ok(look(dir))
+}
+
+fn note_text(s: &str) -> String {
+    s.trim().chars().take(NOTE_LIMIT).collect()
+}
+
+/// The user reviewed the film (0.9.2, the Review screen): `approved`, or `changes` with a note
+/// of what to change. Kept in film.json as `approval` and `approval_note`, listed as set by hand
+/// (the film's chat leaves it as it is), and added to `approval_log` with the time, so the film
+/// keeps every review it had. Written under the film's lock, the rest of film.json as it was.
+pub fn set_approval(dir: &Path, approval: &str, note: &str) -> Result<FilmLook> {
+    if !APPROVALS.contains(&approval) {
+        return Err(not_offered(format!("\"{approval}\" isn't a review: approved or changes.")));
+    }
+    let note = if approval == "changes" { note_text(note) } else { String::new() };
+    if approval == "changes" && note.is_empty() {
+        return Err(StudioError::new("refused", "Say what needs changing", "A film marked Needs changes takes a note of what to change.", "Write the note, then mark it again."));
+    }
+    let at_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    update_meta(dir, |object| {
+        let before = Value::Object(object.clone());
+        object.insert("approval".into(), json!(approval));
+        if note.is_empty() {
+            object.remove("approval_note");
+        } else {
+            object.insert("approval_note".into(), json!(note));
+        }
+        let mut log: Vec<Value> = object.get("approval_log").and_then(Value::as_array).cloned().unwrap_or_default();
+        log.push(json!({ "approval": approval, "note": note, "at_ms": at_ms, "by": "you" }));
+        let skip = log.len().saturating_sub(LOG_LIMIT);
+        object.insert("approval_log".into(), Value::Array(log.into_iter().skip(skip).collect()));
+        let mut list = hand_of(&before);
+        list.push("approval".into());
+        list.sort();
+        list.dedup();
+        object.insert("set_by_hand".into(), json!(list));
+        Ok(true)
     })?;
     Ok(look(dir))
 }
@@ -387,7 +454,7 @@ mod tests {
     fn captions_choice_is_kept_in_film_json_beside_the_format() {
         let dir = tempfile::tempdir().unwrap();
         let film = dir.path();
-        assert_eq!(look(film), FilmLook { aspect_ratio: "16:9".into(), width: 1920, height: 1080, captions: "off".into(), subtitles: vec![], set_by_hand: vec![], hand_listed: false, ai_sets_new_clips: true });
+        assert_eq!(look(film), FilmLook { aspect_ratio: "16:9".into(), width: 1920, height: 1080, captions: "off".into(), subtitles: vec![], set_by_hand: vec![], hand_listed: false, ai_sets_new_clips: true, approval: String::new(), approval_note: String::new() });
         fs::write(film.join("film.json"), r#"{"short":{"aspect_ratio":"9:16"},"archived":false}"#).unwrap();
         let l = set_captions(film, "both").unwrap();
         assert_eq!((l.width, l.height, l.captions.as_str()), (1080, 1920, "both"));
@@ -436,6 +503,44 @@ mod tests {
             assert_eq!(set_film(film, &changes(bad.clone()), &add, &[]).unwrap_err().kind, "refused", "{bad} {add:?}");
         }
         assert_eq!(fs::read(film.join("film.json")).unwrap(), before, "a refused change wrote the file");
+    }
+
+    /// 0.9.2: a review is the film's own value in film.json: the Review screen's Approve or Needs
+    /// changes (with its note) is listed as set by hand, every review is kept in `approval_log`, and
+    /// the chat's write of `approval` (put back by the app after its turn) goes through set_film.
+    #[test]
+    fn a_review_is_kept_in_film_json_with_its_note_and_its_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        fs::write(film.join("film.json"), r#"{"aspect_ratio":"4:5","title":"Kept"}"#).unwrap();
+        assert_eq!(look(film).approval, "", "nobody reviewed it yet");
+        assert_eq!(set_approval(film, "changes", "   ").unwrap_err().kind, "refused", "Needs changes takes a note");
+        let l = set_approval(film, "changes", "  Trim the first two seconds  ").unwrap();
+        assert_eq!((l.approval.as_str(), l.approval_note.as_str()), ("changes", "Trim the first two seconds"));
+        assert!(l.set_by_hand.contains(&"approval".to_owned()), "the user's review is listed as set by hand");
+        assert!(l.set_by_hand.contains(&"aspect_ratio".to_owned()), "the film's own list from before 0.9.0 is kept");
+        let l = set_approval(film, "approved", "ignored").unwrap();
+        assert_eq!((l.approval.as_str(), l.approval_note.as_str()), ("approved", ""));
+        let kept: Value = serde_json::from_slice(&fs::read(film.join("film.json")).unwrap()).unwrap();
+        assert_eq!(kept["title"], "Kept");
+        assert!(kept.get("approval_note").is_none());
+        let log = kept["approval_log"].as_array().unwrap();
+        assert_eq!(log.len(), 2);
+        assert_eq!((log[0]["approval"].as_str(), log[0]["note"].as_str(), log[0]["by"].as_str()), (Some("changes"), Some("Trim the first two seconds"), Some("you")));
+        assert_eq!(log[1]["approval"], "approved");
+        assert!(log[1]["at_ms"].as_u64().unwrap() >= log[0]["at_ms"].as_u64().unwrap());
+        assert_eq!(set_approval(film, "maybe", "").unwrap_err().kind, "refused");
+        // The chat writes another value; the app puts the user's back (and the note with it) with set_film.
+        fs::write(film.join("film.json"), serde_json::to_vec(&json!({"approval":"bogus","approval_note":"x"})).unwrap()).unwrap();
+        assert_eq!(look(film).approval, "", "an unknown review reads as none");
+        let changes = |v: Value| v.as_object().unwrap().clone();
+        let l = set_film(film, &changes(json!({"approval": "changes", "approval_note": "Louder music"})), &["approval".to_owned()], &[]).unwrap();
+        assert_eq!((l.approval.as_str(), l.approval_note.as_str()), ("changes", "Louder music"));
+        let l = set_film(film, &changes(json!({"approval": "", "approval_note": ""})), &[], &["approval".to_owned()]).unwrap();
+        assert_eq!((l.approval.as_str(), l.set_by_hand.contains(&"approval".to_owned())), ("", false));
+        let kept: Value = serde_json::from_slice(&fs::read(film.join("film.json")).unwrap()).unwrap();
+        assert!(kept.get("approval").is_none() && kept.get("approval_note").is_none(), "none is no key: {kept}");
+        assert_eq!(set_film(film, &changes(json!({"approval": "great"})), &[], &[]).unwrap_err().kind, "refused");
     }
 
     #[test]

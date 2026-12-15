@@ -108,6 +108,7 @@ The film's own values are in `film.json`, with their own `set_by_hand` (`SETTING
 | Size (the film's shape) | `app/src/state/settings.ts` "Size" | `film.json` `aspect_ratio` (changed with `rw film format`) | `aspect_ratio` |
 | Captions | `app/src/state/settings.ts` "Captions" | `film.json` `captions` | `captions` |
 | AI sets the look and sound of new clips | `app/src/studio/FirstPass.tsx` "AI sets the look and sound of new clips" | `film.json` `ai_sets_new_clips` | `ai_sets_new_clips` |
+| Review: Approve, or Needs changes with a note (the Review screen) | `app/src/library/Review.tsx` "Approve" | `film.json` `approval`, with its note in approval_note (SETTINGS.md) | `approval` |
 
 ## The film's other files (read again; not listed)
 

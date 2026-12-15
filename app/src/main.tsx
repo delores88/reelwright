@@ -19,6 +19,7 @@ import "./styles/film02.css";
 import "./styles/tray.css";
 import "./styles/socials.css";
 import "./styles/edit.css";
+import "./styles/review.css";
 import { installNativeFeel } from "./shell/native";
 
 async function start() {

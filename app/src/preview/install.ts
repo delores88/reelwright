@@ -24,6 +24,7 @@ import * as snd from "./sound";
 import * as trayp from "./tray";
 import * as txp from "./transcript";
 import * as f02 from "./film02";
+import * as rvl from "./reviewlib";
 import * as tlp from "./timeline";
 import * as capp from "./capture";
 import * as ffp from "./finishfile";
@@ -413,7 +414,7 @@ export function installPreview() {
     return baseIds(path).map((id, i) => ({ id, narration: [`The line of scene ${i + 1}.`] }));
   };
   const baseIds = (path: string) => (path.endsWith("Shelf Reset Basics") ? sampleScenes().map((s) => s.id) : ["s01", "s02", "s03"]);
-  const sampleLib = library(empty);
+  const sampleLib = rvl.on() ? rvl.library() : library(empty);
   let libraryScans = 0;
   let scanHold: Promise<void> | undefined;
   let releaseScan: (() => void) | undefined;
@@ -749,6 +750,8 @@ export function installPreview() {
         }
       }
       // The tray and the asset bin (0.3); a Director message is recorded, and a guided one answered, here.
+      const reviewed = rvl.answer(cmd, args);
+      if (reviewed !== undefined) return reviewed;
       const tray = trayp.answer(cmd, args);
       if (tray !== undefined) return await tray;
       // Edit by transcript (0.7.0): the sample edit, its words, suggestions and cuts.
@@ -805,7 +808,10 @@ export function installPreview() {
           libraryScans++;
           if (scanHold) await scanHold;
           for (const real of [e2e ? e2eFilm() : null, e3 ? e3Film() : null]) if (real && !sampleLib.films.some((f) => f.path === real.path)) sampleLib.films.unshift(real);
-          return structuredClone(sampleLib);
+          // Each film's review, as its film.json has it (0.9.2).
+          const scanned = structuredClone(sampleLib);
+          for (const f of scanned.films) Object.assign(f, f02.approvalOf(f.path));
+          return scanned;
         }
         case "library_location":
           return s3.location();
@@ -1134,7 +1140,9 @@ export function installPreview() {
           const turn = Number(q.get("turnms") ?? 0);
           if (turn > Date.now() - began) await new Promise((go) => setTimeout(go, turn - (Date.now() - began)));
           if (q.get("hold") === "1") await new Promise<void>((done) => (releaseChat = done));
-          return { request_id: rid, chat: String(args.chat ?? ""), provider: String(args.provider), text: String(args.text), reply: "The first clip is a little brighter now.", status: "completed", detail: "", started_ms: Date.now(), version: null, artifacts: [] };
+          const done = { request_id: rid, chat: String(args.chat ?? ""), provider: String(args.provider), text: String(args.text), reply: "The first clip is a little brighter now.", status: "completed", detail: "", started_ms: Date.now(), version: null, artifacts: [] };
+          rvl.keepTurn(path, done);
+          return done;
         }
         case "harness_state": {
           // Preview only (?chats=1): each sample film has a few chats, so the chat pages have something to show.

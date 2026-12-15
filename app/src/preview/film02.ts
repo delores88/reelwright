@@ -7,7 +7,7 @@
 // ?captions=align-fail (a captioned make cannot line the captions up),
 // ?post=nowriter (the film has no writer session to draft in).
 import type { FilmDetails, JobView } from "../engine";
-import type { AspectRatio, CaptionsChoice, FilmLook, PostDraft, PostField } from "../engine/film02";
+import type { Approval, AspectRatio, CaptionsChoice, FilmLook, PostDraft, PostField } from "../engine/film02";
 import type { Platform } from "../engine/slice4";
 
 const SIZES: Record<AspectRatio, [number, number]> = { "16:9": [1920, 1080], "9:16": [1080, 1920], "1:1": [1080, 1080], "4:5": [1080, 1350] };
@@ -22,7 +22,37 @@ interface Film {
   /** film.json's ai_sets_new_clips. */
   ai: boolean;
 }
-const FILM_KEYS = ["aspect_ratio", "ai_sets_new_clips", "captions"];
+const FILM_KEYS = ["aspect_ratio", "ai_sets_new_clips", "captions", "approval"];
+/**
+ * Each film's review (0.9.2): film.json's approval, approval_note and approval_log. Kept in the page's
+ * storage, as film.json is on disk, so a reload (a restart) reads it back.
+ */
+interface Review {
+  approval: Approval | "";
+  note: string;
+  log: { approval: Approval; note: string; at_ms: number; by: "you" | "chat" }[];
+}
+const REVIEWS = "rw.preview.film-reviews";
+const reviews: Record<string, Review> = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(REVIEWS) ?? "{}");
+  } catch {
+    return {};
+  }
+})();
+const reviewOf = (path: string): Review => (reviews[path] ??= { approval: "", note: "", log: [] });
+const saveReviews = () => {
+  try {
+    localStorage.setItem(REVIEWS, JSON.stringify(reviews));
+  } catch {
+    // kept for this page
+  }
+};
+/** What the Library's scan reads from a film's film.json about its review. */
+export const approvalOf = (path: string) => {
+  const r = reviews[path];
+  return r?.approval ? { approval: r.approval, approval_note: r.approval === "changes" ? r.note : null } : { approval: null, approval_note: null };
+};
 /** rw_studio::film02::hand_of: the list, or (no list) the choices that aren't the default. */
 const handOf = (f: Film) => [...new Set(f.hand ?? [...(f.ratio !== "16:9" ? ["aspect_ratio"] : []), ...(f.captions !== "off" ? ["captions"] : [])])].sort();
 const films = new Map<string, Film>();
@@ -40,14 +70,21 @@ function look(path: string): FilmLook {
   const f = of(path);
   const [width, height] = SIZES[f.ratio];
   const out = `${path}\\out\\captions`;
-  return { aspect_ratio: f.ratio, width, height, captions: f.captions, subtitles: f.files ? [{ kind: "srt", path: `${out}.srt`, bytes: 4182 }, { kind: "vtt", path: `${out}.vtt`, bytes: 4207 }] : [], set_by_hand: handOf(f) as FilmLook["set_by_hand"], hand_listed: f.hand !== null, ai_sets_new_clips: f.ai };
+  const r = reviewOf(path);
+  return { aspect_ratio: f.ratio, width, height, captions: f.captions, subtitles: f.files ? [{ kind: "srt", path: `${out}.srt`, bytes: 4182 }, { kind: "vtt", path: `${out}.vtt`, bytes: 4207 }] : [], set_by_hand: handOf(f) as FilmLook["set_by_hand"], hand_listed: f.hand !== null, ai_sets_new_clips: f.ai, approval: r.approval, approval_note: r.approval === "changes" ? r.note : "" };
 }
 
 /** For the headless checks (via window.__rwPreview): film.json as the chat would change it, and as it is. */
 export const hooks = {
   /** The film's chat writes film.json: `values` by their names there (`set_by_hand` too, if given). */
-  chatWritesFilm: (path: string, values: { aspect_ratio?: AspectRatio; captions?: CaptionsChoice; ai_sets_new_clips?: boolean; set_by_hand?: string[] | null }) => {
+  chatWritesFilm: (path: string, values: { aspect_ratio?: AspectRatio; captions?: CaptionsChoice; ai_sets_new_clips?: boolean; approval?: Approval | ""; approval_note?: string; set_by_hand?: string[] | null }) => {
     const f = of(path);
+    if (values.approval !== undefined) {
+      const r = reviewOf(path);
+      r.approval = values.approval;
+      r.note = values.approval_note ?? "";
+      saveReviews();
+    }
     if (values.aspect_ratio) f.ratio = values.aspect_ratio;
     if (values.captions) f.captions = values.captions;
     if (typeof values.ai_sets_new_clips === "boolean") f.ai = values.ai_sets_new_clips;
@@ -56,6 +93,8 @@ export const hooks = {
     return look(path);
   },
   filmJson: (path: string) => look(path),
+  /** film.json's approval_log: every review the film had. */
+  approvalLog: (path: string) => structuredClone(reviewOf(path).log),
 };
 const refuse = (title: string, detail: string, fix: string) => ({ kind: "refused", title, detail, fix });
 
@@ -104,12 +143,29 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
       of(String(args.path)).ratio = ratio;
       return look(String(args.path));
     }
+    case "film_approval_set": {
+      // rw_studio::film02::set_approval.
+      const path = String(args.path);
+      const approval = String(args.approval) as Approval;
+      const note = approval === "changes" ? String(args.note ?? "").trim() : "";
+      if (approval !== "approved" && approval !== "changes") throw refuse("That choice is not offered", `"${approval}" isn't a review: approved or changes.`, "Choose one of the options shown, then try again.");
+      if (approval === "changes" && !note) throw refuse("Say what needs changing", "A film marked Needs changes takes a note of what to change.", "Write the note, then mark it again.");
+      const r = reviewOf(path);
+      Object.assign(r, { approval, note });
+      r.log.push({ approval, note, at_ms: Date.now(), by: "you" });
+      saveReviews();
+      const f = of(path);
+      f.hand = [...new Set([...handOf(f), "approval"])].sort();
+      return look(path);
+    }
     case "film_settings_set": {
       const f = of(String(args.path));
       const changes = (args.changes ?? {}) as Record<string, unknown>;
       for (const [k, v] of Object.entries(changes)) {
         if (k === "captions" && ["off", "export", "burn-in", "both"].includes(String(v))) continue;
         if (k === "ai_sets_new_clips" && typeof v === "boolean") continue;
+        if (k === "approval" && ["", "approved", "changes"].includes(String(v))) continue;
+        if (k === "approval_note" && typeof v === "string") continue;
         throw refuse("That choice is not offered", `"${k}" isn't one of the film's settings.`, "Choose one of the options shown, then try again.");
       }
       const add = (args.add as string[]) ?? [];
@@ -117,6 +173,10 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
       if ([...add, ...drop].some((k) => !FILM_KEYS.includes(k))) throw refuse("That choice is not offered", "That isn't one of the film's settings.", "Choose one of the options shown, then try again.");
       if (typeof changes.captions === "string") f.captions = changes.captions as CaptionsChoice;
       if (typeof changes.ai_sets_new_clips === "boolean") f.ai = changes.ai_sets_new_clips;
+      if (typeof changes.approval === "string") {
+        Object.assign(reviewOf(String(args.path)), { approval: changes.approval, note: String(changes.approval_note ?? "") });
+        saveReviews();
+      }
       f.hand = [...new Set([...handOf(f), ...add])].filter((k) => !drop.includes(k)).sort();
       return look(String(args.path));
     }

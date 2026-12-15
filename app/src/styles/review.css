@@ -1,0 +1,52 @@
+/* The Review screen (0.9.2, library/Review.tsx) and the review mark in the Library. */
+.apv{display:inline-flex;align-items:center;gap:2px;height:18px;flex:none;padding:0 var(--sp-1);border-radius:var(--r-ctl);font-size:var(--fs-caption);line-height:16px;white-space:nowrap;vertical-align:middle;font-weight:400}
+.apv-yes{background:rgba(52,209,127,.16);color:#0f8a52}
+.dark .apv-yes{color:var(--rw-success)}
+.apv-chg{background:var(--hl-soft);color:var(--hl-text)}
+.pc .ph .apv{position:absolute;right:var(--sp-2);top:var(--sp-2);background:var(--raise);box-shadow:var(--elev-ctl)}
+.dark .pc .ph .apv{background:var(--surf)}
+.pc .ph .apv svg{position:static;inset:auto;width:12px;height:12px;flex:none}
+.lr .nm .apv{margin-left:var(--sp-1)}
+
+.rvw{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+.rvw .libh h1{margin-left:var(--sp-2)}
+.rvbody{flex:1;min-height:0;display:flex;gap:var(--sp-3);padding:0 var(--sp-3) var(--sp-3)}
+.rvl{width:264px;flex:none;overflow-y:auto;display:flex;flex-direction:column;gap:2px}
+.rvf{height:auto;min-height:62px;flex:none;display:flex;gap:var(--sp-2);align-items:flex-start;padding:var(--sp-1);border-radius:var(--r-ctl);text-align:left;color:var(--text)}
+.rvf:hover{background:var(--fill-hover)}
+.rvf.on{background:var(--accent-soft)}
+.rvt{width:96px;flex:none;aspect-ratio:16/9;position:relative;overflow:hidden;border-radius:var(--r-ctl);background:#050a1b}
+.rvt .phs{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.rvt .phs svg{position:absolute;inset:0;width:100%;height:100%}
+.rvm{min-width:0;display:flex;flex-direction:column;gap:2px;align-items:flex-start;font-size:var(--fs-caption)}
+.rvm b{font-weight:var(--fw-strong);font-size:var(--fs-body);max-width:150px}
+
+.rvp{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--sp-2)}
+.rvs{flex:1;min-height:0;position:relative;background:var(--stage);border-radius:var(--r-card);overflow:hidden}
+.rvs video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;background:var(--stage)}
+.rvs .rvsrc{position:absolute;left:var(--sp-2);top:var(--sp-2);background:rgba(10,10,12,.78);color:#f3f4f7;font-size:var(--fs-caption);padding:0 var(--sp-2);border-radius:var(--r-ctl);line-height:20px}
+.rvnone{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--sp-1);color:#c9ccd3;text-align:center;padding:var(--sp-4)}
+.rvnone b{color:#f3f4f7}
+.rvc{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap}
+.rvc .ib.big{width:var(--ctl-h);height:var(--ctl-h)}
+.rvtime{font-size:var(--fs-caption);color:var(--muted);min-width:84px}
+.rvseek{flex:1;min-width:120px;accent-color:var(--accent-fill)}
+.rvb2b{display:inline-flex;align-items:center;gap:var(--sp-1);font-size:var(--fs-caption);color:var(--text)}
+.rvkeys{font-size:var(--fs-caption)}
+
+.rvd{width:288px;flex:none;overflow-y:auto;display:flex;flex-direction:column;gap:var(--sp-2)}
+.rvh{display:flex;align-items:baseline;gap:var(--sp-2)}
+.rvh h2{font:var(--fw-strong) var(--fs-body-lg)/var(--lh-body-lg) var(--font-display);min-width:0;flex:1}
+.rvh .faint{font-size:var(--fs-caption);flex:none}
+.rvnote{background:var(--step);border-radius:var(--r-ctl);padding:var(--sp-2);white-space:pre-wrap;font-size:var(--fs-body)}
+.rvsent{font-size:var(--fs-caption)}
+.rverr{background:var(--hl-soft);color:var(--hl-text);border-radius:var(--r-ctl);padding:var(--sp-2);font-size:var(--fs-caption)}
+.rvact{display:flex;gap:var(--sp-2);flex-wrap:wrap}
+.rvwrite{display:flex;flex-direction:column;gap:var(--sp-2)}
+.rvwrite textarea{width:100%;resize:vertical;min-height:84px;padding:var(--sp-2);border-radius:var(--r-ctl);background:var(--raise);color:var(--text);border:1px solid var(--stroke-ctl);font:inherit}
+.rvwrite .row{display:flex;gap:var(--sp-2)}
+.rvsum{margin-top:var(--sp-3);display:flex;flex-direction:column;gap:2px}
+.rvsum .sec{font-weight:var(--fw-strong)}
+.rvsum .sec.sm{font-weight:400;color:var(--muted);font-size:var(--fs-caption);margin-top:var(--sp-1)}
+.rvready{display:flex;align-items:center;gap:var(--sp-1);font-size:var(--fs-body)}
+.rvready svg{color:var(--ok)}
