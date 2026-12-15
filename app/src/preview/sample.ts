@@ -122,7 +122,14 @@ export function library(empty: boolean): Library {
     restore_conflicts.push({ selection_id: sampleSelectionId("restored"), name: "Front Desk Tour", original: `${ROOT}\\Retail\\Front Desk Tour`, restored: `${ROOT}\\Retail\\.rw-recycle-gK7rcy\\Front Desk Tour`, reason: "original_name_occupied" });
   if (conflict === "2")
     restore_conflicts.push({ selection_id: sampleSelectionId("held"), name: "Parts counter intro", original: `${ROOT}\\Parts counter intro`, restored: `${ROOT}\\.rw-recycle-Rt4mQe\\Parts counter intro`, reason: "not_moved_back" });
-  return empty ? { root: ROOT, created: true, projects: [], films: [], restore_conflicts: [] } : { root: ROOT, created: false, projects: PROJECTS, films: FILMS, restore_conflicts };
+  // ?editfilm=1: two films cut on the Edit timeline (no script), as the scan reports them: one with three
+  // clips and an exported video, one with an edit nothing was exported from.
+  const cut = (name: string, edit_clips: number, exports: number, edited: number): LibFilm => ({
+    id: `${P("Retail")}/${name}`, selection_id: sampleSelectionId(`edit ${name}`), name, project: P("Retail"), path: `${ROOT}\${P("Retail")}\${name}`,
+    status: "writing", seconds: null, scenes: 0, edited_ms: edited, edit_clips, exports, poster: 4,
+  });
+  const edits = new URLSearchParams(location.search).get("editfilm") === "1" ? [cut("Counter Walkthrough", 3, 1, today(15, 5)), cut("Stockroom Notes", 1, 0, today(15, 0))] : [];
+  return empty ? { root: ROOT, created: true, projects: [], films: [], restore_conflicts: [] } : { root: ROOT, created: false, projects: PROJECTS, films: [...edits, ...FILMS], restore_conflicts };
 }
 
 const GB = 1024 ** 3;

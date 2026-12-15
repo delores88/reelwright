@@ -64,6 +64,17 @@ export function startExport() {
   if (exportWhat() === "edit") void renderEdit("final", exportFormat());
   else void makeFilm(film.path);
 }
+/**
+ * The size and frame rate the open film is exported at, when what is exported is its edit: the edit's
+ * own (edit/timeline.json). The Export sheet and the player's readout both say these (0.9.2: the readout
+ * showed a script film's 60 frames a second beside an edit at 30).
+ */
+export function editShape(): { width: number; height: number; fps: number } | null {
+  const t = exportWhat() === "edit" ? committed() : null;
+  return t ? { width: t.width, height: t.height, fps: t.fps } : null;
+}
+/** Where an edit's frame rate comes from, in words (rw_studio::timeline::starting takes the first clip's). */
+export const RATE_FROM = "This is the edit's own frame rate. An edit started from your footage takes it from the first clip, so the video keeps the footage's rate.";
 export function openExport() {
   checkCard(film.path);
   readEdit();
@@ -114,7 +125,13 @@ export function ExportForm() {
           >
             {(t) => (
               <span>
-                <b>The edit on the Edit timeline</b> · {tc(t(), total(t()))} · {t().width}×{t().height} at {t().fps} frames a second
+                <b>The edit on the Edit timeline</b> · {tc(t(), total(t()))} ·{" "}
+                <span data-export-shape title={RATE_FROM}>
+                  {t().width}×{t().height} at {t().fps} frames a second
+                </span>
+                <small class="xrate" data-export-rate>
+                  {RATE_FROM}
+                </small>
               </span>
             )}
           </Show>

@@ -149,7 +149,29 @@ export function search(q: string) {
   searchTimer = window.setTimeout(() => void runSearch(q), 150);
 }
 export const STATUS_WORD: Record<LibFilm["status"], string> = { writing: "Writing", script: "Script ready", voiced: "Voiced", rendered: "Scenes rendered", made: "Draft" };
-export const statusOf = (f: LibFilm) => f.linkedin_posts?.length || f.instagram_posts?.length ? "Published" : (f.review ?? STATUS_WORD[f.status]);
+/**
+ * A film cut on the Edit timeline: it has an edit and no script. The scan's status for it is "writing"
+ * (no script yet), which is not what is happening in it, so its card says Edit (0.9.2).
+ */
+export const isEditFilm = (f: LibFilm) => f.status === "writing" && !f.scenes && f.edit_clips != null;
+export const statusOf = (f: LibFilm) =>
+  f.linkedin_posts?.length || f.instagram_posts?.length ? "Published" : (f.review ?? (isEditFilm(f) ? "Edit" : STATUS_WORD[f.status]));
+/** Why the card says what it says, for its tooltip. */
+export const statusTip = (f: LibFilm): string | undefined =>
+  isEditFilm(f) ? `You cut this film on the Edit timeline. ${progressOf(f)[0].toUpperCase()}${progressOf(f).slice(1)}.` : undefined;
+/**
+ * How far the film has got, after the date on its card: an edit film's clips and whether a video was
+ * exported from it; otherwise where it was rendered, or its scenes.
+ */
+export function progressOf(f: LibFilm): string {
+  if (isEditFilm(f)) {
+    const n = f.edit_clips ?? 0;
+    const made = f.exports ?? 0;
+    return `${n} clip${n === 1 ? "" : "s"} · ${made ? "exported" : "not exported"}`;
+  }
+  if (f.rendered_on) return f.rendered_on === "Not yet" ? "not rendered" : `rendered on ${f.rendered_on}`;
+  return `${f.scenes} scene${f.scenes === 1 ? "" : "s"}`;
+}
 export const projectOf = (f: LibFilm) => lib.data?.projects.find((p) => p.id === f.project) ?? null;
 export const colorOf = (f: LibFilm) => projectOf(f)?.color ?? null;
 /**

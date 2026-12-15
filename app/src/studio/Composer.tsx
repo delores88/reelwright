@@ -7,7 +7,7 @@
 // picks (Claude whenever it is signed in, chat.ts autoProvider).
 import { createEffect, For, on, Show } from "solid-js";
 import { inTauri, pending, studio, type Model } from "../engine";
-import { attach, attachPicked, choiceOnly, pickHint, autoModel, autoProvider, chat, chatProvider, chooseModel, isHarness, chosenModel, chosenProvider, focusTick, KIND_ICON, KIND_WORD, openQuestion, refreshProviders, refusedNow, WRITE_MINUTES, providers, send, setChat, sizeText, stopDirector, unattach } from "../state/chat";
+import { attach, attachPicked, choiceOnly, pickHint, autoModel, autoProvider, chat, chatMode, chatProvider, chooseModel, isHarness, chosenModel, chosenProvider, focusTick, KIND_ICON, KIND_WORD, openQuestion, refreshProviders, refusedNow, WRITE_MINUTES, providers, send, setChat, sizeText, stopDirector, unattach } from "../state/chat";
 import { film } from "../state/film";
 import { bothSignedIn, nameOf, otherOf } from "../state/opinion";
 import { setUi, ui } from "../state/ui";
@@ -337,9 +337,10 @@ export default function Composer(props: { thread: string; width: number }) {
             </>
           }
         >
-          <button type="button" class="selb" data-owner="composer" data-picker="behavior" title={isHarness(props.thread) ? "How the AI works here: it runs commands in the film's folder without stopping to ask you. Stop it any time with the stop button." : "How the AI acts on a request: ask you first, or make the change and show it with Undo"} onClick={(e) => menuAt(e.currentTarget, isHarness(props.thread) ? bypassMenu : behaviorMenu, { up: true, right: true, width: 300, owner: "composer" })}>
+          {/* The mode's words, tooltip and menu all come from chatMode (state/chat.ts): one answer in the film and in the Library. */}
+          <button type="button" class="selb" data-owner="composer" data-picker="behavior" data-chat-mode={chatMode(props.thread).kind} title={chatMode(props.thread).tip} onClick={(e) => menuAt(e.currentTarget, chatMode(props.thread).kind === "runs" ? bypassMenu : behaviorMenu, { up: true, right: true, width: 300, owner: "composer" })}>
             <I n="shield" s="s" />
-            {isHarness(props.thread) ? (props.width >= 640 ? "Runs without asking" : "No asking") : chat.behavior === "ask" ? (props.width >= 640 ? "Ask before big changes" : "Ask first") : "Just do it"}
+            {props.width >= 640 ? chatMode(props.thread).long : chatMode(props.thread).short}
             <I n="cd" s="xs" />
           </button>
           <Show when={!narrow()}>

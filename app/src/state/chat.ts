@@ -957,6 +957,27 @@ export function isHarness(key: string): boolean {
   return film.path === key && film.scenes.length === 0;
 }
 
+/**
+ * How the chat acts on a request, in one place (0.9.2): the composer's mode button reads this in the film and
+ * in the Library, so the two can't disagree. The Library's chat belongs to no film, so it says what the open
+ * film's chat does (the film "Back to" returns to); before, it read "Ask first" there while the same film's
+ * chat read "No asking".
+ *  - runs: the film's chat is the user's own Claude Code or Codex, which runs commands without stopping to ask.
+ *  - ask / do: the Director of a film made from a script asks before big changes, or makes them and shows Undo.
+ */
+export function chatMode(thread: string): { kind: "runs" | "ask" | "do"; short: string; long: string; tip: string } {
+  const key = thread === "library" || thread === "none" ? (film.path ?? thread) : thread;
+  if (isHarness(key))
+    return {
+      kind: "runs",
+      short: "No asking",
+      long: "Runs without asking",
+      tip: "How the AI works in this film: it runs commands in the film's folder without stopping to ask you. Stop it any time with the stop button.",
+    };
+  const tip = "How the AI acts on a request: ask you first, or make the change and show it with Undo";
+  return chat.behavior === "ask" ? { kind: "ask", short: "Ask first", long: "Ask before big changes", tip } : { kind: "do", short: "Just do it", long: "Just do it", tip };
+}
+
 function harnessOutcome(h: HarnessTurn, who: string, rid: string): ChatPart[] {
   const out: ChatPart[] = [];
   const text = (h.reply || "").trim();

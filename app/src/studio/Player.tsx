@@ -27,7 +27,7 @@ import { committed, ed, playerOnEdit, previewStale, renderEdit } from "../state/
 import { bins } from "../state/assets";
 import "../styles/start.css";
 import { addMedia } from "../state/media";
-import { exportWhat } from "./ExportSheet";
+import { editShape, exportWhat, openExport, RATE_FROM } from "./ExportSheet";
 import { bindPreview, ClipStrip, Lanes, LayerPreview, Ruler, WarmFilter } from "./Finish";
 
 const pad = (n: number, of: number) => (of >= 10 ? String(n).padStart(2, "0") : String(n));
@@ -335,7 +335,8 @@ export function ModeSwitch() {
  */
 const inPanel = (id: string) => id === "size" && exportWhat() === "film";
 
-function explain(el: HTMLElement, id: string) {
+/** `shape`: the readout's entry is the edit's size and frame rate (a film cut on the Edit timeline), not the film's setting. */
+function explain(el: HTMLElement, id: string, shape: ReturnType<typeof editShape> = null) {
   const s = settings[id];
   const r = el.getBoundingClientRect();
   const dockName: Record<string, string> = { export: "the Export panel", look: "the Look panel", mixer: "the Audio mixer" };
@@ -348,18 +349,51 @@ function explain(el: HTMLElement, id: string) {
       <div class="ml">
         <div class="pr top">
           <span class="ml-l">
-            <b>
-              {s.label}: {s.value}
-            </b>
-            <small>{s.why}</small>
+            <Show
+              when={shape}
+              fallback={
+                <>
+                  <b>
+                    {s.label}: {s.value}
+                  </b>
+                  <small>{s.why}</small>
+                </>
+              }
+            >
+              {(e) => (
+                <>
+                  <b data-readout-edit-what>
+                    The edit: {e().width}×{e().height} at {e().fps} frames a second
+                  </b>
+                  <small>{RATE_FROM}</small>
+                </>
+              )}
+            </Show>
           </span>
         </div>
         <hr />
+        <Show when={shape}>
+          <div
+            class="pr"
+            title="Opens Export video, which makes the video at this size and frame rate (Ctrl+E)"
+            onClick={() => {
+              closeOverlay();
+              openExport();
+            }}
+          >
+            <span class="mi">
+              <I n="publish" s="s" />
+            </span>
+            <span class="ml-l">
+              Open Export video<small>The video is made at this size and frame rate</small>
+            </span>
+          </div>
+        </Show>
         <div
           class="pr"
           onClick={() => {
             closeOverlay();
-            startInComposer(`Change the ${s.label.toLowerCase()} to `);
+            startInComposer(shape ? "Change the edit's size and frame rate to " : `Change the ${s.label.toLowerCase()} to `);
           }}
         >
           <span class="mi">
@@ -402,9 +436,21 @@ function Readout(props: { narrow: boolean }) {
                 <Show when={i() > 0}>
                   <i>·</i>
                 </Show>
-                <button type="button" title={`${settings[id].why} Click to change it.`} onClick={(e) => explain(e.currentTarget, id)}>
-                  {text}
-                </button>
+                {/* A film cut on the Edit timeline: the size and frame rate are its edit's, as Export video says them. */}
+                <Show
+                  when={id === "size" && editShape()}
+                  fallback={
+                    <button type="button" title={`${settings[id].why} Click to change it.`} onClick={(e) => explain(e.currentTarget, id)}>
+                      {text}
+                    </button>
+                  }
+                >
+                  {(s) => (
+                    <button type="button" data-readout-edit title="The edit's size and frames a second: what Export video makes. Click for more." onClick={(e) => explain(e.currentTarget, id, s())}>
+                      {s().width}×{s().height} · {s().fps}
+                    </button>
+                  )}
+                </Show>
               </>
             )}
           </For>

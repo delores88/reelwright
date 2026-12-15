@@ -73,6 +73,10 @@ export interface LibFilm {
   linkedin_posts?: string[];
   instagram_posts?: string[];
   rendered_on?: string;
+  /** Clips and pictures on the video tracks of the film's edit; null when the film has no edit (rw_studio::library::Film). */
+  edit_clips?: number | null;
+  /** Videos in the film's out folder: what Export video made. */
+  exports?: number;
   /** Preview only: which sample poster drawing to use (TODO(engine): a real poster frame from rw-media). */
   poster?: number;
   /** The film's shape, from its film.json (0.9.2). */
