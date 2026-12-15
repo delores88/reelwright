@@ -86,7 +86,8 @@ function sizeFor(h: number) {
 const RULER = () => (compact() ? 22 : 36);
 /** The "add a track" line under the tracks. */
 const ADD = () => (compact() ? 30 : 36);
-const hOf = (t: TlTrack) => (t.kind === "video" ? (compact() ? 32 : VH) : compact() ? 26 : AH);
+/** Compact, an audio track is 28 px: its clip is then 23 px or more, the least at which quiet sound (-40 dBFS) still draws lines 4 px tall. */
+const hOf = (t: TlTrack) => (t.kind === "video" ? (compact() ? 32 : VH) : compact() ? 28 : AH);
 
 type Tool = "select" | "ripple" | "roll" | "slip" | "blade" | "title";
 const TOOLS: { id: Tool; key: string; icon: string; name: string; tip: string }[] = [
