@@ -157,7 +157,8 @@ pub async fn harness_answer(
     let (_, dir) = paths(&app, &path)?;
     blocking(move || harness::answer(&dir, &request_id, &approval_id, allow).map_err(card)).await
 }
-/// The user's answer to a question Claude Code showed in a live chat: a choice (from 0), or none.
+/// The user's answer to a question Claude Code showed in a live chat: `yes` for its folder-trust
+/// question (Trust this folder), a choice (from 0) for any other, or neither to leave it.
 #[tauri::command]
 pub async fn harness_live_answer(
     app: tauri::AppHandle,
@@ -165,9 +166,10 @@ pub async fn harness_live_answer(
     request_id: String,
     question: String,
     choice: Option<usize>,
+    yes: Option<bool>,
 ) -> Result<(), StudioError> {
     let (_, dir) = paths(&app, &path)?;
-    blocking(move || harness::answer_live(&dir, &request_id, &question, choice).map_err(card)).await
+    blocking(move || harness::answer_live(&dir, &request_id, &question, choice, yes.unwrap_or(false)).map_err(card)).await
 }
 #[tauri::command]
 pub async fn harness_files(

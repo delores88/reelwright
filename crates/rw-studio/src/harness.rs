@@ -169,9 +169,9 @@ struct Running {
     view: Active,
     stopped: bool,
     child: Option<OwnedProcess>,
-    /// The user's answer to a question Claude Code showed in a live chat: its ID and the choice
-    /// (None: they chose not to answer).
-    reply: Option<(String, Option<usize>)>,
+    /// The user's answer to a question Claude Code showed in a live chat: the question's ID and
+    /// what they answered.
+    reply: Option<(String, crate::live::Reply)>,
 }
 type Live = Arc<Mutex<Running>>;
 static RUNNING: LazyLock<Mutex<HashMap<PathBuf, Live>>> = LazyLock::new(Mutex::default);
@@ -396,14 +396,42 @@ pub fn answer(dir: &Path, id: &str, approval: &str, allow: bool) -> Result<()> {
     Ok(())
 }
 
-/// The user's answer to a question Claude Code showed in a live chat (`question` event): the
-/// choice, counted from 0, or None to leave it unanswered.
-pub fn answer_live(dir: &Path, id: &str, question: &str, choice: Option<usize>) -> Result<()> {
-    let live = running(dir).context("This turn has already ended.")?;
+/// The user's answer to a question Claude Code showed in a live chat (`question` event). Its
+/// folder-trust question takes `yes` (Trust this folder) and no choice; any other question takes
+/// one of its own choices, counted from 0; neither leaves the question unanswered.
+pub fn answer_live(dir: &Path, id: &str, question: &str, choice: Option<usize>, yes: bool) -> Result<()> {
+    give_reply(&running(dir).context("This turn has already ended.")?, id, question, choice, yes)
+}
+
+fn give_reply(live: &Live, id: &str, question: &str, choice: Option<usize>, yes: bool) -> Result<()> {
+    use crate::live::Reply;
+    let reply = match (yes, choice) {
+        (true, None) => Reply::Yes,
+        (false, Some(i)) => Reply::Pick(i),
+        (false, None) => Reply::Cancel,
+        (true, Some(_)) => bail!("An answer is a yes or one choice, not both."),
+    };
     let mut live = live.lock().unwrap();
     ensure!(!live.stopped && live.view.request_id == id, "That turn has already ended.");
-    live.reply = Some((question.to_owned(), choice));
+    live.reply = Some((question.to_owned(), reply));
     Ok(())
+}
+
+/// Wait for the user's answer to the question with this ID (`answer_live`). Stop ends the wait as
+/// no answer, and an answer to any other question (an earlier card) is not this one's.
+fn await_reply(live: &Live, id: &str) -> crate::live::Reply {
+    loop {
+        std::thread::sleep(Duration::from_millis(200));
+        let mut l = live.lock().unwrap();
+        if l.stopped {
+            return crate::live::Reply::Cancel;
+        }
+        if let Some((question, reply)) = l.reply.take()
+            && question == id
+        {
+            return reply;
+        }
+    }
 }
 
 struct Protocol {
@@ -836,19 +864,10 @@ pub(crate) fn run(
             asked += 1;
             let id = format!("live-{asked}");
             live.lock().unwrap().reply = None;
-            emit(json!({"event":"question","id":id,"kind":q.kind,"text":q.text,"options":q.options,"folder":ordinary.display().to_string(),"request":rid}));
-            loop {
-                std::thread::sleep(Duration::from_millis(200));
-                let mut l = live.lock().unwrap();
-                if l.stopped {
-                    return crate::live::Reply::Cancel;
-                }
-                if let Some((qid, choice)) = l.reply.take() {
-                    if qid == id {
-                        return choice.map_or(crate::live::Reply::Cancel, crate::live::Reply::Pick);
-                    }
-                }
-            }
+            // The folder on the card is the one Claude Code's own question names (the film's, or
+            // it isn't shown as the trust question at all); `again` says an earlier answer wasn't typed.
+            emit(json!({"event":"question","id":id,"kind":q.kind,"text":q.text,"options":q.options,"folder":q.folder,"again":q.again,"request":rid}));
+            await_reply(&live, &id)
         };
         crate::live::turn(&start, &prompt, &stopped, &mut ask, &mut |e| {
             protocol.event(&live, &e)?;
@@ -905,6 +924,42 @@ mod tests {
             version: None,
             artifacts: vec![],
         }
+    }
+
+    /// The wait for the user's answer to a question Claude Code showed (the review found it had no
+    /// test): it takes this question's answer only, in the form the question allows, or Stop.
+    #[test]
+    fn a_live_question_waits_for_its_own_answer_or_stop() {
+        use crate::live::Reply;
+        let turn = || -> Live {
+            let view = Active { request_id: "r1".into(), chat: String::new(), activity: String::new(), reply: String::new(), approvals: Vec::new() };
+            Arc::new(Mutex::new(Running { view, stopped: false, child: None, reply: None }))
+        };
+        // An answer to an earlier card is not this question's; its own, sent later, is.
+        let live = turn();
+        let theirs = Arc::clone(&live);
+        let user = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            give_reply(&theirs, "r1", "live-1", Some(1), false).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            give_reply(&theirs, "r1", "live-2", None, true).unwrap();
+        });
+        assert_eq!(await_reply(&live, "live-2"), Reply::Yes);
+        user.join().unwrap();
+        // Trust this folder is a yes, a choice is a choice, neither is no answer.
+        for (choice, yes, want) in [(Some(2), false, Reply::Pick(2)), (None, false, Reply::Cancel), (None, true, Reply::Yes)] {
+            let live = turn();
+            give_reply(&live, "r1", "live-1", choice, yes).unwrap();
+            assert_eq!(await_reply(&live, "live-1"), want);
+        }
+        // A yes with a choice, or an answer for another turn, is refused and nothing waits to be read.
+        let live = turn();
+        assert!(give_reply(&live, "r1", "live-1", Some(0), true).is_err());
+        assert!(give_reply(&live, "r2", "live-1", Some(0), false).is_err());
+        assert!(live.lock().unwrap().reply.is_none());
+        // Stop ends the wait as no answer.
+        live.lock().unwrap().stopped = true;
+        assert_eq!(await_reply(&live, "live-1"), Reply::Cancel);
     }
 
     #[test]
