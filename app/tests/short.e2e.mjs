@@ -329,6 +329,8 @@ await check("with the film open, the part starts from what is selected in the ti
 
 /** Right-clicks the named film on a page's Library grid and picks Make a Short from this. */
 async function openShortOf(pg, name) {
+  // A dialog left open by a check that failed doesn't take the next check with it.
+  if (await pg.locator('[role="dialog"][aria-label="Make a Short from this"]').count()) await pg.keyboard.press("Escape");
   await pg.locator(".pgrid").click({ position: { x: 2, y: 2 } });
   const all = (await pg.locator(".pgrid div.pc .nm").allInnerTexts()).map((n) => n.trim());
   assert(all.includes(name), `${name} isn't in the Library`);
