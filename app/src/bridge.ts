@@ -11,6 +11,8 @@ export interface BridgeError {
   detail: string;
   fix: string;
   exit_code?: number;
+  /** What the program behind the error said, in its own words (ffmpeg's line, say): shown only behind a card's "Show details". */
+  more?: string;
 }
 
 export interface GpuInfo {

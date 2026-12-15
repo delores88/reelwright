@@ -6,6 +6,7 @@ import { film } from "../state/film";
 import { sizeText } from "../state/chat";
 import { isOpen } from "../state/ui";
 import { I } from "../ui/icons";
+import { Details } from "./CaptureDetails";
 import { busy, cancelTake, cap, choose, clock, closePreview, CORNERS, onStreams, openPreview, openPrivacy, SOURCES, startTake, stopTake } from "./capture-state";
 
 function Preview() {
@@ -108,6 +109,7 @@ export function CaptureRecorder() {
             <I n="alert" s="s" />
             <span>
               <b>{p().title}.</b> {p().detail} {p().fix}
+              <Details more={p().more} />
               <Show when={p().settings}>
                 {(d) => (
                   <button type="button" class="lnk" onClick={() => void openPrivacy(d())}>

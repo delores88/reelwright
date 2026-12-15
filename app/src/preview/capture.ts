@@ -6,8 +6,9 @@
 // each take on a new video and audio track pair at the playhead, the camera in a corner box over a screen.
 //
 // URL switches: ?privacy=camera-off (Windows' camera switch for desktop apps is off),
-// ?capture=fail (Stop fails to make the file), ?cutoff=camera|both|bad (the film opens with a take
-// the app never finished: a camera take, a screen take with the camera, or one ffmpeg can't read).
+// ?capture=fail (Stop fails to make the file), ?capture=slow (Stop takes 1.5 s to make it), ?cutoff=camera|both|bad (the film opens with a take
+// the app never finished: a camera take, a screen take with the camera, or one that can't be read).
+// The words are the engine's (rw_studio::capture): plain, with ffmpeg's own line apart in `more`.
 import { emit } from "@tauri-apps/api/event";
 import type { CutOff, Saved, Settings } from "../engine/capture";
 import type { Timeline, TlClip, TlTrack } from "../engine/timeline";
@@ -38,6 +39,8 @@ function cutOffIn(path: string) {
   }
   return cutOffs.get(path)!;
 }
+/** A line as ffmpeg writes one about a file it can't read (the error's `more`). */
+const BAD_SAID = "[mov,mp4,m4a,3gp,3g2,mj2 @ 000001c5e6f0a940] moov atom not found";
 let n = 0;
 const q = () => new URLSearchParams(location.search);
 
@@ -134,8 +137,10 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
       takes.delete(String(args.take));
       if (!t) throw { kind: "capture", title: "That take has ended", detail: "No take with that name is recording now.", fix: "Record again." };
       ended.push(t);
+      // As the engine takes a while to finish a long take's file.
+      if (q().get("capture") === "slow") await new Promise((r) => setTimeout(r, 1500));
       if (!t.bytes) throw { kind: "capture", title: "Nothing was recorded", detail: "The recorder sent no picture before Stop.", fix: "Record again. Takes you already saved are kept." };
-      if (q().get("capture") === "fail") throw { kind: "capture", title: "The take could not be made into a video", detail: "ffmpeg could not read what was recorded.", fix: "Record again." };
+      if (q().get("capture") === "fail") throw { kind: "capture", title: "The take could not be made into a video", detail: "What was recorded couldn't be read as a video.", fix: "Record again.", more: BAD_SAID };
       const file = freeName(t.path, t.begin.source, t.begin.stamp);
       const w = Math.max(16, Math.round(t.begin.width) & ~1);
       const h = Math.max(16, Math.round(t.begin.height) & ~1);
@@ -158,7 +163,8 @@ export async function answer(cmd: string, args: Record<string, unknown>): Promis
         throw {
           kind: "capture",
           title: "The cut-off recording could not be made into a video",
-          detail: `ffmpeg could not read it. The recording is kept as recordings\\.takes\\${t.id}.part in the film folder.`,
+          more: BAD_SAID,
+          detail: `It couldn't be read as a video. The recording is kept as recordings\\.takes\\${t.id}.part in the film folder.`,
           fix: "Copy it somewhere else if you want to keep it. Reelwright won't ask about it again.",
         };
       const file = freeName(path, t.source, t.stamp);

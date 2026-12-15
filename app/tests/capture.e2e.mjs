@@ -20,6 +20,7 @@
 // then:                                node tests/capture.e2e.mjs
 // Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER as tests/edit.e2e.mjs;
 // RW_THEME=light|dark (default: none saved, so dark); RW_FFMPEG (optional, an ffmpeg.exe).
+// RW_ONLY=<words> runs only the checks whose name has them.
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -36,7 +37,10 @@ const tag = THEME ?? "dark";
 mkdirSync(SHOTS, { recursive: true });
 
 let failed = 0;
+/** RW_ONLY=<words>: only the checks whose name has them (a quick run of one check; the full suite is the proof). */
+const ONLY = process.env.RW_ONLY ?? null;
 async function check(name, fn) {
+  if (ONLY && !name.includes(ONLY) && !/no page errors/.test(name)) return;
   try {
     const note = await fn();
     console.log(`PASS ${name}${note ? ` — ${note}` : ""}`);
@@ -590,6 +594,74 @@ await check(`${tag}: a cut-off take that can't be made into a video says where i
   return text;
 });
 
+/** Show details on a recording problem's card: off at first, with a tooltip; it shows the program's own words, whole and inside `box`, and hides them again. */
+async function showDetails(card, box, shot) {
+  const before = (await card.innerText()).replace(/\s+/g, " ");
+  assert(!/moov atom/.test(before), `the technical message shows before it is asked for: ${before}`);
+  const more = card.locator("button[data-show-details]");
+  assert((await more.count()) === 1, "no Show details on the card");
+  assert((await more.innerText()).trim() === "Show details" && (await more.getAttribute("aria-expanded")) === "false", `the button reads ${await more.innerText()}`);
+  const tip = (await more.getAttribute("data-tip")) ?? (await more.getAttribute("title")) ?? "";
+  assert(/technical message/.test(tip), `Show details' tooltip: ${JSON.stringify(tip)}`);
+  await more.click();
+  const details = card.locator("[data-details]");
+  await details.waitFor({ timeout: 3000 });
+  const said = (await details.innerText()).trim();
+  assert(said === "[mov,mp4,m4a,3gp,3g2,mj2 @ 000001c5e6f0a940] moov atom not found", `the details read ${JSON.stringify(said)}`);
+  assert((await more.innerText()).trim() === "Hide details" && (await more.getAttribute("aria-expanded")) === "true", "the button didn't turn to Hide details");
+  const fits = await details.evaluate((e, sel) => {
+    const o = e.closest(sel).getBoundingClientRect();
+    const r = e.getBoundingClientRect();
+    return r.width > 40 && r.height > 8 && r.left >= o.left - 1 && r.right <= o.right + 1 && r.bottom <= o.bottom + 1 && e.scrollWidth <= e.clientWidth + 1;
+  }, box);
+  assert(fits, "the details are cut short or run out of their card");
+  const seen = await details.evaluate((e) => {
+    const lum = (c) => {
+      const m = /rgba?\((\d+), (\d+), (\d+)/.exec(c);
+      const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * f(+m[1]) + 0.7152 * f(+m[2]) + 0.0722 * f(+m[3]);
+    };
+    const cs = getComputedStyle(e);
+    const [a, b] = [lum(cs.color), lum(cs.backgroundColor)].sort((x, y) => y - x);
+    return (a + 0.05) / (b + 0.05);
+  });
+  assert(seen >= 4.5, `the details' text is hard to read: contrast ${seen.toFixed(2)}`);
+  assert(!(await reddish(card)), "red in the card");
+  await shot();
+  await more.click();
+  assert((await details.count()) === 0 && (await more.innerText()).trim() === "Show details", "Hide details left them showing");
+  return seen;
+}
+
+await check(`${tag}: the cut-off dialog says what went wrong in plain words; the technical message is behind Show details`, async () => {
+  await opened("&cutoff=bad");
+  const d = offer();
+  await d.waitFor({ timeout: 10000 });
+  await d.locator("button[data-recover]").click();
+  const problem = d.locator("[data-recover-problem]");
+  await problem.waitFor({ timeout: 10000 });
+  const text = (await d.innerText()).replace(/\s+/g, " ");
+  assert(!/ffmpeg/i.test(text), `the dialog names ffmpeg: ${text}`);
+  assert(/It couldn't be read as a video\. The recording is kept as recordings\\\.takes\\take-2026-12-09-140512-camera-1\.part in the film folder\./.test(text), text);
+  const seen = await showDetails(problem, ".dlg", () => page.screenshot({ path: join(SHOTS, `capture-cutoff-details-${tag}.png`) }));
+  await d.locator("button[data-recover-close]").click();
+  await d.waitFor({ state: "detached", timeout: 5000 });
+  return `plain words; details contrast ${seen.toFixed(1)}`;
+});
+
+await check(`${tag}: a take Stop can't make into a video: the Recorder's card says so in plain words, with Show details`, async () => {
+  await open("&capture=fail");
+  await cameraLive();
+  await record(1.2);
+  const card = page.locator(".capprob");
+  await card.waitFor({ timeout: 5000 });
+  const text = (await card.innerText()).replace(/\s+/g, " ");
+  assert(!/ffmpeg/i.test(text), `the card names ffmpeg: ${text}`);
+  assert(/The take could not be made into a video\. What was recorded couldn't be read as a video\. Record again\./.test(text), text);
+  const seen = await showDetails(card, ".capprob", () => card.screenshot({ path: join(SHOTS, `capture-stop-details-${tag}.png`) }));
+  return `plain words; details contrast ${seen.toFixed(1)}`;
+});
+
 /* ------------------------------------------------------------ an edit before a take that can't be kept */
 
 /** The engine's words (rw_studio::timeline not_kept_words) when the edit a change replaced couldn't be kept as a version. */
@@ -616,6 +688,43 @@ await check(`${tag}: a take whose edit before it can't be kept as a version: the
   await page.screenshot({ path: join(SHOTS, `capture-not-kept-${tag}.png`), clip: { x: dock.x, y: dock.y, width: dock.width, height: Math.min(220, dock.height) } });
   await hooks("versionsRefused", false, await filmPath());
   return "said whole";
+});
+
+await check(`${tag}: another film opened while Stop finishes a take: what couldn't be kept is still said, with the take's film named`, async () => {
+  await open("&capture=slow");
+  await cameraLive();
+  const path = await filmPath();
+  const name = path.split(/[\\/]/).pop();
+  await hooks("versionsRefused", true, path);
+  const n = (await hooks("capturePlaced")).length;
+  await page.locator(".capture .recgo").click();
+  await page.waitForSelector('.capture[data-phase="recording"]', { timeout: 10000 });
+  await page.waitForTimeout(1200);
+  await page.locator(".capture .stopb").click();
+  await page.waitForSelector('.capture[data-phase="saving"]', { timeout: 5000 });
+  // While Stop makes the take's file, the user opens another film.
+  await page.locator(".nv2-name", { hasText: "Budget Walkthrough" }).first().click();
+  await page.waitForFunction((p) => window.__rwPreview.filmOpened() !== p, path, { timeout: 10000 });
+  await page.waitForFunction((k) => window.__rwPreview.capturePlaced().length > k, n, { timeout: 15000 });
+  const placed = (await hooks("capturePlaced")).at(-1);
+  assert(placed.path === path, `the take was placed in ${placed.path}`);
+  await page.waitForSelector('.capture[data-phase="previewing"], .capture[data-phase="idle"]', { timeout: 20000 }).catch(() => {});
+  const notice = page.locator("footer.sb .notice");
+  await page.waitForFunction(() => /couldn't be kept/.test(document.querySelector("footer.sb .notice")?.textContent ?? ""), null, { timeout: 4000 }).catch(() => {});
+  const said = ((await notice.count()) ? await notice.innerText() : "").replace(/\s+/g, " ").trim();
+  assert(said === `In ${name}: ${NOT_KEPT}`, `the status bar says ${JSON.stringify(said)}`);
+  // Cut short on one line, all of it is in the notice's tooltip; and it stays until it is clicked.
+  const whole = await notice.evaluate((e) => e.scrollWidth <= e.clientWidth + 1 || e.getAttribute("data-tip"));
+  assert(whole === true || whole === `In ${name}: ${NOT_KEPT}`, `the cut notice's tooltip: ${JSON.stringify(whole)}`);
+  assert(!(await reddish(notice)), "red in the notice");
+  // The other film's Edit dock doesn't say it: it isn't about that film's edit.
+  const note = page.locator('[data-dock="edit"] .ednote');
+  assert(!(await note.count()) || !/couldn't be kept/.test(await note.innerText()), "the other film's Edit dock says the take's film's edit wasn't kept");
+  await page.screenshot({ path: join(SHOTS, `capture-not-kept-other-film-${tag}.png`) });
+  await page.waitForTimeout(Math.max(6000, (said.length / 15) * 1000) + 1500);
+  assert(((await notice.count()) ? await notice.innerText() : "").includes("couldn't be kept"), "the notice went away by itself");
+  await hooks("versionsRefused", false, path);
+  return said;
 });
 
 /* ------------------------------------------------------------ sync, measured (RW_FFMPEG) */
