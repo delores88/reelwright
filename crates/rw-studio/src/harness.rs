@@ -169,6 +169,9 @@ struct Running {
     view: Active,
     stopped: bool,
     child: Option<OwnedProcess>,
+    /// The user's answer to a question Claude Code showed in a live chat: its ID and the choice
+    /// (None: they chose not to answer).
+    reply: Option<(String, Option<usize>)>,
 }
 type Live = Arc<Mutex<Running>>;
 static RUNNING: LazyLock<Mutex<HashMap<PathBuf, Live>>> = LazyLock::new(Mutex::default);
@@ -390,6 +393,16 @@ pub fn answer(dir: &Path, id: &str, approval: &str, allow: bool) -> Result<()> {
         json!({"type":"approval","request_id":approval,"allow":allow}),
     )?;
     live.view.approvals.remove(index);
+    Ok(())
+}
+
+/// The user's answer to a question Claude Code showed in a live chat (`question` event): the
+/// choice, counted from 0, or None to leave it unanswered.
+pub fn answer_live(dir: &Path, id: &str, question: &str, choice: Option<usize>) -> Result<()> {
+    let live = running(dir).context("This turn has already ended.")?;
+    let mut live = live.lock().unwrap();
+    ensure!(!live.stopped && live.view.request_id == id, "That turn has already ended.");
+    live.reply = Some((question.to_owned(), choice));
     Ok(())
 }
 
@@ -740,6 +753,7 @@ pub(crate) fn run(
         },
         stopped: false,
         child: None,
+        reply: None,
     }));
     RUNNING
         .lock()
@@ -814,7 +828,29 @@ pub(crate) fn run(
             env: env.clone(),
         };
         let stopped = || live.lock().unwrap().stopped;
-        crate::live::turn(&start, &prompt, &stopped, &mut |e| {
+        // A question Claude Code shows (its folder trust, or any other): a card in the chat, and the
+        // chat waits for the user's answer there (Stop ends the wait).
+        let mut asked = 0usize;
+        let rid = req.request_id.clone();
+        let mut ask = |q: &crate::live::Question| -> crate::live::Reply {
+            asked += 1;
+            let id = format!("live-{asked}");
+            live.lock().unwrap().reply = None;
+            emit(json!({"event":"question","id":id,"kind":q.kind,"text":q.text,"options":q.options,"folder":ordinary.display().to_string(),"request":rid}));
+            loop {
+                std::thread::sleep(Duration::from_millis(200));
+                let mut l = live.lock().unwrap();
+                if l.stopped {
+                    return crate::live::Reply::Cancel;
+                }
+                if let Some((qid, choice)) = l.reply.take() {
+                    if qid == id {
+                        return choice.map_or(crate::live::Reply::Cancel, crate::live::Reply::Pick);
+                    }
+                }
+            }
+        };
+        crate::live::turn(&start, &prompt, &stopped, &mut ask, &mut |e| {
             protocol.event(&live, &e)?;
             on_event(&e)
         })

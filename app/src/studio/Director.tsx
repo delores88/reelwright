@@ -272,7 +272,71 @@ function CommandCard(props: { p: ChatPart; thread: string }) {
   );
 }
 
+/**
+ * A question Claude Code shows in its terminal on this PC before a film chat carries on. Its folder-trust
+ * question is said plainly, with Trust this folder and Not now; any other shows as the terminal shows it
+ * (lines and spaces kept), with its own choices and Cancel. The answer goes to Claude Code and the
+ * message carries on.
+ */
+function LiveQuestionCard(props: { p: ChatPart; thread: string }) {
+  const done = () => props.p.answered != null;
+  const ended = () => !!props.p.answered?.startsWith("Not answered");
+  const trust = () => props.p.live?.kind === "trust";
+  const opts = () => props.p.options ?? [];
+  const go = (text: string) => void answerQuestion(props.thread, props.p, text);
+  return (
+    <div class="qcard livq" classList={{ answered: done() }} data-origin="director" data-qid={props.p.qid} data-live={props.p.live?.kind}>
+      <div class="qh">
+        <span class="qi">
+          <I n={trust() ? "shield" : "quest"} s="xs" />
+        </span>
+        {props.p.who}
+      </div>
+      <Show
+        when={trust()}
+        fallback={<pre class="livq-screen">{props.p.live?.screen ?? props.p.text}</pre>}
+      >
+        <div class="qtext">
+          <p>Claude Code asks this once for each folder before it works there. Trusting lets this chat read, change and run files in this film's folder:</p>
+          <p class="livq-folder">{props.p.live?.folder}</p>
+          <p class="faint">Only this folder is trusted. Not now stops this message; you're asked again next time.</p>
+        </div>
+        <details class="livq-more">
+          <summary>What Claude Code shows</summary>
+          <pre class="livq-screen">{props.p.live?.screen}</pre>
+        </details>
+      </Show>
+      <Show
+        when={!done()}
+        fallback={
+          <div class="qdone">
+            <I n="check" s="xs" />
+            <Show when={!ended()} fallback={<span data-ended>{props.p.answered}</span>}>
+              Answered: <b>{props.p.answered}</b>
+            </Show>
+          </div>
+        }
+      >
+        <div class="cmdacts">
+          <For each={opts().slice(0, -1)}>
+            {(o, i) => (
+              <button type="button" class={i() === 0 ? "pbn" : "opt"} data-action={trust() ? "trust" : `pick-${i()}`} onClick={() => go(o)}>
+                {o}
+              </button>
+            )}
+          </For>
+          <span class="grow" />
+          <button type="button" class="tbn pl" data-action={trust() ? "not-now" : "cancel"} onClick={() => go(opts()[opts().length - 1])}>
+            {opts()[opts().length - 1]}
+          </button>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
 function QuestionCard(props: { p: ChatPart; thread: string }) {
+  if (props.p.qid?.startsWith("live:")) return <LiveQuestionCard p={props.p} thread={props.thread} />;
   if (props.p.qid?.startsWith("harness:")) return <CommandCard p={props.p} thread={props.thread} />;
   if (props.p.confirm) return <ConfirmCard p={props.p} thread={props.thread} />;
   const [typed, setTyped] = createSignal("");

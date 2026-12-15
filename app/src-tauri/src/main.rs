@@ -809,6 +809,7 @@ fn main() {
             harness::harness_phone_trust,
             harness::harness_stop,
             harness::harness_answer,
+            harness::harness_live_answer,
             harness::harness_files,
             harness::harness_versions,
             harness::harness_restore,
