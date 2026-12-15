@@ -53,6 +53,12 @@ let video: HTMLVideoElement | null = null;
 let raf = 0;
 let rewindFrom = 0;
 let rewindT0 = 0;
+/**
+ * The video's time has been put at the playhead since its file last started loading (loadedmetadata below). Until then
+ * its time is 0, not where it will start, even once its readyState says it has metadata: that changes a moment before
+ * the loadedmetadata event, and a frame can run in between.
+ */
+let placed = false;
 
 const clamp = (t: number) => Math.max(0, Math.min(film.total, t));
 
@@ -90,7 +96,11 @@ export const corsFor = (url: string) => (noCors().has(url) ? undefined : "anonym
 /** The <video> element mounts and unmounts with the stage. */
 export function attachVideo(el: HTMLVideoElement | null) {
   video = el;
+  placed = false;
   if (el) {
+    // A new file (or the same one asked for again): its time isn't the playhead's until loadedmetadata puts it there.
+    el.addEventListener("loadstart", () => (placed = false));
+    el.addEventListener("emptied", () => (placed = false));
     // Media that won't load with CORS would leave the player black: it is asked for again without,
     // once, and the scopes wait for the player to stop.
     el.addEventListener("error", () => {
@@ -110,6 +120,7 @@ export function attachVideo(el: HTMLVideoElement | null) {
         if (film.playhead > el.duration) setFilm("playhead", el.duration);
       }
       if (s) el.currentTime = Math.max(0, film.playhead - s.offset);
+      placed = true;
       if (playing() && speed() > 0) void el.play().catch(() => setPlaying(false));
     });
     el.addEventListener("ended", () => {
@@ -164,9 +175,10 @@ function tick() {
     setFilm("playhead", t);
     if (v && s) v.currentTime = Math.max(0, t - s.offset);
     if (t <= 0) return stop();
-  } else if (v && s && !v.paused && v.readyState >= HTMLMediaElement.HAVE_METADATA) {
-    // Not before the video has its metadata: until then its time is 0, not where it will start
-    // (loadedmetadata seeks it to the playhead), and reading it would send the playhead back to 0.
+  } else if (v && s && !v.paused && placed && v.readyState >= HTMLMediaElement.HAVE_METADATA) {
+    // Not before the video has its metadata and loadedmetadata has put it at the playhead: until then its time is 0,
+    // not where it will start, and reading it would send the playhead back to 0 (the Edit dock's preview coming back
+    // with L or Space started at 0 about one time in three).
     setFilm("playhead", clamp(s.offset + v.currentTime));
   }
   raf = requestAnimationFrame(tick);
