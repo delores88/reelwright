@@ -12,10 +12,18 @@
 // Every step is a real click on the preview (?clip=1&chats=1: a clip made by the chat in the
 // player), with Chromium's fake camera and microphone (--use-fake-device-for-media-stream).
 //
+// The fixture clip is 12 s long and the player stops at its end, so the checks can't lean on one
+// run of it: on a loaded machine the take's start, a screenshot or the save alone took 5 s, and the
+// clip ran out before the last check ("the player stopped"). Before each stretch that needs the
+// player playing, the test presses the player's own Go to start, which leaves it playing with the
+// whole clip ahead; nothing is pressed between Stop and the reads starting again. RW_STALL=<ms>
+// (default 0) waits that long at each slow step, as a loaded machine does: the suite passes with
+// 6000; before the player was sent back to the start, 4000 ahead of Stop alone failed it.
+//
 // Run the preview first (from app/):   node node_modules/vite/bin/vite.js . --port 1479
 // then:                                node tests/scopes-recording.e2e.mjs
 // Environment: RW_PLAYWRIGHT, RW_PREVIEW_URL, RW_SHOTS, RW_BROWSER, as tests/edit.e2e.mjs; RW_THEME
-// (default dark) as tests/dark.e2e.mjs.
+// (default dark) as tests/dark.e2e.mjs; RW_STALL as above.
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -26,6 +34,7 @@ const pw = process.env.RW_PLAYWRIGHT ? createRequire(join(process.env.RW_PLAYWRI
 const URL0 = process.env.RW_PREVIEW_URL ?? "http://localhost:1479/";
 const SHOTS = process.env.RW_SHOTS ?? join(here, "out");
 const THEME = process.env.RW_THEME ?? "dark";
+const STALL = Number(process.env.RW_STALL ?? 0);
 mkdirSync(SHOTS, { recursive: true });
 const CLIP = join(here, "fixtures", "preview-clip.mp4");
 if (!existsSync(CLIP)) throw new Error(`${CLIP} is missing; it is committed with this test`);
@@ -97,8 +106,26 @@ const traceSum = () =>
     return s;
   });
 const dimmed = () => page.evaluate(() => getComputedStyle(document.querySelector('[data-dock="scopes"] .sc-plot')).opacity);
-const player = () => page.evaluate(() => ({ label: document.querySelector("button.playb")?.getAttribute("aria-label"), t: document.querySelector("video")?.currentTime ?? -1 }));
+const player = () => page.evaluate(() => ({ label: document.querySelector("button.playb")?.getAttribute("aria-label"), t: document.querySelector('video[aria-label="The film"]')?.currentTime ?? -1 }));
 const phase = () => page.locator(".capture").getAttribute("data-phase");
+/**
+ * The player's own Go to start, pressed while it plays: it plays on from the top, so the stretch
+ * that follows has the whole 12 s clip ahead of it. `before` names that stretch, for the message
+ * when the clip had already run out.
+ */
+async function fromTheStart(before) {
+  const p = await player();
+  assert(p.label === "Pause", `the player had stopped before ${before} (${JSON.stringify(p)}): the clip ran out, so this machine took over 12 s on the step before`);
+  await page.locator('button.ib[aria-label="Go to start (Home)"]').click();
+  await page.waitForFunction(() => {
+    const v = document.querySelector('video[aria-label="The film"]');
+    return v && !v.paused && !v.seeking && v.currentTime < 2;
+  }, null, { timeout: 5000 });
+  const now = await player();
+  assert(now.label === "Pause", `Go to start stopped the player (${JSON.stringify(now)})`);
+}
+/** A slow step on a loaded machine, on request (RW_STALL). */
+const stall = () => (STALL > 0 ? page.waitForTimeout(STALL) : Promise.resolve());
 
 await check(`${THEME}: the clip plays in the player with the Scopes dock open, and the Recorder shows the camera's preview`, async () => {
   await page.goto(URL0 + "?clip=1&chats=1");
@@ -120,6 +147,7 @@ await check(`${THEME}: the clip plays in the player with the Scopes dock open, a
 });
 
 await check(`${THEME}: the camera's preview alone (nothing recording) leaves the scopes live`, async () => {
+  await fromTheStart("the two seconds with the camera's preview alone");
   const p = await phase();
   const n0 = (await reads()).length;
   const s0 = await traceSum();
@@ -136,9 +164,11 @@ await check(`${THEME}: the camera's preview alone (nothing recording) leaves the
 
 let recordingSince = 0;
 await check(`${THEME}: from Record until Stop the player's picture isn't read, the last picture stays dimmed, and the dock says why while the player plays on`, async () => {
+  await fromTheStart("Record");
   await page.locator(".capture .recgo").click();
   await page.waitForSelector('.capture[data-phase="recording"]', { timeout: 10000 });
   recordingSince = await page.evaluate(() => performance.now());
+  await stall();
   // A read already out when Record was pressed has had its moment.
   await page.waitForTimeout(300);
   const s0 = await traceSum();
@@ -148,6 +178,9 @@ await check(`${THEME}: from Record until Stop the player's picture isn't read, t
   const p1 = await player();
   const said = await head();
   const dim = await dimmed();
+  // The screenshot is the slow step here: the clip starts over first, still recording.
+  await fromTheStart("the screenshot of the paused scopes");
+  await stall();
   await dock().screenshot({ path: join(SHOTS, `scopes-recording-${THEME}-paused.png`) });
   const during = (await reads()).filter((r) => r.phase === "starting" || r.phase === "recording");
   assert(p1.label === "Pause" && p1.t > p0.t + 1.5, `the player didn't play on: ${JSON.stringify([p0, p1])}`);
@@ -160,8 +193,14 @@ await check(`${THEME}: from Record until Stop the player's picture isn't read, t
 });
 
 await check(`${THEME}: after Stop the live reads start again by themselves`, async () => {
+  // The last press before the reads are counted: the save and the two seconds after it have the
+  // whole clip, and nothing but Stop is clicked from here on.
+  await fromTheStart("Stop");
+  const stopAt = Date.now();
   await page.locator(".capture .stopb").click();
   await page.waitForSelector('.capture[data-phase="previewing"], .capture[data-phase="idle"]', { timeout: 20000 });
+  await stall();
+  const saved = (Date.now() - stopAt) / 1000;
   const n0 = (await reads()).length;
   const s0 = await traceSum();
   await page.waitForTimeout(2000);
@@ -172,12 +211,12 @@ await check(`${THEME}: after Stop the live reads start again by themselves`, asy
   const p = await player();
   await dock().screenshot({ path: join(SHOTS, `scopes-recording-${THEME}-after.png`) });
   const take = await page.locator(".captake").first().getAttribute("data-take").catch(() => null);
-  assert(p.label === "Pause", `the player stopped (${JSON.stringify(p)}), so this can't show the scopes going live again`);
+  assert(p.label === "Pause", `the player stopped (${JSON.stringify(p)}) ${saved.toFixed(1)} s and two more after Stop, so this can't show the scopes going live again: the save outlasted the 12 s clip`);
   assert(n >= 5, `${n} read(s) of the player's picture in 2 s after Stop (about 8 wanted)`);
   assert(s1 !== s0, "the live waveform wasn't drawn again after Stop");
   assert(said === "Live: the picture in the player", `the dock says "${said}"`);
   assert(dim === "1", `the live picture is still dimmed (opacity ${dim})`);
-  return `${n} reads in 2 s, "${said}"; the take ${take}`;
+  return `${n} reads in 2 s, "${said}"; the take ${take}; the player at ${p.t.toFixed(1)} s, ${saved.toFixed(1)} s from Stop to the count`;
 });
 
 await check(`${THEME}: no page errors`, async () => assert(!errors.length, errors.join("\n")));
