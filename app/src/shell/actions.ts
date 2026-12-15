@@ -998,6 +998,12 @@ export function renameFilm(f: LibFilm | undefined) {
     },
   });
 }
+/** Why a project's name was refused, in the engine's own words (another project shows it, Windows won't take it),
+ *  without its heading for a film that is not in the Library. */
+const nameWhy = (e: unknown, fallback: string) => {
+  const err = e as { kind?: string; detail?: string } | null;
+  return err?.kind === "refused" && err.detail ? err.detail : fail(e, fallback);
+};
 /** New project… (0.9.2): asks for the name, makes it, and shows it in the Library, ready for its first film. */
 export function newProject() {
   setPrompt({
@@ -1014,7 +1020,7 @@ export function newProject() {
         tell(`Made the project "${made.name}" in ${shortRoot()}.`);
         return null;
       } catch (e) {
-        return fail(e, "The project could not be made.");
+        return nameWhy(e, "The project could not be made.");
       }
     },
   });
@@ -1035,7 +1041,7 @@ export function renameProject(id: string) {
         await afterOp(`Renamed the project "${p.name}" to "${name}".`);
         return null;
       } catch (e) {
-        return fail(e, "The project could not be renamed.");
+        return nameWhy(e, "The project could not be renamed.");
       }
     },
   });

@@ -368,28 +368,80 @@ pub fn new_film_into(root: &Path, project: Option<&str>, new_project: Option<&st
     film
 }
 
-/// The project called `name`, made when the Library has none (with its `project.json`). When a
-/// film or a file already has that name at the top of the Library, the next free `name 2`,
-/// `name 3`... Returns the project's folder name and whether this call made it.
+/// The project called `name`: the one that shows that name (a renamed project keeps its folder, so
+/// the folder may be called something else), made when the Library has none (with its
+/// `project.json`). When a film or a file already has that name at the top of the Library, the
+/// next free `name 2`, `name 3`... When the folder of that name is a project that now shows
+/// another name, the new project still shows `name`, in the next free folder. Returns the
+/// project's folder name and whether this call made it.
 pub fn ensure_project(root: &Path, name: &str) -> Result<(String, bool)> {
     let base = plain_name(name)?;
     ensure_root(root)?;
     for n in 1..=100 {
-        let folder = if n == 1 { base.clone() } else { plain_name(&format!("{base} {n}"))? };
-        let dir = root.join(&folder);
+        let shown = if n == 1 { base.clone() } else { plain_name(&format!("{base} {n}"))? };
+        if let Some(folder) = project_showing(root, &shown, None) {
+            return Ok((folder, false));
+        }
+        let dir = root.join(&shown);
         match fs::symlink_metadata(&dir) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match new_project_named(root, &folder, &folder) {
-                Ok(_) => return Ok((folder, true)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match new_project_named(root, &shown, &shown) {
+                Ok(_) => return Ok((shown, true)),
                 // Made by someone else a moment ago: look at it again.
                 Err(_) if dir.exists() => continue,
                 Err(e) => return Err(e),
             },
-            Ok(meta) if is_project_folder(&dir, &meta) => return Ok((folder, false)),
+            // A project renamed away from this name: no project shows it now.
+            Ok(meta) if is_project_folder(&dir, &meta) => {
+                let folder = free_folder(root, &shown)?;
+                new_project_named(root, &folder, &shown)?;
+                return Ok((folder, true));
+            }
             Ok(_) => continue,
-            Err(e) => return Err(StudioError::io(&format!("Looking at \"{folder}\" in the Library"), &e)),
+            Err(e) => return Err(StudioError::io(&format!("Looking at \"{shown}\" in the Library"), &e)),
         }
     }
     Err(StudioError::refused(format!("There are too many folders called \"{base}\" in the Library already.")))
+}
+
+/// The name a project shows: its `project.json`'s name, else its folder's (as the Library lists it).
+fn shown_name(dir: &Path) -> String {
+    fs::read(dir.join("project.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v["name"].as_str().map(|n| n.trim().to_owned()))
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| file_name(dir))
+}
+
+/// The folder name of the project at the top of the Library that shows `name`, in any letter case
+/// (not the project in the folder `but`). With more than one, the one whose folder has the name.
+pub(crate) fn project_showing(root: &Path, name: &str, but: Option<&Path>) -> Option<String> {
+    let want = name.trim().to_lowercase();
+    let but = but.map(|b| file_name(b).to_lowercase());
+    let mut found: Vec<String> = fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let dir = e.path();
+            let folder = file_name(&dir);
+            let listed = but.as_deref() != Some(folder.to_lowercase().as_str()) && fs::symlink_metadata(&dir).is_ok_and(|m| is_project_folder(&dir, &m));
+            (listed && shown_name(&dir).to_lowercase() == want).then_some(folder)
+        })
+        .collect();
+    found.sort_by_key(|f| (f.to_lowercase() != want, f.to_lowercase()));
+    found.into_iter().next()
+}
+
+/// A folder name nothing at the top of the Library has yet, for a project shown as `name` whose
+/// own name is taken by a folder: `name 2`, `name 3`...
+pub(crate) fn free_folder(root: &Path, name: &str) -> Result<String> {
+    for n in 2..=100 {
+        let folder = plain_name(&format!("{name} {n}"))?;
+        if matches!(fs::symlink_metadata(root.join(&folder)), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+            return Ok(folder);
+        }
+    }
+    Err(StudioError::refused(format!("There are too many folders called \"{name}\" in the Library already.")))
 }
 
 /// A plain folder at the top of the Library that is not a film (studio_library reads it as a project).
@@ -450,21 +502,41 @@ pub(crate) fn prepare_creative_folder(dir: &Path) -> Result<()> {
         .map_err(|e| StudioError::refused(format!("Could not prepare assets, work and output in this film: {e}")))
 }
 
-/// Make a new project folder with its `project.json`.
+/// Make a new project with its `project.json`. A name another project already shows is refused:
+/// two projects never show the same name. Its folder has the name too, unless that folder is a
+/// project renamed to something else (Rename keeps the folder): then the next free folder.
 pub fn new_project(root: &Path, name: &str, color: Option<&str>) -> Result<Project> {
-    let folder = plain_name(name)?;
+    let name = plain_name(name)?;
+    ensure_root(root)?;
+    if project_showing(root, &name, None).is_some() {
+        return Err(name_taken(&name));
+    }
+    let dir = root.join(&name);
+    let renamed_away = fs::symlink_metadata(&dir).is_ok_and(|m| is_project_folder(&dir, &m));
+    let folder = if renamed_away { free_folder(root, &name)? } else { name.clone() };
+    make_project(root, &folder, &name, color)
+}
+
+/// What Rename project and New project… say for a name another project already shows.
+fn name_taken(name: &str) -> StudioError {
+    StudioError::refused(format!("Another project is already called \"{name}\". Choose another name."))
+}
+
+/// The project folder `folder` with its `project.json`, shown as `name`. Never over anything there.
+fn make_project(root: &Path, folder: &str, name: &str, color: Option<&str>) -> Result<Project> {
+    let folder = plain_name(folder)?;
     let color = color.filter(|c| matches!(*c, "c1" | "c2" | "c3" | "c4" | "c5" | "c6"));
     ensure_root(root)?;
     let dir = root.join(&folder);
     fs::create_dir(&dir).map_err(|e| StudioError::io(&format!("Making the project \"{folder}\""), &e))?;
-    let meta = serde_json::json!({ "name": folder, "color": color, "archived": false });
+    let meta = serde_json::json!({ "name": name, "color": color, "archived": false });
     if let Err(e) = fs::write(dir.join("project.json"), serde_json::to_vec_pretty(&meta).unwrap_or_default()) {
         remove_empty_project(&dir);
         return Err(StudioError::io(&format!("Writing project.json for \"{folder}\""), &e));
     }
     let selection_id = studio_library::windows_ops::folder_id(&dir)
         .map_err(|e| StudioError::refused(format!("Could not identify the new project: {e}")))?;
-    Ok(Project { id: folder.clone(), selection_id, name: folder, color: color.map(str::to_owned), archived: false, path: display(&dir) })
+    Ok(Project { id: folder, selection_id, name: name.to_owned(), color: color.map(str::to_owned), archived: false, path: display(&dir) })
 }
 
 /// The project folder `id` at the top of the Library, checked to be the folder the Library showed
@@ -488,6 +560,9 @@ pub(crate) fn project_dir(root: &Path, id: &str, selection_id: &str) -> Result<P
 pub fn rename_project(root: &Path, id: &str, selection_id: &str, name: &str) -> Result<String> {
     let name = plain_name(name)?;
     let dir = project_dir(root, id, selection_id)?;
+    if project_showing(root, &name, Some(&dir)).is_some() {
+        return Err(name_taken(&name));
+    }
     let file = dir.join("project.json");
     let mut meta = match fs::read(&file) {
         Ok(bytes) => serde_json::from_slice::<Value>(&bytes).ok().filter(Value::is_object).unwrap_or_else(|| serde_json::json!({})),
@@ -508,7 +583,8 @@ pub fn project_contents(dir: &Path) -> Result<(Vec<String>, Vec<String>)> {
     for e in entries {
         let e = e.map_err(|e| StudioError::io("Reading the project's folder", &e))?;
         let name = e.file_name().to_string_lossy().into_owned();
-        if OWN.iter().any(|n| name.eq_ignore_ascii_case(n)) {
+        // Only the app's own files: a folder of that name (it may hold anything) counts as something else.
+        if OWN.iter().any(|n| name.eq_ignore_ascii_case(n)) && fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_file()) {
             continue;
         }
         if is_film(&e.path()) { films.push(name) } else { other.push(name) }
@@ -523,17 +599,7 @@ pub fn project_contents(dir: &Path) -> Result<(Vec<String>, Vec<String>)> {
 pub(crate) fn new_project_named(root: &Path, folder: &str, name: &str) -> Result<Project> {
     let colors = ["c1", "c2", "c3", "c4", "c5", "c6"];
     let color = colors[name.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize)) % colors.len()];
-    let mut made = new_project(root, folder, Some(color))?;
-    if name != folder {
-        let dir = root.join(folder);
-        let meta = serde_json::json!({ "name": name, "color": color, "archived": false });
-        if let Err(e) = fs::write(dir.join("project.json"), serde_json::to_vec_pretty(&meta).unwrap_or_default()) {
-            remove_empty_project(&dir);
-            return Err(StudioError::io(&format!("Writing project.json for \"{folder}\""), &e));
-        }
-        made.name = name.to_owned();
-    }
-    Ok(made)
+    make_project(root, folder, name, Some(color))
 }
 
 /// Resolve a path the interface sent (absolute, or relative to the root) and
@@ -803,6 +869,199 @@ mod tests {
         assert!(root.join("rw-test empty project").is_dir());
         library_recycle_empty_project(&root, &empty.id, &empty.selection_id).unwrap();
         assert!(!root.join("rw-test empty project").exists(), "the empty project went to the Recycle Bin");
+    }
+
+    /// 0.9.2, from review: what Delete project and Rename project do with the cases the first test
+    /// leaves out. Delete refuses a project holding a hidden file, an empty folder, a film folder
+    /// just made, or a folder called project.json or !directory-anchor (as first built, those two
+    /// went to the Recycle Bin with the files in them); a film, a hidden folder, `..`, an absolute
+    /// path and a junction out of the Library are not projects. Rename refuses names Windows would
+    /// refuse and a name another project shows (as first built, two projects could show one name).
+    /// Every problem is gathered and reported at the end, so one run shows them all.
+    #[test]
+    fn review_probes_for_delete_and_rename_project() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("Library");
+        let problems: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
+        let refused = |what: &str, r: Result<()>, still: &Path| {
+            if r.is_ok() {
+                problems.borrow_mut().push(format!("DELETED: {what}"));
+            } else if !still.exists() {
+                problems.borrow_mut().push(format!("REFUSED BUT GONE: {what}"));
+            }
+        };
+        // A hidden file, a hidden+system file, an empty folder, a folder called project.json holding a
+        // file, and a folder called !directory-anchor holding a file.
+        let hidden = new_project(&root, "Holds a hidden file", None).unwrap();
+        fs::OpenOptions::new().write(true).create(true).attributes(0x2).open(root.join(&hidden.id).join("secret.txt")).unwrap();
+        refused("a project holding a hidden file", library_recycle_empty_project(&root, &hidden.id, &hidden.selection_id), &root.join(&hidden.id).join("secret.txt"));
+        let system = new_project(&root, "Holds a system file", None).unwrap();
+        fs::OpenOptions::new().write(true).create(true).attributes(0x2 | 0x4).open(root.join(&system.id).join("desktop.ini")).unwrap();
+        refused("a project holding a hidden system file", library_recycle_empty_project(&root, &system.id, &system.selection_id), &root.join(&system.id).join("desktop.ini"));
+        let folder = new_project(&root, "Holds an empty folder", None).unwrap();
+        fs::create_dir(root.join(&folder.id).join("assets")).unwrap();
+        refused("a project holding an empty folder", library_recycle_empty_project(&root, &folder.id, &folder.selection_id), &root.join(&folder.id).join("assets"));
+        fs::create_dir_all(root.join("Json is a folder").join("project.json")).unwrap();
+        fs::write(root.join("Json is a folder").join("project.json").join("take.mp4"), b"footage").unwrap();
+        let id = studio_library::windows_ops::folder_id(&root.join("Json is a folder")).unwrap();
+        refused("a project whose project.json is a folder holding a file", library_recycle_empty_project(&root, "Json is a folder", &id), &root.join("Json is a folder").join("project.json").join("take.mp4"));
+        fs::create_dir_all(root.join("Anchor is a folder").join("!directory-anchor")).unwrap();
+        fs::write(root.join("Anchor is a folder").join("!directory-anchor").join("take.mp4"), b"footage").unwrap();
+        let id = studio_library::windows_ops::folder_id(&root.join("Anchor is a folder")).unwrap();
+        refused("a project whose !directory-anchor is a folder holding a file", library_recycle_empty_project(&root, "Anchor is a folder", &id), &root.join("Anchor is a folder").join("!directory-anchor").join("take.mp4"));
+        // A film being made at that moment: its folder is there, its brief.md not yet written.
+        let making = new_project(&root, "A film is being made", None).unwrap();
+        fs::create_dir(root.join(&making.id).join("New film")).unwrap();
+        refused("a project where a film's folder was just made", library_recycle_empty_project(&root, &making.id, &making.selection_id), &root.join(&making.id).join("New film"));
+        // A film at the top of the Library is not a project.
+        fs::create_dir_all(root.join("Top film").join("assets")).unwrap();
+        fs::write(root.join("Top film").join("brief.md"), "x").unwrap();
+        let id = studio_library::windows_ops::folder_id(&root.join("Top film")).unwrap();
+        refused("a film at the top of the Library", library_recycle_empty_project(&root, "Top film", &id), &root.join("Top film").join("brief.md"));
+        // Paths out of the Library: .., a path with .., an absolute path, and a junction to a folder outside.
+        let outside = scratch.path().join("Outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("project.json"), r#"{"name":"Outside"}"#).unwrap();
+        let out_id = studio_library::windows_ops::folder_id(&outside).unwrap();
+        let lib_id = studio_library::windows_ops::folder_id(&root).unwrap();
+        let top_id = studio_library::windows_ops::folder_id(scratch.path()).unwrap();
+        for (id, sel) in [("..", top_id.as_str()), (".", lib_id.as_str()), ("..\\Outside", out_id.as_str()), ("../Outside", out_id.as_str()), ("Holds a hidden file\\..\\..\\Outside", out_id.as_str()), (outside.to_str().unwrap(), out_id.as_str()), ("", lib_id.as_str())] {
+            refused(&format!("id {id:?}"), library_recycle_empty_project(&root, id, sel), &outside.join("project.json"));
+        }
+        let link = root.join("Linked");
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&outside).output().unwrap();
+        assert!(made.status.success(), "mklink: {}", String::from_utf8_lossy(&made.stderr));
+        refused("a junction in the Library to an empty project outside it (the outside folder's identity)", library_recycle_empty_project(&root, "Linked", &out_id), &outside.join("project.json"));
+        if let Ok(link_id) = studio_library::windows_ops::folder_id(&link) {
+            refused("a junction in the Library to an empty project outside it (the junction's identity)", library_recycle_empty_project(&root, "Linked", &link_id), &outside.join("project.json"));
+            if !link.exists() {
+                problems.borrow_mut().push("the junction itself was removed".into());
+            }
+        }
+        if rename_project(&root, "Linked", &out_id, "Renamed through a link").is_ok() || fs::read_to_string(outside.join("project.json")).unwrap().contains("Renamed") {
+            problems.borrow_mut().push("RENAME wrote project.json through a junction, outside the Library".into());
+        }
+        // A hidden project folder (.name) is not listed, so it is not deleted.
+        fs::create_dir_all(root.join(".kept")).unwrap();
+        let id = studio_library::windows_ops::folder_id(&root.join(".kept")).unwrap();
+        refused("a folder the Library does not list (.kept)", library_recycle_empty_project(&root, ".kept", &id), &root.join(".kept"));
+
+        // Rename.
+        let a = new_project(&root, "Alpha", Some("c4")).unwrap();
+        let b = new_project(&root, "Beta", None).unwrap();
+        fs::write(root.join("Alpha").join("project.json"), r#"{"name":"Alpha","color":"c4","archived":false,"client":"kept by hand"}"#).unwrap();
+        for bad in ["", "   ", ".", "..", "Name.", "a\\b", "a/b", "a:b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "CON", "nul", "NUL.txt", "COM1", "LPT9", "tab\there", "line\nbreak"] {
+            if let Ok(got) = rename_project(&root, &a.id, &a.selection_id, bad) {
+                problems.borrow_mut().push(format!("RENAME accepted {bad:?} as {got:?}"));
+            }
+        }
+        let long = "n".repeat(200);
+        if rename_project(&root, &a.id, &a.selection_id, &long).is_ok() {
+            problems.borrow_mut().push("RENAME accepted a 200-character name".into());
+        }
+        match rename_project(&root, &a.id, &a.selection_id, "Trailing spaces   ") {
+            Ok(got) if got == "Trailing spaces" => {}
+            other => problems.borrow_mut().push(format!("RENAME with trailing spaces: {other:?}")),
+        }
+        let kept: Value = serde_json::from_slice(&fs::read(root.join("Alpha").join("project.json")).unwrap()).unwrap();
+        if kept["color"] != "c4" || kept["client"] != "kept by hand" || kept["archived"] != false {
+            problems.borrow_mut().push(format!("RENAME dropped what project.json held: {kept}"));
+        }
+        // To a name another project shows, and to another project's folder name.
+        if rename_project(&root, &a.id, &a.selection_id, "Beta").is_ok() || rename_project(&root, &a.id, &a.selection_id, " bETA ").is_ok() {
+            problems.borrow_mut().push("RENAME to the name another project shows was accepted: two projects now show \"Beta\"".into());
+        }
+        // Its own name in another case is a rename like any other; a name another project took by Rename is taken too.
+        if rename_project(&root, &b.id, &b.selection_id, "beta ").ok().as_deref() != Some("beta") {
+            problems.borrow_mut().push("RENAME to its own name in another case was refused".into());
+        }
+        if rename_project(&root, &b.id, &b.selection_id, "trailing SPACES").is_ok() {
+            problems.borrow_mut().push("RENAME to a name another project was renamed to was accepted".into());
+        }
+        // Folders the app holds nothing for must still be there.
+        for keep in ["Holds a hidden file", "Holds a system file", "Holds an empty folder", "Json is a folder", "Anchor is a folder", "A film is being made", "Top film", "Linked", ".kept", "Alpha", "Beta"] {
+            if !root.join(keep).exists() {
+                problems.borrow_mut().push(format!("GONE: {keep}"));
+            }
+        }
+        assert!(outside.join("project.json").is_file(), "the folder outside the Library was touched");
+        let problems = problems.into_inner();
+        assert!(problems.is_empty(), "\nREVIEW PROBLEMS:\n  {}\n", problems.join("\n  "));
+    }
+
+    /// 0.9.2, from review: Rename keeps a project's folder, so a project is found by the name it
+    /// shows, not by its folder. After "Spring campaign" is renamed to "Summer campaign": New
+    /// project… refuses "Summer campaign" (as first built it made a second project showing that
+    /// name); New film with that project name typed, or a new film of that name with no project
+    /// chosen, goes into the renamed project (as first built: into a second one); and the name it
+    /// left, "Spring campaign", makes a new project that shows it, in the next free folder (as
+    /// first built the film went into the renamed project, and New project… failed on the folder).
+    /// Rename frees the old name for another project too. No two projects ever show one name.
+    #[test]
+    fn a_renamed_project_is_found_by_the_name_it_shows() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("Library");
+        // Each folder at the top of the Library with the name its project.json holds (else its own), read from disk.
+        let name_of = |dir: &Path| fs::read(dir.join("project.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v["name"].as_str().map(str::to_owned)).unwrap_or_else(|| file_name(dir));
+        let shown = |root: &Path| {
+            let mut names: Vec<(String, String)> = fs::read_dir(root).unwrap().flatten().filter(|e| e.path().is_dir() && !file_name(&e.path()).starts_with('.')).map(|e| (file_name(&e.path()), name_of(&e.path()))).collect();
+            names.sort();
+            names
+        };
+        let spring = new_project(&root, "Spring campaign", Some("c3")).unwrap();
+        assert_eq!((spring.id.as_str(), spring.name.as_str()), ("Spring campaign", "Spring campaign"));
+        new_film_into(&root, Some("Spring campaign"), None, "Teaser", None).unwrap();
+        rename_project(&root, &spring.id, &spring.selection_id, "Summer campaign").unwrap();
+
+        // New project… with the name the renamed project shows, in any letter case: refused, nothing made.
+        for name in ["Summer campaign", " summer CAMPAIGN "] {
+            let err = new_project(&root, name, None).map(|p| p.path).unwrap_err();
+            assert!(format!("{err:?}").contains("Another project is already called"), "{name:?}: {err:?}");
+        }
+        assert_eq!(shown(&root), vec![("Spring campaign".to_owned(), "Summer campaign".to_owned())]);
+
+        // New film with that project name typed, and a film of that name with no project chosen: the renamed project.
+        assert_eq!(ensure_project(&root, "summer campaign").unwrap(), ("Spring campaign".to_owned(), false));
+        let typed = new_film_into(&root, None, Some("Summer campaign"), "Second teaser", None).unwrap();
+        assert_eq!((typed.project.as_deref(), typed.id.as_str()), (Some("Spring campaign"), "Spring campaign/Second teaser"));
+        let own = new_film(&root, None, "Summer campaign").unwrap();
+        assert_eq!(own.project.as_deref(), Some("Spring campaign"));
+        assert!(root.join("Spring campaign").join("Summer campaign").join("brief.md").is_file());
+        assert_eq!(shown(&root), vec![("Spring campaign".to_owned(), "Summer campaign".to_owned())], "no second project was made");
+
+        // The name it left: no project shows "Spring campaign" now, so a film for it gets a new project
+        // showing that name, beside the folder the renamed project kept, and that project is used again.
+        let left = new_film_into(&root, None, Some("Spring campaign"), "Opening", None).unwrap();
+        assert_eq!((left.project.as_deref(), left.id.as_str()), (Some("Spring campaign 2"), "Spring campaign 2/Opening"));
+        assert!(!root.join("Spring campaign").join("Opening").exists(), "the film went into the renamed project");
+        assert_eq!(ensure_project(&root, "Spring campaign").unwrap(), ("Spring campaign 2".to_owned(), false));
+        assert!(new_project(&root, "Spring campaign", None).is_err(), "a second project showing \"Spring campaign\"");
+        assert_eq!(shown(&root), vec![("Spring campaign".to_owned(), "Summer campaign".to_owned()), ("Spring campaign 2".to_owned(), "Spring campaign".to_owned())]);
+
+        // New project… with a name only a folder has (its project shows another name): made, shown by that name.
+        let fall = new_project(&root, "Fall", Some("c1")).unwrap();
+        rename_project(&root, &fall.id, &fall.selection_id, "Autumn").unwrap();
+        let again = new_project(&root, "Fall", Some("c5")).unwrap();
+        assert_eq!((again.id.as_str(), again.name.as_str(), again.color.as_deref()), ("Fall 2", "Fall", Some("c5")));
+        assert_eq!(name_of(&root.join("Fall 2")), "Fall");
+        // Rename to a name only another project's folder has is a free name too; to a name one shows, refused.
+        let winter = new_project(&root, "Winter", None).unwrap();
+        assert!(rename_project(&root, &winter.id, &winter.selection_id, "autumn").is_err());
+        assert!(rename_project(&root, &winter.id, &winter.selection_id, "Fall").is_err());
+        rename_project(&root, &again.id, &again.selection_id, "Harvest").unwrap();
+        assert_eq!(rename_project(&root, &winter.id, &winter.selection_id, "Fall").unwrap(), "Fall");
+        // A film or a file with the name at the top of the Library is refused as before, and nothing is made over it.
+        fs::write(root.join("Notes"), b"a plain file").unwrap();
+        assert!(new_project(&root, "Notes", None).is_err());
+        assert_eq!(fs::read(root.join("Notes")).unwrap(), b"a plain file");
+
+        let all = shown(&root);
+        let mut names: Vec<String> = all.iter().filter(|(folder, _)| root.join(folder).join("project.json").is_file()).map(|(_, name)| name.to_lowercase()).collect();
+        names.sort();
+        let count = names.len();
+        names.dedup();
+        assert_eq!(names.len(), count, "two projects show one name: {all:?}");
     }
 
     /// 0.9.2: New film never makes a film outside a project. With none chosen it goes into a project
