@@ -7,7 +7,8 @@
 // path off the list; a file the chat broke is said, the values stay, and the next change writes a
 // good one. A chat file with no set_by_hand releases nothing; a removed file and one held open are
 // said plainly; log footage the app converted has no AI mark. A file the chat removes while the clip
-// isn't open is offered back on the next play (0.9.2). Run in both themes:
+// isn't open is offered back on the next play, and stays offered until the user answers (0.9.2).
+// Run in both themes:
 //   RW_PREVIEW_URL=http://127.0.0.1:1517/ RW_THEME=dark node tests/finishfile.e2e.mjs
 //   RW_PREVIEW_URL=http://127.0.0.1:1517/ RW_THEME=light node tests/finishfile.e2e.mjs
 import { createRequire } from "node:module";
@@ -247,24 +248,27 @@ await check("13. the chat holds the file open: the dock says so plainly and save
 });
 
 /** The chat removes the clip's file while the clip isn't open (the page on the film without it), then the clip plays again. */
-async function removedWhileClosed(open) {
+async function removedWhileClosed(open, more = "") {
   await page.goto(URL0 + "?chats=1");
   await page.waitForFunction(() => !!window.__rwPreview, null, { timeout: 30000 });
   await page.evaluate(([c, p]) => window.__rwPreview.chatRemovesFinish(c, p), [open.clip, open.path]);
   assert((await page.evaluate(([c, p]) => window.__rwPreview.finishFile(c, p), [open.clip, open.path])) === null, "the file is still there");
-  await page.goto(URL0 + "?clip=1&chats=1");
+  await page.goto(URL0 + "?clip=1&chats=1" + more);
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
   await page.waitForFunction(() => window.__rwPreview.finishOpen() !== null, null, { timeout: 8000 });
 }
 
-await check("15. the chat removes the file while the clip isn't open: the next play offers it back, Put back writes it, Leave it removed isn't asked again", async () => {
+await check("15. the chat removes the file while the clip isn't open: the next play offers it back, Put back writes it, Leave removed isn't asked again", async () => {
   const f0 = await file();
   const open = await page.evaluate(() => window.__rwPreview.finishOpen());
   await removedWhileClosed(open);
   const offer = page.locator('[data-finish-removed="pic"]');
   await offer.waitFor({ timeout: 4000 });
   const text = (await offer.innerText()).replace(/\s+/g, " ").trim();
-  assert(/The chat removed this clip's finish; put it back\?/.test(text), text);
+  assert(/The chat removed this clip's finish\. Put it back\? Put back Leave removed$/.test(text), text);
+  // Each answer says what it does (the app's own tooltip, from the button's title).
+  const tips = await offer.locator("button").evaluateAll((l) => l.map((b) => b.getAttribute("data-tip") ?? b.getAttribute("title") ?? ""));
+  assert(tips.length === 2 && tips.every((t) => t.length > 20), `tooltips: ${JSON.stringify(tips)}`);
   assert(notRed(await offer.evaluate((e) => getComputedStyle(e).color)), "the offer is red");
   // Until then the docks show the clip as made, and nothing is written.
   assert(Math.abs(Number(await slider(look, "Saturation").inputValue())) < 1e-6, "the docks didn't open on the clip as made");
@@ -280,15 +284,55 @@ await check("15. the chat removes the file while the clip isn't open: the next p
   // Removed again; this time the user leaves it removed: not asked again on the next play.
   await removedWhileClosed(open);
   await offer.waitFor({ timeout: 4000 });
-  await offer.locator("button", { hasText: "Leave it removed" }).click();
+  await offer.locator("button", { hasText: "Leave removed" }).click();
   await page.waitForFunction(() => !document.querySelector("[data-finish-removed]"), null, { timeout: 3000 });
   await page.reload();
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
   await page.waitForFunction(() => window.__rwPreview.finishOpen() !== null, null, { timeout: 8000 });
   await page.waitForTimeout(800);
-  assert((await page.locator("[data-finish-removed]").count()) === 0, "offered again after Leave it removed");
-  assert((await file()) === null, "Leave it removed wrote a file");
-  return `"${text}"; Put back wrote Saturation ${f.saturation.toFixed(2)} and ${hand(f).length} pins; Leave it removed not asked again`;
+  assert((await page.locator("[data-finish-removed]").count()) === 0, "offered again after Leave removed");
+  assert((await file()) === null, "Leave removed wrote a file");
+  return `"${text}"; Put back wrote Saturation ${f.saturation.toFixed(2)} and ${hand(f).length} pins; Leave removed not asked again`;
+});
+
+await check("16. the question waits for the answer: the log footage the app sets as the clip opens and a slider the user tries don't take it away; Put back keeps what was set since", async () => {
+  // The chat sets the clip again (the user's Contrast with it), then removes the file while the clip isn't open.
+  await chat({ exposure: 0.3, contrast: 0.2, warmth: 0.25, "audio.cleanup": 0.5 }, ["contrast"]);
+  const f0 = await fileWhen((f) => f !== null && f.contrast === 0.2, "the chat's write isn't in the file");
+  const open = await page.evaluate(() => window.__rwPreview.finishOpen());
+  // The clip plays again as log footage: the app sets Log footage by itself, and writes the file.
+  await removedWhileClosed(open, "&camlog=1");
+  const offer = page.locator('[data-finish-removed="pic"]');
+  await offer.waitFor({ timeout: 4000 });
+  const f1 = await fileWhen((f) => f !== null && f.log === "slog3_cine", "the app didn't write the clip's log footage");
+  assert(f1.exposure === 0 && f1.contrast === 0, `the docks didn't open on the clip as made: ${JSON.stringify([f1.exposure, f1.contrast])}`);
+  await page.waitForTimeout(700);
+  assert(await offer.isVisible(), "the app's own write took the question away");
+  // The user tries a slider before answering.
+  await slide(slider(look, "Saturation"), 0.25);
+  const f2 = await fileWhen((f) => f !== null && f.saturation !== 0, "the user's change wasn't written");
+  await page.waitForTimeout(700);
+  assert(await offer.isVisible(), "the user's change took the question away");
+  // Still asked when the clip plays again.
+  await page.reload();
+  await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await offer.waitFor({ timeout: 8000 });
+  assert(Math.abs(Number(await slider(look, "Saturation").inputValue()) - f2.saturation) < 1e-6, "the docks don't show what is in the file");
+  await look.screenshot({ path: join(SHOTS, `finishfile-removed-waits-${THEME}.png`) });
+  await offer.locator("button", { hasText: "Put back" }).click();
+  const f = await fileWhen((f) => f !== null && f.contrast === f0.contrast, "Put back didn't write the removed values");
+  assert(f.exposure === f0.exposure && f.warmth === f0.warmth && f.audio.cleanup === f0.audio.cleanup, `removed values lost: ${JSON.stringify([f.exposure, f.warmth, f.audio.cleanup])}`);
+  assert(f.saturation === f2.saturation && f.log === "slog3_cine", `what was set since didn't stay: ${JSON.stringify([f.saturation, f.log])}`);
+  assert(hand(f).includes("contrast") && hand(f).includes("saturation"), `pins: ${JSON.stringify(hand(f))}`);
+  await page.waitForFunction(() => !document.querySelector("[data-finish-removed]"), null, { timeout: 3000 });
+  assert(Math.abs(Number(await slider(look, "Contrast").inputValue()) - f0.contrast) < 1e-6 && Math.abs(Number(await slider(look, "Saturation").inputValue()) - f2.saturation) < 1e-6, "the docks don't show the values put back");
+  // Answered: not asked again.
+  await page.reload();
+  await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await page.waitForFunction(() => window.__rwPreview.finishOpen() !== null, null, { timeout: 8000 });
+  await page.waitForTimeout(800);
+  assert((await page.locator("[data-finish-removed]").count()) === 0, "asked again after Put back");
+  return `still asked after Log footage ${f1.log} and Saturation ${f2.saturation.toFixed(2)} were written; Put back wrote Contrast ${f.contrast} with them, pins ${JSON.stringify(hand(f))}`;
 });
 
 await check("14. log footage the app converted from its camera file has no AI mark", async () => {

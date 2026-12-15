@@ -156,13 +156,15 @@ function FinishFileNotes(props: { part: FinishPart }) {
           <div class="faint kept" role="status" data-finish-removed={props.part}>
             <I n="file" s="xs" />
             <div class="kept-ask">
-              <span title={finishFileOf(sessionClip()?.path ?? "")}>The chat removed this clip's finish; put it back?</span>
+              <span title={`The chat removed this clip's settings file (${finishFileOf(sessionClip()?.path ?? "")}). Reelwright kept the look, sound, fixes, trim and layers it held.`}>
+                The chat removed this clip's finish. Put it back?
+              </span>
               <div class="kept-acts">
-                <button type="button" class="tbn sm" onClick={() => void putBackFinish()}>
+                <button type="button" class="tbn sm" data-finish-put-back title="Put this clip's look, sound, fixes, trim and layers back as they were before the chat removed them. Anything you changed since then stays." onClick={() => void putBackFinish()}>
                   Put back
                 </button>
-                <button type="button" class="tbn sm" onClick={leaveFinishRemoved}>
-                  Leave it removed
+                <button type="button" class="tbn sm" data-finish-leave title="Keep the clip as it is now. Reelwright forgets the removed settings and won't ask again." onClick={leaveFinishRemoved}>
+                  Leave removed
                 </button>
               </div>
             </div>

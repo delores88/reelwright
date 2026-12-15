@@ -86,6 +86,29 @@ const keepCopy = (k: string, s: Rec | null) => {
   else keptCopy.delete(k);
   sessionStorage.setItem(KEPT, JSON.stringify([...keptCopy]));
 };
+/** A clip's removed settings, set aside until the user answers "put it back?" (finish_file's offer_of). */
+const OFFERS = "rw.preview.finishOffers";
+const offers = new Map<string, Rec>(JSON.parse(sessionStorage.getItem(OFFERS) ?? "[]") as [string, Rec][]);
+const offer = (k: string, s: Rec | null) => {
+  if (s) offers.set(k, clone(s));
+  else offers.delete(k);
+  sessionStorage.setItem(OFFERS, JSON.stringify([...offers]));
+};
+/** `over`'s values that aren't the clip as made, put on `base` value by value (finish_file's overlay). */
+function overlay(base: Rec, over: Rec, made: Rec) {
+  for (const [k, v] of Object.entries(over)) {
+    if (k === "set_by_hand") continue;
+    if (isObj(v) && isObj(base[k]) && isObj(made[k])) overlay(base[k] as Rec, v, made[k] as Rec);
+    else if (canon(v) !== canon(made[k])) base[k] = clone(v);
+  }
+}
+/** The removed settings with what the clip was given since on top (finish_file's with_since). */
+function withSince(removed: Rec, since: Rec): Rec {
+  const out = clone(removed);
+  overlay(out, since, DEFAULTS());
+  out.set_by_hand = [...((removed.set_by_hand as string[] | undefined) ?? []), ...((since.set_by_hand as string[] | undefined) ?? [])];
+  return normal(out);
+}
 const write = (k: string, v: Rec) => {
   const s = normal(v);
   disk.set(k, { text: JSON.stringify(s, null, 2), rev: ++revs });
@@ -130,21 +153,28 @@ export function answer(cmd: string, args: Rec): unknown {
       lastGood.set(k, clone(st.settings));
       keepCopy(k, st.settings);
     }
-    // No file: the docks open on the clip as made, and the last good copy is offered back.
-    if (!disk.get(k)?.text) {
-      return { ...st, removed: keptCopy.has(k) ? clone(keptCopy.get(k)!) : null };
+    // No file: the docks open on the clip as made, and the last good copy is set aside and offered
+    // back until the user answers (whatever is written to the clip meanwhile).
+    const last = keptCopy.get(k);
+    if (!disk.get(k)?.text && last) {
+      offer(k, offers.has(k) ? withSince(offers.get(k)!, last) : last);
+      keepCopy(k, null);
     }
-    return st;
+    return { ...st, removed: offers.has(k) ? clone(offers.get(k)!) : null };
   }
   if (cmd === "finish_settings_put_back") {
-    if (disk.get(k)?.text) throw { kind: "finish", title: "The clip has a settings file again", detail: "The chat wrote this clip's settings again since it removed them; the docks show what it wrote.", fix: "Nothing to put back." };
-    const copy = keptCopy.get(k);
-    if (!copy) throw { kind: "finish", title: "There are no settings to put back", detail: "Reelwright has no copy of this clip's settings from before they were removed.", fix: "Set the clip again in the docks, or ask the chat." };
-    write(k, copy);
+    if (Date.now() < heldUntil)
+      throw { kind: "held", title: "Another program has the file open", detail: `Putting the clip's settings back: another program has edit/finish/${clip}.json open, so Reelwright couldn't replace it. It tried again for a second.`, fix: "Choose Put back again in a moment." };
+    const last = offers.get(k) ?? (disk.get(k)?.text ? undefined : keptCopy.get(k));
+    if (!last) throw { kind: "finish", title: "There are no settings to put back", detail: "Reelwright has no copy of this clip's settings from before they were removed.", fix: "Set the clip again in the docks, or ask the chat." };
+    const since = state(disk.get(k)).settings;
+    write(k, since ? withSince(last, since) : last);
+    offer(k, null);
     return state(disk.get(k));
   }
   if (cmd === "finish_settings_let_go") {
-    keepCopy(k, null);
+    offer(k, null);
+    if (!disk.get(k)?.text) keepCopy(k, null);
     return null;
   }
   if (cmd === "finish_settings_set") {
