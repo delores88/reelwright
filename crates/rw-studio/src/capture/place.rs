@@ -187,10 +187,16 @@ pub fn placed(mut t: Timeline, at: f64, takes: &[Saved], corner: Corner) -> (Tim
 /// for Undo). A film with no edit gets one. When the edit before the takes couldn't be kept as a
 /// version, `opened.not_kept` says so in the Edit dock's words, as `timeline::replace` does (0.8.2).
 pub fn place(film: &Path, at: f64, takes: &[Saved], corner: Corner) -> Result<Placed> {
-    let opened = timeline::load(film)?;
+    place_on(film, timeline::load(film)?, at, takes, corner)
+}
+
+/// `place`, on the edit as `timeline::load` just answered. Reading the edit can itself find that
+/// the edit before the chat's change couldn't be kept, and it says so only once: those words are
+/// passed on when the save has none of its own (0.9.1 dropped them, so nothing told the user).
+pub(super) fn place_on(film: &Path, opened: Opened, at: f64, takes: &[Saved], corner: Corner) -> Result<Placed> {
     let base = opened.revision.clone();
     let t = opened.timeline.unwrap_or_default();
     let (t, clips, tracks) = placed(t, at, takes, corner);
     let saved = timeline::save(film, &t, &base)?;
-    Ok(Placed { clips, tracks, opened: Opened { timeline: Some(t), revision: saved.revision, can_undo: saved.can_undo, not_kept: saved.not_kept } })
+    Ok(Placed { clips, tracks, opened: Opened { timeline: Some(t), revision: saved.revision, can_undo: saved.can_undo, not_kept: saved.not_kept.or(opened.not_kept) } })
 }

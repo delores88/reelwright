@@ -178,11 +178,21 @@ pub struct StudioError {
     pub title: String,
     pub detail: String,
     pub fix: String,
+    /// What the program behind the error said, in its own words (ffmpeg's line, say): never in
+    /// the card's sentences, only behind its "Show details". Empty for most errors, and then
+    /// left out of the answer.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub more: String,
 }
 
 impl StudioError {
     pub fn new(kind: &'static str, title: impl Into<String>, detail: impl Into<String>, fix: impl Into<String>) -> Self {
-        Self { kind, title: title.into(), detail: detail.into(), fix: fix.into() }
+        Self { kind, title: title.into(), detail: detail.into(), fix: fix.into(), more: String::new() }
+    }
+    /// The same error with the program's own words kept for "Show details".
+    pub fn with_more(mut self, more: impl Into<String>) -> Self {
+        self.more = more.into();
+        self
     }
     /// A file or folder on this computer could not be read or written.
     pub fn io(what: &str, error: &std::io::Error) -> Self {
