@@ -56,6 +56,32 @@ pub async fn assets_index(app: tauri::AppHandle, path: String) -> StudioResult<V
     .await
 }
 
+/// The folder the Add media picker last picked from, kept as one line in a file beside the app's
+/// settings, so the picker opens there the next time (0.9.2). Before, every pick started in Pictures.
+mod last_pick {
+    use std::path::{Path, PathBuf};
+
+    const FILE: &str = "last-media-folder.txt";
+
+    /// Where the picker opens: the kept folder while it still exists, else `fallback`.
+    pub fn start(kept_in: Option<&Path>, fallback: Option<PathBuf>) -> Option<PathBuf> {
+        kept_in
+            .and_then(|d| std::fs::read_to_string(d.join(FILE)).ok())
+            .map(|line| PathBuf::from(line.trim()))
+            .filter(|d| d.is_absolute() && d.is_dir())
+            .or(fallback)
+    }
+
+    /// Keep the folder the first picked file came from. A pick of nothing keeps what was there, and a
+    /// file that can't be written only means the picker opens where it used to.
+    pub fn keep(kept_in: Option<&Path>, picked: &[PathBuf]) {
+        let Some(dir) = kept_in else { return };
+        let Some(from) = picked.first().and_then(|f| f.parent()).filter(|p| p.is_absolute() && p.is_dir()) else { return };
+        let _ = std::fs::create_dir_all(dir);
+        let _ = std::fs::write(dir.join(FILE), from.to_string_lossy().as_bytes());
+    }
+}
+
 /// Choose files in the Windows picker and copy each into the film's assets.
 /// The index after the last one; None when the picker is cancelled.
 #[tauri::command]
@@ -65,8 +91,11 @@ pub async fn assets_add_pick(app: tauri::AppHandle, path: String) -> StudioResul
     let root = library_root(&app)?;
     let places = places(&app);
     let dialog = app.dialog().clone();
-    // The picker opens in the user's Pictures folder (0.3.2), not wherever the app was started from.
-    let start = app.path().picture_dir().ok().filter(|d| d.is_dir());
+    // The picker opens in the folder the last pick came from (0.9.2), also after a restart; the first
+    // time, or when that folder is gone, in the user's Pictures folder (0.3.2), not wherever the app
+    // was started from.
+    let kept_in = settings_file(&app).and_then(|f| f.parent().map(std::path::Path::to_path_buf));
+    let start = last_pick::start(kept_in.as_deref(), app.path().picture_dir().ok().filter(|d| d.is_dir()));
     let mut on_step = steps(app.clone(), path.clone());
     blocking(move || {
         let dir = intake::film_dir(&root, &path)?;
@@ -75,12 +104,14 @@ pub async fn assets_add_pick(app: tauri::AppHandle, path: String) -> StudioResul
             picker = picker.set_directory(start);
         }
         let Some(chosen) = picker.blocking_pick_files() else { return Ok(None) };
+        let chosen: Vec<std::path::PathBuf> = chosen.into_iter().filter_map(|f| f.into_path().ok()).collect();
+        last_pick::keep(kept_in.as_deref(), &chosen);
         // Admitted once the picker has closed, so an open picker never blocks an install.
         let _permit = ADMISSION.enter(work::EDIT)?;
         let rw = tools::find(&places, "rw")?;
         let ff = ffmpeg(&places);
         let mut last = None;
-        for file in chosen.into_iter().take(64).filter_map(|f| f.into_path().ok()) {
+        for file in chosen.into_iter().take(64) {
             last = Some(assets::add(&rw, ff.as_deref(), &dir, &file, &mut on_step)?);
         }
         if let Some(index) = &last {
@@ -154,4 +185,53 @@ pub async fn tray_preferences(app: tauri::AppHandle, preferences: Option<tray::P
         None => Ok(tray::load(&file, &root)),
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::last_pick;
+
+    #[test]
+    fn the_picker_opens_where_the_last_pick_came_from() {
+        let settings = tempfile::tempdir().unwrap();
+        let footage = tempfile::tempdir().unwrap();
+        let pictures = tempfile::tempdir().unwrap();
+        let fallback = || Some(pictures.path().to_path_buf());
+        // Nothing picked yet: the fallback (Pictures).
+        assert_eq!(last_pick::start(Some(settings.path()), fallback()), fallback());
+        // A cancelled pick keeps nothing.
+        last_pick::keep(Some(settings.path()), &[]);
+        assert_eq!(last_pick::start(Some(settings.path()), fallback()), fallback());
+        // After a pick, the next one opens in the folder its first file came from.
+        let clip = footage.path().join("clip1.mp4");
+        std::fs::write(&clip, b"x").unwrap();
+        last_pick::keep(Some(settings.path()), &[clip, pictures.path().join("other.jpg")]);
+        assert_eq!(last_pick::start(Some(settings.path()), fallback()), Some(footage.path().to_path_buf()));
+        // A cancelled pick afterwards leaves it.
+        last_pick::keep(Some(settings.path()), &[]);
+        assert_eq!(last_pick::start(Some(settings.path()), fallback()), Some(footage.path().to_path_buf()));
+    }
+
+    #[test]
+    fn a_kept_folder_that_is_gone_or_not_a_full_path_falls_back() {
+        let settings = tempfile::tempdir().unwrap();
+        let pictures = tempfile::tempdir().unwrap();
+        let fallback = || Some(pictures.path().to_path_buf());
+        let gone = {
+            let d = tempfile::tempdir().unwrap();
+            let clip = d.path().join("clip.mp4");
+            std::fs::write(&clip, b"x").unwrap();
+            last_pick::keep(Some(settings.path()), &[clip]);
+            assert_eq!(last_pick::start(Some(settings.path()), fallback()), Some(d.path().to_path_buf()));
+            d.path().to_path_buf()
+        };
+        assert!(!gone.exists());
+        assert_eq!(last_pick::start(Some(settings.path()), fallback()), fallback());
+        std::fs::write(settings.path().join("last-media-folder.txt"), "relative\folder").unwrap();
+        assert_eq!(last_pick::start(Some(settings.path()), fallback()), fallback());
+        // No settings folder: the fallback, and keeping does nothing.
+        last_pick::keep(None, &[pictures.path().join("a.jpg")]);
+        assert_eq!(last_pick::start(None, fallback()), fallback());
+        assert_eq!(last_pick::start(None, None), None);
+    }
 }
