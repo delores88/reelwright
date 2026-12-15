@@ -64,7 +64,7 @@ export async function placeMusic(a: MusicAsset, seconds: number | null): Promise
   const len = seconds && seconds > 0 ? seconds : ((await lengthOf(p.path, a.path)) ?? (isPreview() ? 30 : null));
   const base = committed();
   if (!len || !base || film.path !== p.path) return len ? null : `“${a.title}” is in the film's sound, but its length couldn't be read, so it isn't on the timeline. Drag it from Assets once it shows there.`;
-  knowLength(a.path, len);
+  knowLength(p.path, a.path, len);
   const at = p.trackId ? Math.max(0, p.at) : p.at;
   const { tl, ids } = ops.placeSource(base, { source: a.path, kind: "audio", seconds: len, volumeDb: -12 }, at, p.trackId);
   commit(tl);
@@ -84,7 +84,8 @@ export function placedOf(raw: string): ops.Placed | null {
   try {
     const d = JSON.parse(raw) as { file: string; kind: string; seconds: number | null; has_audio: boolean };
     if (typeof d.file !== "string" || !d.file) return null;
-    if (d.seconds) knowLength(d.file, d.seconds);
+    // Lengths are kept by film (0.9.2): the file is dropped on the open edit's film.
+    if (d.seconds && ed.path) knowLength(ed.path, d.file, d.seconds);
     if (d.kind === "video") return { source: d.file, kind: "video", seconds: d.seconds ?? 5, hasAudio: d.has_audio };
     if (d.kind === "audio" || d.kind === "music") return d.seconds ? { source: d.file, kind: "audio", seconds: d.seconds, volumeDb: d.kind === "music" ? -12 : 0 } : null;
     if (d.kind === "photo" || d.kind === "logo") return { source: d.file, kind: "image", seconds: 5 };

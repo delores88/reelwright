@@ -1,8 +1,14 @@
 // Pictures and sound for the Edit dock's clips: poster frames grabbed from the clip's own file
 // (a hidden video seeks and the frame is kept as a small bitmap), and the sound's levels from
 // harness_levels (the same measure the Mixer's meter and Finish use: 0-100 every 0.05 s). Only
-// what the dock asks for is fetched, and each frame or level list is fetched once.
+// what the dock asks for is fetched, and each frame or level list is fetched once; the levels are
+// fetched again when the file itself was replaced (its size or time last changed is different).
+//
+// Everything here is kept by film and file together: two films can each have a clip at the same
+// path (assets/clip.mp4) that are different files, and each film's dock shows its own (0.9.1 kept
+// them by path alone, so the second film drew the first one's waveform and frames).
 import { createSignal } from "solid-js";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { inTauri, isPreview, mediaUrl, studio } from "../../engine";
 
 const ok = () => inTauri() || isPreview();
@@ -20,7 +26,9 @@ const bump = () => {
     setFrameTick((n) => n + 1);
   });
 };
-const keyOf = (source: string, t: number) => `${source}@${t.toFixed(1)}`;
+/** One file of one film: the key of everything kept here. */
+const fileKey = (film: string, source: string) => `${film}|${source}`;
+const keyOf = (film: string, source: string, t: number) => `${fileKey(film, source)}@${t.toFixed(1)}`;
 /** Frames are taken every half second of source time. */
 export const quant = (t: number) => Math.max(0, Math.round(t * 2) / 2);
 
@@ -37,10 +45,10 @@ const failed = new Set<string>();
 /** The frame of `source` at time t, when it has been grabbed (null while it is on its way or when it can't be). */
 export function frameAt(film: string, source: string, t: number): ImageBitmap | null {
   frameTick();
-  const k = keyOf(source, quant(t));
+  const k = keyOf(film, source, quant(t));
   if (!frames.has(k)) {
     frames.set(k, null);
-    if (ok() && !failed.has(source)) {
+    if (ok() && !failed.has(fileKey(film, source))) {
       queue.push({ film, source, t: quant(t) });
       pump();
     }
@@ -50,7 +58,8 @@ export function frameAt(film: string, source: string, t: number): ImageBitmap | 
 
 const elements = new Map<string, Promise<HTMLVideoElement>>();
 function videoFor(film: string, source: string): Promise<HTMLVideoElement> {
-  let p = elements.get(source);
+  const key = fileKey(film, source);
+  let p = elements.get(key);
   if (!p) {
     p = studio.harnessMedia(film, source).then(
       (m) =>
@@ -71,7 +80,7 @@ function videoFor(film: string, source: string): Promise<HTMLVideoElement> {
           v.src = mediaUrl(m);
         }),
     );
-    elements.set(source, p);
+    elements.set(key, p);
     // Keep a few files open at most; the oldest is let go.
     if (elements.size > 6) {
       const [oldest] = elements.keys();
@@ -99,22 +108,24 @@ function seekTo(v: HTMLVideoElement, t: number): Promise<void> {
   });
 }
 
-/** The sources being read now, each with the frames still wanted from it. */
+/** The files being read now (by film and file), each with the frames still wanted from it. */
 const active = new Map<string, Want[]>();
+const wantKey = (w: Want) => fileKey(w.film, w.source);
 function pump() {
-  // A source already being read takes the new frames into its own list: one file, many seeks.
+  // A file already being read takes the new frames into its own list: one file, many seeks.
   for (let i = queue.length - 1; i >= 0; i--) {
-    const list = active.get(queue[i].source);
+    const list = active.get(wantKey(queue[i]));
     if (list) list.push(...queue.splice(i, 1));
   }
   while (workers < MAX_WORKERS && queue.length) {
     const first = queue.shift()!;
-    const list = [first, ...queue.filter((w) => w.source === first.source)];
+    const key = wantKey(first);
+    const list = [first, ...queue.filter((w) => wantKey(w) === key)];
     for (const w of list.slice(1)) queue.splice(queue.indexOf(w), 1);
-    active.set(first.source, list);
+    active.set(key, list);
     workers++;
     void grab(first.film, first.source, list).finally(() => {
-      active.delete(first.source);
+      active.delete(key);
       workers--;
       pump();
     });
@@ -125,7 +136,7 @@ async function grab(filmPath: string, source: string, list: Want[]) {
   try {
     v = await videoFor(filmPath, source);
   } catch {
-    failed.add(source);
+    failed.add(fileKey(filmPath, source));
     return;
   }
   while (list.length) {
@@ -135,7 +146,7 @@ async function grab(filmPath: string, source: string, list: Want[]) {
       await seekTo(v, w.t);
       const h = 72;
       const width = Math.max(1, Math.round((h * (v.videoWidth || 16)) / (v.videoHeight || 9)));
-      frames.set(keyOf(w.source, w.t), await createImageBitmap(v, { resizeWidth: width, resizeHeight: h, resizeQuality: "medium" }));
+      frames.set(keyOf(w.film, w.source, w.t), await createImageBitmap(v, { resizeWidth: width, resizeHeight: h, resizeQuality: "medium" }));
       bump();
     } catch {
       // This frame stays a plain tile.
@@ -157,23 +168,89 @@ export function paint(c: HTMLCanvasElement, bmp: ImageBitmap | null) {
 
 /* ------------------------------------------------------------ sound levels */
 
-const levels = new Map<string, number[] | null>();
+/**
+ * A file's sound as kept here: its levels, and what the file was when they were read (where it is,
+ * its size and when it was last changed), so a file replaced under the same name is read again.
+ */
+interface Sound {
+  levels: number[] | null;
+  /** What the file was at the last look (null: not known, as for a file that can't be opened). */
+  seen: Promise<string | null>;
+  /** The look this file was last checked in. */
+  look: number;
+  /** The newest read asked for: an older one that lands late is dropped. */
+  ask: number;
+}
+const sounds = new Map<string, Sound>();
 const [levelTick, setLevelTick] = createSignal(0);
-/** The source's levels (0-100 every 0.05 s), once fetched. */
+/** Counts the times the files may have changed: the window came back, the edit changed. */
+let look = 0;
+let lookTimer = 0;
+/**
+ * The films' files may have changed (the window came back from another app, the chat or the user
+ * changed the edit, the assets folder was read again): each sound on screen is checked against its
+ * file, and read again only when the file's size or time last changed is different. Calls close
+ * together make one check.
+ */
+export function lookAgain() {
+  if (lookTimer) return;
+  lookTimer = window.setTimeout(() => {
+    lookTimer = 0;
+    look++;
+    setLevelTick((n) => n + 1);
+  }, 250);
+}
+if (typeof window !== "undefined") {
+  const back = () => document.visibilityState !== "hidden" && lookAgain();
+  window.addEventListener("focus", back);
+  document.addEventListener("visibilitychange", back);
+  // The window's own focus event too, in case the page isn't given focus when the window is.
+  if (inTauri())
+    void getCurrentWindow()
+      .onFocusChanged(({ payload }) => payload && back())
+      .catch(() => {});
+}
+/** What a file is now: where it is, its size and when it was last changed (null when that can't be told). */
+const stampOf = (film: string, source: string): Promise<string | null> =>
+  studio.harnessMedia(film, source).then(
+    (m) => `${m.path}|${m.bytes}|${m.modified_ms}`,
+    () => null,
+  );
+function readLevels(film: string, source: string, s: Sound) {
+  const ask = ++s.ask;
+  void studio
+    .clipLevels(film, source)
+    .then((l) => {
+      if (s.ask !== ask) return;
+      s.levels = l;
+      setLevelTick((n) => n + 1);
+    })
+    .catch(() => {});
+}
+/**
+ * The source's levels (0-100 every 0.05 s), once fetched: this film's file of that name. The levels
+ * drawn stay until a replaced file's own have been read.
+ */
 export function levelsOf(film: string, source: string): number[] | null {
   levelTick();
-  if (!levels.has(source)) {
-    levels.set(source, null);
-    if (ok())
-      void studio
-        .clipLevels(film, source)
-        .then((l) => {
-          levels.set(source, l);
-          setLevelTick((n) => n + 1);
-        })
-        .catch(() => {});
+  const key = fileKey(film, source);
+  let s = sounds.get(key);
+  if (!s) {
+    s = { levels: null, seen: ok() ? stampOf(film, source) : Promise.resolve(null), look, ask: 0 };
+    sounds.set(key, s);
+    if (ok()) readLevels(film, source, s);
+  } else if (s.look !== look && ok()) {
+    s.look = look;
+    const kept = s;
+    const before = kept.seen;
+    const now = stampOf(film, source);
+    // A file that can't be told apart now keeps what was known of it.
+    kept.seen = Promise.all([before, now]).then(([a, b]) => b ?? a);
+    void Promise.all([before, now]).then(([a, b]) => {
+      if (b !== null && b !== a) readLevels(film, source, kept);
+    });
   }
-  return levels.get(source) ?? null;
+  return s.levels;
 }
 
 /**

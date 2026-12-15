@@ -60,7 +60,7 @@ import { ItemPin, KeptNote } from "./Pin";
 import { pickStart } from "./player-state";
 import { FirstPass } from "./FirstPass";
 import { playing, sessionClip, setSessionClip, showAt, shuttle, stop, toggle } from "./player-state";
-import { dpr, frameAt, levelsOf, paint, quant, waveLines } from "./edit/media";
+import { dpr, frameAt, levelsOf, lookAgain, paint, quant, waveLines } from "./edit/media";
 
 /* ------------------------------------------------------------ layout and local state */
 
@@ -1642,8 +1642,11 @@ function Body() {
     const p = ed.path;
     if (!p) return;
     if (!bins[p]?.index) void loadAssets(p);
-    for (const a of bins[p]?.index?.assets ?? []) knowLength(a.file, a.duration_ms ? a.duration_ms / 1000 : null);
+    for (const a of bins[p]?.index?.assets ?? []) knowLength(p, a.file, a.duration_ms ? a.duration_ms / 1000 : null);
   });
+  // Another film's edit, a change to this one (by the chat or by hand) or a fresh look at the assets
+  // folder can come with a file replaced under the same name: the sounds drawn are checked again.
+  createEffect(on(() => [ed.path, ed.revision, bins[ed.path ?? ""]?.index], () => lookAgain(), { defer: true }));
   let scrollRaf = 0;
   const onScroll = () => {
     cancelAnimationFrame(scrollRaf);
