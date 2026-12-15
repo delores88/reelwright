@@ -406,7 +406,7 @@ await check("every button in the Library has a tooltip: its toolbar, the films a
   const one = await p.evaluate(() => [...document.querySelectorAll('[data-pane="details"] .foot button')].map((b) => `${b.textContent.trim() || b.getAttribute("aria-label")}: ${b.getAttribute("data-tip") ?? ""}`));
   await look("one film picked");
   await cards.nth(1).click({ modifiers: ["Control"] });
-  await p.waitForFunction(() => /Open 2/.test(document.querySelector('[data-pane="details"] .foot')?.textContent ?? ""), null, { timeout: 3000 });
+  await p.waitForFunction(() => /Review 2 films/.test(document.querySelector('[data-pane="details"] .foot')?.textContent ?? ""), null, { timeout: 3000 });
   const two = await p.evaluate(() => [...document.querySelectorAll('[data-pane="details"] .foot button')].map((b) => `${b.textContent.trim()}: ${b.getAttribute("data-tip") ?? ""}`));
   await look("two films picked");
   await p.screenshot({ path: join(SHOTS, `tips-library-two-${THEME}.png`) });
@@ -418,7 +418,7 @@ await check("every button in the Library has a tooltip: its toolbar, the films a
   assert(seen > 100, `only ${seen} buttons were looked at`);
   assert(!bad.length, `${new Set(bad).size} with no tooltip: ${[...new Set(bad)].join("; ")}`);
   for (const name of ["Status", "Project", "Date", "Sort"]) assert(chips.some((t) => t.startsWith(`${name}: `) && t.length > name.length + 12), `the toolbar's ${name} has no tooltip in words: ${JSON.stringify(chips)}`);
-  for (const [name, list] of [["Open", one], ["Open folder", one], ["Open 2", two], ["Move to project", two]]) assert(list.some((t) => t.startsWith(`${name}: `) && t.length > name.length + 12), `the Details panel's ${name} has no tooltip in words: ${JSON.stringify(list)}`);
+  for (const [name, list] of [["Open", one], ["Open folder", one], ["Review 2 films", two], ["Move to project", two]]) assert(list.some((t) => t.startsWith(`${name}: `) && t.length > name.length + 12), `the Details panel's ${name} has no tooltip in words: ${JSON.stringify(list)}`);
   assert(/new film/i.test(tile) && /drop/i.test(tile), `the New film tile's tooltip: ${JSON.stringify(tile)}`);
   assert(e.length === 0, e.join(" | "));
   return `${seen} buttons and pickers over four looks, each with a tooltip; ${chips.join(" | ")}`;
