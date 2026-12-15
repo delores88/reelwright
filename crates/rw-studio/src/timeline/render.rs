@@ -1584,8 +1584,10 @@ thread_local! {
 /// A preview render makes the stems (always, outside the tests).
 fn stems_wanted() -> bool {
     #[cfg(test)]
-    if NO_STEMS.with(|c| c.get()) {
-        return false;
+    {
+        if NO_STEMS.with(|c| c.get()) {
+            return false;
+        }
     }
     true
 }
