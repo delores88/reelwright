@@ -292,6 +292,12 @@ async function pump() {
       // A film that isn't in the Library now (moved, or another Library folder) keeps its note for when it is.
       const n = queue.find((x) => filmAt(x.path));
       if (!n) break;
+      // The note goes with its review: a film that isn't marked Needs changes any more (approved since,
+      // here or by its chat at the user's word) has nothing left to ask.
+      if (filmAt(n.path)!.approval !== "changes") {
+        dropQueued(n.path);
+        continue;
+      }
       // A chat film (no Reelwright script) is asked as opening it would.
       const sent = await sendToFilmChat(n.path, n.text, filmAt(n.path)!.scenes === 0);
       if (!sent) break;

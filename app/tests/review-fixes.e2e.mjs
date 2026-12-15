@@ -209,12 +209,13 @@ if (want("A")) {
     await t.waitFor(async () => (await t.name()) === "Extended cut", "Down goes to the film after with the seek bar focused");
     await seek.click();
     await page.keyboard.press("Escape");
-    await page.waitForSelector(".pgrid div.pc .nm", { timeout: 5000 });
+    await page.waitForSelector(".pgrid div.pc .nm", { timeout: 3000 });
     assert((await page.locator("[data-review]").count()) === 0, "Esc didn't leave the Review screen");
   });
 
   await check("A5 back to back passes over a film with no preview", async () => {
-    await t.reviewAll();
+    // (Still on the Review screen if the check before could not leave it.)
+    if (!(await page.locator("[data-review]").count())) await t.reviewAll();
     await t.pick("Short one", "short");
     await page.locator(".rvb2b input").check();
     await t.video().evaluate((v) => (v.currentTime = v.duration - 0.4));
@@ -227,6 +228,9 @@ if (want("A")) {
 
   await check("A6 a film picked by hand doesn't start on its own", async () => {
     // The last film ends with nothing after it: back to back has nothing left to start.
+    await t.pick("After the gap", "extended-test");
+    await page.locator(".rvb2b input").check();
+    await page.keyboard.press("k");
     await t.video().evaluate((v) => (v.currentTime = v.duration - 0.3));
     await page.locator("[data-play]").click();
     await t.waitFor(async () => (await t.video().evaluate((v) => v.ended)), "the last film ends");
@@ -453,6 +457,31 @@ if (want("E")) {
     assert(again.length === 0, `the note went again: ${JSON.stringify(again.map((s) => s.path))}`);
   });
   await pc.close();
+
+  await check("E3 a waiting note doesn't go once its film is no longer marked Needs changes", async () => {
+    const other = await computer("chats=1&hold=1");
+    let o = await other.open();
+    await o.reviewAll();
+    await o.page.locator("[data-changes]").click();
+    await o.page.locator(".rvwrite textarea").fill(FIRST);
+    await o.page.locator("[data-send]").click();
+    await o.page.locator('[data-sent="sent"]').waitFor({ timeout: 5000 });
+    await o.pick("Extended cut", "extended");
+    await o.page.locator("[data-changes]").click();
+    await o.page.locator(".rvwrite textarea").fill(SECOND);
+    await o.page.locator("[data-send]").click();
+    await o.page.locator('[data-sent="waiting"]').waitFor({ timeout: 5000 });
+    // The film is approved meanwhile (its chat writes it, at the user's word), and the app starts again.
+    await o.page.evaluate((p) => window.__rwPreview.chatWritesFilm(p, { approval: "approved" }), pathOf("Extended cut"));
+    o = await other.open();
+    assert((await o.card("Extended cut").locator(".apv").innerText()).trim() === "Approved", "the Library doesn't show the film approved");
+    await o.page.waitForTimeout(3500);
+    assert((await o.sends()).length === 0, `the note went to a film that is approved: ${JSON.stringify((await o.sends()).map((s) => s.text))}`);
+    o = await other.open();
+    await o.page.waitForTimeout(2500);
+    assert((await o.sends()).length === 0, "the note went at the start after");
+    await other.close();
+  });
 }
 
 /* ------------------------------------------------------------ F: a script film that isn't open */
