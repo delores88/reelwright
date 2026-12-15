@@ -125,11 +125,3 @@
 .cmdcard.folded[data-cmd-answer="Deny"] .i { color: var(--muted); }
 .cmdcard.folded .cmdstate { flex: none; color: var(--text); }
 .cmdcard.folded .cmdline { font: var(--fs-caption)/1.4 var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-
-/* ---------------- 0.9.2 a question Claude Code shows on this PC (its folder trust, or another) */
-.livq .qtext p { margin: 0 0 var(--sp-2); }
-.livq .livq-again { margin: 0 0 var(--sp-2); font-size: var(--fs-caption); }
-.livq .livq-folder { font: var(--fs-caption)/1.5 var(--font-mono); color: var(--text); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-ctl); background: var(--step); overflow-wrap: anywhere; }
-.livq .livq-screen { margin: var(--sp-2) 0 0; padding: var(--sp-3); border-radius: var(--r-ctl); background: var(--step); color: var(--text); font: var(--fs-caption)/1.5 var(--font-mono); white-space: pre-wrap; word-break: break-word; overflow: auto; max-height: 320px; }
-.livq .livq-more summary { cursor: pointer; font-size: var(--fs-caption); color: var(--muted); }
-.livq .cmdacts { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-3); flex-wrap: wrap; }

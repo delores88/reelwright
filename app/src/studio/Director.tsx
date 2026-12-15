@@ -272,79 +272,7 @@ function CommandCard(props: { p: ChatPart; thread: string }) {
   );
 }
 
-/**
- * A question Claude Code shows in its terminal on this PC before a film chat carries on. Its folder-trust
- * question is said plainly, with Trust this folder and Not now, and names the folder Claude Code's own
- * question names (the engine shows this card only when that is the film's folder); any other shows as
- * the terminal shows it (lines and spaces kept), with its own choices and Cancel. The answer goes to
- * Claude Code and the message carries on. A card marked `again` says the earlier answer typed nothing.
- */
-function LiveQuestionCard(props: { p: ChatPart; thread: string }) {
-  const done = () => props.p.answered != null;
-  const ended = () => !!props.p.answered?.startsWith("Not answered");
-  const trust = () => props.p.live?.kind === "trust";
-  const opts = () => props.p.options ?? [];
-  // The button's place goes with its words: two of Claude Code's choices may read alike.
-  const go = (text: string, at: number) => void answerQuestion(props.thread, props.p, text, false, at);
-  return (
-    <div class="qcard livq" classList={{ answered: done() }} data-origin="director" data-qid={props.p.qid} data-live={props.p.live?.kind}>
-      <div class="qh">
-        <span class="qi">
-          <I n={trust() ? "shield" : "quest"} s="xs" />
-        </span>
-        {props.p.who}
-      </div>
-      <Show when={props.p.live?.again}>
-        <p class="livq-again faint" data-live-again>
-          What Claude Code asks changed before your last answer could be typed, so that answer confirmed nothing. This is what it asks now.
-        </p>
-      </Show>
-      <Show
-        when={trust()}
-        fallback={<pre class="livq-screen">{props.p.live?.screen ?? props.p.text}</pre>}
-      >
-        <div class="qtext">
-          <p>Before it works in a folder, Claude Code asks whether you trust it. Trust this folder answers yes for the folder its question names, so this chat can read, change and run files there:</p>
-          <p class="livq-folder">{props.p.live?.folder}</p>
-          <p class="faint">Not now stops this message; you're asked again with your next one.</p>
-        </div>
-        <details class="livq-more">
-          <summary>What Claude Code shows</summary>
-          <pre class="livq-screen">{props.p.live?.screen}</pre>
-        </details>
-      </Show>
-      <Show
-        when={!done()}
-        fallback={
-          <div class="qdone">
-            <I n="check" s="xs" />
-            <Show when={!ended()} fallback={<span data-ended>{props.p.answered}</span>}>
-              Answered: <b>{props.p.answered}</b>
-            </Show>
-          </div>
-        }
-      >
-        <div class="cmdacts">
-          {/* Claude Code's own choices all look alike: the card doesn't favour one of them. */}
-          <For each={opts().slice(0, -1)}>
-            {(o, i) => (
-              <button type="button" class={trust() && i() === 0 ? "pbn" : "opt"} data-action={trust() ? "trust" : `pick-${i()}`} onClick={() => go(o, i())}>
-                {o}
-              </button>
-            )}
-          </For>
-          <span class="grow" />
-          <button type="button" class="tbn pl" data-action={trust() ? "not-now" : "cancel"} onClick={() => go(opts()[opts().length - 1], opts().length - 1)}>
-            {opts()[opts().length - 1]}
-          </button>
-        </div>
-      </Show>
-    </div>
-  );
-}
-
 function QuestionCard(props: { p: ChatPart; thread: string }) {
-  if (props.p.qid?.startsWith("live:")) return <LiveQuestionCard p={props.p} thread={props.thread} />;
   if (props.p.qid?.startsWith("harness:")) return <CommandCard p={props.p} thread={props.thread} />;
   if (props.p.confirm) return <ConfirmCard p={props.p} thread={props.thread} />;
   const [typed, setTyped] = createSignal("");

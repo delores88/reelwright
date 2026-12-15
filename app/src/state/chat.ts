@@ -732,7 +732,7 @@ export const hooks = {
 };
 
 /** Answer a question card: the writer's (rw-agents answer) or the Director's (director_answer). */
-export async function answerQuestion(key: string, part: ChatPart, text: string, typed = false, index?: number) {
+export async function answerQuestion(key: string, part: ChatPart, text: string, typed = false) {
   const answer = text.trim();
   if (!answer || !part.qid || part.answered != null) return;
   if (answer === "Apply this edit" && part.confirm?.target.command === "asset_remove" && !part.confirm.target.file) {
@@ -741,20 +741,6 @@ export async function answerQuestion(key: string, part: ChatPart, text: string, 
   }
   markAnswered(key, part.qid, answer);
   try {
-    if (part.qid.startsWith("live:")) {
-      // A question Claude Code showed on this PC. Its folder trust takes a yes or nothing, never a
-      // choice number: only Trust this folder is a yes, and the engine types Claude Code's one yes.
-      // Any other question takes one of Claude Code's own choices; the card's last button (Cancel)
-      // leaves it unanswered.
-      const [, rid, question] = part.qid.split(":");
-      const said = part.options ?? [];
-      // The card says which button it was; its words alone could match an earlier choice.
-      const at = index ?? said.indexOf(answer);
-      const trust = part.live?.kind === "trust";
-      const choice = !trust && at >= 0 && at < said.length - 1 ? at : null;
-      await studio.harnessLiveAnswer(key, rid, question, choice, trust && answer === TRUST_YES);
-      return;
-    }
     if (part.qid.startsWith("harness:")) {
       const [, rid, approval] = part.qid.split(":");
       await studio.harnessAnswer(key, rid, approval, answer === "Allow");
@@ -909,9 +895,6 @@ function preparedFailure(key: string, rid: string, why: string): ChatPart[] {
   return [{ kind: "acts", acts: [{ text: `**Colour and sound weren't set** · ${short} Retry is on AI sets each clip in the Edit panel.`, off: true }], rid }];
 }
 
-/** The trust card's yes. Its other button, and anything else, is no answer. */
-const TRUST_YES = "Trust this folder";
-
 /** Messages whose remaining commands the user allowed all at once. */
 const allowAll = new Set<string>();
 /** Allow this command and every later one in the same message (the card's "Allow all" button). */
@@ -940,26 +923,6 @@ function addStep(key: string, rid: string, tool: string, cmd: string) {
 /** Live film-session events: what it is doing now, and (Manual) each command it asks to run. */
 function harnessEvent(key: string, rid: string, e: Record<string, unknown>) {
   const kind = String(e.event ?? "");
-  if (kind === "question") {
-    // Claude Code asks something on this PC before it carries on (its folder trust, or another question):
-    // a card here answers it, and the message carries on.
-    const trust = e.kind === "trust";
-    const said = (Array.isArray(e.options) ? e.options : []).map(String);
-    const qid = `live:${rid}:${String(e.id ?? "")}`;
-    addParts(key, {
-      kind: "question",
-      origin: "director",
-      who: trust ? "Claude Code asks whether to trust this film's folder" : "Claude Code asks a question on this PC",
-      text: String(e.text ?? "").slice(0, 8000),
-      options: trust ? [TRUST_YES, "Not now"] : [...said, "Cancel"],
-      allowText: false,
-      qid,
-      rid,
-      // The folder is the one Claude Code's own question names (the engine sends it only for trust).
-      live: { kind: trust ? "trust" : "other", screen: String(e.text ?? "").slice(0, 8000), folder: typeof e.folder === "string" ? e.folder : "", again: e.again === true },
-    });
-    return;
-  }
   if (kind === "activity") {
     addStep(key, rid, String(e.tool ?? ""), String(e.action ?? "").slice(0, 8000));
   } else if (kind === "approval_request") {
