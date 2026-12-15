@@ -572,3 +572,44 @@ fn a_stopped_read_leaves_its_scratch_and_the_next_read_clears_it() -> Result<()>
     Ok(())
 }
 
+
+/// A clip with no speech in it is read again on each visit (its transcript is "unavailable"). The read makes the
+/// same poster and finds the same facts, so the film's files stay as they were: opening the film must not make the
+/// Library show it as edited today (0.9.2 newcomer test: poster.jpg rewritten in every film opened).
+#[test]
+fn reading_a_clip_again_rewrites_none_of_the_films_files() -> Result<()> {
+    let ffmpeg = std::env::var("RW_TEST_FFMPEG")?;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::create_dir(root.join("assets"))?;
+    let out = Command::new(&ffmpeg)
+        .current_dir(root)
+        .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=12:duration=3"])
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-shortest", "-c:v", "mpeg4", "-c:a", "aac"])
+        .arg("assets/tone.mp4")
+        .output()?;
+    ensure!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let args = ["--ffmpeg", ffmpeg.as_str()];
+    let reply = assets(root, "index", &args, true)?;
+    let item = &reply["index"]["assets"][0];
+    let poster = root.join(item["poster"].as_str().context("no poster")?);
+    let cache = poster.parent().unwrap().to_owned();
+    let mut files = vec![poster, root.join("asset-index.json")];
+    for e in fs::read_dir(&cache)? {
+        let p = e?.path();
+        if p.extension().is_some_and(|x| x == "json") {
+            files.push(p);
+        }
+    }
+    let times = |files: &[std::path::PathBuf]| -> Result<Vec<_>> {
+        files.iter().map(|p| Ok(fs::metadata(p)?.modified()?)).collect()
+    };
+    let before = times(&files)?;
+    let root_before = fs::metadata(root)?.modified()?;
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let again = assets(root, "index", &args, true)?;
+    assert_eq!(again["index"], reply["index"]);
+    assert_eq!(times(&files)?, before, "a read again rewrote {files:?}");
+    assert_eq!(fs::metadata(root)?.modified()?, root_before, "a read again made a file in the film's folder");
+    Ok(())
+}
