@@ -264,6 +264,7 @@ async function removedWhileClosed(open, more = "") {
   assert((await page.evaluate(([c, p]) => window.__rwPreview.finishFile(c, p), [open.clip, open.path])) === null, "the file is still there");
   await page.goto(URL0 + "?clip=1&chats=1" + more);
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await fileOnly(page);
   await page.waitForFunction(() => window.__rwPreview.finishOpen() !== null, null, { timeout: 8000 });
 }
 
@@ -297,6 +298,7 @@ await check("15. the chat removes the file while the clip isn't open: the next p
   await page.waitForFunction(() => !document.querySelector("[data-finish-removed]"), null, { timeout: 3000 });
   await page.reload();
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await fileOnly(page);
   await page.waitForFunction(() => window.__rwPreview.finishOpen() !== null, null, { timeout: 8000 });
   await page.waitForTimeout(800);
   assert((await page.locator("[data-finish-removed]").count()) === 0, "offered again after Leave removed");
@@ -325,6 +327,7 @@ await check("16. the question waits for the answer: the log footage the app sets
   // Still asked when the clip plays again.
   await page.reload();
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await fileOnly(page);
   await offer.waitFor({ timeout: 8000 });
   assert(Math.abs(Number(await slider(look, "Saturation").inputValue()) - f2.saturation) < 1e-6, "the docks don't show what is in the file");
   await look.screenshot({ path: join(SHOTS, `finishfile-removed-waits-${THEME}.png`) });
@@ -338,6 +341,7 @@ await check("16. the question waits for the answer: the log footage the app sets
   // Answered: not asked again.
   await page.reload();
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await fileOnly(page);
   await page.waitForFunction(() => window.__rwPreview.finishOpen() !== null, null, { timeout: 8000 });
   await page.waitForTimeout(800);
   assert((await page.locator("[data-finish-removed]").count()) === 0, "asked again after Put back");

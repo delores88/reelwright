@@ -272,8 +272,8 @@ for (const theme of ["light", "dark"]) {
       await pick(page, label);
       await page.waitForFunction((l) => document.querySelector(".comp .mdl b")?.textContent === l, label, WAIT);
       if (!effort) return;
-      await page.click('.comp [data-picker="effort"]');
-      await page.waitForSelector(".pop .pr", WAIT);
+      // The composer's effort button, or the model menu's Set the effort where the Director is too narrow for it.
+      await effortMenu(page);
       await pick(page, effort);
     };
 
