@@ -45,6 +45,10 @@ pub const CROSSFADE_FRAMES: u32 = 3;
 pub const OWN_REACH: f64 = 0.8;
 /// A stretch of speech this much on both sides of a cut (by the transcript) has the cut inside it.
 const STRADDLE: f64 = 0.03;
+/// How near the transcript's own boundary a dip must be to take the cut: the transcript is
+/// trusted to point at a dip only when it points right at it (a dip after a short first word,
+/// 100 ms on, is not the boundary).
+const DIP_REACH: f64 = 0.05;
 /// A kept passage shorter than this is said in the cut's answer: it reads as a jump cut.
 pub const MIN_PASSAGE: f64 = 3.0;
 
@@ -257,7 +261,7 @@ impl Envelope {
                 && oa >= STRADDLE
                 && let (Some(b), Some(a)) = (b, a)
                 && a - b < MIN_GAP
-                && let Some((s, e)) = self.dip(i.x.max(b.min(a) - 0.12), i.y.min(b.max(a) + 0.12))
+                && let Some((s, e)) = self.dip(i.x.max(b.min(a) - DIP_REACH), i.y.min(b.max(a) + DIP_REACH))
             {
                 return Some((s, e, "dip"));
             }

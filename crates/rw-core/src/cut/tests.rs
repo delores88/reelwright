@@ -412,6 +412,26 @@ fn a_dip_between_sentences_is_cut_in_the_dip_and_said() {
     assert!(r["summary"].as_str().unwrap().contains("warning"), "{r:#}");
 }
 
+/// A dip is taken for the cut only where the transcript points right at it. A transcript whose
+/// words run on with no gap (Whisper inside a segment, Windows' recognizer) and whose boundary
+/// is 50 ms late, inside a short first word that has a dip after it, must not send the cut to
+/// that dip and lose the word.
+#[test]
+fn a_dip_after_a_short_first_word_is_not_taken_for_the_sentence_boundary() {
+    // "So" 3.10-3.25, then a 40 ms dip (not a pause), "then delta." running on.
+    let words = [("Alpha", 1.00, 1.45), ("beta", 1.49, 1.95), ("gamma.", 2.05, 2.50), ("So", 3.10, 3.25), ("then", 3.29, 3.70), ("delta.", 3.74, 4.30), ("Echo", 5.10, 5.60), ("foxtrot.", 5.64, 6.30)];
+    let (dir, mut f) = film_of(&words, &[], 0.0, 24.0);
+    // The transcript: each word runs to the next one's start, and "So" starts 50 ms late.
+    let said = [("Alpha", 1.00, 1.49), ("beta", 1.49, 2.05), ("gamma.", 2.05, 3.15), ("So", 3.15, 3.29), ("then", 3.29, 3.74), ("delta.", 3.74, 5.10), ("Echo", 5.10, 5.64), ("foxtrot.", 5.64, 6.30)];
+    let list: Vec<Value> = said.iter().map(|(w, s, e)| json!({"word": w, "start": s, "end": e})).collect();
+    std::fs::write(dir.path().join("words.json"), Value::Array(list).to_string()).unwrap();
+    let r = cut_of(&mut f, &["s2"], true).unwrap();
+    let (a, b) = kept(&f)[0];
+    assert!(a <= 3.10 && a > 2.50, "\"So then delta.\" starts at {a} s: \"So\" is at 3.10 s
+{r:#}");
+    assert!(b >= 4.30 && b < 5.10, "it ends at {b} s");
+}
+
 /// A clip's own start and end are checked where no other clip meets them: one clip alone that
 /// ends inside a word is not "No joins ... clean". Music (no picture linked) is not speech.
 #[test]
