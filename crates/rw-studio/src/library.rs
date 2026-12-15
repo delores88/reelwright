@@ -648,6 +648,34 @@ mod tests {
         assert_eq!(edit_state(&film).0, None);
     }
 
+    /// A chat-made film keeps the chat's own clips in `out`, and an edit cut from them is not an
+    /// export: only what Export video wrote (`out/timeline-N`) says "exported" on the card.
+    #[test]
+    fn a_chat_films_own_clips_are_not_exports() {
+        let tmp = tempfile::tempdir().unwrap();
+        let film = tmp.path().join("Shelf Reset Basics");
+        fs::create_dir_all(film.join("edit")).unwrap();
+        fs::create_dir_all(film.join("out").join("timeline-old.mp4")).unwrap();
+        fs::write(film.join("out").join("scene-1.mp4"), b"x").unwrap();
+        fs::write(film.join("out").join("scene-2.mp4"), b"x").unwrap();
+        fs::write(film.join("out").join("film.mov"), b"x").unwrap();
+        let timeline = serde_json::json!({
+            "version": 1, "fps": 30, "width": 1920, "height": 1080,
+            "tracks": [ { "id": "V1", "kind": "video", "items": [
+                { "kind": "clip", "id": "c1", "source": "out/scene-1.mp4" },
+                { "kind": "clip", "id": "c2", "source": "out/scene-2.mp4" }
+            ] } ]
+        });
+        fs::write(film.join("edit").join("timeline.json"), timeline.to_string()).unwrap();
+        // Export video was never run: the chat's clips, a folder and other files don't count.
+        assert_eq!(edit_state(&film), (Some(2), 0));
+        fs::write(film.join("out").join("timeline-1.json"), b"x").unwrap();
+        assert_eq!(edit_state(&film), (Some(2), 0));
+        // Export video ran once: one export, whatever else the folder holds.
+        fs::write(film.join("out").join("timeline-1.mp4"), b"x").unwrap();
+        assert_eq!(edit_state(&film), (Some(2), 1));
+    }
+
     /// The index refresh's report shape (studio_library::Library::rebuild) becomes the Library's list.
     #[test]
     fn restore_conflicts_come_from_the_refresh_report() {
