@@ -15,13 +15,14 @@ import { tell } from "../shell/actions";
 import { Modal } from "../shell/dialogs";
 import { I } from "../ui/icons";
 import { recovered } from "./capture-state";
+import { Details } from "./CaptureDetails";
 
 interface Offer {
   path: string;
   takes: CutOff[];
   working: boolean;
   /** What couldn't be made into a video, in the engine's words. */
-  problems: { title: string; detail: string; fix: string }[];
+  problems: { title: string; detail: string; fix: string; more?: string }[];
   saved: Saved[];
 }
 const [offer, setOffer] = createSignal<Offer | null>(null);
@@ -54,7 +55,7 @@ async function recover() {
       saved.push(await api.recover(o.path, t.id));
     } catch (reason) {
       const e = asError(reason);
-      problems.push({ title: e.title, detail: e.detail, fix: e.fix });
+      problems.push({ title: e.title, detail: e.detail, fix: e.fix, more: e.more });
     }
   }
   if (saved.length) {
@@ -127,6 +128,7 @@ export function RecoverHost() {
                           <I n="alert" s="s" />
                           <span>
                             <b>{p.title}.</b> {p.detail} {p.fix}
+                            <Details more={p.more} />
                           </span>
                         </div>
                       )}

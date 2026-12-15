@@ -43,6 +43,8 @@ export interface Problem {
   title: string;
   detail: string;
   fix: string;
+  /** What the program behind it said, in its own words: only behind the card's "Show details". */
+  more?: string;
   /** Windows' privacy switch for this device is off: the card offers to open its Settings page. */
   settings?: "camera" | "microphone";
 }
@@ -544,11 +546,15 @@ export async function stopTake() {
     for (let i = 0; i < 100 && ed.saving > 0; i++) await new Promise((r) => setTimeout(r, 50));
     try {
       const placed = await api.place(path, placeAt, saved, cap.settings.corner);
-      if (ed.path === path) {
-        await loadEdit(path, true);
-        // The edit before the take couldn't be kept as a version: the Edit dock says so, as it does
-        // for every other change to the edit (0.8.2's not_kept).
-        if (placed.opened.not_kept) say(placed.opened.not_kept);
+      if (ed.path === path) await loadEdit(path, true);
+      // The edit before the take couldn't be kept as a version: the Edit dock says so, as it does
+      // for every other change to the edit (0.8.2's not_kept). When another film was opened while
+      // Stop waited, the dock shows that film's edit, so the words go to the status bar with the
+      // take's film named, and stay until clicked (0.9.1 dropped them).
+      const notKept = placed.opened.not_kept;
+      if (notKept) {
+        if (ed.path === path) say(notKept);
+        else tell(`In ${filmName(path)}: ${notKept}`, "info", "click");
       }
       const words = saved.map((s) => s.file.split("/").pop()).join(" and ");
       setCap("said", `Saved ${words} and placed ${saved.length > 1 ? "them" : "it"} on the edit at ${clock(placeAt)}.`);
@@ -593,6 +599,9 @@ export function recordVideo() {
   setCap("mode", "video");
   setDock("recorder", true);
 }
+
+/** A film's folder name, to name a film that is no longer the open one. */
+const filmName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 

@@ -659,3 +659,217 @@ fn a_take_stop_is_finishing_is_not_offered_as_cut_off_here_or_in_another_copy() 
     assert!(done.is_err(), "Stop ended {done:?} with no ffmpeg");
     assert_eq!(takes.cut_off(&film).iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [id.as_str()], "once Stop gave up, its take wasn't offered back");
 }
+
+/* ------------------------------------------------------------ 0.9.2: the recorder's follow-ups */
+
+/// Two copies of the app start a take in the same film in the same second, 200 times over: each
+/// take starts, under a name of its own, with its own part file and settings, and each keeps what
+/// it records. (0.9.1 looked for a free name, then wrote the files: when both copies picked the
+/// same name, the one that lost the part file cleared "its" files, which were the winner's.)
+#[test]
+fn two_copies_starting_a_take_in_the_same_second_each_keep_their_own_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("no-ffmpeg.exe");
+    for round in 0..200 {
+        let film = dir.path().join(format!("film-{round}"));
+        std::fs::create_dir_all(&film).unwrap();
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let copies: Vec<_> = (0..2)
+            .map(|_| {
+                let (film, missing, gate) = (film.clone(), missing.clone(), Arc::clone(&gate));
+                std::thread::spawn(move || {
+                    let takes = Takes::default();
+                    gate.wait();
+                    let id = takes.begin(&film, &missing, camera_take("2026-12-09-140512"));
+                    (takes, id)
+                })
+            })
+            .collect();
+        let began: Vec<_> = copies.into_iter().map(|c| c.join().unwrap()).collect();
+        let ids: Vec<String> = began.iter().map(|(_, id)| id.clone().unwrap_or_else(|e| panic!("round {round}: one copy's take didn't start: {} {}", e.title, e.detail))).collect();
+        assert_ne!(ids[0], ids[1], "round {round}: both copies took the same name");
+        for id in &ids {
+            for ext in ["part", "json"] {
+                assert!(take_file(&film, id, ext).is_file(), "round {round}: {id}.{ext} is gone");
+            }
+        }
+        for (n, (takes, _)) in began.iter().enumerate() {
+            takes.piece(&ids[n], format!("copy {n}'s pieces").as_bytes()).unwrap();
+        }
+        for (n, id) in ids.iter().enumerate() {
+            assert_eq!(std::fs::read(take_file(&film, id, "part")).unwrap(), format!("copy {n}'s pieces").as_bytes(), "round {round}: {id} doesn't hold its own pieces");
+            let settings: Begin = serde_json::from_slice(&std::fs::read(take_file(&film, id, "json")).unwrap()).unwrap();
+            assert_eq!(settings, camera_take("2026-12-09-140512"), "round {round}: {id}'s settings");
+        }
+        for (n, (takes, _)) in began.iter().enumerate() {
+            takes.cancel(&ids[n]).unwrap();
+        }
+        assert!(!film.join(PARTS_DIR).exists(), "round {round}: Cancel left files");
+    }
+}
+
+/// A take that can't start leaves the files of a take with the same name alone: here another
+/// copy's part file is already there under the name this copy would pick next.
+#[test]
+fn a_take_that_finds_its_name_taken_picks_another_and_removes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let missing = film.join("no-ffmpeg.exe");
+    std::fs::create_dir_all(film.join(PARTS_DIR)).unwrap();
+    // Another copy has claimed the first name (its settings are written, its part file not yet).
+    let theirs = "take-2026-12-09-140512-camera-1";
+    std::fs::write(take_file(film, theirs, "json"), b"theirs").unwrap();
+    let takes = Takes::default();
+    let id = takes.begin(film, &missing, camera_take("2026-12-09-140512")).unwrap();
+    assert_ne!(id, theirs, "the take took a name another copy had claimed");
+    assert_eq!(std::fs::read(take_file(film, theirs, "json")).unwrap(), b"theirs", "the other copy's settings were written over");
+    takes.cancel(&id).unwrap();
+    assert_eq!(std::fs::read(take_file(film, theirs, "json")).unwrap(), b"theirs", "Cancel removed the other copy's settings");
+}
+
+/// A take cut off before its first piece (the app closed right after Record): its empty part file
+/// and its settings are removed the next time the film's cut-off takes are looked for, and it is
+/// never offered. A take that is starting now, here or in another copy of the app, keeps its
+/// files, and so does a cut-off take with something in it. (0.9.1 left the empty files for good.)
+#[test]
+fn a_take_cut_off_before_its_first_piece_leaves_nothing_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let missing = film.join("no-ffmpeg.exe");
+    let crashed = Takes::default();
+    let empty = crashed.begin(film, &missing, camera_take("2026-12-09-140512")).unwrap();
+    // Starting now: nobody clears it away, this copy or another.
+    assert!(crashed.cut_off(film).is_empty());
+    assert!(Takes::default().cut_off(film).is_empty());
+    for ext in ["part", "json"] {
+        assert!(take_file(film, &empty, ext).is_file(), "a take that is starting lost its {ext} file to a look for cut-off takes");
+    }
+    drop(crashed);
+    // A second cut-off take, with something in it.
+    let crashed = Takes::default();
+    let full = crashed.begin(film, &missing, camera_take("2026-12-09-150000")).unwrap();
+    crashed.piece(&full, b"12345").unwrap();
+    drop(crashed);
+    assert!(take_file(film, &empty, "part").is_file() && take_file(film, &empty, "json").is_file(), "the test's empty take isn't there");
+    let next = Takes::default();
+    assert_eq!(next.cut_off(film).iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [full.as_str()]);
+    for ext in ["part", "json"] {
+        assert!(!take_file(film, &empty, ext).exists(), "the empty take's {ext} file was left behind");
+        assert!(take_file(film, &full, ext).is_file(), "the cut-off take's {ext} file was removed");
+    }
+    // An empty one the user was already told about (marked kept) is left as it is.
+    let crashed = Takes::default();
+    let told = crashed.begin(film, &missing, camera_take("2026-12-09-160000")).unwrap();
+    drop(crashed);
+    std::fs::write(take_file(film, &told, "kept"), b"").unwrap();
+    assert_eq!(next.cut_off(film).len(), 1);
+    assert!(take_file(film, &told, "part").is_file(), "a recording the user was told is kept was removed");
+}
+
+/// What the cut-off dialog says when a recording can't be made into a video is in plain words:
+/// no program's name in the title, the sentence or the fix (0.9.1: "ffmpeg found no picture in it").
+/// Here nothing can read the recording (no settings beside it, no ffmpeg).
+#[test]
+fn a_recording_that_cant_be_made_into_a_video_is_said_in_plain_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let missing = film.join("no-ffmpeg.exe");
+    let crashed = Takes::default();
+    let id = crashed.begin(film, &missing, camera_take("2026-12-09-140512")).unwrap();
+    crashed.piece(&id, &[7u8; 4096]).unwrap();
+    drop(crashed);
+    std::fs::remove_file(take_file(film, &id, "json")).unwrap();
+    let e = Takes::default().recover(film, &missing, &id).unwrap_err();
+    assert_eq!(e.title, "The cut-off recording could not be made into a video");
+    let words = format!("{} {} {}", e.title, e.detail, e.fix);
+    assert!(!words.to_lowercase().contains("ffmpeg"), "the dialog names ffmpeg: {words}");
+    assert!(e.detail.starts_with("There's no picture in it. The recording is kept as recordings\\.takes\\"), "{}", e.detail);
+    assert!(e.detail.contains(&format!("kept as recordings\\.takes\\{id}.part in the film folder")), "{}", e.detail);
+}
+
+/// With a real ffmpeg (RW_FFMPEG): a recording ffmpeg can't read. Stop's card and the cut-off
+/// dialog say so in plain words, with no program's name and none of ffmpeg's own error text in
+/// the sentence; ffmpeg's line is kept apart (`more`) for the card's "Show details".
+/// (0.9.1: "ffmpeg could not read it (<ffmpeg's line>). The recording is kept as ...".)
+#[test]
+#[ignore = "needs RW_FFMPEG"]
+fn real_what_ffmpeg_said_is_kept_for_show_details_and_out_of_the_sentence() {
+    let ffmpeg = PathBuf::from(std::env::var("RW_FFMPEG").expect("RW_FFMPEG names an ffmpeg.exe"));
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let plain = |e: &StudioError, id: &str, starts: &str| {
+        let v = serde_json::to_value(e).unwrap();
+        let more = v["more"].as_str().unwrap_or("").to_owned();
+        let words = format!("{} {} {}", e.title, e.detail, e.fix);
+        assert!(!words.to_lowercase().contains("ffmpeg"), "the card names ffmpeg: {words}");
+        assert_eq!(e.detail, format!("{starts}. The recording is kept as recordings\\.takes\\{id}.part in the film folder."), "ffmpeg's own words are in the sentence");
+        assert!(!more.trim().is_empty(), "ffmpeg's own words weren't kept for Show details: {v}");
+        assert!(!e.detail.contains(more.trim()), "ffmpeg's own words are in the sentence: {}", e.detail);
+        more
+    };
+    let takes = Takes::default();
+    let id = takes.begin(film, &ffmpeg, camera_take("2026-12-09-160000")).unwrap();
+    takes.piece(&id, &[7u8; 4096]).unwrap();
+    let e = takes.end(&id).unwrap_err();
+    assert_eq!(e.title, "The take could not be made into a video");
+    let said = plain(&e, &id, "What was recorded couldn't be read as a video");
+    let crashed = Takes::default();
+    let id = crashed.begin(film, &ffmpeg, camera_take("2026-12-09-160500")).unwrap();
+    crashed.piece(&id, &[7u8; 4096]).unwrap();
+    drop(crashed);
+    let e = Takes::default().recover(film, &ffmpeg, &id).unwrap_err();
+    assert_eq!(e.title, "The cut-off recording could not be made into a video");
+    let said_again = plain(&e, &id, "It couldn't be read as a video");
+    println!("Stop: {said:?}; Recover: {said_again:?}");
+    // An error with nothing more to show has no `more` in its answer.
+    let none = serde_json::to_value(failed("The take could not start", "x")).unwrap();
+    assert!(none.get("more").is_none(), "{none}");
+}
+
+/* ------------------------------------------------------------ 0.9.2: what reading the edit said, passed on by place */
+
+/// For this test: Windows refuses new files in `dir` until this is dropped (as the timeline's own tests do).
+#[cfg(windows)]
+struct Refused(PathBuf);
+
+#[cfg(windows)]
+impl Drop for Refused {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("icacls").arg(&self.0).args(["/remove:d", "*S-1-1-0"]).output();
+    }
+}
+
+/// The chat changed the edit, and the edit from before its change couldn't be kept as a version
+/// when Reelwright read it to place a take (Windows refused the file; a moment later it didn't).
+/// Reading says so once only. The save of the take has nothing of its own to say, so `place`
+/// passes the reading's words on to the Edit dock. (0.9.1 answered with the save's words alone:
+/// nothing told the user.)
+#[cfg(windows)]
+#[test]
+fn placing_passes_on_what_reading_the_edit_said_couldnt_be_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let film = dir.path();
+    let take = saved(Source::Camera, "assets/recordings/camera-1.mp4", 3.0, 1280, 720, "mic");
+    place(film, 0.0, std::slice::from_ref(&take), Corner::Br).unwrap();
+    let mine = place(film, 3.0, std::slice::from_ref(&take), Corner::Br).unwrap();
+    assert_eq!(mine.opened.not_kept, None);
+    // The chat's change, while new files in edit\.versions are refused.
+    let mut chat = mine.opened.timeline.clone().unwrap();
+    chat.tracks[0].name = "The chat's".into();
+    let versions = film.join(crate::timeline::VERSIONS);
+    let out = std::process::Command::new("icacls").arg(&versions).args(["/deny", "*S-1-1-0:(WD)"]).output().unwrap();
+    assert!(out.status.success(), "icacls: {}", String::from_utf8_lossy(&out.stdout));
+    let refused = Refused(versions.clone());
+    assert!(std::fs::write(versions.join("probe"), b"").is_err(), "Windows still lets a file be made in {}", versions.display());
+    std::fs::write(crate::timeline::file(film), serde_json::to_vec_pretty(&chat).unwrap()).unwrap();
+    let read = crate::timeline::load(film).unwrap();
+    drop(refused);
+    let said = read.not_kept.clone().expect("reading the edit didn't say the edit before the chat's change wasn't kept");
+    assert!(said.starts_with("Your edit from before the chat's change couldn't be kept in edit\\.versions: "), "{said:?}");
+    // A second read says nothing (it was said): only the first answer has the words.
+    assert_eq!(crate::timeline::load(film).unwrap().not_kept, None);
+    let third = super::place::place_on(film, read, 6.0, &[take], Corner::Br).expect("placing failed");
+    assert_eq!(third.clips, ["cam3", "cam3a"]);
+    assert_eq!(third.opened.not_kept, Some(said), "placing dropped what reading the edit said");
+    assert!(third.opened.can_undo);
+}

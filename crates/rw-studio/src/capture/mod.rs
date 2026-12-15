@@ -340,23 +340,42 @@ impl Takes {
             return Err(failed("The take could not start", "The picture has no size or frame rate yet."));
         }
         std::fs::create_dir_all(film.join(PARTS_DIR)).map_err(io("Making the recordings folder"))?;
-        // A name no take in the film has: a cut-off take's files stay until it is recovered.
-        let id = loop {
+        let settings = serde_json::to_vec(&begin).map_err(|e| failed("The take could not start", e.to_string()))?;
+        // A name no take in the film has: a cut-off take's files stay until it is recovered. The
+        // name is claimed by making the take's settings file, which only one program can make
+        // (create_new): two copies of the app starting a take in the same second each get a name
+        // of their own. 0.9.1 looked for the files, then wrote them, so the copy that lost the race
+        // to the part file removed the files of the one that won, its part file with them.
+        let (id, mut claim) = loop {
             let n = self.next.fetch_add(1, Ordering::Relaxed) + 1;
             let id = format!("take-{}-{}-{n}", begin.stamp, begin.source.word());
-            if ["part", "json", "kept"].iter().all(|ext| !take_file(film, &id, ext).exists()) {
-                break id;
+            if ["part", "kept"].iter().any(|ext| take_file(film, &id, ext).exists()) {
+                continue;
+            }
+            match OpenOptions::new().create_new(true).write(true).open(take_file(film, &id, "json")) {
+                Ok(f) => break (id, f),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(StudioError::io("Starting the take's file", &e)),
             }
         };
         let part_path = take_file(film, &id, "part");
         let made = take_file(film, &id, "mp4");
+        // Only what this take made goes if it can't start: never another take's files.
+        let unclaim = || {
+            let _ = std::fs::remove_file(take_file(film, &id, "json"));
+            let _ = std::fs::remove_dir(film.join(PARTS_DIR));
+        };
         // The take's settings first, so a take cut off by a crash can still be made into its video.
-        let settings = serde_json::to_vec(&begin).map_err(|e| failed("The take could not start", e.to_string()))?;
-        std::fs::write(take_file(film, &id, "json"), settings).map_err(io("Starting the take's file"))?;
+        if let Err(e) = claim.write_all(&settings).and_then(|()| claim.sync_all()) {
+            drop(claim);
+            unclaim();
+            return Err(StudioError::io("Starting the take's file", &e));
+        }
+        drop(claim);
         let part = match OpenOptions::new().create_new(true).write(true).open(&part_path) {
             Ok(f) => f,
             Err(e) => {
-                clear(film, &id);
+                unclaim();
                 return Err(StudioError::io("Starting the take's file", &e));
             }
         };
@@ -444,7 +463,7 @@ impl Takes {
         if remade {
             let _ = std::fs::remove_file(&t.made);
             if let Some(said) = rebuild(&t.ffmpeg, &t.begin.mime, &t.part_path, t.rate, t.size, &t.made)? {
-                return Err(not_made(&t.film, &t.id, &said, "The take could not be made into a video", "ffmpeg could not read what was recorded", "Record again. If it happens again, send a report from Help."));
+                return Err(not_made(&t.film, &t.id, &said, "The take could not be made into a video", "What was recorded couldn't be read as a video", "Record again. If it happens again, send a report from Help."));
             }
         }
         let saved = keep(&t.film, &t.ffmpeg, &t.begin, t.rate, t.size, &t.made, remade)?;
@@ -468,8 +487,14 @@ impl Takes {
                 let id = name.strip_suffix(".part")?;
                 let (source, stamp) = parse_id(id)?;
                 let bytes = e.metadata().ok()?.len();
-                // An empty part file has nothing in it to recover (and may be a take starting now).
-                if bytes == 0 || running.contains(id) || take_file(film, id, "kept").exists() || in_use(&e.path()) {
+                if running.contains(id) || take_file(film, id, "kept").exists() || in_use(&e.path()) {
+                    return None;
+                }
+                // An empty part file nobody has open is a take cut off before its first piece:
+                // nothing in it to recover, so its files go (0.9.1 left them for good). A take
+                // starting now holds its part file open, here or in another copy of the app.
+                if bytes == 0 {
+                    clear(film, id);
                     return None;
                 }
                 Some(CutOff { id: id.to_owned(), source, stamp: stamp.to_owned(), bytes })
@@ -507,7 +532,7 @@ impl Takes {
         // Its settings as the take started, or else what ffmpeg reads in the part file.
         let begin = std::fs::read(take_file(film, id, "json")).ok().and_then(|b| serde_json::from_slice::<Begin>(&b).ok()).filter(|b| b.source == source && b.stamp == stamp).or_else(|| guess(ffmpeg, part, source, stamp));
         let Some(begin) = begin.filter(|b| b.width > 0 && b.height > 0 && b.fps.is_finite() && b.fps > 0.0) else {
-            return Err(not_made(film, id, "", TITLE, "ffmpeg found no picture in it", FIX));
+            return Err(not_made(film, id, "", TITLE, "There's no picture in it", FIX));
         };
         let (rate, size) = (take_rate(begin.fps), even_size(begin.width, begin.height));
         let made = take_file(film, id, "recovered.mp4");
@@ -517,7 +542,7 @@ impl Takes {
             Some(said) => {
                 let live = take_file(film, id, "mp4");
                 if !good(ffmpeg, &live) {
-                    return Err(not_made(film, id, &said, TITLE, "ffmpeg could not read it", FIX));
+                    return Err(not_made(film, id, &said, TITLE, "It couldn't be read as a video", FIX));
                 }
                 live
             }
@@ -553,13 +578,14 @@ fn rebuild(ffmpeg: &Path, mime: &str, part: &Path, rate: Rate, size: (u32, u32),
 }
 
 /// The error for a part file that couldn't be made into a video: it says where the recording is
-/// kept, and the part file is marked so it isn't offered back as a cut-off take.
+/// kept, in plain words (0.9.1 named ffmpeg and put its own error line in the sentence; `said`,
+/// ffmpeg's words, is now the error's `more`, which the card shows only behind "Show details"),
+/// and the part file is marked so it isn't offered back as a cut-off take.
 fn not_made(film: &Path, id: &str, said: &str, title: &str, what: &str, fix: &str) -> StudioError {
     let _ = std::fs::write(take_file(film, id, "kept"), b"");
     let _ = std::fs::remove_file(take_file(film, id, "recovered.mp4"));
     let part = format!("{}\\{id}.part", PARTS_DIR.replace('/', "\\"));
-    let said = if said.is_empty() { String::new() } else { format!(" ({said})") };
-    StudioError::new("capture", title, format!("{what}{said}. The recording is kept as {part} in the film folder."), fix)
+    StudioError::new("capture", title, format!("{what}. The recording is kept as {part} in the film folder."), fix).with_more(said.trim())
 }
 
 /// What a part file with no settings beside it was, from ffmpeg's look at it.
