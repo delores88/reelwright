@@ -283,7 +283,8 @@ pub fn library_make_short_cut(
     })()
     .map_err(studio_error)?;
     if let Ok(bytes) = std::fs::read(crate::timeline::file(&source.path)) {
-        crate::timeline::short::cut(&crate::timeline::parse(&bytes)?, plan)?;
+        // Checked as a save checks it, so nothing the app would refuse to save gets as far as a copy.
+        crate::timeline::validate(&crate::timeline::short::cut(&crate::timeline::parse(&bytes)?, plan)?)?;
     }
     let made = library_make_short(root, film, project, name)?;
     let Some(new) = &made.film else { return Ok((made, None)) };
@@ -558,10 +559,22 @@ mod tests {
         let late = library_make_short_cut(root, "Opening", Some("Documentaries"), "Late", &Plan { from: 500.0, to: None, ..plan.clone() });
         assert!(late.as_ref().is_err_and(|e| e.detail == "That part of the edit is empty."), "{:?}", late.err());
         assert!(!project.join("Late").exists());
+        // What the dialog is told before it asks: the Short has an edit, 1080x1350 and 10 s long;
+        // the source film's is 1920x1080 and 20 s.
+        use crate::timeline::short::{Source, source};
+        assert_eq!(source(&short.path)?, Source { edit: true, width: 1080, height: 1350, seconds: 10.0 });
+        assert_eq!(source(&film)?, Source { edit: true, width: 1920, height: 1080, seconds: 20.0 });
+        // A Short made from that Short (9:16, Left) stays inside the first one's window: 0.55 to 1.
+        let (again, _) = library_make_short_cut(root, "Documentaries/Opening Short", Some("Documentaries"), "Opening Tall", &Plan { aspect: "9:16".into(), across: 0.0, down: 0.5, from: 0.0, to: None })?;
+        let tall = timeline::load(&again.film.context("the second Short is a film")?.path)?.timeline.context("it has an edit")?;
+        assert_eq!((tall.width, tall.height), (1080, 1920));
+        let windows: Vec<_> = tall.tracks.iter().flat_map(|k| k.items.iter()).filter_map(|i| if let Item::Clip(c) = i { window(c) } else { None }).collect();
+        assert_eq!(windows, [[550_000, 0, 316_406, 1_000_000]; 2], "inside the first Short's window");
         // A film with no edit: the copy's brief asks for the shape instead.
         let plain = root.join("Plain");
         fs::create_dir(&plain)?;
         fs::write(plain.join("brief.md"), "A film the chat writes.")?;
+        assert_eq!(source(&plain)?, Source { edit: false, width: 0, height: 0, seconds: 0.0 });
         crate::library::scan(root)?;
         let (made, cut) = library_make_short_cut(root, "Plain", Some("Documentaries"), "Plain Short", &Plan { aspect: "1:1".into(), ..plan })?;
         assert!(cut.is_none());

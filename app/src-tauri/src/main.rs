@@ -932,6 +932,7 @@ fn main() {
             studio::library_location,
             studio::library_location_pick,
             studio::library_duplicate,
+            studio::library_short_source,
             studio::library_rename,
             studio::library_move,
             studio::library_gather,

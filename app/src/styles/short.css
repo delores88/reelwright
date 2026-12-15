@@ -15,3 +15,5 @@
 .shsec { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--muted); }
 .shsec .nfi { width: 84px; }
 .shsum { font-size: var(--fs-caption); }
+/* A film with no edit: what Make a Short does instead, in the highlight colours (never red). */
+.shnote { color: var(--hl-text); background: var(--hl-soft); border-radius: var(--r-card); padding: var(--sp-2) var(--sp-3); }

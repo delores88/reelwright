@@ -62,6 +62,11 @@ pub fn window(shape: (u32, u32), width: u32, height: u32, across: f64, down: f64
     (r(place(across) * (1.0 - w)), r(place(down) * (1.0 - h)), w, h)
 }
 
+/// Six decimals: a window's fractions as they are written to the edit.
+fn r6(v: f64) -> f64 {
+    (v * 1e6).round() / 1e6
+}
+
 /// The part of a clip between `from` and `to` on the edit, moved so `from` is 0; none when it
 /// has none there. A cut head loses its transition (it would start part way through).
 fn clip_in(c: &Clip, from: f64, to: f64) -> Option<Clip> {
@@ -103,6 +108,9 @@ pub fn length(t: &Timeline) -> f64 {
 /// showing the one window. A clip in a box (a camera over a screen recording) and a picture keep
 /// their place in the window: their boxes move and scale with it, and one that falls wholly
 /// outside it is left out. Sound is cut to the range and otherwise untouched.
+/// A start inside a dissolve opens on the clip fading in. An edit that is itself a Short is cut
+/// inside the window its clips already have (`short.crop` is the new window on that edit's frame;
+/// each clip's `crop` stays in fractions of its source picture).
 pub fn cut(t: &Timeline, plan: &Plan) -> Result<Timeline> {
     let (fw, fh) = frame(&plan.aspect)?;
     let end = length(t);
@@ -123,10 +131,23 @@ pub fn cut(t: &Timeline, plan: &Plan) -> Result<Timeline> {
     (s.width, s.height) = (fw, fh);
     for track in &mut s.tracks {
         let video = track.kind == TrackKind::Video;
+        // A start inside a dissolve finds two clips of the track there: the one fading out and the
+        // one fading in. Both would open the Short, overlapping with no transition left (an edit
+        // the app refuses), so the Short opens on the one fading in and the other's tail is left out.
+        let opens = track
+            .items
+            .iter()
+            .filter_map(|i| if let Item::Clip(c) = i { Some(c) } else { None })
+            .filter(|c| c.at < from && c.at + c.duration() > from + 1e-9)
+            .map(|c| c.at)
+            .fold(f64::NEG_INFINITY, f64::max);
         track.items = std::mem::take(&mut track.items)
             .into_iter()
             .filter_map(|item| match item {
                 Item::Clip(c) => {
+                    if c.at < from && c.at < opens - 1e-9 {
+                        return None;
+                    }
                     let mut c = clip_in(&c, from, to)?;
                     if video {
                         match c.frame() {
@@ -137,7 +158,14 @@ pub fn cut(t: &Timeline, plan: &Plan) -> Result<Timeline> {
                                 }
                             }
                             None => {
-                                c.extra.insert("crop".into(), json!({ "x": x, "y": y, "w": w, "h": h }));
+                                // A clip that already shows a window (the edit is itself a Short)
+                                // keeps it: the new window is a part of that one, never of the
+                                // picture outside it.
+                                let (cx, cy, cw, ch) = match c.crop() {
+                                    Some((ox, oy, ow, oh)) => (r6(ox + x * ow), r6(oy + y * oh), r6(w * ow), r6(h * oh)),
+                                    None => (x, y, w, h),
+                                };
+                                c.extra.insert("crop".into(), json!({ "x": cx, "y": cy, "w": cw, "h": ch }));
                             }
                         }
                     }
@@ -169,6 +197,30 @@ pub fn cut(t: &Timeline, plan: &Plan) -> Result<Timeline> {
     // What the Short was cut with, for the app's dialog and the film's chat to read back.
     s.extra.insert("short".into(), json!({ "aspect": plan.aspect.trim(), "across": plan.across, "down": plan.down, "from": from, "to": to, "crop": { "x": x, "y": y, "w": w, "h": h } }));
     Ok(s)
+}
+
+/// What Make a Short needs to know of a film before it asks anything: whether the film has an
+/// edit to cut by hand, and that edit's picture size and length. Read from the file as it is,
+/// nothing remembered or watched, so asking about a film that isn't open changes nothing.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Source {
+    /// False for a film with no edit (one the chat writes scene by scene): there is nothing to cut
+    /// by hand, and Make a Short makes a copy whose brief asks the chat for the shape.
+    pub edit: bool,
+    /// The edit's picture, in pixels (0 with no edit): a Short's frame when the film is a Short.
+    pub width: u32,
+    pub height: u32,
+    /// The edit's length in seconds (0 with no edit), which is not the narration's length.
+    pub seconds: f64,
+}
+
+/// [`Source`] of the film at `film`.
+pub fn source(film: &std::path::Path) -> Result<Source> {
+    let Ok(bytes) = std::fs::read(super::file(film)) else {
+        return Ok(Source { edit: false, width: 0, height: 0, seconds: 0.0 });
+    };
+    let t = super::parse(&bytes)?;
+    Ok(Source { edit: true, width: t.width, height: t.height, seconds: length(&t) })
 }
 
 /// Turns the edit of the film at `film` (a copy made for the Short) into the Short: `cut`, saved

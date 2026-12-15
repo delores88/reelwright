@@ -914,7 +914,7 @@ export interface Confirm {
 export const [prompt, setPrompt] = createSignal<Prompt | null>(null);
 export const [confirm, setConfirm] = createSignal<Confirm | null>(null);
 /** Make a Short from this (0.9.2, ShortDialog): the film, its project's folder, and what to say once it is made. */
-export const [shortFor, setShortFor] = createSignal<{ film: LibFilm; project: string | null; done: (name: string, cut: ShortCut) => Promise<void> } | null>(null);
+export const [shortFor, setShortFor] = createSignal<{ film: LibFilm; project: string | null; done: (name: string, cut: ShortCut, byHand: boolean) => Promise<void> } | null>(null);
 export const [settingsOpen, setSettingsOpen] = createSignal(false);
 export const [location, setLocation] = createSignal<LibLocation | null>(null);
 
@@ -936,7 +936,13 @@ export function duplicateFilms(films: LibFilm[], short: boolean) {
     setShortFor({
       film: first,
       project: projectPath(first.project),
-      done: (name, cut) => afterOp(`Made "${name}", a ${cut.aspect} Short in the same project. Open it to see it and export it.`),
+      // A film with no edit has nothing to cut by hand: the copy's brief asks its chat for the Short, and the notice says so.
+      done: (name, cut, byHand) =>
+        afterOp(
+          byHand
+            ? `Made "${name}", a ${cut.aspect} Short in the same project. Open it to see it and export it.`
+            : `Made "${name}", a copy in the same project. It is not a Short yet: open it and ask its chat to make the ${cut.aspect} Short.`,
+        ),
     });
     return;
   }
