@@ -425,23 +425,26 @@ export async function importEdit(file: string) {
 
 /* ------------------------------------------------------------ source lengths */
 
+/** By film and file: two films can each have a different file at the same path. */
 const lengths = new Map<string, number | null>();
-/** A source's length in seconds when known (the asset index, or the file's own metadata). */
+const lengthKey = (film: string, source: string) => `${film}|${source}`;
+/** A source's length in seconds when known (the asset index, or the file's own metadata), in the open edit's film. */
 export const ctx: ops.Ctx = {
   srcDur: (source) => {
-    const v = lengths.get(source);
+    const v = ed.path ? lengths.get(lengthKey(ed.path, source)) : undefined;
     if (v === undefined) probe(source);
     return v ?? undefined;
   },
 };
-export function knowLength(source: string, seconds: number | null) {
-  if (seconds && seconds > 0) lengths.set(source, seconds);
+export function knowLength(film: string, source: string, seconds: number | null) {
+  if (seconds && seconds > 0) lengths.set(lengthKey(film, source), seconds);
 }
 const AUDIO = /\.(wav|mp3|m4a|aac|flac|ogg|opus)$/i;
 function probe(source: string) {
   const path = ed.path;
-  if (!path || lengths.has(source) || (!inTauri() && !isPreview())) return;
-  lengths.set(source, null);
+  if (!path || lengths.has(lengthKey(path, source)) || (!inTauri() && !isPreview())) return;
+  const key = lengthKey(path, source);
+  lengths.set(key, null);
   void studio
     .harnessMedia(path, source)
     .then((m) => {
@@ -449,7 +452,7 @@ function probe(source: string) {
       el.preload = "metadata";
       el.muted = true;
       el.onloadedmetadata = () => {
-        if (Number.isFinite(el.duration) && el.duration > 0) lengths.set(source, el.duration);
+        if (Number.isFinite(el.duration) && el.duration > 0) lengths.set(key, el.duration);
         el.removeAttribute("src");
         el.load();
       };

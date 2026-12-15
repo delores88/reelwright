@@ -2,6 +2,10 @@
 // (a hidden video seeks and the frame is kept as a small bitmap), and the sound's levels from
 // harness_levels (the same measure the Mixer's meter and Finish use: 0-100 every 0.05 s). Only
 // what the dock asks for is fetched, and each frame or level list is fetched once.
+//
+// Everything here is kept by film and file together: two films can each have a clip at the same
+// path (assets/clip.mp4) that are different files, and each film's dock shows its own (0.9.1 kept
+// them by path alone, so the second film drew the first one's waveform and frames).
 import { createSignal } from "solid-js";
 import { inTauri, isPreview, mediaUrl, studio } from "../../engine";
 
@@ -20,7 +24,9 @@ const bump = () => {
     setFrameTick((n) => n + 1);
   });
 };
-const keyOf = (source: string, t: number) => `${source}@${t.toFixed(1)}`;
+/** One file of one film: the key of everything kept here. */
+const fileKey = (film: string, source: string) => `${film}|${source}`;
+const keyOf = (film: string, source: string, t: number) => `${fileKey(film, source)}@${t.toFixed(1)}`;
 /** Frames are taken every half second of source time. */
 export const quant = (t: number) => Math.max(0, Math.round(t * 2) / 2);
 
@@ -37,10 +43,10 @@ const failed = new Set<string>();
 /** The frame of `source` at time t, when it has been grabbed (null while it is on its way or when it can't be). */
 export function frameAt(film: string, source: string, t: number): ImageBitmap | null {
   frameTick();
-  const k = keyOf(source, quant(t));
+  const k = keyOf(film, source, quant(t));
   if (!frames.has(k)) {
     frames.set(k, null);
-    if (ok() && !failed.has(source)) {
+    if (ok() && !failed.has(fileKey(film, source))) {
       queue.push({ film, source, t: quant(t) });
       pump();
     }
@@ -50,7 +56,8 @@ export function frameAt(film: string, source: string, t: number): ImageBitmap | 
 
 const elements = new Map<string, Promise<HTMLVideoElement>>();
 function videoFor(film: string, source: string): Promise<HTMLVideoElement> {
-  let p = elements.get(source);
+  const key = fileKey(film, source);
+  let p = elements.get(key);
   if (!p) {
     p = studio.harnessMedia(film, source).then(
       (m) =>
@@ -71,7 +78,7 @@ function videoFor(film: string, source: string): Promise<HTMLVideoElement> {
           v.src = mediaUrl(m);
         }),
     );
-    elements.set(source, p);
+    elements.set(key, p);
     // Keep a few files open at most; the oldest is let go.
     if (elements.size > 6) {
       const [oldest] = elements.keys();
@@ -99,22 +106,24 @@ function seekTo(v: HTMLVideoElement, t: number): Promise<void> {
   });
 }
 
-/** The sources being read now, each with the frames still wanted from it. */
+/** The files being read now (by film and file), each with the frames still wanted from it. */
 const active = new Map<string, Want[]>();
+const wantKey = (w: Want) => fileKey(w.film, w.source);
 function pump() {
-  // A source already being read takes the new frames into its own list: one file, many seeks.
+  // A file already being read takes the new frames into its own list: one file, many seeks.
   for (let i = queue.length - 1; i >= 0; i--) {
-    const list = active.get(queue[i].source);
+    const list = active.get(wantKey(queue[i]));
     if (list) list.push(...queue.splice(i, 1));
   }
   while (workers < MAX_WORKERS && queue.length) {
     const first = queue.shift()!;
-    const list = [first, ...queue.filter((w) => w.source === first.source)];
+    const key = wantKey(first);
+    const list = [first, ...queue.filter((w) => wantKey(w) === key)];
     for (const w of list.slice(1)) queue.splice(queue.indexOf(w), 1);
-    active.set(first.source, list);
+    active.set(key, list);
     workers++;
     void grab(first.film, first.source, list).finally(() => {
-      active.delete(first.source);
+      active.delete(key);
       workers--;
       pump();
     });
@@ -125,7 +134,7 @@ async function grab(filmPath: string, source: string, list: Want[]) {
   try {
     v = await videoFor(filmPath, source);
   } catch {
-    failed.add(source);
+    failed.add(fileKey(filmPath, source));
     return;
   }
   while (list.length) {
@@ -135,7 +144,7 @@ async function grab(filmPath: string, source: string, list: Want[]) {
       await seekTo(v, w.t);
       const h = 72;
       const width = Math.max(1, Math.round((h * (v.videoWidth || 16)) / (v.videoHeight || 9)));
-      frames.set(keyOf(w.source, w.t), await createImageBitmap(v, { resizeWidth: width, resizeHeight: h, resizeQuality: "medium" }));
+      frames.set(keyOf(w.film, w.source, w.t), await createImageBitmap(v, { resizeWidth: width, resizeHeight: h, resizeQuality: "medium" }));
       bump();
     } catch {
       // This frame stays a plain tile.
@@ -162,18 +171,19 @@ const [levelTick, setLevelTick] = createSignal(0);
 /** The source's levels (0-100 every 0.05 s), once fetched. */
 export function levelsOf(film: string, source: string): number[] | null {
   levelTick();
-  if (!levels.has(source)) {
-    levels.set(source, null);
+  const key = fileKey(film, source);
+  if (!levels.has(key)) {
+    levels.set(key, null);
     if (ok())
       void studio
         .clipLevels(film, source)
         .then((l) => {
-          levels.set(source, l);
+          levels.set(key, l);
           setLevelTick((n) => n + 1);
         })
         .catch(() => {});
   }
-  return levels.get(source) ?? null;
+  return levels.get(key) ?? null;
 }
 
 /**
