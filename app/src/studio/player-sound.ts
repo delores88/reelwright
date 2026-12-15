@@ -21,7 +21,7 @@ import { fin } from "../state/finish";
 import { film } from "../state/film";
 import { ed, view } from "../state/edit";
 import * as ops from "../state/editops";
-import { canon, editsOf, onEdit, target } from "../state/clipfx";
+import { canon, editsOf, onEdit, showsEdit, target } from "../state/clipfx";
 import { sessionClip } from "./player-state";
 
 /** A stem, playing through WebAudio: its element, then what it sounds like in and out of its level. */
@@ -109,7 +109,7 @@ function useLanes(urls: string[]) {
 
 /* ------------------------------------------------------------ what plays */
 
-/** A clip's sound settings now (the Mixer's for the selected clip, else the edit's), or null when it's gone from the edit. */
+/** A clip's sound settings now (the Mixer's for the clip it acts on, clipfx target().snd: the selected clip, else the one under the playhead; else the edit's), or null when it's gone from the edit. */
 function nowOf(c: StemClip) {
   const tl = view.tl;
   const hit = tl ? ops.find(tl, c.id) : null;
@@ -155,13 +155,14 @@ function stemLevel(c: StemClip, u: number): number {
 /** The Edit preview in the player has stems, and they're loaded. */
 const editStems = () => {
   const s = stems();
-  return onEdit() && !!s && s.key === previewKey() && s.doc.stems.length > 0 ? s.doc : null;
+  return showsEdit() && !!s && s.key === previewKey() && s.doc.stems.length > 0 ? s.doc : null;
 };
 const previewKey = () => {
   const c = sessionClip();
   return c?.edit ? `${c.film}|${c.path}|${c.url}` : "";
 };
-/** Finish's clip has a level to play: anything but the voice tools. */
+/** Finish's clip has a level to play: anything but the voice tools. (Not while the tools act on a clip in the edit:
+ *  fin.edits is then that clip's, not the file's in the player.) */
 const finishWants = () => {
   const e = fin.edits;
   return !!sessionClip() && !onEdit() && (e.mute || Math.abs(e.gain_db) > 1e-6 || e.fade_in > 0 || e.fade_out > 0 || e.loudness !== null);
