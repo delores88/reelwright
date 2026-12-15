@@ -379,10 +379,12 @@ await check("every button in the edit view's toolbars, panel headers and panels 
 });
 
 await check("every button in the Library has a tooltip: its toolbar, the films as posters and as a list, the Projects and Details panels with one film and with two picked", async () => {
-  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1", width: 1707, height: 1066 });
+  const { page: p, ctx: c, errors: e } = await open({ query: "?chats=1", docks: ["director", "edit", "projects", "details"], width: 1707, height: 1066 });
   await p.keyboard.press("Control+l");
   await p.waitForSelector(".pc.new", { timeout: 8000 });
   await p.waitForTimeout(800);
+  const panes = await p.evaluate(() => [...document.querySelectorAll("[data-pane]")].map((d) => d.getAttribute("data-pane")));
+  assert(panes.includes("projects") && panes.includes("details"), `the Projects and Details panels are not both on screen: ${panes.join(", ")}`);
   // The chat's own answer buttons (.arow: "Show them", "Undo") are the chat's words, not the app's controls.
   const libNoTip = async () => (await noTip(p)).filter((t) => !/^(Show them|Open the script|Undo) /.test(t));
   const bad = [];
@@ -400,8 +402,12 @@ await check("every button in the Library has a tooltip: its toolbar, the films a
   const cards = p.locator(".pc:not(.new)");
   assert((await cards.count()) >= 2, "the preview's Library has fewer than two films");
   await cards.nth(0).click();
+  await p.waitForSelector('[data-pane="details"] .foot button', { timeout: 3000 });
+  const one = await p.evaluate(() => [...document.querySelectorAll('[data-pane="details"] .foot button')].map((b) => `${b.textContent.trim() || b.getAttribute("aria-label")}: ${b.getAttribute("data-tip") ?? ""}`));
   await look("one film picked");
   await cards.nth(1).click({ modifiers: ["Control"] });
+  await p.waitForFunction(() => /Open 2/.test(document.querySelector('[data-pane="details"] .foot')?.textContent ?? ""), null, { timeout: 3000 });
+  const two = await p.evaluate(() => [...document.querySelectorAll('[data-pane="details"] .foot button')].map((b) => `${b.textContent.trim()}: ${b.getAttribute("data-tip") ?? ""}`));
   await look("two films picked");
   await p.screenshot({ path: join(SHOTS, `tips-library-two-${THEME}.png`) });
   // As a list: the column headings sort.
@@ -412,6 +418,7 @@ await check("every button in the Library has a tooltip: its toolbar, the films a
   assert(seen > 100, `only ${seen} buttons were looked at`);
   assert(!bad.length, `${new Set(bad).size} with no tooltip: ${[...new Set(bad)].join("; ")}`);
   for (const name of ["Status", "Project", "Date", "Sort"]) assert(chips.some((t) => t.startsWith(`${name}: `) && t.length > name.length + 12), `the toolbar's ${name} has no tooltip in words: ${JSON.stringify(chips)}`);
+  for (const [name, list] of [["Open", one], ["Open folder", one], ["Open 2", two], ["Move to project", two]]) assert(list.some((t) => t.startsWith(`${name}: `) && t.length > name.length + 12), `the Details panel's ${name} has no tooltip in words: ${JSON.stringify(list)}`);
   assert(/new film/i.test(tile) && /drop/i.test(tile), `the New film tile's tooltip: ${JSON.stringify(tile)}`);
   assert(e.length === 0, e.join(" | "));
   return `${seen} buttons and pickers over four looks, each with a tooltip; ${chips.join(" | ")}`;

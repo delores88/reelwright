@@ -116,10 +116,24 @@ function ProjectsDock() {
   const is = (s: Scope) => lib.scope.kind === s.kind && (s.kind !== "project" || (lib.scope.kind === "project" && lib.scope.id === s.id));
   // Films dragged onto a project (or onto "No project") move there.
   const dropTo = (s: Scope) => (s.kind === "project" ? s.id : s.kind === "none" ? null : undefined);
+  /** What a click on a row shows, in words. */
+  const rowTip = (s: Scope, name: string) =>
+    s.kind === "all"
+      ? "Show every film"
+      : s.kind === "recent"
+        ? "Show the films from the last two weeks"
+        : s.kind === "needs"
+          ? "Show the films that wait on you: a review or a question"
+          : s.kind === "none"
+            ? "Show the films in no project. Drag films here to take them out of theirs."
+            : s.kind === "archived"
+              ? "Show the films you archived"
+              : `Show the films in ${name}. Drag films here to move them into it.`;
   const Row = (p: { s: Scope; icon?: string; swatch?: string; name: string; n: number; badge?: boolean }) => (
     <button
       type="button"
       class="pj"
+      title={rowTip(p.s, p.name)}
       classList={{ on: is(p.s) }}
       onClick={() => setLib("scope", p.s)}
       onDragOver={(e) => {
