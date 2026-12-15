@@ -290,16 +290,7 @@ fn look_leaves_a_hand_set_value_asked_for_through_its_group() {
     let (dir, mut f) = film();
     let keep = vec!["s1".to_owned(), "s2".to_owned(), "s3".to_owned()];
     cut(&mut f, &CutPlan { source: "assets/talk.wav", keep: &keep, words: Some(Path::new("words.json")), video_track: "V1", audio_track: "A1", crossfade_frames: 2, replace: false, dry_run: false }).unwrap();
-    std::fs::write(dir.path().join("assets/Camera.cube"), "LUT_3D_SIZE 2
-0 0 0
-1 0 0
-0 1 0
-1 1 0
-0 0 1
-1 0 1
-0 1 1
-1 1 1
-").unwrap();
+    std::fs::write(dir.path().join("assets/Camera.cube"), "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n").unwrap();
     // The user set cut2-v's LUT (none) and exposure by hand; its temperature is the chat's.
     let users = json!({"color": {"lut": null, "temperature": 0.1}, "exposure": 0.1, "set_by_hand": ["color.lut", "exposure"]});
     let mut e = f.edit().unwrap().unwrap();
