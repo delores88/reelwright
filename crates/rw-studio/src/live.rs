@@ -11,11 +11,7 @@
 //! Claude Code's own warning for it (Claude Code then keeps `skipDangerousModePermissionPrompt` in
 //! the user's settings). Until then they run with edits accepted and the app's tools pre-approved
 //! (`--allowedTools`), which needs no confirmation screen. Folder trust and that warning stay the
-//! user's to answer: when Claude Code shows a question (its "Quick safety check" about the film's
-//! folder, or any other), the film chat shows it as a card and types only the answer the user picks
-//! there (0.9.2; 0.9.1 showed it as run-together text with no way to answer, so a new film's chat
-//! never started). Reelwright never answers on its own and never pre-trusts a folder: Claude Code's
-//! only lasting record of trust is its own ~/.claude.json, which every running Claude Code rewrites.
+//! user's to answer; Reelwright never answers any of Claude Code's questions.
 use crate::library;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use rw_agents::OwnedPty;
@@ -175,36 +171,6 @@ fn tail(screen: &Arc<Mutex<String>>, chars: usize) -> String {
     s.chars().skip(n.saturating_sub(chars)).collect()
 }
 
-/// The terminal's recent output as it came (control sequences kept), for `question`.
-fn raw_tail(screen: &Arc<Mutex<String>>, bytes: usize) -> String {
-    let s = screen.lock().unwrap();
-    let mut at = s.len().saturating_sub(bytes);
-    while !s.is_char_boundary(at) {
-        at += 1;
-    }
-    s[at..].to_owned()
-}
-
-/// Ask the user a question Claude Code shows, and type their answer. Returns false when they
-/// chose not to answer (the chat stops). What the screen showed before goes, so the answered
-/// question isn't read again.
-fn answer(c: &mut Chat, q: &Question, ask: &mut Ask) -> Result<bool> {
-    let pick = match ask(q) {
-        // The trust card's "Trust this folder" is Claude Code's own yes, wherever it is in its list.
-        Reply::Pick(_) if q.kind == "trust" => trust_yes(q).context("Claude Code's trust question has no yes to choose.")?,
-        Reply::Pick(i) if i < q.options.len().max(1) => i,
-        Reply::Pick(_) => bail!("That choice isn't one of the question's."),
-        Reply::Cancel => return Ok(false),
-    };
-    c.screen.lock().unwrap().clear();
-    c.input.write_all(&keys_for(q.focus, pick))?;
-    c.input.flush()?;
-    Ok(true)
-}
-
-/// How a chat asks the user a question Claude Code shows (and waits for the answer).
-pub type Ask<'a> = dyn FnMut(&Question) -> Reply + 'a;
-
 /// The terminal's text in lower case with no spaces: the terminal draws spaces as cursor moves,
 /// so words often reach us run together ("bypasspermissionson").
 fn squash(s: &str) -> String {
@@ -222,260 +188,18 @@ fn busy(screen: &str) -> bool {
     squash(screen).contains("esctointerrupt")
 }
 
-/// The terminal's text as it shows on screen: lines and spaces kept. The terminal sends spaces as
-/// cursor moves ("Quick\x1b[1Csafety") and places lines by position, so this replays the moves on a
-/// grid of `cols` columns instead of dropping them (which ran the words together).
-fn render(raw: &str, cols: usize) -> String {
-    let mut rows: Vec<Vec<char>> = vec![Vec::new()];
-    let (mut r, mut c) = (0usize, 0usize);
-    let mut it = raw.chars().peekable();
-    let put = |rows: &mut Vec<Vec<char>>, r: usize, c: usize, ch: char| {
-        while rows.len() <= r {
-            rows.push(Vec::new());
-        }
-        let row = &mut rows[r];
-        while row.len() <= c {
-            row.push(' ');
-        }
-        row[c] = ch;
-    };
-    while let Some(ch) = it.next() {
-        match ch {
-            '\u{1b}' => match it.next() {
-                Some('[') => {
-                    let mut params = String::new();
-                    let mut fin = ' ';
-                    for d in it.by_ref() {
-                        if ('@'..='~').contains(&d) {
-                            fin = d;
-                            break;
-                        }
-                        params.push(d);
-                    }
-                    let nums: Vec<usize> = params.trim_start_matches('?').split(';').map(|p| p.parse().unwrap_or(0)).collect();
-                    let n = nums.first().copied().unwrap_or(0).max(1);
-                    match fin {
-                        'C' => c += n,
-                        'D' => c = c.saturating_sub(n),
-                        'A' => r = r.saturating_sub(n),
-                        'B' | 'E' => {
-                            r += n;
-                            if fin == 'E' {
-                                c = 0;
-                            }
-                        }
-                        'G' => c = n - 1,
-                        'H' | 'f' => {
-                            r = nums.first().copied().unwrap_or(1).max(1) - 1;
-                            c = nums.get(1).copied().unwrap_or(1).max(1) - 1;
-                        }
-                        'X' => {
-                            for k in 0..n {
-                                if rows.get(r).is_some_and(|row| row.len() > c + k) {
-                                    rows[r][c + k] = ' ';
-                                }
-                            }
-                        }
-                        'K' => {
-                            if let Some(row) = rows.get_mut(r) {
-                                match nums.first().copied().unwrap_or(0) {
-                                    0 => row.truncate(c),
-                                    1 => row.iter_mut().take(c + 1).for_each(|x| *x = ' '),
-                                    _ => row.clear(),
-                                }
-                            }
-                        }
-                        'J' if nums.first().copied().unwrap_or(0) >= 2 => {
-                            rows = vec![Vec::new()];
-                            (r, c) = (0, 0);
-                        }
-                        'J' if nums.first().copied().unwrap_or(0) == 0 => {
-                            if let Some(row) = rows.get_mut(r) {
-                                row.truncate(c);
-                            }
-                            rows.truncate(r + 1);
-                        }
-                        _ => {}
-                    }
-                }
-                Some(']') => {
-                    while let Some(d) = it.next() {
-                        if d == '\u{7}' {
-                            break;
-                        }
-                        if d == '\u{1b}' {
-                            it.next();
-                            break;
-                        }
-                    }
-                }
-                _ => {}
-            },
-            '\r' => c = 0,
-            '\n' => r += 1,
-            '\u{8}' => c = c.saturating_sub(1),
-            '\t' => c = (c / 8 + 1) * 8,
-            ch if ch.is_control() => {}
-            ch => {
-                if c >= cols {
-                    r += 1;
-                    c = 0;
-                }
-                put(&mut rows, r, c, ch);
-                c += 1;
-            }
-        }
-    }
-    rows.iter().map(|row| row.iter().collect::<String>().trim_end().to_owned()).collect::<Vec<_>>().join("\n")
-}
-
-/// A question Claude Code shows in the terminal that only the user can answer.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Question {
-    /// "trust" (may Claude Code work in this folder) or "other".
-    pub kind: &'static str,
-    /// What the screen says, as it shows (lines and spaces kept, borders left out).
-    pub text: String,
-    /// Its numbered choices, in order ("Yes, I trust this folder", "No, exit").
-    pub options: Vec<String>,
-    /// Which choice is picked now (the one Enter confirms), counted from 0.
-    #[serde(skip)]
-    pub focus: usize,
-}
-
-/// Claude Code's folder-trust question, by any of the words its versions have used: the older
-/// "Do you trust the files in this folder?", 2.1's "Quick safety check: Is this a project you
-/// created or one you trust?" with "Accessing workspace:", and the trust-a-folder choices.
-fn is_trust(squashed: &str) -> bool {
-    const SURE: [&str; 9] = [
-        "trustthefilesinthisfolder",
-        "doyoutrust",
-        "workspacenottrusted",
-        "quicksafetycheck",
-        "oneyoutrust",
-        "itrustthisfolder",
-        "trustthisfolder",
-        "trustthisproject",
-        "workspacetrust",
-    ];
-    SURE.iter().any(|w| squashed.contains(w))
-        || (squashed.contains("accessingworkspace") && squashed.contains("trust"))
-        || (squashed.contains("trust") && (squashed.contains("folder") || squashed.contains("workspace") || squashed.contains("project")) && (squashed.contains("entertoconfirm") || squashed.contains("no,exit")))
-}
-
-/// A line drawn only with box characters (a dialog's border).
-fn border(l: &str) -> bool {
-    l.chars().all(|c| c.is_whitespace() || ('\u{2500}'..='\u{259f}').contains(&c) || "-=_|+".contains(c))
-}
-
-/// A choice's line: "❯ 1. Yes, I trust this folder" or "> No, exit" (the picked one) or
-/// "    Yes, I trust this folder" → (picked, numbered, its words).
-fn option_line(l: &str) -> (bool, bool, String) {
-    let t = l.trim().trim_matches('│').trim();
-    let picked = (t.starts_with('❯') || t.starts_with("> ")) && t.chars().nth(1).is_some_and(char::is_whitespace);
-    let t = if picked { t.trim_start_matches(['❯', '>']).trim_start() } else { t };
-    let digits = t.chars().take_while(char::is_ascii_digit).count();
-    match t.get(digits..).and_then(|r| r.strip_prefix('.')) {
-        Some(rest) if digits > 0 && digits < 3 && rest.starts_with(' ') => (picked, true, rest.trim().to_owned()),
-        _ => (picked, false, t.to_owned()),
-    }
-}
-
-/// A question's choices and the one picked now: the block of lines around the picked one (Claude
-/// Code 2.1's trust question has no numbers: "> No, exit" then "Yes, I trust this folder"), or
-/// else every numbered line.
-fn choices(lines: &[&str]) -> (Vec<String>, usize) {
-    let real = |l: &str| !l.trim().is_empty() && !border(l);
-    if let Some(at) = lines.iter().rposition(|l| option_line(l).0) {
-        let mut top = at;
-        while top > 0 && real(lines[top - 1]) && option_line(lines[top - 1]).1 == option_line(lines[at]).1 && option_line(lines[at]).1 {
-            top -= 1;
-        }
-        let mut end = at;
-        while end + 1 < lines.len() && real(lines[end + 1]) && !squash(lines[end + 1]).contains("entertoconfirm") {
-            end += 1;
-        }
-        // Unnumbered: the block is the lines with no blank between them.
-        if !option_line(lines[at]).1 {
-            while top > 0 && real(lines[top - 1]) {
-                top -= 1;
-            }
-        }
-        let opts: Vec<String> = lines[top..=end].iter().filter(|l| real(l)).map(|l| option_line(l).2).collect();
-        let focus = lines[top..=at].iter().filter(|l| real(l)).count() - 1;
-        return (opts, focus);
-    }
-    let opts: Vec<String> = lines.iter().map(|l| option_line(l)).filter(|o| o.1).map(|o| o.2).collect();
-    (opts, 0)
-}
-
-/// The question Claude Code is showing now, if any, read from the end of its screen.
-fn question(raw: &str) -> Option<Question> {
-    let screen = render(raw, 200);
-    let low = squash(&screen);
-    let trust = is_trust(&low);
-    // The question is the last dialog on screen: from its top border (or the last 24 lines).
-    let lines: Vec<&str> = screen.lines().collect();
-    let (options, focus) = choices(&lines);
-    let menu = low.contains("entertoconfirm") || (low.contains("esctocancel") && !options.is_empty());
-    if !trust && !menu {
-        return None;
-    }
-    let shown: Vec<String> = lines
-        .iter()
-        .map(|l| l.trim_end().trim_matches('│').trim_end())
-        .filter(|l| !l.trim().is_empty() && !border(l))
-        .map(|l| {
-            // The common left margin goes; the rest of each line stays as shown.
-            l.to_owned()
-        })
-        .collect();
-    let keep: Vec<String> = shown.iter().rev().take(24).rev().cloned().collect();
-    let margin = keep.iter().map(|l| l.len() - l.trim_start().len()).min().unwrap_or(0);
-    let text = keep.iter().map(|l| l.get(margin..).unwrap_or(l).to_owned()).collect::<Vec<_>>().join("\n");
-    Some(Question { kind: if trust { "trust" } else { "other" }, text, options, focus })
-}
-
-/// What the user answered to a question, from the app.
-pub enum Reply {
-    /// Pick this choice (counted from 0).
-    Pick(usize),
-    /// Leave the question unanswered: the chat stops here.
-    Cancel,
-}
-
-/// The keys that pick choice `to` when `from` is picked now, then confirm it.
-fn keys_for(from: usize, to: usize) -> Vec<u8> {
-    let mut k = Vec::new();
-    for _ in to..from {
-        k.extend_from_slice(b"\x1b[A");
-    }
-    for _ in from..to {
-        k.extend_from_slice(b"\x1b[B");
-    }
-    k.push(b'\r');
-    k
-}
-
-/// The choice in a trust question that says yes.
-fn trust_yes(q: &Question) -> Option<usize> {
-    q.options.iter().position(|o| {
-        let l = o.to_lowercase();
-        l.starts_with("yes") || (l.contains("trust") && !l.starts_with("no"))
-    })
-}
-
-/// Said when the user chose not to trust the film's folder.
-pub const NOT_TRUSTED: &str = "Not trusted yet. Claude Code works in this film's folder only once you trust it; send a message again to be asked again.";
-
-/// Claude Code is showing a question that only the user can answer (as text, for a chat with no
-/// one to ask: the phone).
+/// Claude Code is showing a question that only the user can answer.
 fn asking(screen: &str) -> Option<String> {
-    let q = question(screen)?;
-    if q.kind == "trust" {
+    let low = squash(screen);
+    if low.contains("trustthefilesinthisfolder") || low.contains("doyoutrust") || low.contains("workspacenottrusted") {
         return Some("trust: Claude Code hasn't been told to trust this film's folder yet.".into());
     }
-    Some(format!("Claude Code is asking a question on this PC before it continues:\n{}", q.text))
+    if low.contains("entertoconfirm") {
+        let lines: Vec<&str> = screen.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let q = lines.iter().rev().take(6).rev().cloned().collect::<Vec<_>>().join(" ");
+        return Some(format!("Claude Code is asking a question on this PC before it continues: {}", q.chars().take(300).collect::<String>()));
+    }
+    None
 }
 
 /// The link to the chat in the Claude app, from what Remote Control printed.
@@ -547,7 +271,7 @@ fn alive(c: &mut Chat) -> bool {
 }
 
 /// Start (or find) the chat's live session.
-fn open(s: &Start, mut ask: Option<&mut Ask>) -> Result<Shared> {
+fn open(s: &Start) -> Result<Shared> {
     let key = (s.dir.to_path_buf(), s.chat.to_owned());
     let found = CHATS.lock().unwrap().get(&key).cloned();
     if let Some(e) = found {
@@ -627,22 +351,9 @@ fn open(s: &Start, mut ask: Option<&mut Ask>) -> Result<Shared> {
     loop {
         std::thread::sleep(Duration::from_millis(300));
         let t = tail(&chat.screen, 4000);
-        if let Some(q) = question(&raw_tail(&chat.screen, 64 * 1024)) {
-            match ask.as_deref_mut() {
-                // The user answers it in the app; then Claude Code carries on starting.
-                Some(ask) => {
-                    if !answer(&mut chat, &q, ask)? {
-                        let _ = chat.pty.terminate();
-                        bail!(if q.kind == "trust" { NOT_TRUSTED } else { "You didn't answer Claude Code's question, so the message wasn't sent." });
-                    }
-                    std::thread::sleep(Duration::from_millis(500));
-                    continue;
-                }
-                None => {
-                    let _ = chat.pty.terminate();
-                    bail!(asking(&raw_tail(&chat.screen, 64 * 1024)).unwrap_or_default());
-                }
-            }
+        if let Some(q) = asking(&t) {
+            let _ = chat.pty.terminate();
+            bail!(q);
         }
         if !alive(&mut chat) {
             let last = t.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("no detail").to_owned();
@@ -687,7 +398,7 @@ pub fn close(dir: &Path, chat: &str) -> bool {
 
 /// Put a chat on the phone without sending anything (it continues the chat's session).
 pub fn go_live(s: &Start) -> Result<Option<String>> {
-    open(s, None)?;
+    open(s)?;
     let key = (s.dir.to_path_buf(), s.chat.to_owned());
     let Some(screen) = CHATS.lock().unwrap().get(&key).map(|e| Arc::clone(&e.screen)) else { return Ok(None) };
     // Remote Control prints the session's link once it has connected.
@@ -725,8 +436,8 @@ fn action(name: &str, input: &Value) -> String {
 /// Send one message in the chat's live session and report it as the one-shot runner does:
 /// session_started, activity, message, then completed (or error / provider_limit).
 /// `stopped` is checked while it runs; when it turns true the message is interrupted.
-pub fn turn(s: &Start, prompt: &str, stopped: &dyn Fn() -> bool, ask: &mut Ask, event: &mut dyn FnMut(Value) -> Result<()>) -> Result<()> {
-    let shared = open(s, Some(&mut *ask))?;
+pub fn turn(s: &Start, prompt: &str, stopped: &dyn Fn() -> bool, event: &mut dyn FnMut(Value) -> Result<()>) -> Result<()> {
+    let shared = open(s)?;
     let mut c = shared.lock().unwrap();
     c.last_used = Instant::now();
     ensure!(
@@ -820,14 +531,9 @@ pub fn turn(s: &Start, prompt: &str, stopped: &dyn Fn() -> bool, ask: &mut Ask, 
         }
         // Waiting on a question in the terminal, with nothing written for a while.
         if quiet.elapsed() > Duration::from_secs(45)
-            && let Some(q) = question(&raw_tail(&c.screen, 64 * 1024))
+            && let Some(q) = asking(&tail(&c.screen, 3000))
         {
-            if !answer(&mut c, &q, ask)? {
-                let _ = c.input.write_all(b"");
-                let _ = c.input.flush();
-                bail!("You didn't answer Claude Code's question, so this message stopped there.");
-            }
-            quiet = Instant::now();
+            bail!(q);
         }
     }
 }
@@ -865,203 +571,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod real {
-    /// RW_LIVE_FOLDER=<a trusted film folder> cargo test -p rw-studio real_live_turn -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn real_live_turn() {
-        let film = std::path::PathBuf::from(std::env::var("RW_LIVE_FOLDER").unwrap());
-        let dir = tempfile::tempdir().unwrap();
-        let s = super::Start {
-            dir: dir.path(),
-            film: &film,
-            chat: "probe",
-            title: "test, ignore",
-            resume: None,
-            model: Some("haiku"),
-            effort: None,
-            env: rw_agents::harness::environment(),
-        };
-        let prompt = "Film tools and example argument lists: {}\nComposer attachments: []\n\nUser:\nRun `echo live-ok` with Bash, then reply with one short sentence.";
-        let mut events = Vec::new();
-        super::turn(&s, prompt, &|| false, &mut |_| super::Reply::Cancel, &mut |e| {
-            println!("event: {e}");
-            events.push(e);
-            Ok(())
-        })
-        .unwrap();
-        assert!(events.iter().any(|e| e["event"] == "activity"), "no step");
-        assert!(events.iter().any(|e| e["event"] == "completed"), "not completed");
-        let live = super::list(dir.path());
-        println!("live: {} link: {:?}", live.len(), live.first().and_then(|l| l.link.clone()));
-        let session = events[0]["session_id"].as_str().unwrap().to_owned();
-        let path = super::transcript(&std::path::PathBuf::from(crate::library::display(&film)), &session);
-        for line in std::fs::read_to_string(&path).unwrap().lines() {
-            let v: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
-            if v["type"] == "user" {
-                println!("user line starts: {:?}", v["message"]["content"].to_string().chars().take(90).collect::<String>());
-            }
-        }
-        let t = std::time::Instant::now();
-        super::close(dir.path(), "probe");
-        println!("closed in {:?}; still listed: {}", t.elapsed(), super::list(dir.path()).len());
-    }
-}
-
-#[cfg(test)]
-mod real_trust {
-    /// The real Claude Code in a new film folder inside a temporary Library: its trust question comes
-    /// to `ask` (the app's card), the yes is typed, and the message carries on. One one-word reply.
-    /// cargo test -p rw-studio real_trust_then_reply -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn real_trust_then_reply() {
-        let lib = tempfile::tempdir().unwrap();
-        let film = lib.path().join("New project").join("Film A");
-        std::fs::create_dir_all(&film).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let s = super::Start { dir: dir.path(), film: &film, chat: "trust", title: "test, ignore", resume: None, model: Some("haiku"), effort: None, env: rw_agents::harness::environment() };
-        let mut asked = Vec::new();
-        let mut events = Vec::new();
-        let r = super::turn(
-            &s,
-            "Reply with the single word: ok",
-            &|| false,
-            &mut |q| {
-                println!("asked ({}), choices {:?}:
-{}", q.kind, q.options, q.text);
-                asked.push(q.clone());
-                // Trust: yes. Anything else: what Enter picks now (Claude Code's own default).
-                super::Reply::Pick(q.focus)
-            },
-            &mut |e| {
-                println!("event: {e}");
-                events.push(e);
-                Ok(())
-            },
-        );
-        super::close(dir.path(), "trust");
-        r.unwrap();
-        // Claude Code may show a notice of its own after it (2.1.335 showed one about autocompaction).
-        assert_eq!(asked.first().map(|q| q.kind), Some("trust"), "asked: {asked:?}");
-        assert!(events.iter().any(|e| e["event"] == "completed"), "not completed");
-    }
-}
-
-#[cfg(test)]
-mod capture {
-    /// Claude Code's first screen in a folder it hasn't been told to trust, raw, for the tests.
-    /// Nothing is sent. RW_TRUST_DUMP=<file> cargo test -p rw-studio capture_trust_screen -- --ignored
-    #[test]
-    #[ignore]
-    fn capture_trust_screen() {
-        use std::io::Read;
-        let lib = tempfile::tempdir().unwrap();
-        let film = lib.path().join("New project").join("Film A");
-        std::fs::create_dir_all(&film).unwrap();
-        let exe = rw_agents::film::provider_executable("claude").unwrap();
-        let args: Vec<std::ffi::OsString> = ["--permission-mode", "acceptEdits"].into_iter().map(Into::into).collect();
-        let mut pty = rw_agents::OwnedPty::spawn(&exe, &args, &film, &rw_agents::harness::environment(), 200, 50).unwrap();
-        let mut out = pty.output.take().unwrap();
-        let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let b = std::sync::Arc::clone(&buf);
-        std::thread::spawn(move || {
-            let mut chunk = [0u8; 16384];
-            while let Ok(n) = out.read(&mut chunk) {
-                if n == 0 {
-                    break;
-                }
-                b.lock().unwrap().extend_from_slice(&chunk[..n]);
-            }
-        });
-        std::thread::sleep(std::time::Duration::from_secs(10));
-        let _ = pty.terminate();
-        std::fs::write(std::env::var("RW_TRUST_DUMP").unwrap(), &*buf.lock().unwrap()).unwrap();
-    }
-}
-
-#[cfg(test)]
-mod questions {
-    use super::*;
-
-    /// Claude Code 2.1.335's first screen in a folder it hasn't been told to trust, as its terminal
-    /// sent it (captured by `capture_trust_screen`; the folder renamed). Spaces come as cursor moves.
-    const TRUST_2_1: &str = "\u{1b}[?9001h\u{1b}[?1004h\u{1b}[?25l\u{1b}[2J\u{1b}[m\u{1b}[H\u{1b}]0;claude\u{7}\u{1b}[?25h\u{1b}[?25l\u{1b}[?2004h\u{1b}[?2031h\u{1b}[?1004h\u{1b}[38;2;255;193;7m\r\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\u{1b}[1m\u{1b}[3;2HAccessing\u{1b}[1Cworkspace:\u{1b}[m\u{1b}[1m\u{1b}[5;2HD:\\Library\\New\u{1b}[1Cproject\\Film\u{1b}[1CA\u{1b}[22m\u{1b}[7;2HQuick\u{1b}[1Csafety\u{1b}[1Ccheck:\u{1b}[1CIs\u{1b}[1Cthis\u{1b}[1Ca\u{1b}[1Cproject\u{1b}[1Cyou\u{1b}[1Ccreated\u{1b}[1Cor\u{1b}[1Cone\u{1b}[1Cyou\u{1b}[1Ctrust?\u{1b}[1C(Like\u{1b}[1Cyour\u{1b}[1Cown\u{1b}[1Ccode,\u{1b}[1Ca\u{1b}[1Cwell-known\u{1b}[1Copen\u{1b}[1Csource\u{1b}[1Cproject,\u{1b}[1Cor\u{1b}[1Cwork\u{1b}[1Cfrom\u{1b}[1Cyour\u{1b}[1Cteam).\u{1b}[1CIf\u{1b}[1Cnot,\u{1b}[1Ctake\u{1b}[1Ca\u{1b}[1Cmoment\u{1b}[1Cto\u{1b}[1Creview\u{1b}[1Cwhat's\u{1b}[1Cin\u{1b}[1Cthis\u{1b}[8;2Hfolder\u{1b}[1Cfirst.\u{1b}[10;2HClaude\u{1b}[1CCode'll\u{1b}[1Cbe\u{1b}[1Cable\u{1b}[1Cto\u{1b}[1Cread,\u{1b}[1Cedit,\u{1b}[1Cand\u{1b}[1Cexecute\u{1b}[1Cfiles\u{1b}[1Chere.\u{1b}[38;2;153;153;153m\u{1b}]8;id=u-1;https://code.claude.com/docs/en/security\u{1b}\\\u{1b}[12;2HSecurity guide\u{1b}[38;2;177;185;249m\u{1b}]8;;\u{1b}\\\u{1b}[14;2H>\u{1b}[1CNo,\u{1b}[1Cexit\u{1b}[m\u{1b}[15;4HYes,\u{1b}[1CI\u{1b}[1Ctrust\u{1b}[1Cthis\u{1b}[1Cfolder\u{1b}[38;2;153;153;153m\u{1b}[17;2HEnter\u{1b}[1Cto\u{1b}[1Cconfirm\u{1b}[1C·\u{1b}[1CEsc\u{1b}[1Cto\u{1b}[1Ccancel\u{1b}[m\u{1b}[>0q\u{1b}[?u\u{1b}]7501;?\u{7}";
-
-    /// The older wording, in a box, with numbered choices.
-    const TRUST_OLD: &str = "\u{1b}[2J\u{1b}[H╭────────────────────────────────────────────╮\r\n│\u{1b}[1CDo\u{1b}[1Cyou\u{1b}[1Ctrust\u{1b}[1Cthe\u{1b}[1Cfiles\u{1b}[1Cin\u{1b}[1Cthis\u{1b}[1Cfolder?\u{1b}[5C│\r\n│\u{1b}[1CD:\\Library\\Film\u{1b}[1CB\u{1b}[20C│\r\n│\u{1b}[44C│\r\n│\u{1b}[1C❯\u{1b}[1C1.\u{1b}[1CYes,\u{1b}[1Cproceed\u{1b}[25C│\r\n│\u{1b}[3C2.\u{1b}[1CNo,\u{1b}[1Cexit\u{1b}[28C│\r\n╰────────────────────────────────────────────╯\r\n\u{1b}[3CEnter\u{1b}[1Cto\u{1b}[1Cconfirm\u{1b}[1C·\u{1b}[1CEsc\u{1b}[1Cto\u{1b}[1Cexit\r\n";
-
-    /// Some other question Claude Code asks first, positioned by row and column like 2.1's screens.
-    const OTHER: &str = "\u{1b}[2J\u{1b}[H\u{1b}[3;2HWARNING:\u{1b}[1CClaude\u{1b}[1CCode\u{1b}[1Crunning\u{1b}[1Cin\u{1b}[1CBypass\u{1b}[1CPermissions\u{1b}[1Cmode\u{1b}[5;2HIn\u{1b}[1CBypass\u{1b}[1CPermissions\u{1b}[1Cmode,\u{1b}[2CClaude\u{1b}[1CCode\u{1b}[1Cwill\u{1b}[1Cnot\u{1b}[1Cask.\u{1b}[7;2H❯\u{1b}[1C1.\u{1b}[1CNo,\u{1b}[1Cexit\u{1b}[8;4H2.\u{1b}[1CYes,\u{1b}[1CI\u{1b}[1Caccept\u{1b}[10;2HEnter\u{1b}[1Cto\u{1b}[1Cconfirm\u{1b}[1C·\u{1b}[1CEsc\u{1b}[1Cto\u{1b}[1Ccancel";
-
-    #[test]
-    fn the_new_trust_wording_is_a_trust_question_with_its_choices() {
-        let q = question(TRUST_2_1).expect("not seen as a question");
-        assert_eq!(q.kind, "trust", "{q:?}");
-        // Read as it shows: words apart, lines kept (it used to read "Isthisaprojectyoucrea").
-        assert!(q.text.contains("Quick safety check: Is this a project you created or one you trust?"), "{}", q.text);
-        assert!(q.text.contains("Accessing workspace:\n"), "{}", q.text);
-        assert!(q.text.contains("D:\\Library\\New project\\Film A"), "{}", q.text);
-        assert!(!q.text.contains('─'), "a border was kept: {}", q.text);
-        assert_eq!(q.options, ["No, exit", "Yes, I trust this folder"]);
-        assert_eq!(q.focus, 0);
-        // Trust this folder: one down from "No, exit", then Enter.
-        let yes = trust_yes(&q).unwrap();
-        assert_eq!(yes, 1);
-        assert_eq!(keys_for(q.focus, yes), b"\x1b[B\r");
-        // The phone, which can't ask, still says it's the folder's trust.
-        assert!(asking(TRUST_2_1).unwrap().starts_with("trust:"));
-    }
-
-    #[test]
-    fn the_older_trust_wording_still_reads() {
-        let q = question(TRUST_OLD).unwrap();
-        assert_eq!(q.kind, "trust");
-        assert!(q.text.contains("Do you trust the files in this folder?"), "{}", q.text);
-        assert_eq!(q.options, ["Yes, proceed", "No, exit"]);
-        assert_eq!(q.focus, 0);
-        assert_eq!(keys_for(q.focus, trust_yes(&q).unwrap()), b"\r");
-        assert!(asking("Do you trust the files in this folder?").unwrap().starts_with("trust:"));
-    }
-
-    #[test]
-    fn trust_is_seen_by_other_words_too() {
-        for s in [
-            "Is this a project you created or one you trust?\n> No, exit\n  Yes, I trust this folder\nEnter to confirm",
-            "Accessing workspace: D:\\Library\\X\nTrust this workspace?\nEnter to confirm",
-            "Workspace not trusted. Run claude here first.",
-            "Do you trust this folder?   ❯ 1. Yes  2. No",
-        ] {
-            assert_eq!(question(s).map(|q| q.kind), Some("trust"), "{s}");
-        }
-    }
-
-    #[test]
-    fn another_question_shows_as_on_screen_with_its_choices() {
-        let q = question(OTHER).unwrap();
-        assert_eq!(q.kind, "other");
-        assert_eq!(
-            q.text,
-            "WARNING: Claude Code running in Bypass Permissions mode\nIn Bypass Permissions mode,  Claude Code will not ask.\n❯ 1. No, exit\n  2. Yes, I accept\nEnter to confirm · Esc to cancel"
-        );
-        assert_eq!(q.options, ["No, exit", "Yes, I accept"]);
-        assert_eq!(keys_for(q.focus, 1), b"\x1b[B\r");
-        assert_eq!(keys_for(1, 0), b"\x1b[A\r");
-        assert!(asking(OTHER).unwrap().contains("\nIn Bypass Permissions mode,  Claude Code will not ask."));
-    }
-
-    #[test]
-    fn its_prompt_and_its_work_are_no_question() {
-        assert!(question("\u{1b}[2J\u{1b}[H────\r\n❯\u{1b}[1CTry\u{1b}[1C\"refactor\"\r\n────\r\n⏵⏵\u{1b}[1Caccept\u{1b}[1Cedits\u{1b}[1Con").is_none());
-        assert!(question("✻ Transmogrifying… · esc to interrupt").is_none());
-        assert!(question("I trust the folder structure is fine; the render is done.").is_none());
-    }
-
-    #[test]
-    fn the_screen_keeps_spaces_and_lines() {
-        assert_eq!(render("a\u{1b}[3Cb\r\nc\u{1b}[2;5Hd", 80), "a   b\nc   d");
-        assert_eq!(render("abcdef\u{1b}[1;3H\u{1b}[K", 80), "ab");
-        assert_eq!(render("x\u{1b}[2J\u{1b}[Hy", 80), "y");
-    }
-}

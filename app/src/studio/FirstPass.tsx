@@ -54,17 +54,19 @@ export function FirstPass() {
   );
 }
 
-/** In Finish's bar: the same switch, and the one click for the clip in the player when it's off. */
+/** In Finish's bar: the same switch, and the one click for the clip in the player when it's off, or
+ *  when the film was just made as a copy (nothing goes on its own for a copy's clip). */
 export function FirstPassFinish() {
   const waiting = () => fp.waiting.some((c) => c.where === "finish");
+  const held = () => fp.waiting.some((c) => c.where === "finish" && c.held);
   return (
     <>
       <label class="fpass-check" title={TIP}>
         <input type="checkbox" checked={aiSetsNewClips()} disabled={!film.path || loading()} onChange={(e) => void setAiSetsNewClips(e.currentTarget.checked)} />
         AI sets the look and sound of new clips
       </label>
-      <Show when={waiting() && !aiSetsNewClips()}>
-        <button type="button" class="tbn sm" data-firstpass-ask onClick={() => void askNow()}>
+      <Show when={waiting() && (!aiSetsNewClips() || held())}>
+        <button type="button" class="tbn sm" data-firstpass-ask title={held() ? "This film was made as a copy, so nothing was sent on its own for this clip." : undefined} onClick={() => void askNow()}>
           Let the AI set this clip
         </button>
       </Show>

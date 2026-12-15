@@ -852,15 +852,6 @@ export async function answerQuestion(key: string, part: ChatPart, text: string, 
   }
   markAnswered(key, part.qid, answer);
   try {
-    if (part.qid.startsWith("live:")) {
-      // A question Claude Code showed on this PC: the choice goes to its terminal (null: left unanswered).
-      const [, rid, question] = part.qid.split(":");
-      const at = (part.options ?? []).indexOf(answer);
-      // The last choice is the card's own Not now or Cancel. Trust this folder is Claude Code's yes (the engine finds it).
-      const choice = at >= 0 && at < (part.options ?? []).length - 1 ? at : null;
-      await studio.harnessLiveAnswer(key, rid, question, choice);
-      return;
-    }
     if (part.qid.startsWith("harness:")) {
       const [, rid, approval] = part.qid.split(":");
       await studio.harnessAnswer(key, rid, approval, answer === "Allow");
@@ -1070,25 +1061,6 @@ function addStep(key: string, rid: string, tool: string, cmd: string) {
 /** Live film-session events: what it is doing now, and (Manual) each command it asks to run. */
 function harnessEvent(key: string, rid: string, e: Record<string, unknown>) {
   const kind = String(e.event ?? "");
-  if (kind === "question") {
-    // Claude Code asks something on this PC before it carries on (its folder trust, or another question):
-    // a card here answers it, and the message carries on.
-    const trust = e.kind === "trust";
-    const said = (Array.isArray(e.options) ? e.options : []).map(String);
-    const qid = `live:${rid}:${String(e.id ?? "")}`;
-    addParts(key, {
-      kind: "question",
-      origin: "director",
-      who: trust ? "Claude Code asks whether to trust this film's folder" : "Claude Code asks a question on this PC",
-      text: String(e.text ?? "").slice(0, 8000),
-      options: trust ? ["Trust this folder", "Not now"] : [...said, "Cancel"],
-      allowText: false,
-      qid,
-      rid,
-      live: { kind: trust ? "trust" : "other", screen: String(e.text ?? "").slice(0, 8000), folder: String(e.folder ?? "") },
-    });
-    return;
-  }
   if (kind === "activity") {
     addStep(key, rid, String(e.tool ?? ""), String(e.action ?? "").slice(0, 8000));
   } else if (kind === "approval_request") {
