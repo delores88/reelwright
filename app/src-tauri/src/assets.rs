@@ -227,7 +227,7 @@ mod tests {
         };
         assert!(!gone.exists());
         assert_eq!(last_pick::start(Some(settings.path()), fallback()), fallback());
-        std::fs::write(settings.path().join("last-media-folder.txt"), "relative\folder").unwrap();
+        std::fs::write(settings.path().join("last-media-folder.txt"), "relative/folder").unwrap();
         assert_eq!(last_pick::start(Some(settings.path()), fallback()), fallback());
         // No settings folder: the fallback, and keeping does nothing.
         last_pick::keep(None, &[pictures.path().join("a.jpg")]);
