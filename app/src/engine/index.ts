@@ -54,6 +54,14 @@ export interface ShortCut {
   from: number;
   to: number | null;
 }
+/** What Make a Short knows of a film before it asks (rw_studio::timeline::short::Source): whether the film has an
+ *  edit to cut by hand, and that edit's picture size and length in seconds (not the narration's length). */
+export interface ShortSource {
+  edit: boolean;
+  width: number;
+  height: number;
+  seconds: number;
+}
 export interface LibFilm {
   id: string;
   /** The folder's native identity when the Library was scanned; Delete is bound to it. */
@@ -828,6 +836,8 @@ export const studio = {
   // Library location (Settings) and operations (rw_studio::library_ops)
   location: () => call<LibLocation>("library_location"),
   locationPick: (reset: boolean) => call<LibLocation | null>("library_location_pick", { reset }),
+  /** Whether the film has an edit to cut a Short from by hand, and the edit's picture size and length. Only reads. */
+  shortSource: (path: string) => call<ShortSource>("library_short_source", { path }),
   /** `cut` (0.9.2): a Short cut by hand, its shape, its one crop window and its part of the edit. */
   duplicate: (path: string, project: string | null, name: string, short: boolean, cut: ShortCut | null = null) => call<string | null>("library_duplicate", { path, project, name, short, cut }),
   /** Each film is the row the user selected: its selection_id from the scan and its shown path. */

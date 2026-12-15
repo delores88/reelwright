@@ -454,6 +454,15 @@ fn changed(c: library::FilmChange) -> Option<String> {
     c.film.map(|f| library::display(&f.path))
 }
 
+/// What the Make a Short dialog needs of a film before it asks (0.9.2): whether it has an edit to
+/// cut by hand, and the edit's picture size and length (`rw_studio::timeline::short::Source`).
+/// Only reads the edit's file.
+#[tauri::command]
+pub async fn library_short_source(app: tauri::AppHandle, path: String) -> StudioResult<rw_studio::timeline::short::Source> {
+    let root = library_root(&app)?;
+    blocking(move || rw_studio::timeline::short::source(&intake::film_dir(&root, &path)?)).await
+}
+
 /// Duplicate a film as a new film, or make a Short from it (`short`). `cut` (0.9.2) is the
 /// Short's shape, its one crop window and its part of the edit, as the dialog or the chat chose
 /// them (`rw_studio::timeline::short::Plan`); without it a Short is the 60-second 9:16 brief.

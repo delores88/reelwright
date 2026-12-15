@@ -801,6 +801,12 @@ export function installPreview() {
           return s3.location();
         case "library_location_pick":
           return null;
+        case "library_short_source": {
+          // As the host: the film's edit as it is, its picture size and its length; none for a film with no edit.
+          const tl = tlp.editStore.get(String(args.path))?.timeline;
+          const ends = (tl?.tracks ?? []).flatMap((t) => t.items).map((it) => it.at + (it.kind === "clip" ? (it.out - it.in) / (it.speed || 1) : it.duration));
+          return tl ? { edit: true, width: tl.width, height: tl.height, seconds: Math.max(0, ...ends) } : { edit: false, width: 0, height: 0, seconds: 0 };
+        }
         case "library_duplicate":
           return libOps.duplicate(args);
         case "library_rename":

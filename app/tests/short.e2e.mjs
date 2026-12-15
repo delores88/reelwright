@@ -7,6 +7,10 @@
 // - a part that ends before it starts is explained in plain words, not in red, and nothing is made;
 // - every new control has a tooltip, and the dialog reads in this theme (run once with RW_THEME=dark, once light);
 // - with the film open and clips selected in the timeline, the part starts from them; another film starts whole;
+// - a film that isn't open goes by its EDIT's length and shape (not the Library's narration length, not 16:9): a
+//   start past the edit's end is refused with the edit's length, and a Short made from a 4:5 Short draws a 4:5 still;
+// - a film with no edit (?edit=none) is offered no frame and no part, and both the dialog and the notice say the
+//   copy's chat makes the Short;
 // - Make the Short asks the host for the shape, the window and the part (studio.duplicate's `cut`), and the Short
 //   shows as its own film in the same project;
 // - the cut the dialog sent, run through ffmpeg with the filter the renderer writes for a clip's crop window
@@ -318,6 +322,118 @@ await check("with the film open, the part starts from what is selected in the ti
     const other = await ask(all.find((n) => n !== open && n !== `${open} Short`));
     assert(other.said.startsWith("The whole film.") && other.from === "0", JSON.stringify(other));
     return `${mine.from} s to ${mine.to} s`;
+  } finally {
+    await p.close().catch(() => {});
+  }
+});
+
+/** Right-clicks the named film on a page's Library grid and picks Make a Short from this. */
+async function openShortOf(pg, name) {
+  await pg.locator(".pgrid").click({ position: { x: 2, y: 2 } });
+  const all = (await pg.locator(".pgrid div.pc .nm").allInnerTexts()).map((n) => n.trim());
+  assert(all.includes(name), `${name} isn't in the Library`);
+  await pg.locator(".pgrid div.pc").nth(all.indexOf(name)).click({ button: "right" });
+  await pg.getByText("Make a Short from this", { exact: true }).first().click();
+  const d = pg.locator('[role="dialog"][aria-label="Make a Short from this"]');
+  await d.waitFor({ timeout: 5000 });
+  return d;
+}
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+
+await check("a film that isn't open: its length is its edit's, not the Library's narration length", async () => {
+  // A film whose Library length (its narration) is well past its edit's: the dialog must go by the edit.
+  const films = await page.evaluate(async () => (await window.__TAURI_INTERNALS__.invoke("library_scan", {})).films.map((f) => ({ name: f.name, path: f.path, seconds: f.seconds })));
+  const shown = (await names()).map((n) => n.trim());
+  let film = null;
+  let long = 0;
+  for (const f of films.filter((x) => shown.includes(x.name) && typeof x.seconds === "number")) {
+    const tl = (await page.evaluate((path) => window.__TAURI_INTERNALS__.invoke("timeline_get", { path }), f.path)).timeline;
+    long = Math.max(...tl.tracks.flatMap((t) => t.items).map((it) => it.at + (it.kind === "clip" ? (it.out - it.in) / (it.speed || 1) : it.duration)));
+    if (f.seconds > long + 30) {
+      film = f;
+      break;
+    }
+  }
+  assert(film, "no sample film has a narration longer than its edit");
+  const before = (await asked()).length;
+  const d = await openShortOf(page, film.name);
+  await page.waitForFunction((want) => document.querySelector("[data-short-summary]")?.textContent.replace(/\s+/g, " ").includes(want), `${clock(long)} long`, { timeout: 5000 }).catch(() => {});
+  const sum = (await d.locator("[data-short-summary]").innerText()).replace(/\s+/g, " ");
+  assert(sum.includes(`${clock(long)} long`) && !sum.includes(clock(film.seconds)), `the summary says ${sum}; the edit is ${clock(long)} long, the Library says ${clock(film.seconds)}`);
+  assert((await d.locator("[data-short-to]").inputValue()) === "", `the end is filled with ${await d.locator("[data-short-to]").inputValue()}`);
+  // A start past the edit's end but inside the Library's length: nothing is there to cut, and the dialog says the edit's length.
+  await d.locator("[data-short-from]").fill(String(Math.round(long + 10)));
+  await d.locator("[data-short-make]").click();
+  const err = d.locator("[data-short-error]");
+  await err.waitFor({ timeout: 3000 }).catch(() => {});
+  const said = (await err.count()) ? (await err.innerText()).trim() : "";
+  assert(said === `The edit is ${clock(long)} long. Start before that.`, `said "${said}"`);
+  assert((await asked()).length === before, "a Short was made of a part the edit doesn't have");
+  await d.getByText("Cancel", { exact: true }).click();
+  await d.waitFor({ state: "detached", timeout: 5000 });
+  return `${film.name}: edit ${clock(long)}, Library ${clock(film.seconds)}`;
+});
+
+await check("a Short made from a Short: the still is the Short's own shape, and the frame is cut inside it", async () => {
+  // A film that isn't open whose edit is a 4:5 Short (1080x1350): the dialog draws that picture, not 16:9.
+  const name = (await names()).map((n) => n.trim()).at(-1);
+  const path = await page.evaluate(async (n) => (await window.__TAURI_INTERNALS__.invoke("library_scan", {})).films.find((f) => f.name === n).path, name);
+  await page.evaluate(async (path) => {
+    const tl = (await window.__TAURI_INTERNALS__.invoke("timeline_get", { path })).timeline;
+    window.__rwPreview.putTimeline({ ...tl, width: 1080, height: 1350 }, path);
+  }, path);
+  const d = await openShortOf(page, name);
+  await shape("9:16").click();
+  await place("left").click();
+  await page.waitForFunction(() => { const r = document.querySelector("[data-short-still]").getBoundingClientRect(); return Math.abs(r.width / r.height - 0.8) < 0.02; }, null, { timeout: 5000 }).catch(() => {});
+  const box = await still.boundingBox();
+  assert(near(box.width / box.height, 0.8, 0.02), `the still is ${Math.round(box.width)}x${Math.round(box.height)}, not 4:5`);
+  // 9:16 inside 4:5 keeps the full height and 70.3% of the width.
+  const at = await win();
+  assert(near(at.w, 0.7031) && near(at.h, 1) && near(at.x, 0), JSON.stringify(at));
+  const make = await d.locator("[data-short-make]").boundingBox();
+  assert(make && make.y + make.height <= 1000, "Make the Short is off the screen");
+  await page.screenshot({ path: join(SHOTS, `short-of-short-${THEME}.png`) });
+  await d.getByText("Cancel", { exact: true }).click();
+  await d.waitFor({ state: "detached", timeout: 5000 });
+  return `${Math.round(box.width)}x${Math.round(box.height)}, frame ${Math.round(at.w * 1000) / 10}% wide`;
+});
+
+await check("a film with no edit: no frame and no part are offered, and the notice says the chat makes the Short", async () => {
+  const p = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+  p.on("pageerror", (e) => errors.push(String(e)));
+  try {
+    await p.addInitScript((theme) => {
+      localStorage.setItem("reelwright.window.v1", JSON.stringify({ ...(theme ? { theme } : {}), view: "library", mode: "manual", onboarded: true }));
+    }, process.env.RW_THEME ?? null);
+    const url = new URL(URL0);
+    url.searchParams.set("edit", "none");
+    await p.goto(url.href);
+    await p.waitForSelector(".pgrid div.pc .nm", { timeout: 30000 });
+    const name = (await p.locator(".pgrid div.pc .nm").allInnerTexts()).map((n) => n.trim()).at(-1);
+    const d = await openShortOf(p, name);
+    const note = d.locator("[data-short-noedit]");
+    await note.waitFor({ timeout: 5000 });
+    assert((await d.locator("[data-short-still]").count()) === 0 && (await d.locator("[data-short-window]").count()) === 0, "a crop frame is offered that would be ignored");
+    assert((await d.locator("[data-short-from]").count()) === 0 && (await d.locator("[data-short-to]").count()) === 0, "a part is offered that would be ignored");
+    assert(!(await d.locator('[data-short-place="left"]').isVisible()), "Left / Centre / Right are offered");
+    await d.locator('[data-short-shape="1:1"]').click();
+    const said = (await note.innerText()).replace(/\s+/g, " ").trim();
+    assert(/no edit yet/.test(said) && /1:1 Short/.test(said) && /ask its chat/.test(said), said);
+    const colors = await note.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor]);
+    for (const c of colors) assert(!isRed(c), `a red colour: ${c}`);
+    const make = d.locator("[data-short-make]");
+    assert((await make.innerText()).trim() === "Make the copy", await make.innerText());
+    assert(((await make.getAttribute("data-tip")) ?? (await make.getAttribute("title")) ?? "").includes("its chat"), "the button's tooltip doesn't say the chat makes it");
+    assert(!/long/.test(await d.locator("[data-short-summary]").innerText()), "a length is shown for a part that isn't cut");
+    await p.screenshot({ path: join(SHOTS, `short-noedit-${THEME}.png`) });
+    await make.click();
+    await d.waitFor({ state: "detached", timeout: 10000 });
+    const sent = (await p.evaluate(() => window.__rwPreview.shorts())).at(-1);
+    assert(sent && sent.cut.aspect === "1:1" && sent.name === `${name} Short`, JSON.stringify(sent));
+    const told = (await p.locator("footer.sb .notice").first().innerText({ timeout: 2000 }).catch(() => "")).replace(/\s+/g, " ");
+    assert(told.includes(`Made "${name} Short", a copy in the same project.`) && told.includes("not a Short yet") && told.includes("ask its chat to make the 1:1 Short") && !told.includes("Open it to see it and export it"), told);
+    return told;
   } finally {
     await p.close().catch(() => {});
   }

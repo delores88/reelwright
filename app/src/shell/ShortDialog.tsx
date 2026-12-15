@@ -3,8 +3,11 @@
 // and the part of the edit it holds (the clips selected in the timeline when this film is the one
 // open, otherwise typed). The engine cuts the copy's edit to it (rw_studio::timeline::short); the
 // window's maths here is the same as there, only to draw the frame.
+// The picture's shape and the film's length are the EDIT's (the open edit, or what the host reads
+// from the film's edit file), never the Library's narration length. A film with no edit has
+// nothing to cut by hand: the dialog says so and offers only the shape for the chat's brief.
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
-import { studio, type ShortCut } from "../engine";
+import { studio, type ShortCut, type ShortSource } from "../engine";
 import { ed, sel, view } from "../state/edit";
 import { endOf } from "../state/editops";
 import { lib } from "../state/library";
@@ -35,12 +38,25 @@ export function ShortDialog() {
   const f = p.film;
   // The film open in the Edit view is this one: its picture's shape and its timeline selection are known.
   const open = same(ed.path, f.path) ? view.tl : null;
-  const picture = open ? open.width / Math.max(1, open.height) : 16 / 9;
   const all = open ? open.tracks.flatMap((t) => t.items) : [];
   const picked = all.filter((it) => sel().includes(it.id));
-  const length = all.length ? Math.max(...all.map(endOf)) : (f.seconds ?? 0);
+  // Any other film (or the open one with no edit): the host reads its edit file. Until it answers, and if it can't,
+  // nothing is assumed about the length: the engine's own check answers when the Short is made.
+  const [source, setSource] = createSignal<ShortSource | null>(open ? { edit: true, width: open.width, height: open.height, seconds: all.length ? Math.max(...all.map(endOf)) : 0 } : null);
+  if (!open)
+    void studio
+      .shortSource(f.path)
+      .then(setSource)
+      .catch(() => {});
+  /** The film has no edit: there is nothing to cut by hand, and the copy's brief asks its chat for the Short. */
+  const noEdit = () => source()?.edit === false;
+  const picture = () => {
+    const s = source();
+    return s?.edit && s.width > 0 && s.height > 0 ? s.width / s.height : 16 / 9;
+  };
+  const length = () => (source()?.edit ? source()!.seconds : 0);
   const start = picked.length ? Math.min(...picked.map((it) => it.at)) : 0;
-  const end = picked.length ? Math.max(...picked.map(endOf)) : length;
+  const end = picked.length ? Math.max(...picked.map(endOf)) : open ? length() : 0;
   const round = (v: number) => Math.round(v * 100) / 100;
 
   const [name, setName] = createSignal(`${f.name} Short`);
@@ -51,20 +67,20 @@ export function ShortDialog() {
   const [to, setTo] = createSignal(end > 0 ? String(round(end)) : "");
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
-  const win = createMemo(() => shortWindow(shape(), picture, across(), down()));
+  const win = createMemo(() => shortWindow(shape(), picture(), across(), down()));
   const range = createMemo(() => {
     const a = Number(from() || 0);
     const b = to().trim() === "" ? null : Number(to());
     if (!Number.isFinite(a) || a < 0 || (b !== null && !Number.isFinite(b))) return { why: "Type the start and the end in seconds." };
     if (b !== null && b - a < 0.1) return { why: "The end comes after the start." };
-    if (length > 0 && a >= length) return { why: `The film is ${clock(length)} long. Start before that.` };
+    if (length() > 0 && a >= length()) return { why: `The edit is ${clock(length())} long. Start before that.` };
     return { from: a, to: b };
   });
   const seconds = () => {
     const r = range();
     if ("why" in r) return null;
-    const stop = r.to ?? length;
-    return stop > r.from ? Math.min(stop, length || stop) - r.from : null;
+    const stop = r.to ?? length();
+    return stop > r.from ? Math.min(stop, length() || stop) - r.from : null;
   };
 
   let still: HTMLDivElement | undefined;
@@ -105,16 +121,18 @@ export function ShortDialog() {
   const tall = () => win().w >= 1 && win().h < 1;
 
   const go = async () => {
-    const r = range();
+    // With no edit there is no part and no frame to check or send: only the shape goes into the copy's brief.
+    const byHand = !noEdit();
+    const r = byHand ? range() : { from: 0, to: null };
     if (!name().trim() || busy()) return;
     if ("why" in r) return setError(r.why ?? null);
     setBusy(true);
     setError(null);
-    const cut: ShortCut = { aspect: shape().id, across: Math.round(across() * 1000) / 1000, down: Math.round(down() * 1000) / 1000, from: r.from, to: r.to };
+    const cut: ShortCut = byHand ? { aspect: shape().id, across: Math.round(across() * 1000) / 1000, down: Math.round(down() * 1000) / 1000, from: r.from, to: r.to } : { aspect: shape().id, across: 0.5, down: 0.5, from: 0, to: null };
     try {
       await studio.duplicate(f.path, p.project, name().trim(), true, cut);
       setShortFor(null);
-      await p.done(name().trim(), cut);
+      await p.done(name().trim(), cut, byHand);
     } catch (e) {
       const err = e as { detail?: string; title?: string } | null;
       setError(err?.detail ?? err?.title ?? "The Short could not be made.");
@@ -133,14 +151,21 @@ export function ShortDialog() {
         <>
           <span class="muted shsum" data-short-summary>
             {shape().id}
-            <Show when={seconds() !== null}> · {clock(seconds()!)} long</Show>
+            <Show when={!noEdit() && seconds() !== null}> · {clock(seconds()!)} long</Show>
           </span>
           <span class="grow" />
           <button type="button" class="tbn big pl" onClick={() => setShortFor(null)}>
             Cancel
           </button>
-          <button type="button" class="pbn big" data-short-make disabled={busy() || !name().trim()} title="Makes the Short as its own film in the same project. This film stays as it is." onClick={() => void go()}>
-            Make the Short
+          <button
+            type="button"
+            class="pbn big"
+            data-short-make
+            disabled={busy() || !name().trim()}
+            title={noEdit() ? "Makes a copy of this film in the same project, with the shape in its brief for its chat. This film stays as it is." : "Makes the Short as its own film in the same project. This film stays as it is."}
+            onClick={() => void go()}
+          >
+            {noEdit() ? "Make the copy" : "Make the Short"}
           </button>
         </>
       }
@@ -162,7 +187,7 @@ export function ShortDialog() {
             </For>
           </div>
           <span class="grow" />
-          <div class="seg" role="group" aria-label="Where the frame sits">
+          <div class="seg" role="group" aria-label="Where the frame sits" style={{ display: noEdit() ? "none" : undefined }}>
             <button type="button" classList={{ on: at() === 0 }} data-short-place="left" title={tall() ? "Keep the top of the picture" : "Keep the left of the picture"} onClick={() => preset(0)}>
               {tall() ? "Top" : "Left"}
             </button>
@@ -174,7 +199,13 @@ export function ShortDialog() {
             </button>
           </div>
         </div>
-        <div class="shstill" ref={still} style={{ "aspect-ratio": String(picture) }} data-short-still onPointerDown={drag}>
+        <Show when={noEdit()}>
+          <div class="shnote" data-short-noedit>
+            This film has no edit yet, so there is nothing to cut by hand. You get a copy of the film with a note in its brief asking for a 60-second {shape().id} Short. Open the copy and ask its chat to make it.
+          </div>
+        </Show>
+        <Show when={!noEdit()}>
+        <div class="shstill" ref={still} style={{ "aspect-ratio": String(picture()), "max-width": `${Math.round(300 * picture())}px` }} data-short-still onPointerDown={drag}>
           <Show when={lib.posters[f.path]} fallback={<div class="shblank" />}>
             <img src={lib.posters[f.path]} alt="" draggable={false} />
           </Show>
@@ -210,6 +241,7 @@ export function ShortDialog() {
         <div class="shhint" data-short-source>
           {picked.length ? "From what is selected in the timeline. Change the seconds to move it." : open ? "The whole edit. Select clips in the timeline first to start from them." : "The whole film. Open the film and select clips in the timeline to start from them."}
         </div>
+        </Show>
         <Show when={error()}>
           <div class="nferr" data-short-error>
             <I n="quest" s="s" />
