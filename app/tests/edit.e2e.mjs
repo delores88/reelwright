@@ -761,7 +761,7 @@ await check("Export video uses Finish's format list (ProRes 422 HQ)", async () =
   for (const f of ["H.264 (MP4)", "HEVC 10-bit (MP4)", "ProRes 422 HQ master (MOV)", "ProRes 4444 master (MOV)", "DNxHR HQX master (MOV)"]) assert(labels.includes(f), `no ${f} in Export video`);
   await page.locator('.dlg [data-format="prores_hq"]').click();
   await page.locator(".dlg [data-export-start]").click();
-  await page.waitForFunction(() => /Rendered to out\//.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: 5000 });
+  await page.waitForFunction(() => /Exported to out\//.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: 5000 });
   const call = (await calls(page)).filter((c) => c.cmd === "timeline_render").at(-1);
   assert(call.args.quality === "final" && call.args.format === "prores_hq", JSON.stringify(call.args));
   return (await page.locator(".ednote").innerText()).trim();
@@ -773,7 +773,7 @@ await check("Export video: Use the graphics card is ticked there and sent as gpu
     const n = (await renders()).length;
     await exportAs(page, "h264");
     await page.waitForFunction((n) => window.__rwPreview.timelineCalls().filter((c) => c.cmd === "timeline_render").length > n, n, { timeout: 5000 });
-    await page.waitForFunction(() => !document.querySelector(".edhb button[disabled]") && /Rendered to out\//.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: 5000 });
+    await page.waitForFunction(() => !document.querySelector(".edhb button[disabled]") && /Exported to out\//.test(document.querySelector(".ednote")?.textContent ?? ""), null, { timeout: 5000 });
     return (await renders()).at(-1).args;
   };
   const kept = () => page.evaluate(() => localStorage.getItem("rw.useCard"));

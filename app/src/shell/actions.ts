@@ -1219,6 +1219,31 @@ export async function chooseLocation(reset: boolean) {
     tell(fail(e, "That folder could not be used."));
   }
 }
+/** A film's file as Windows names it, whole: the film's folder, then the file from it ("out/timeline-1.mp4"). */
+export const wholePath = (filmPath: string, rel: string) => [filmPath.replace(/[\\/]+$/, ""), ...rel.split(/[\\/]+/).filter(Boolean)].join("\\");
+/** A file inside a film as its chat names it, from the film's folder with forward slashes; null when it isn't in that film. */
+export function relIn(filmPath: string, file: string): string | null {
+  const root = filmPath.replace(/[\\/]+$/, "");
+  if (file.length <= root.length + 1 || file.slice(0, root.length).toLowerCase() !== root.toLowerCase() || !/[\\/]/.test(file[root.length])) return null;
+  return file.slice(root.length + 1).replace(/\\/g, "/");
+}
+/**
+ * Show in folder: one of a film's files (an export), selected in Explorer. When Windows can't
+ * select the file itself, the folder it is in opens instead, so the button never does nothing.
+ */
+export async function revealFile(filmPath: string, rel: string) {
+  try {
+    await studio.revealFile(filmPath, rel);
+    if (!inTauri()) tell("Explorer opens here in the app.");
+  } catch (e) {
+    const whole = wholePath(filmPath, rel);
+    try {
+      await studio.reveal(whole.slice(0, whole.lastIndexOf("\\")));
+    } catch {
+      tell(why(e, "The folder could not be opened."));
+    }
+  }
+}
 export async function revealFilm(path?: string) {
   const target = path ?? film.path ?? selectedFilms()[0]?.path;
   if (!target) return;

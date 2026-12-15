@@ -610,7 +610,15 @@ export function installPreview() {
   const viewFiles = new Map<string, unknown>();
   let viewFilm = "";
   // For the headless checks only (this file is never in the app): change things behind the interface's back.
+  // Show in folder (harness_reveal): the files Explorer was asked to select, oldest first.
+  const revealed: { path: string; relative: string }[] = [];
+  // Every file a player link was asked for (harness_media), oldest first.
+  const mediaAsked: { path: string; file: string }[] = [];
   (window as { __rwPreview?: unknown }).__rwPreview = {
+    /** The files Show in folder asked Explorer to select: the film's folder and the file from it. */
+    revealed: () => structuredClone(revealed),
+    /** The files a player link was asked for: the film's folder and the file from it. */
+    mediaAsked: () => structuredClone(mediaAsked),
     /** The edit timeline's pretend disk and calls (preview/timeline.ts). */
     ...tlp.hooks,
     /** The camera and screen recorder (preview/capture.ts), and the chat changing a mic clip's sidecar. */
@@ -814,6 +822,11 @@ export function installPreview() {
         const plain = !w || (!w.model && !w.effort && w.behavior !== "do" && !w.attach.length && w.script_timeout_seconds == null);
         if (!(switchedDone.delete(String(args.path)) && plain)) writerRuns.push({ cmd, provider: String(args.provider) });
       }
+      if (cmd === "harness_reveal") {
+        revealed.push({ path: String(args.path), relative: String(args.relative) });
+        return null;
+      }
+      if (cmd === "harness_media") mediaAsked.push({ path: String(args.path), file: String(args.file) });
       // The edit timeline (0.7.0, preview/timeline.ts), before the clip media and levels below.
       const edit = await tlp.answer(cmd, args);
       if (edit !== undefined) return edit;
@@ -1111,6 +1124,9 @@ export function installPreview() {
           if (file.startsWith("work/.live/")) return { path: `/live/${file.split("/").pop()}`, modified_ms: 1 };
           // ?camlog=1: the chat-made clip is S-Log3 footage, as its camera file would say.
           if (q.get("camlog") === "1" && file === "out/reelwright-launch-16x9.mp4") return { path: "/preview-clip.mp4", modified_ms: 1, log: "slog3_cine" };
+          // A sample film's own exports (the Library's Exports list) play: the files its details name, and no others.
+          const own = details(String(args.path));
+          if ([...own.cuts, ...own.exports].some((m) => m.path === `${own.path}\\${file.replace(/\//g, "\\")}`) && /\.(mp4|mov|mkv)$/i.test(file)) return { path: "/preview-clip.mp4", modified_ms: 1 };
           throw { title: "Not in the preview" };
         }
         // The loudness Finish's target is played against (0.9.2): -20 LUFS for any clip, or

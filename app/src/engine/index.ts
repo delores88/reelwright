@@ -781,6 +781,8 @@ export const studio = {
   /** An empty project to the Recycle Bin (0.9.2); one holding films or anything else is refused, saying what it holds. */
   recycleProject: (id: string, selectionId: string) => call<null>("library_recycle_project", { id, selectionId }),
   reveal: (path: string) => call<void>("library_reveal", { path }),
+  /** Show one of a film's own files selected in Explorer: `relative` is from the film's folder ("out/timeline-1.mp4"). */
+  revealFile: (path: string, relative: string) => call<void>("harness_reveal", { path, relative }),
   /** The Windows folder picker, then the chosen film copied into the Library. Null when cancelled. */
   addFolder: (project: string | null) => call<Added | null>("library_add_folder", { project }),
   posters: (paths: string[]) => call<[string, MediaRef | null][]>("library_posters", { paths }),

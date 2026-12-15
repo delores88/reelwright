@@ -34,12 +34,14 @@ interface EdState {
   previewRev: Revision | null;
   /** Files this session exported, film-relative, newest first (Import offers them). */
   exports: string[];
+  /** The file the note is about, when the note says an export was made: what its Play and Show in folder buttons open. */
+  made: MadeFile | null;
   /** What the dock says under its toolbar: the last thing that happened that the user should know. */
   note: string | null;
   /** The engine's can_undo from its last answer about this film's edit. */
   canUndo: boolean;
 }
-export const [ed, setEd] = createStore<EdState>({ path: null, loading: false, loaded: false, revision: null, saving: 0, rendering: null, pct: 0, preview: null, previewRev: null, exports: [], note: null, canUndo: false });
+export const [ed, setEd] = createStore<EdState>({ path: null, loading: false, loaded: false, revision: null, saving: 0, rendering: null, pct: 0, preview: null, previewRev: null, exports: [], made: null, note: null, canUndo: false });
 
 /** The timeline the dock draws: the committed one, or a drag's preview of the next one. Keyed by id. */
 export const [view, setView] = createStore<{ tl: Timeline | null }>({ tl: null });
@@ -101,6 +103,17 @@ const why = (e: unknown, fallback: string) => {
   return err?.title ? [`${err.title}.`, err.detail, err.fix].filter(Boolean).join(" ") : fallback;
 };
 export const say = (note: string | null) => setEd("note", note);
+/** A file an export just made: the film's folder, the file from that folder ("out/timeline-1.mp4"), and whether it plays. */
+export interface MadeFile {
+  film: string;
+  rel: string;
+  note: string;
+  video: boolean;
+}
+/** Say an export was made, and keep which file it is for the note's buttons. */
+const sayMade = (film: string, rel: string, note: string, video: boolean) => setEd({ note, made: { film, rel, note, video } });
+/** The exported file the note on screen is about, or null: gone as soon as the note says something else or another film is open. */
+export const madeNow = (): MadeFile | null => (ed.made && ed.made.note === ed.note && ed.made.film === ed.path ? ed.made : null);
 /** What the last Undo said ("Nothing to undo…", "Undo took back a change the chat had just made…"): words about that
  * step, which the next change makes untrue. */
 let undoSaid: string | null = null;
@@ -424,8 +437,8 @@ export async function renderEdit(quality: "preview" | "final", format: Format = 
         unseen.add(path);
         editHooks.tell(`${name}'s preview is ready. It plays when you go back to ${name}.`);
       }
-    } else if (here()) say(`Rendered to ${rel}.`);
-    else editHooks.tell(`${name}'s edit is rendered, to ${rel}.`);
+    } else if (here()) sayMade(path, rel, `Exported to ${rel}.`, true);
+    else editHooks.tell(`${name}'s edit is exported, to ${rel}. It is in the Library, under that film's Exports.`);
   } catch (e) {
     if (here()) say(why(e, "The edit could not be rendered."));
     else editHooks.tell(`${name}: ${why(e, "the edit could not be rendered.")}`);
@@ -448,7 +461,7 @@ export async function exportEdit(to: Interchange) {
   try {
     const rel = await api.export(path, to);
     setEd("exports", (x) => [rel, ...x.filter((p) => p !== rel)]);
-    say(`Exported to ${rel}. ${EXPORTS.find((e) => e.to === to)?.note ?? ""}.`);
+    sayMade(path, rel, `Exported to ${rel}. ${EXPORTS.find((e) => e.to === to)?.note ?? ""}.`, false);
   } catch (e) {
     say(why(e, "The edit could not be exported."));
   }
