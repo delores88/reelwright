@@ -116,19 +116,6 @@ function ProjectsDock() {
   const is = (s: Scope) => lib.scope.kind === s.kind && (s.kind !== "project" || (lib.scope.kind === "project" && lib.scope.id === s.id));
   // Films dragged onto a project (or onto "No project") move there.
   const dropTo = (s: Scope) => (s.kind === "project" ? s.id : s.kind === "none" ? null : undefined);
-  /** What a click on a row shows, in words. */
-  const rowTip = (s: Scope, name: string) =>
-    s.kind === "all"
-      ? "Show every film"
-      : s.kind === "recent"
-        ? "Show the films from the last two weeks"
-        : s.kind === "needs"
-          ? "Show the films that wait on you: a review or a question"
-          : s.kind === "none"
-            ? "Show the films in no project. Drag films here to take them out of theirs."
-            : s.kind === "archived"
-              ? "Show the films you archived"
-              : `Show the films in ${name}. Drag films here to move them into it.`;
   const Row = (p: { s: Scope; icon?: string; swatch?: string; name: string; n: number; badge?: boolean }) => (
     <button
       type="button"
@@ -755,4 +742,14 @@ export default function LibraryView() {
       </Show>
     </SideDirector>
   );
+}
+
+/** What a click on a row of the Projects panel shows, in words (its tooltip). */
+function rowTip(s: Scope, name: string): string {
+  if (s.kind === "all") return "Show every film";
+  if (s.kind === "recent") return "Show the films from the last two weeks";
+  if (s.kind === "needs") return "Show the films that wait on you: a review or a question";
+  if (s.kind === "none") return "Show the films in no project";
+  if (s.kind === "archived") return "Show the films you archived";
+  return `Show the films in ${name}. Drag films here to move them into it.`;
 }
