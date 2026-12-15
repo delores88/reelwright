@@ -2900,6 +2900,56 @@ mod real {
         assert!(started.elapsed().as_secs_f64() < 0.5, "an unchanged edit's preview is reused");
     }
 
+    /// Music added by hand (0.9.2): the clip as the app's placeSource() saves it (the film's music/<sha>.mp3 on
+    /// its own audio track, 12 dB down, no link) is heard in the export and in the preview where it sits, at
+    /// that level, and not before it starts. A clip whose file has left the film is refused in plain words.
+    #[test]
+    #[ignore]
+    fn real_music_placed_by_hand_is_heard_in_the_export() {
+        let ff = ff();
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path();
+        let a = |p: &str| film.join(p);
+        // Footage with a 440 Hz tone for 4 s, then silent footage; the music is a 1000 Hz tone from 2 s to 8 s.
+        make(&ff, &a("assets/red.mp4"), &["-f", "lavfi", "-i", "color=c=red:s=320x180:r=30:d=4", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"]);
+        make(&ff, &a("assets/green.mp4"), &["-f", "lavfi", "-i", "color=c=0x00ff00:s=320x180:r=30:d=4", "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+        let song = "music/0f3a9c0f3a9c0f3a9c0f3a9c0f3a9c0f3a9c0f3a9c0f3a9c0f3a9c0f3a9c0f3a.mp3";
+        make(&ff, &a(song), &["-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=44100:duration=6", "-c:a", "libmp3lame", "-b:a", "192k"]);
+        let build = |db: f64, mp3: &str| {
+            let mut t = Timeline { fps: 30.0, width: 320, height: 180, ..Timeline::default() };
+            let mut red = clip("red", "assets/red.mp4", 0.0, 4.0, 0.0);
+            let mut red_s = red.clone();
+            red_s.id = "red_s".into();
+            red.link = Some("red_s".into());
+            red_s.link = Some("red".into());
+            t.tracks[0].items = vec![Item::Clip(red), Item::Clip(clip("green", "assets/green.mp4", 0.0, 4.0, 4.0))];
+            t.tracks[1].items = vec![Item::Clip(red_s)];
+            let placed: Item = serde_json::from_value(json!({"id":"clip-9","kind":"clip","source":mp3,"in":0,"out":6,"at":2,"speed":1,"volume_db":db,"muted":false,"link":null,"transition_in":null,"effects":{}})).unwrap();
+            let mut a2 = Track::new("A2", TrackKind::Audio);
+            a2.items = vec![placed];
+            t.tracks.push(a2);
+            t
+        };
+        let t = build(-12.0, song);
+        validate(&t).unwrap();
+        let out = film.join(render::render(&ff, film, &t, Quality::Final, Format::H264, |_| {}).unwrap());
+        let (_, before) = sound(&ff, &out, 0.5, 1.0);
+        let (bed, pitch) = sound(&ff, &out, 5.0, 2.0);
+        assert!((800.0..960.0).contains(&before), "before the music starts only the footage sounds: {before} crossings a second");
+        assert!(bed > 0.005 && (1900.0..2100.0).contains(&pitch), "the music is not in the export where it sits: rms {bed}, {pitch} crossings a second");
+        let full = film.join(render::render(&ff, film, &build(0.0, song), Quality::Final, Format::H264, |_| {}).unwrap());
+        let (loud, _) = sound(&ff, &full, 5.0, 2.0);
+        let down = 20.0 * (bed / loud).log10();
+        assert!((-12.6..-11.4).contains(&down), "the music sits {down:.2} dB under its own level, not 12");
+        let preview = film.join(render::render(&ff, film, &t, Quality::Preview, Format::H264, |_| {}).unwrap());
+        let (heard, pitch) = sound(&ff, &preview, 5.0, 2.0);
+        assert!(heard > 0.005 && (1900.0..2100.0).contains(&pitch), "the music is not in the preview: rms {heard}, {pitch} crossings a second");
+        // Its file left the film while its clip stayed: the export says so and makes nothing.
+        let gone = build(-12.0, "music/ffffffff.mp3");
+        let refused = format!("{:?}", render::render(&ff, film, &gone, Quality::Final, Format::H264, |_| {}).unwrap_err());
+        assert!(refused.contains("file is missing"), "{refused}");
+    }
+
     #[test]
     #[ignore]
     fn real_render_ntsc_speed_name_title_and_log() {
