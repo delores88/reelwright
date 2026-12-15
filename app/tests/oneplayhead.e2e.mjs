@@ -267,6 +267,47 @@ await check(`${THEME}: Space in the Edit dock brings it back at the playhead and
   return `played from ${from.toFixed(2)} s to ${t.toFixed(2)} s, both playheads there`;
 });
 
+/** J or L in the Edit dock with a clip from the Scenes dock in the player: the edit's preview comes back at the Edit dock's
+ * playhead and plays that way; K stops it with the two playheads together. Returns [from, to] in seconds. */
+async function shuttleBack(key, clip) {
+  const from = sec((await state()).edit);
+  await pick(clip);
+  await keysToEdit();
+  await page.keyboard.press(key);
+  // Back in the player (J plays backwards by stepping a paused video, so only where it plays from is checked here).
+  await page.waitForFunction(() => {
+    const v = document.querySelector(".stage video");
+    return !document.querySelector(".sclips .sclip.on") && !!v && !/made=/.test(v.getAttribute("src") ?? "");
+  }, null, { timeout: 5000 }).catch(async () => {
+    const s = await state();
+    throw new Error(`${key.toUpperCase()}: the edit's preview didn't come back into the player; it shows ${s.on || s.src} at ${s.player}, the Edit dock's playhead at ${s.edit}`);
+  });
+  await page.waitForTimeout(1200);
+  await page.keyboard.press("k");
+  await page.waitForFunction(onPreview, null, { timeout: 5000 });
+  await page.waitForTimeout(400);
+  const s = await state();
+  assert(s.player === s.edit, `${key.toUpperCase()} then K: the Edit dock's playhead is at ${s.edit}, the player's at ${s.player}`);
+  assert(s.paused, `${key.toUpperCase()} then K: the preview is still playing`);
+  const t = sec(s.edit);
+  assert(Math.abs(s.t - t) <= FRAME + 1e-6, `${key.toUpperCase()} then K: the picture is at ${s.t.toFixed(3)} s, the playheads at ${s.edit}`);
+  return [from, t];
+}
+
+await check(`${THEME}: L in the Edit dock brings it back and plays it on from the Edit dock's playhead; K stops it, the two playheads together`, async () => {
+  const [from, t] = await shuttleBack("l", "two.mp4");
+  assert(t > from + 0.5 && t < from + 4, `L from ${from.toFixed(2)} s played to ${t.toFixed(2)} s`);
+  seen.push(`L from ${from.toFixed(2)} s to ${t.toFixed(2)} s`);
+  return `${from.toFixed(2)} s → ${t.toFixed(2)} s`;
+});
+
+await check(`${THEME}: J in the Edit dock brings it back and plays it backwards from the Edit dock's playhead; K stops it, the two playheads together`, async () => {
+  const [from, t] = await shuttleBack("j", "one.mp4");
+  assert(t < from - 0.3 && t > from - 4, `J from ${from.toFixed(2)} s went to ${t.toFixed(2)} s`);
+  seen.push(`J from ${from.toFixed(2)} s to ${t.toFixed(2)} s`);
+  return `${from.toFixed(2)} s → ${t.toFixed(2)} s`;
+});
+
 await check(`${THEME}: past the (12 s) preview's end, the Edit dock's playhead stays where it was put and the player holds the preview's last frame`, async () => {
   await pick("two.mp4");
   const r = await ruler();
@@ -288,6 +329,106 @@ await check(`${THEME}: past the (12 s) preview's end, the Edit dock's playhead s
 });
 
 await ctx.close();
+
+/* ------------------------------------------------------------ a Scenes film */
+
+// A film made from a script (the preview's sample film, its scenes in the player), with the Edit dock. When the player
+// shows something that isn't this film's edit preview (here another film's clip, as after a visit to a film made by its
+// chats: the player's clip is that film's, so this film's scenes play), a move of the Edit dock's playhead brings the
+// edit's preview back as in a film made by its chats.
+{
+  const sctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+  await sctx.addInitScript((t) => {
+    const docks = ["scenes", "edit"];
+    localStorage.setItem("reelwright.window.v1", JSON.stringify({ theme: t, view: "studio", mode: "manual", onboarded: true, open: { auto: docks, manual: docks } }));
+  }, THEME);
+  const sp = await sctx.newPage();
+  sp.on("pageerror", (e) => errors.push(String(e)));
+  await sp.route(/\/preview-clip\.mp4(\?.*)?$/, (route) => {
+    const m = /bytes=(\d+)-(\d*)/.exec(route.request().headers()["range"] ?? "");
+    if (!m) return route.fulfill({ status: 200, body: bytes, contentType: "video/mp4", headers: { "accept-ranges": "bytes" } }).catch(() => {});
+    const [from, to] = [Number(m[1]), m[2] ? Number(m[2]) : bytes.length - 1];
+    return route.fulfill({ status: 206, body: bytes.subarray(from, to + 1), contentType: "video/mp4", headers: { "accept-ranges": "bytes", "content-range": `bytes ${from}-${to}/${bytes.length}` } }).catch(() => {});
+  });
+  await sp.goto(URL0);
+  await sp.waitForSelector(".edtl", { timeout: 30000 });
+  const look = () =>
+    sp.evaluate(() => {
+      const v = document.querySelector(".stage video");
+      const c = document.querySelector(".edcorner");
+      return {
+        label: c?.getAttribute("title") || c?.getAttribute("data-tip") || "",
+        player: (document.querySelector(".pbar .tc")?.textContent ?? "").split("/")[0].trim(),
+        edit: document.querySelector(".edcorner .num")?.textContent?.trim() ?? "",
+        t: v?.currentTime ?? -1,
+        paused: v?.paused ?? true,
+        ready: v?.readyState ?? 0,
+        scenes: document.querySelectorAll(".scenes, .chapters, .strip .seg").length,
+      };
+    });
+  const sOnPreview = () => {
+    const c = document.querySelector(".edcorner");
+    return /shows this edit's preview/.test(c?.getAttribute("title") || c?.getAttribute("data-tip") || "");
+  };
+  /** The player shows another film's clip (so this film's scenes play), as after a visit to a film made by its chats. */
+  const away = async () => {
+    await sp.evaluate(async () => {
+      const m = await import("/src/studio/player-state.ts");
+      m.stop();
+      m.setSessionClip({ film: "C:\\Other\\Made by its chats", path: "out/other.mp4", title: "other.mp4", url: "/preview-clip.mp4?made=other" });
+      m.refreshSource();
+    });
+    await sp.waitForFunction((re) => !new RegExp(re).test((document.querySelector(".edcorner")?.getAttribute("title") || document.querySelector(".edcorner")?.getAttribute("data-tip") || "")), "shows this edit's preview|Playing", { timeout: 5000 });
+  };
+  const sRuler = async () => {
+    const b = await sp.locator(".edruler").first().boundingBox();
+    assert(b, "the Edit dock's ruler is not on screen");
+    return b;
+  };
+  await check(`${THEME}: a Scenes film: with its scenes in the player, a click on the Edit dock's ruler brings the edit's preview back, paused, the playheads together`, async () => {
+    await sp.locator(".edprev").click();
+    await sp.waitForFunction(() => (document.querySelector(".stage video")?.readyState ?? 0) >= 2, null, { timeout: 15000 });
+    await sp.locator(".edtl").focus();
+    await sp.keyboard.press("k");
+    await away();
+    const r = await sRuler();
+    await sp.mouse.click(r.x + r.width * 0.12, r.y + 14);
+    await sp.waitForFunction(sOnPreview, null, { timeout: 5000 }).catch(async () => {
+      const s = await look();
+      throw new Error(`the edit's preview didn't come back: the Edit dock says "${s.label}", the player at ${s.player}, the Edit dock at ${s.edit}`);
+    });
+    await sp.waitForFunction(() => (document.querySelector(".stage video")?.readyState ?? 0) >= 2, null, { timeout: 5000 });
+    await sp.waitForTimeout(400);
+    const s = await look();
+    assert(s.player === s.edit, `the Edit dock's playhead is at ${s.edit}, the player's at ${s.player}`);
+    assert(s.paused, "the preview came back playing");
+    assert(Math.abs(s.t - sec(s.edit)) <= FRAME + 1e-6, `the picture is at ${s.t.toFixed(3)} s, the playheads at ${s.edit}`);
+    assert(sec(s.edit) > 2, `a click 12% along the ruler left the playheads at ${s.edit}`);
+    seen.push(`Scenes film ruler click → ${s.edit}`);
+    return `both at ${s.edit}`;
+  });
+  await check(`${THEME}: a Scenes film: J in the Edit dock with its scenes in the player brings the preview back and plays it backwards; K stops it, the playheads together`, async () => {
+    const from = sec((await look()).edit);
+    await away();
+    await sp.locator(".edtl").focus();
+    await sp.keyboard.press("j");
+    await sp.waitForFunction((re) => new RegExp(re).test((document.querySelector(".edcorner")?.getAttribute("title") || document.querySelector(".edcorner")?.getAttribute("data-tip") || "")), "shows this edit's preview|Playing", { timeout: 5000 });
+    await sp.waitForTimeout(1200);
+    await sp.keyboard.press("k");
+    await sp.waitForFunction(sOnPreview, null, { timeout: 5000 });
+    await sp.waitForTimeout(400);
+    const s = await look();
+    assert(s.player === s.edit, `J then K: the Edit dock's playhead is at ${s.edit}, the player's at ${s.player}`);
+    const t = sec(s.edit);
+    assert(t < from - 0.3, `J from ${from.toFixed(2)} s went to ${t.toFixed(2)} s`);
+    assert(Math.abs(s.t - t) <= FRAME + 1e-6, `the picture is at ${s.t.toFixed(3)} s, the playheads at ${s.edit}`);
+    await sp.screenshot({ path: join(SHOTS, `one-playhead-scenes-film-${THEME}.png`) });
+    assert(errors.length === 0, errors.join(" | "));
+    seen.push(`Scenes film J ${from.toFixed(2)} → ${t.toFixed(2)} s`);
+    return `${from.toFixed(2)} s → ${t.toFixed(2)} s`;
+  });
+  await sctx.close();
+}
 await browser.close();
 console.log(`\n${seen.join("; ")}`);
 console.log(`${results.filter((r) => r.ok).length}/${results.length} passed (${THEME}). Screenshots in ${SHOTS}`);
