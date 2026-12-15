@@ -54,7 +54,7 @@ enum Command {
         action: Film,
     },
     /// Cut an interview into the film's edit (edit/timeline.json) and check it: sentences, cut,
-    /// joins, look, short. Each prints JSON with a one-line `summary`.
+    /// joins, look. Each prints JSON with a one-line `summary`.
     Timeline {
         #[command(subcommand)]
         action: TimelineCmd,
@@ -131,30 +131,6 @@ enum TimelineCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// A portrait short of a range of the edit, every clip in one fixed crop window, written to
-    /// edit/shorts/<name>.json (and rendered to out/shorts/<name>.mp4 with --render).
-    Short {
-        film: PathBuf,
-        #[arg(long)]
-        name: String,
-        /// Start on the edit, in seconds.
-        #[arg(long)]
-        from: f64,
-        /// End on the edit, in seconds.
-        #[arg(long)]
-        to: f64,
-        #[arg(long, default_value = "4:5")]
-        aspect: String,
-        #[arg(long, default_value_t = 1080)]
-        width: u32,
-        /// Where the crop window's centre sits across the source: 0 (left edge) to 1 (right edge).
-        #[arg(long, default_value_t = 0.5)]
-        center: f64,
-        #[arg(long)]
-        render: bool,
-        #[arg(long)]
-        ffmpeg: Option<PathBuf>,
-    },
 }
 impl TimelineCmd {
     fn run(self) -> Result<Value> {
@@ -180,10 +156,6 @@ impl TimelineCmd {
                     values.push(cut::setting(s)?);
                 }
                 cut::look(&cut::Film::open(&film, None)?, &items, &values, dry_run)
-            }
-            Self::Short { film, name, from, to, aspect, width, center, render, ffmpeg } => {
-                let mut f = cut::Film::open(&film, ffmpeg)?;
-                cut::short(&mut f, &cut::ShortPlan { name: &name, from, to, aspect: &aspect, width, center, render })
             }
         }
     }

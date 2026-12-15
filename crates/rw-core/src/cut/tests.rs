@@ -335,32 +335,6 @@ fn look_leaves_a_hand_set_value_asked_for_through_its_group() {
     assert!(look(&f, "cut1-v", &[("color".into(), json!({"lut": "assets/none.cube"}))], false).is_err());
 }
 
-#[test]
-fn a_short_puts_every_clip_in_one_portrait_crop_window() {
-    let (dir, mut f) = film();
-    std::fs::write(dir.path().join("asset-index.json"), json!({"assets": [{"file": "assets/talk.mp4", "width": 3840, "height": 2160, "fps": 29.97}]}).to_string()).unwrap();
-    let clip = |id: &str, a: f64, b: f64, at: f64| json!({"id": id, "kind": "clip", "source": "assets/talk.mp4", "in": a, "out": b, "at": at, "effects": {"log": "slog3_cine"}});
-    let edit = json!({"version": 1, "fps": 29.97, "width": 3840, "height": 2160, "tracks": [
-        {"id": "V1", "kind": "video", "items": [clip("v1", 10.0, 20.0, 0.0), clip("v2", 40.0, 50.0, 10.0), clip("v3", 70.0, 80.0, 20.0)]},
-        {"id": "T1", "kind": "video", "items": [{"id": "t1", "kind": "title", "text": "Hello", "at": 1.0, "duration": 30.0}]}]});
-    f.write_edit(&edit).unwrap();
-    let r = short(&mut f, &ShortPlan { name: "one", from: 5.0, to: 25.0, aspect: "4:5", width: 1080, center: 0.62, render: false }).unwrap();
-    assert_eq!(r["size"], json!([1080, 1350]));
-    let s: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join("edit/shorts/one.json")).unwrap()).unwrap();
-    let v = s["tracks"][0]["items"].as_array().unwrap();
-    assert_eq!(v.len(), 3);
-    // 2160 x 4/5 = 1728 of 3840 wide: 0.45 of the width, centred at 0.62.
-    for c in v {
-        assert_eq!(c["crop"], json!({"x": 0.395, "y": 0.0, "w": 0.45, "h": 1.0}), "{}", c["id"]);
-    }
-    // Trimmed to the range and moved to the short's start.
-    assert_eq!((v[0]["in"].as_f64(), v[0]["at"].as_f64()), (Some(15.0), Some(0.0)));
-    assert_eq!((v[2]["out"].as_f64(), v[2]["at"].as_f64()), (Some(75.0), Some(15.0)));
-    assert_eq!(s["tracks"][1]["items"][0]["duration"].as_f64(), Some(20.0));
-    // The edit itself is unchanged.
-    assert_eq!(f.edit().unwrap().unwrap(), edit);
-}
-
 /// Windows' recognizer writes no punctuation and stretches a word over the pause after it, so
 /// the words' own times show no pause: the sound says where each sentence ends.
 #[test]

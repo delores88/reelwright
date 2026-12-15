@@ -107,7 +107,7 @@ A clip's words come from the asset index's transcript. Selecting words and press
 
 ## 7. Interview tools and the chat's history (0.9.2)
 
-The film's chat edits an interview with `rw timeline` (`sentences`, `cut`, `joins`), which read and write this file as JSON, keeping keys they don't know. `INTERVIEW.md`, next to this file, has the recipe and each command. `cut` puts each kept passage on a video track as a clip linked to its sound on an audio track; each end is snapped to the speaker's pause on the waveform (the sound read through ffmpeg once, kept in `work/.cut`), and each sound clip after the first starts up to `crossfade_frames` early in that pause with a `dissolve` `transition_in`, so the sound crossfades in room tone while the picture cuts straight.
+The film's chat edits an interview with `rw timeline` (`sentences`, `cut`, `joins`, `look`), which read and write this file as JSON, keeping keys they don't know. `INTERVIEW.md`, next to this file, has the recipe and each command. `cut` puts each kept passage on a video track as a clip linked to its sound on an audio track; each end is snapped to the speaker's pause on the waveform (the sound read through ffmpeg once, kept in `work/.cut`), and each sound clip after the first starts up to `crossfade_frames` early in that pause with a `dissolve` `transition_in`, so the sound crossfades in room tone while the picture cuts straight.
 
 The film's chat history (in Reelwright's own storage for the film, not in the film folder) keeps, for each message:
 - `steps`: each tool call the AI's session reported, in order (`{ "tool", "action" }`: a command as it ran, the file a Read, Edit or Write touched);
