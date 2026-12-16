@@ -34,7 +34,7 @@ const ROW = { min: 150, max: Infinity, def: 246 };
  * The picture's share of the window's height: until the docks under it are dragged it gets 45% (they take
  * less than their defaults to leave it that). A drag can take it down to 160 px (shell.css .col > .stage),
  * a review area in its place too. 0.9.1: 0.9.0 stopped drags at 30% of the window (320 px of a 1066 px
- * one), so on a laptop the panels under the player could never be tall enough to show what they hold (Ben:
+ * one), so on a laptop the panels under the player could never be tall enough to show what they hold (the owner:
  * "I can't size windows to see the full content in them"). Heights the user dragged keep the picture they
  * left it on that window and on taller ones; on a shorter one they give way to keep it the same share of the
  * window, at most 30% (heights dragged before 0.9.1, with no window of their own: 30%, as in 0.9.0).

@@ -1,4 +1,4 @@
-// Headless checks for the bars between panels (0.9.0; Ben: "Some of the resize bars in the ui also don't
+// Headless checks for the bars between panels (0.9.0; the owner: "Some of the resize bars in the ui also don't
 // do anything"), in dark and in light, driven with real pointer drags and key presses on the preview:
 // - every bar on screen resizes its panels 1:1 with the pointer, and the panel you'd expect is the one
 //   that changes: the others keep their sizes;

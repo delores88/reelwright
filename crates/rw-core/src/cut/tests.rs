@@ -183,7 +183,7 @@ fn a_cut_by_sentences_writes_snapped_clips_with_crossfades_and_clean_joins() {
     assert!(j["joins"][0]["dead_air"].as_f64().unwrap() <= DEAD_AIR);
 }
 
-/// The formula edit Ben rejected: the transcript's own times, unsnapped. The join check catches it.
+/// The formula edit the owner rejected: the transcript's own times, unsnapped. The join check catches it.
 #[test]
 fn the_join_check_catches_a_cut_on_the_transcripts_times() {
     let (dir, mut f) = film();

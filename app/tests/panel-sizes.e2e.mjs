@@ -1,4 +1,4 @@
-// Headless checks for the panels under the player (0.9.1; Ben, on a 2560x1600 laptop at 150%: "fix that I
+// Headless checks for the panels under the player (0.9.1; the owner, on a 2560x1600 laptop at 150%: "fix that I
 // can't size windows to see the full content in them right now on this machine"), in dark and in light, at
 // 1707x1066 (that laptop: device scale 1.5), 1366x768 and 960x600 (the least window, tauri.conf.json), with
 // his layout: the Edit timeline and eight panels in the row (Scenes, Audio mixer, Look, Scopes, Assets,

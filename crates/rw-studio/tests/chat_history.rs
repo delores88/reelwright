@@ -1,4 +1,4 @@
-//! A film's chat history shows what its AI did (0.9.2, Ben: "Reelwright itself does the interview
+//! A film's chat history shows what its AI did (0.9.2, the owner: "Reelwright itself does the interview
 //! edit, and I see it happen in the film's chat"). This binary doubles as the film's AI: run as
 //! `chat_history harness --provider codex ...` it is a scripted chat session that cuts an
 //! interview with the same code `rw timeline` runs, reporting each step as the real harness does.

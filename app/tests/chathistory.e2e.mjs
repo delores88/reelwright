@@ -1,4 +1,4 @@
-// Headless checks that a film chat's history shows what its AI did (0.9.2, Ben: "Reelwright itself does the
+// Headless checks that a film chat's history shows what its AI did (0.9.2, the owner: "Reelwright itself does the
 // interview edit, and I see it happen in the film's chat"), driven through the browser preview in the light and
 // the dark theme. With ?chats=1&history=1 the preview's engine keeps one finished message in Front Desk Tour's
 // chat as rw_studio::harness keeps it: its steps (three rw timeline commands and the edit file), its one-line

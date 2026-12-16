@@ -262,7 +262,7 @@ export const isCollapsed = (d: DockId) => ui.collapsed.includes(d);
 export const ROW_FOLDED = 40;
 
 /**
- * The panel under the player shown in the whole player column (0.9.1, Ben: "I can't size windows to see
+ * The panel under the player shown in the whole player column (0.9.1, the owner: "I can't size windows to see
  * the full content in them"): the Edit timeline or a dock of the row, from the Maximize button in its
  * header. The picture, the player bar and the other panels step aside until Restore or Esc (Studio.tsx).
  * Not kept between runs: the app always opens with its panels in their places.

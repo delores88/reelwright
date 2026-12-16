@@ -251,16 +251,16 @@ mod tests {
     #[test]
     fn says_what_a_cut_did_in_one_line() {
         let before = edit(serde_json::json!({"tracks": [
-            {"id": "V1", "kind": "video", "items": [clip("v1", "a1", 0.0, 0.0, 1620.0)]},
-            {"id": "A1", "kind": "audio", "items": [clip("a1", "v1", 0.0, 0.0, 1620.0)]}]}));
+            {"id": "V1", "kind": "video", "items": [clip("v1", "a1", 0.0, 0.0, 1500.0)]},
+            {"id": "A1", "kind": "audio", "items": [clip("a1", "v1", 0.0, 0.0, 1500.0)]}]}));
         let mut v2 = clip("v2", "a2", 60.0, 100.0, 160.0);
         v2["effects"] = serde_json::json!({"color": {"lut": "assets/x.cube"}, "log": "slog3_cine"});
         let after = edit(serde_json::json!({"tracks": [
             {"id": "V1", "kind": "video", "items": [clip("v1", "a1", 0.0, 10.0, 70.0), v2]},
             {"id": "A1", "kind": "audio", "items": [clip("a1", "v1", 0.0, 10.0, 70.0), clip("a2", "v2", 60.0, 100.0, 160.0)]},
-            {"id": "T1", "kind": "video", "items": [{"id": "t", "kind": "title", "text": "Decision Science", "at": 0.0, "duration": 4.0}]}]}));
+            {"id": "T1", "kind": "video", "items": [{"id": "t", "kind": "title", "text": "Opening", "at": 0.0, "duration": 4.0}]}]}));
         let line = describe(Some(&before), Some(&after));
-        assert_eq!(line, "1 clip, 1 title added (“Decision Science”), 1 item moved or trimmed, tracks changed; length 27:00 → 2:00");
+        assert_eq!(line, "1 clip, 1 title added (“Opening”), 1 item moved or trimmed, tracks changed; length 25:00 → 2:00");
         let mut looked = after.clone();
         if let Item::Clip(c) = &mut looked.tracks[0].items[0] {
             c.effects.insert("exposure".into(), serde_json::json!(0.2));
@@ -269,7 +269,7 @@ mod tests {
             c.effects.insert("loudness".into(), serde_json::json!(-16));
         }
         assert_eq!(describe(Some(&after), Some(&looked)), "Look or sound set on 1 clip (exposure, loudness); 2:00 long");
-        assert_eq!(describe(None, Some(&before)), "Started the edit: 1 clip, 27:00 long");
+        assert_eq!(describe(None, Some(&before)), "Started the edit: 1 clip, 25:00 long");
         assert_eq!(describe(Some(&before), Some(&before)), "The edit was written again, the same as before");
         assert_eq!(describe_bytes(Some(b"{"), Some(b"[")), "No edit");
     }
