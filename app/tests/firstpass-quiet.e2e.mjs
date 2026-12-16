@@ -99,6 +99,9 @@ async function plays(page, file) {
     }
   }, file);
 }
+/** The preview's film has an edit, so the panels act on the edit's clip and the file in the player isn't
+ *  asked about (fix/092-edit-target; firstpass.e2e check 7) until the user picks "Change only <file>". */
+const fileOnly = (page) => page.locator("[data-file-only]").click({ timeout: 5000 });
 /** What a check stored for the film goes with it, also when the check fails: the checks share one browser profile. */
 const forget = (page, path) => page.evaluate((p) => { localStorage.removeItem(`rw.firstpass.copy.${p}`); localStorage.removeItem(`rw.firstpass.${p}`); }, path).catch(() => {});
 const remembered = (page, path) => page.evaluate((p) => JSON.parse(localStorage.getItem(`rw.firstpass.${p}`) ?? "[]"), path);
@@ -107,6 +110,7 @@ await check(`${THEME}: 1. the edit's own export playing with nothing set asks no
   const EXPORT = "out/timeline-1.mp4";
   const page = await open(`?clip=1&chats=1&clipfile=${EXPORT}`);
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await fileOnly(page);
   await plays(page, EXPORT);
   await page.waitForTimeout(6000);
   const s = (await sends(page)).filter((x) => x.text.includes(EXPORT));
@@ -125,6 +129,7 @@ await check(`${THEME}: 2. a copied film's clip playing with nothing set asks not
   await page.waitForSelector("[data-firstpass] .fpass-sw", { timeout: 60000 });
   await answerTheWriter(page);
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await fileOnly(page);
   await page.waitForTimeout(4500);
   assert((await sends(page)).length === 0, "the copied clip was sent");
   // It waits for a click instead, and nothing says it was asked.
@@ -197,6 +202,7 @@ await check(`${THEME}: 5. a file the user adds to a copied film is not lost: sen
   await page.waitForSelector("[data-firstpass] .fpass-sw", { timeout: 60000 });
   await answerTheWriter(page);
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await fileOnly(page);
   await page.waitForTimeout(4500);
   const during = (await sends(page)).length;
   assert(during === 0, `${during} sent on its own in a fresh copy`);
@@ -208,6 +214,7 @@ await check(`${THEME}: 5. a file the user adds to a copied film is not lost: sen
   await page.waitForSelector("[data-firstpass] .fpass-sw", { timeout: 60000 });
   await answerTheWriter(page);
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await fileOnly(page);
   const s = await sendsWhen(page, 1, 8000, "the user's own new file was never sent");
   assert(s[0].text.includes(USER), s[0].text.slice(0, 200));
   return `0 while a fresh copy, ${s.length} after`;
@@ -221,6 +228,7 @@ await check(`${THEME}: 6. footage in the user's own export/ folder is still sent
   const USER = "export/interview.mp4";
   const page = await open(`?clip=1&chats=1&clipfile=${USER}`);
   await page.waitForSelector("[data-session-look] label.fsl", { timeout: 30000 });
+  await fileOnly(page);
   const s = await sendsWhen(page, 1, 8000, "not sent");
   assert(s[0].text.includes(USER), s[0].text.slice(0, 200));
   const path = await page.evaluate(() => window.__rwPreview.filmOpened());

@@ -264,6 +264,13 @@ await check(`Look (${THEME}): the picker is Flat (log) footage, its first choice
   assert(first === "Normal color", `its first choice: ${first}`);
   const tip = (await row.getAttribute("data-tip")) ?? (await row.getAttribute("title"));
   assert(/flat, grey-looking picture/.test(tip ?? ""), `its tooltip doesn't say what log footage is: ${tip}`);
+  // The preview's film has an edit and the player shows one of its files: the panel's tools wait, dimmed as
+  // disabled, until the user picks what they change (fix/092-edit-target). Read the label as the user works with it.
+  const apply = page.locator("[data-session-look] [data-apply-edit]");
+  if (await apply.count()) {
+    await apply.click();
+    await page.waitForFunction(() => !document.querySelector("[data-session-look] .flog")?.closest("fieldset")?.disabled, null, { timeout: 5000 });
+  }
   const c = await readable(page, "[data-session-look] .flog span", "the picker's label");
   await page.screenshot({ path: join(SHOTS, `look-${THEME}.png`) });
   await ctx.close();
