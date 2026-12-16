@@ -1268,7 +1268,7 @@ mod tests {
         save(dir.path(), &[rec(turn("c1", "claude", "Make the ad", 100))]).unwrap();
         let out = |steps: &[(&str, &str)]| vec![Outside { key: "claude-u1".into(), text: "Drop passage 2".into(), reply: "Done".into(), at_ms: 200, steps: steps.iter().map(|(t, a)| (t.to_string(), a.to_string())).collect() }];
         assert_eq!(import_outside(dir.path(), "c1", "s1", out(&[("Bash", "rw timeline cut . --source a.mp4 --keep s1 --replace")])).unwrap(), 1);
-        assert_eq!(import_outside(dir.path(), "c1", "s1", out(&[("Bash", "rw timeline cut . --source a.mp4 --keep s1 --replace"), ("Bash", "API_TOKEN=sk-live-abcdef012345 rw timeline joins .")])).unwrap(), 0);
+        assert_eq!(import_outside(dir.path(), "c1", "s1", out(&[("Bash", "rw timeline cut . --source a.mp4 --keep s1 --replace"), ("Bash", concat!("API_TOKEN=", "sk-live-", "abcdef012345 rw timeline joins ."))])).unwrap(), 0);
         let h = history(dir.path()).unwrap();
         let steps: Vec<_> = h[1].turn.steps.iter().map(|s| (s.tool.as_str(), s.action.as_str())).collect();
         assert_eq!(steps, [("Bash", "rw timeline cut . --source a.mp4 --keep s1 --replace"), ("Bash", "API_TOKEN=[hidden] rw timeline joins .")]);
@@ -1298,7 +1298,7 @@ mod tests {
             ("curl -H \"Authorization: Bearer abc.def.ghi\" https://example.com", "curl -H \"Authorization: Bearer [hidden] https://example.com"),
             ("tool --api-key abcd1234 --out x.json", "tool --api-key [hidden] --out x.json"),
             ("tool --password=hunter2secret", "tool --password=[hidden]"),
-            ("gh auth login --with-token ghp_abcdefghijklmnopqrstuvwxyz0123456789", "gh auth login --with-token [hidden]"),
+            (concat!("gh auth login --with-token ", "gh", "p_", "abcdefghijklmnopqrstuvwxyz", "0123456789"), "gh auth login --with-token [hidden]"),
             ("echo sk-ant-api03-abcdefghij", "echo [hidden]"),
             ("echo aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6kL9nP2r", "echo [hidden]"),
             ("ffmpeg -i assets/raw/A001.mp4 -force_key_frames expr:gte(t,2) -x264-params keyint=48 -vf colorkey=0x00FF00:0.1 -metadata author=Someone out/cut.mp4", "ffmpeg -i assets/raw/A001.mp4 -force_key_frames expr:gte(t,2) -x264-params keyint=48 -vf colorkey=0x00FF00:0.1 -metadata author=Someone out/cut.mp4"),

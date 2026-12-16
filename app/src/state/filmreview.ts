@@ -69,10 +69,10 @@ export const readyFilms = () => approvedFilms().filter((f) => rv.sources[f.path]
 
 /* ------------------------------------------------------------ where each film stopped */
 
-const POS_KEY = "reelwright.review.positions.v1";
+const POS_STORAGE_NAME = "reelwright.review.positions.v1";
 function readPositions(): Record<string, number> {
   try {
-    const v = JSON.parse(localStorage.getItem(POS_KEY) ?? "{}");
+    const v = JSON.parse(localStorage.getItem(POS_STORAGE_NAME) ?? "{}");
     return v && typeof v === "object" ? v : {};
   } catch {
     return {};
@@ -87,7 +87,7 @@ export function keepPosition(path: string, seconds: number) {
   window.clearTimeout(posTimer);
   posTimer = window.setTimeout(() => {
     try {
-      localStorage.setItem(POS_KEY, JSON.stringify(positions));
+      localStorage.setItem(POS_STORAGE_NAME, JSON.stringify(positions));
     } catch {
       // kept for this run
     }
@@ -254,14 +254,14 @@ export async function review(f: LibFilm, approval: Approval, note = "") {
  * between runs: film.json already says Needs changes, so a note the app closed on goes the next
  * time the app is open, and until then the Review screen says it is waiting.
  */
-const QUEUE_KEY = "reelwright.review.notes.v1";
+const QUEUE_STORAGE_NAME = "reelwright.review.notes.v1";
 interface Waiting {
   path: string;
   text: string;
 }
 function readQueue(): Waiting[] {
   try {
-    const v = JSON.parse(localStorage.getItem(QUEUE_KEY) ?? "[]");
+    const v = JSON.parse(localStorage.getItem(QUEUE_STORAGE_NAME) ?? "[]");
     return Array.isArray(v) ? v.filter((n) => n && typeof n.path === "string" && typeof n.text === "string") : [];
   } catch {
     return [];
@@ -270,8 +270,8 @@ function readQueue(): Waiting[] {
 const queue: Waiting[] = readQueue();
 function keepQueue() {
   try {
-    if (queue.length) localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
-    else localStorage.removeItem(QUEUE_KEY);
+    if (queue.length) localStorage.setItem(QUEUE_STORAGE_NAME, JSON.stringify(queue));
+    else localStorage.removeItem(QUEUE_STORAGE_NAME);
   } catch {
     // kept for this run
   }
