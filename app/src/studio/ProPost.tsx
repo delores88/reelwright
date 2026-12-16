@@ -128,8 +128,8 @@ export function FileInPlayer(props: { panel: ClipPanel }) {
 export function EditNote() {
   return (
     <div class="fbar" data-edit-note>
-      <div class="faint fask">{previewStale() ? "Saved in the edit. Preview it again to see everything." : "Changes are saved in the edit as you make them. Undo on the Edit timeline takes them back."}</div>
-      <div class="faint fask">For anything else, ask the chat.</div>
+      {/* One line, not two: with the Audio mixer's Add music… under it, the mixer maximized fits a 1366x768 window (panel-sizes.e2e). */}
+      <div class="faint fask">{previewStale() ? "Saved in the edit. Preview it again to see everything." : "Changes are saved in the edit as you make them. Undo on the Edit timeline takes them back."} For anything else, ask the chat.</div>
     </div>
   );
 }
