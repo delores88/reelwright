@@ -306,7 +306,9 @@ await check("with the film open, the part starts from what is selected in the ti
     const d = p.locator('[role="dialog"][aria-label="Make a Short from this"]');
     const ask = async (name) => {
       await p.locator(".pgrid").click({ position: { x: 2, y: 2 } });
-      await p.locator(".pgrid div.pc").nth(all.indexOf(name)).click({ button: "right" });
+      // The grid as it is now: the Short just made comes first in the Library's order, which moves the rest.
+      const now = (await p.locator(".pgrid div.pc .nm").allInnerTexts()).map((n) => n.trim());
+      await p.locator(".pgrid div.pc").nth(now.indexOf(name)).click({ button: "right" });
       await p.getByText("Make a Short from this", { exact: true }).first().click();
       await d.waitFor({ timeout: 5000 });
       return { said: (await d.locator("[data-short-source]").innerText()).trim(), from: await d.locator("[data-short-from]").inputValue(), to: await d.locator("[data-short-to]").inputValue(), sum: (await d.locator("[data-short-summary]").innerText()).replace(/\s+/g, " ") };

@@ -1071,8 +1071,11 @@ await check(`Help > Getting started: five steps, each with the button that does 
     return t;
   })();
   const has = /Getting started/.test(helpItems);
-  if (has) await p.locator(".pop.menu-dd button, .pop.menu-dd [role=menuitem]", { hasText: "Getting started" }).first().click();
-  else await p.keyboard.press("Escape");
+  if (has) {
+    await p.locator(".pop.menu-dd button, .pop.menu-dd [role=menuitem]", { hasText: "Getting started" }).first().click();
+    // The sheet is loaded on first use (a dynamic import): wait for it, as the user does, before reading it.
+    await p.locator('.dlg[aria-label="Getting started"] [data-step]').first().waitFor({ timeout: 10000 }).catch(() => {});
+  } else await p.keyboard.press("Escape");
   const steps = has ? await p.locator('.dlg[aria-label="Getting started"] [data-step]').evaluateAll((ls) => ls.map((l) => `${l.querySelector("b")?.textContent} [${l.querySelector("button")?.textContent.trim()}]`)) : [];
   if (has) await p.screenshot({ path: join(SHOTS, `nav-getting-started-${THEME}.png`) });
   let added = false;
