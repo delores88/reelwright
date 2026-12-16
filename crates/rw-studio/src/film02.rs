@@ -651,15 +651,28 @@ mod tests {
         for entry in fs::read_dir(&film).unwrap().flatten() {
             assert!(entry.metadata().unwrap().modified().unwrap() <= before.1, "{} is newer than the film was", entry.path().display());
         }
-        // A film with no film.json yet: the review makes it, with the folder's time.
+        // A film with no film.json yet: the review makes it, and it is not the film's newest file. It takes the
+        // newest time of the film's other files, else the time the folder was made (the Library's "last edited"
+        // counts the film's files, not its folder's own time).
         let bare = dir.path().join("Bare");
         fs::create_dir(&bare).unwrap();
         set_modified(&bare, old).unwrap();
         let was = fs::metadata(&bare).unwrap().modified().unwrap();
+        let made = fs::metadata(&bare).unwrap().created().unwrap_or(was);
         set_approval(&bare, "approved", "").unwrap();
         assert_eq!(look(&bare).approval, "approved");
         assert_eq!(fs::metadata(&bare).unwrap().modified().unwrap(), was);
-        assert_eq!(fs::metadata(bare.join("film.json")).unwrap().modified().unwrap(), was);
+        assert_eq!(fs::metadata(bare.join("film.json")).unwrap().modified().unwrap(), made, "film.json made by a review is not the time the folder was made");
+        let shot = dir.path().join("Shot");
+        fs::create_dir(&shot).unwrap();
+        fs::write(shot.join("take.mp4"), b"footage").unwrap();
+        set_modified(&shot.join("take.mp4"), old).unwrap();
+        set_modified(&shot, old).unwrap();
+        let take_at = fs::metadata(shot.join("take.mp4")).unwrap().modified().unwrap();
+        let shot_was = fs::metadata(&shot).unwrap().modified().unwrap();
+        set_approval(&shot, "approved", "").unwrap();
+        assert_eq!(fs::metadata(shot.join("film.json")).unwrap().modified().unwrap(), take_at, "film.json made by a review is newer than the film's footage");
+        assert_eq!(fs::metadata(&shot).unwrap().modified().unwrap(), shot_was);
         // An edit of the film is an edit: its time moves.
         set_captions(&film, "both").unwrap();
         assert!(times().0 > before.0 + std::time::Duration::from_secs(3000), "an edit of the film kept the old time");

@@ -577,6 +577,7 @@ fn a_stopped_read_leaves_its_scratch_and_the_next_read_clears_it() -> Result<()>
 /// same poster and finds the same facts, so the film's files stay as they were: opening the film must not make the
 /// Library show it as edited today (0.9.2 newcomer test: poster.jpg rewritten in every film opened).
 #[test]
+#[ignore = "requires RW_TEST_FFMPEG"]
 fn reading_a_clip_again_rewrites_none_of_the_films_files() -> Result<()> {
     let ffmpeg = std::env::var("RW_TEST_FFMPEG")?;
     let dir = tempfile::tempdir()?;
