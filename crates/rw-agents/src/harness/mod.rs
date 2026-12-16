@@ -467,7 +467,7 @@ pub fn cli(args: &[OsString]) -> Result<()> {
         Ok(m) => m,
         Err(mpsc::RecvTimeoutError::Timeout) => {
             let ai = if provider == "codex" { "Codex" } else { "Claude" };
-            return Err(Refusal::says("no_prompt", format!("No message to send arrived within {}, so {ai} wasn't started. Send your message again. (A message is one line of JSON, ending with a newline.)", spoken(wait))));
+            return Err(Refusal::says("no_prompt", format!("No message to send arrived within {}, so {ai} wasn't started. Send your message again.", spoken(wait))));
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => bail!("Send a film prompt."),
     };

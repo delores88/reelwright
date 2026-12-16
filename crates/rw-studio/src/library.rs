@@ -532,7 +532,7 @@ fn make_project(root: &Path, folder: &str, name: &str, color: Option<&str>) -> R
     let meta = serde_json::json!({ "name": name, "color": color, "archived": false });
     if let Err(e) = fs::write(dir.join("project.json"), serde_json::to_vec_pretty(&meta).unwrap_or_default()) {
         remove_empty_project(&dir);
-        return Err(StudioError::io(&format!("Writing project.json for \"{folder}\""), &e));
+        return Err(StudioError::io(&format!("Saving the project's name for \"{name}\""), &e));
     }
     let selection_id = studio_library::windows_ops::folder_id(&dir)
         .map_err(|e| StudioError::refused(format!("Could not identify the new project: {e}")))?;
@@ -567,10 +567,10 @@ pub fn rename_project(root: &Path, id: &str, selection_id: &str, name: &str) -> 
     let mut meta = match fs::read(&file) {
         Ok(bytes) => serde_json::from_slice::<Value>(&bytes).ok().filter(Value::is_object).unwrap_or_else(|| serde_json::json!({})),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
-        Err(e) => return Err(StudioError::io(&format!("Reading project.json for \"{id}\""), &e)),
+        Err(e) => return Err(StudioError::io(&format!("Renaming the project to \"{name}\""), &e)),
     };
     meta["name"] = Value::String(name.clone());
-    fs::write(&file, serde_json::to_vec_pretty(&meta).unwrap_or_default()).map_err(|e| StudioError::io(&format!("Writing project.json for \"{id}\""), &e))?;
+    fs::write(&file, serde_json::to_vec_pretty(&meta).unwrap_or_default()).map_err(|e| StudioError::io(&format!("Renaming the project to \"{name}\""), &e))?;
     Ok(name)
 }
 
